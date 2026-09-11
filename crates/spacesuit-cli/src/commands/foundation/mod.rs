@@ -1,8 +1,10 @@
 mod controller;
+mod desktop_project;
 mod desktop_ssh;
 mod init;
 mod launch;
 mod native_client;
+mod ssh_connect;
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +22,7 @@ pub(crate) use launch::{
     resolve_project_root,
 };
 pub use launch::{LaunchCommand, LaunchOutputFormat};
+pub(crate) use ssh_connect::SshConnectCommand;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
 pub(crate) struct ProjectOverrideArguments {

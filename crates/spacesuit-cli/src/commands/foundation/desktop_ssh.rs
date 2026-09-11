@@ -4,21 +4,30 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
-    environment::EnvironmentInstanceId, host_control::HostControlError, process::NativeCommand,
+    environment::EnvironmentInstanceId,
+    host_control::HostControlError,
+    process::{
+        CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
+        SupervisionLimits,
+    },
 };
 use spacesuit_provider_docker::{DockerDesktopSshEndpoint, DockerDesktopSshReady};
 
 use crate::commands::CommandError;
 
+use super::ssh_connect::ConnectionSelector;
+
 const INCLUDE_LINE: &str = "Include ~/.ssh/spacesuit/*.conf";
 const MAX_SSH_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_PUBLIC_KEY_BYTES: u64 = 1024;
 const MAX_PRIVATE_KEY_BYTES: u64 = 16 * 1024;
+const CONNECTION_PREFIX: &str = "# Spacesuit SSH connection: ";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -30,6 +39,10 @@ pub(crate) struct DesktopSshRegistration {
 impl DesktopSshRegistration {
     pub(crate) fn host_alias(&self) -> &str {
         &self.host_alias
+    }
+
+    pub(super) fn endpoint(&self) -> &DockerDesktopSshEndpoint {
+        &self.endpoint
     }
 }
 
@@ -94,22 +107,46 @@ fn identity_names(
     }
 }
 
-pub(crate) fn register(
+pub(super) fn register(
     identity: &DesktopSshIdentity,
     ready: DockerDesktopSshReady,
+    selector: Option<&ConnectionSelector>,
 ) -> Result<DesktopSshRegistration, CommandError> {
     let alias = identity.host_alias.clone();
     let known_hosts = identity
         .directory
         .join(format!("{}.known_hosts", identity.key_id));
     let registration = identity.directory.join(format!("{}.conf", identity.key_id));
-    let known_host = format!(
-        "[{}]:{} {}\n",
-        ready.endpoint.host_address, ready.endpoint.host_port, ready.host_public_key
-    );
+    let previous = read_regular_file(&registration, MAX_SSH_CONFIG_BYTES)?;
+    let retained_selector = previous
+        .as_deref()
+        .map(read_selector)
+        .transpose()?
+        .flatten();
+    let selector = selector.or(retained_selector.as_ref());
+    if selector.is_some_and(|selector| selector_alias(selector) != alias) {
+        return Err(
+            HostControlError::invalid("the SSH connection selector names another alias").into(),
+        );
+    }
+    let connection = match selector {
+        Some(selector) => format!("{CONNECTION_PREFIX}{}\n", selector.encode()?,),
+        None => String::new(),
+    };
+    let proxy = match selector {
+        Some(selector) => format!(
+            "  ProxyCommand {} __ssh-connect --selector {}\n",
+            quote_executable(
+                &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?
+            )?,
+            selector.encode()?,
+        ),
+        None => String::new(),
+    };
+    let known_host = format!("{alias} {}\n", ready.host_public_key);
     replace_file(&known_hosts, known_host.as_bytes(), Some(0o600))?;
     let configuration = format!(
-        "Host {alias}\n  HostName {}\n  Port {}\n  User {}\n  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 10\n",
+        "{connection}Host {alias}\n  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n{proxy}  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
         ready.endpoint.host_address,
         ready.endpoint.host_port,
         ready.endpoint.runtime_user,
@@ -117,10 +154,147 @@ pub(crate) fn register(
         identity.key_id,
     );
     replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
+    verify_connection(&alias, &ready.endpoint)?;
     Ok(DesktopSshRegistration {
         host_alias: alias,
         endpoint: ready.endpoint,
     })
+}
+
+pub(super) fn verify_connection(
+    alias: &str,
+    endpoint: &DockerDesktopSshEndpoint,
+) -> Result<(), CommandError> {
+    super::ssh_connect::socket_address(endpoint)?;
+    let ssh = find_ssh_program("ssh")?;
+    let outcome = ssh_command(&ssh)
+        .args([
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ProxyCommand=none",
+            "-o",
+            "ProxyJump=none",
+            "-o",
+            &format!("HostName={}", endpoint.host_address),
+            "-p",
+            &endpoint.host_port.to_string(),
+            "-o",
+            &format!("HostKeyAlias={alias}"),
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ConnectionAttempts=1",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ControlPath=none",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "PermitLocalCommand=no",
+            alias,
+            "codex app-server proxy </dev/null >/dev/null && printf spacesuit-ssh-ready",
+        ])
+        .run_supervised(
+            None,
+            SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
+            CancellationToken::default(),
+        )?;
+    if outcome.termination != SupervisedTermination::Natural
+        || outcome.process != (NativeProcessTermination::Exit { exit_code: 0 })
+        || outcome.stdout != b"spacesuit-ssh-ready"
+    {
+        return Err(HostControlError::invalid(
+            "Desktop SSH authentication or execution failed; the environment is not ready for SSH clients",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub(super) fn selector_alias(selector: &ConnectionSelector) -> String {
+    identity_names(
+        selector.project_id.as_str(),
+        &selector.session,
+        &selector.environment_id,
+    )
+    .1
+}
+
+pub(super) fn saved_endpoint(
+    selector: &ConnectionSelector,
+) -> Result<Option<DockerDesktopSshEndpoint>, CommandError> {
+    let (key_id, _) = identity_names(
+        selector.project_id.as_str(),
+        &selector.session,
+        &selector.environment_id,
+    );
+    let home = dirs::home_dir()
+        .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
+    let path = home.join(".ssh/spacesuit").join(format!("{key_id}.conf"));
+    let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
+        return Ok(None);
+    };
+    if read_selector(&bytes)?.as_ref() != Some(selector) {
+        return Err(HostControlError::invalid(
+            "the SSH registration changed; reconnect using its current alias",
+        )
+        .into());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| ssh_io("SSH configuration decoding"))?;
+    let field = |key: &str| -> Result<&str, CommandError> {
+        let mut values = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(key));
+        let value = values.next().ok_or_else(|| ssh_io("SSH endpoint field"))?;
+        if values.next().is_some() {
+            return Err(ssh_io("duplicate SSH endpoint field").into());
+        }
+        Ok(value.trim())
+    };
+    Ok(Some(DockerDesktopSshEndpoint {
+        host_address: field("HostName ")?.to_owned(),
+        host_port: field("Port ")?
+            .parse()
+            .map_err(|_| ssh_io("SSH endpoint port"))?,
+        runtime_user: spacesuit_core::host_control::Id::new(field("User ")?)?,
+    }))
+}
+
+fn read_selector(bytes: &[u8]) -> Result<Option<ConnectionSelector>, CommandError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| ssh_io("SSH configuration decoding"))?;
+    let mut encoded = text
+        .lines()
+        .filter_map(|line| line.strip_prefix(CONNECTION_PREFIX));
+    let selector = encoded.next().map(ConnectionSelector::decode).transpose()?;
+    if encoded.next().is_some() {
+        return Err(
+            HostControlError::invalid("the SSH registration contains multiple selectors").into(),
+        );
+    }
+    Ok(selector)
+}
+
+fn quote_executable(path: &Path) -> Result<String, CommandError> {
+    let text = path
+        .to_str()
+        .filter(|text| !text.contains(['\r', '\n', '\0']))
+        .ok_or_else(|| HostControlError::invalid("the native SSH helper path is invalid"))?;
+    let text = if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.replace('\\', "\\\\")
+            .replace('$', "\\$")
+            .replace('`', "\\`")
+    };
+    Ok(format!(
+        "\"{}\"",
+        text.replace('"', "\\\"").replace('%', "%%")
+    ))
 }
 
 fn ensure_key_pair(
@@ -128,7 +302,7 @@ fn ensure_key_pair(
     public_key: &Path,
     project: &str,
 ) -> Result<String, CommandError> {
-    let keygen = find_ssh_keygen()?;
+    let keygen = find_ssh_program("ssh-keygen")?;
     let existing_public = read_regular_file(public_key, MAX_PUBLIC_KEY_BYTES)?
         .and_then(|bytes| normalize_ed25519_public_key(&bytes));
     let existing_private = regular_file(private_key, MAX_PRIVATE_KEY_BYTES)?;
@@ -144,7 +318,7 @@ fn ensure_key_pair(
     let suffix = random_suffix()?;
     let stage = private_key.with_extension(format!("key.new-{suffix}"));
     let stage_public = PathBuf::from(format!("{}.pub", stage.display()));
-    let outcome = keygen_command(&keygen)
+    let outcome = ssh_command(&keygen)
         .args([
             OsString::from("-q"),
             OsString::from("-t"),
@@ -183,7 +357,7 @@ fn derive_public_key(
     executable: &Path,
     private_key: &Path,
 ) -> Result<Option<String>, CommandError> {
-    let outcome = keygen_command(executable)
+    let outcome = ssh_command(executable)
         .args([
             OsString::from("-y"),
             OsString::from("-f"),
@@ -200,9 +374,9 @@ fn derive_public_key(
     Ok(normalize_ed25519_public_key(&outcome.stdout))
 }
 
-fn keygen_command(executable: &Path) -> NativeCommand {
+pub(super) fn ssh_command(executable: &Path) -> NativeCommand {
     let mut command = NativeCommand::new(executable.as_os_str())
-        .expect("the discovered SSH key generator has a nonempty path");
+        .expect("the discovered native client helper has a nonempty path");
     for name in [
         "PATH",
         "PATHEXT",
@@ -221,16 +395,16 @@ fn keygen_command(executable: &Path) -> NativeCommand {
     command
 }
 
-fn find_ssh_keygen() -> Result<PathBuf, CommandError> {
+fn find_ssh_program(program: &str) -> Result<PathBuf, CommandError> {
     let path = env::var_os("PATH")
         .ok_or_else(|| HostControlError::invalid("native PATH is unavailable"))?;
-    let names: &[&str] = if cfg!(windows) {
-        &["ssh-keygen.exe", "ssh-keygen"]
+    let names = if cfg!(windows) {
+        vec![format!("{program}.exe"), program.to_owned()]
     } else {
-        &["ssh-keygen"]
+        vec![program.to_owned()]
     };
     for directory in env::split_paths(&path) {
-        for name in names {
+        for name in &names {
             let candidate = directory.join(name);
             if let Ok(candidate) = candidate.canonicalize()
                 && candidate.is_file()
@@ -239,9 +413,9 @@ fn find_ssh_keygen() -> Result<PathBuf, CommandError> {
             }
         }
     }
-    Err(HostControlError::invalid(
-        "OpenSSH ssh-keygen was not found on PATH; install the native OpenSSH client before launching Desktop SSH",
-    )
+    Err(HostControlError::invalid(format!(
+        "OpenSSH {program} was not found on PATH; install the native OpenSSH client before launching Desktop SSH",
+    ))
     .into())
 }
 
@@ -259,7 +433,11 @@ fn ensure_include(config: &Path) -> Result<(), CommandError> {
     replace_file(config, updated.as_bytes(), Some(0o600))
 }
 
-fn replace_file(path: &Path, contents: &[u8], unix_mode: Option<u32>) -> Result<(), CommandError> {
+pub(super) fn replace_file(
+    path: &Path,
+    contents: &[u8],
+    unix_mode: Option<u32>,
+) -> Result<(), CommandError> {
     if let Some(metadata) = optional_metadata(path)?
         && (!metadata.is_file() || metadata.file_type().is_symlink())
     {
@@ -267,7 +445,6 @@ fn replace_file(path: &Path, contents: &[u8], unix_mode: Option<u32>) -> Result<
     }
     let suffix = random_suffix()?;
     let stage = path.with_extension(format!("spacesuit-new-{suffix}"));
-    let backup = path.with_extension(format!("spacesuit-backup-{suffix}"));
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -280,24 +457,16 @@ fn replace_file(path: &Path, contents: &[u8], unix_mode: Option<u32>) -> Result<
     if let Some(mode) = unix_mode {
         set_private_permissions(&stage, mode)?;
     }
-    let existed = path.exists();
-    if existed {
-        fs::rename(path, &backup).map_err(|_| ssh_io("SSH file backup"))?;
-    }
+    // The stage is on the same filesystem. Rename replaces the destination
+    // on both supported hosts without a gap where the prior file is missing.
     if fs::rename(&stage, path).is_err() {
-        if existed {
-            let _ = fs::rename(&backup, path);
-        }
         let _ = fs::remove_file(&stage);
         return Err(ssh_io("SSH file publish").into());
-    }
-    if existed {
-        fs::remove_file(&backup).map_err(|_| ssh_io("SSH file backup cleanup"))?;
     }
     Ok(())
 }
 
-fn ensure_directory(path: &Path, private: bool) -> Result<(), CommandError> {
+pub(super) fn ensure_directory(path: &Path, private: bool) -> Result<(), CommandError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
         Ok(_) => return Err(HostControlError::invalid("an SSH directory path is unsafe").into()),
@@ -312,7 +481,10 @@ fn ensure_directory(path: &Path, private: bool) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn read_regular_file(path: &Path, maximum: u64) -> Result<Option<Vec<u8>>, CommandError> {
+pub(super) fn read_regular_file(
+    path: &Path,
+    maximum: u64,
+) -> Result<Option<Vec<u8>>, CommandError> {
     let Some(metadata) = optional_metadata(path)? else {
         return Ok(None);
     };
