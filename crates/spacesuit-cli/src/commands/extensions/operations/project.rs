@@ -685,7 +685,8 @@ pub(crate) fn refresh_active_authentication(
         },
         |active| active.publish_refreshed_authentication(snapshot),
         |active| {
-            let clients = foundation::activate_clients(active, radio_configuration, &runtime)?;
+            let clients =
+                foundation::activate_clients(active, radio_configuration, &runtime, None)?;
             clients.require_ready()?;
             Ok(clients)
         },

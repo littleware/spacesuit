@@ -23,21 +23,51 @@ Spacesuit refuses the apply and requires a new inspection.
 
 ## Direct Remote enrollment
 
-Codex retains Remote enrollment in its own state volume. Use Spacesuit's
-supported retained stop/launch or eligible Runtime Controller restart to
-restore app-server and SSH. Do not treat a bare `docker restart` as equivalent:
-the current normal-mode container does not automatically restart processes
-that setup launched through Docker exec. If those processes are missing, run
-`spacesuit launch` from the project again, adding `--session` to select a
-non-default environment. Local launch verifies retained ownership, restores
-the missing app-server and SSH, and revalidates the Radio route. It reuses an
-existing healthy app-server and preserves retained workspace and Codex state.
-This repair requires local launch; a bare runtime restart does not trigger it.
-Strong-mode restart still requires its existing local admission process.
+Codex retains Remote enrollment in its environment Codex home. After a
+container or Docker restart, reconnecting through the generated Desktop/SSH
+alias restores missing app-server and SSH processes and selects the current
+published port. Recovery verifies the exact retained container is still running,
+uses current local launch and admission checks, and preserves its workspace and
+Codex history. A healthy app-server is reused. Host-key verification remains
+strict even when the port changes.
 
-Preserve the Codex volume and authentication to retain enrollment. A connected
-relay is not evidence that a particular phone is paired; inspect the phone
-separately. Disabling Remote does not revoke upstream device grants.
+SSH reconnect does not start a deliberately stopped container or recreate a
+removed one. Run `spacesuit launch` from the project for those operations, adding
+`--session` for a named environment. A phone connection alone does not trigger
+this local SSH recovery; use local launch or an eligible Runtime Controller
+restart. Restricted networking requires its existing native controller and
+verified admission; otherwise run local launch explicitly.
+
+Before reporting readiness, launch verifies authenticated SSH execution and
+registers the selected `/workspace` with the running app-server's official
+Remote project API. Repeated launches preserve the existing project ID and name.
+A missing project is created idempotently; ambiguous or invalid results block
+readiness. Choose that project when starting a task in Remote.
+
+Launch also declares the SSH alias's `/workspace` in Codex Desktop through
+`codex-app/config.json` beneath native `CODEX_HOME` (or `~/.codex`) and requests
+Desktop to import it. The declaration is also available at startup. Repeated
+launches preserve other projects and existing labels; named sessions have
+separate aliases and project entries. Unsupported or invalid configuration is
+reported without overwriting it. Existing projectless tasks keep their original
+checkouts and client grouping; registration does not relocate or reassign them.
+
+To continue an existing task from the official terminal client, open its task
+picker and select the task:
+
+```text
+spacesuit launch --connect -- agents
+```
+
+The qualified CLI's task picker preserves the task's saved directory and
+permission profile; its direct `resume` command reapplies invocation settings.
+In Slack, select the environment and use `/resume <task-id>`. Radio discovers
+tasks throughout that environment and preserves the selected task's existing
+directory and effective settings when continuing or forking it.
+
+Preserve Codex home and authentication to retain enrollment. A connected relay
+is not evidence that a particular phone is paired; inspect the phone separately.
+Disabling Remote does not revoke upstream device grants.
 
 ## Journal and receipts
 
