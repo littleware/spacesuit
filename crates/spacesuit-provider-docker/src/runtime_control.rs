@@ -35,6 +35,9 @@ const BACKEND_STATE_VERSION: &str = "2.0.0";
 const MAX_BACKEND_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENVIRONMENTS: usize = 4_096;
 const MAX_REALIZATIONS: usize = MAX_ENVIRONMENTS;
+// Reserved at both public entry points. The journal preserves this identity
+// even if the Controller dies before the backend writes its pending record.
+const SERVICE_RECOVERY_PREFIX: &str = "service-recovery-";
 
 /// Exact, non-secret identity of an already provisioned environment.
 /// The controller can start or stop that retained environment; this record is
@@ -144,7 +147,8 @@ pub struct DockerEnvironmentReadinessRegistration {
     pub ssh_endpoint: DockerDesktopSshEndpoint,
     pub ssh_host_public_key: String,
     pub desktop_authorized_public_key: String,
-    pub radio_authorized_public_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio_authorized_public_key: Option<String>,
 }
 
 impl DockerEnvironmentReadinessRegistration {
@@ -154,14 +158,31 @@ impl DockerEnvironmentReadinessRegistration {
         desktop_authorized_public_key: &[u8],
         radio_authorized_public_key: &[u8],
     ) -> Result<Self, HostControlError> {
+        Self::for_clients(
+            process,
+            ssh,
+            desktop_authorized_public_key,
+            Some(radio_authorized_public_key),
+        )
+    }
+
+    pub fn for_clients(
+        process: &AppServerProcess,
+        ssh: &DockerDesktopSshReady,
+        desktop_authorized_public_key: &[u8],
+        radio_authorized_public_key: Option<&[u8]>,
+    ) -> Result<Self, HostControlError> {
         let desktop_authorized_public_key =
             normalize_ed25519_public_key(desktop_authorized_public_key).ok_or_else(|| {
                 HostControlError::invalid("desktop SSH public key is not an exact Ed25519 key")
             })?;
-        let radio_authorized_public_key = normalize_ed25519_public_key(radio_authorized_public_key)
-            .ok_or_else(|| {
-                HostControlError::invalid("Radio SSH public key is not an exact Ed25519 key")
-            })?;
+        let radio_authorized_public_key = radio_authorized_public_key
+            .map(|key| {
+                normalize_ed25519_public_key(key).ok_or_else(|| {
+                    HostControlError::invalid("Radio SSH public key is not an exact Ed25519 key")
+                })
+            })
+            .transpose()?;
         let registration = Self {
             app_server_instance_id: process.app_server_instance_id.clone(),
             app_server_process_generation: process.process_generation,
@@ -192,18 +213,19 @@ impl DockerEnvironmentReadinessRegistration {
         let exact_desktop_key =
             normalize_ed25519_public_key(self.desktop_authorized_public_key.as_bytes()).as_deref()
                 == Some(self.desktop_authorized_public_key.as_str());
-        let exact_radio_key =
-            normalize_ed25519_public_key(self.radio_authorized_public_key.as_bytes()).as_deref()
-                == Some(self.radio_authorized_public_key.as_str());
+        let exact_radio_key = self.radio_authorized_public_key.as_ref().is_none_or(|key| {
+            normalize_ed25519_public_key(key.as_bytes()).as_deref() == Some(key.as_str())
+        });
         if self.app_server_process_generation == 0
             || self.ssh_endpoint.host_port == 0
             || !host_address_is_loopback
             || !exact_host_key
             || !exact_desktop_key
             || !exact_radio_key
-            || self.desktop_authorized_public_key == self.radio_authorized_public_key
+            || self.radio_authorized_public_key.as_ref()
+                == Some(&self.desktop_authorized_public_key)
             || self.ssh_host_public_key == self.desktop_authorized_public_key
-            || self.ssh_host_public_key == self.radio_authorized_public_key
+            || self.radio_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
         {
             return Err(HostControlError::invalid(
                 "Docker environment readiness registration is invalid",
@@ -217,15 +239,16 @@ impl DockerEnvironmentReadinessRegistration {
         resources: &DockerResourceSet,
     ) -> Result<(), HostControlError> {
         self.validate()?;
-        let network_topology_is_valid =
-            resources
+        let network_topology_is_valid = match &self.radio_authorized_public_key {
+            Some(_) => resources
                 .private_control_ingress
                 .as_ref()
                 .is_some_and(|route| {
                     PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
-                })
-                && resources.network_name.is_some()
-                && resources.network_ownership.is_some();
+                }),
+            None => resources.private_control_ingress.is_none(),
+        } && resources.network_name.is_some()
+            && resources.network_ownership.is_some();
         if self.ssh_endpoint.runtime_user != resources.runtime_user || !network_topology_is_valid {
             return Err(HostControlError::invalid(
                 "Docker lifecycle readiness does not match the environment network topology",
@@ -310,6 +333,8 @@ struct PendingDockerMutation {
     target_app_server_process_generation: u64,
     prior: DockerResourceSet,
     resources: Option<DockerResourceSet>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    recovery_only: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -399,6 +424,12 @@ impl DockerRuntimeBackendState {
                             != Some(realization.profile_generation)
                 })
                 || !operation_shape
+                || pending.recovery_only != is_service_recovery(&pending.request)
+                || (pending.recovery_only
+                    && pending.resources.as_ref().is_none_or(|resources| {
+                        !resources.running
+                            || resources.network_access == crate::DockerNetworkAccess::Isolated
+                    }))
                 || pending.resources.as_ref().is_some_and(|resources| {
                     resources.creation_nonce != pending.prior.creation_nonce
                         || resources.container_ownership != pending.prior.container_ownership
@@ -579,7 +610,10 @@ impl DockerLifecycle for DockerFoundationProvider {
             resources,
             process,
             readiness.desktop_authorized_public_key.as_bytes(),
-            readiness.radio_authorized_public_key.as_bytes(),
+            readiness
+                .radio_authorized_public_key
+                .as_deref()
+                .map(str::as_bytes),
             environment_generation,
             &readiness.ssh_host_public_key,
         )
@@ -1170,6 +1204,9 @@ impl DockerRuntimeBackend {
         let resources = if let Some(resources) = pending.resources {
             self.inspect(&pending.request, resources)?
         } else {
+            if pending.recovery_only {
+                return Err(definitive_failure());
+            }
             let prior = pending.prior.clone();
             let mut resources = self.inspect(&pending.request, prior)?;
             if resources.environment_id != pending.request.environment_id
@@ -1191,6 +1228,9 @@ impl DockerRuntimeBackend {
         let resources = if resources.running {
             resources
         } else {
+            if pending.recovery_only {
+                return Err(definitive_failure());
+            }
             self.start(&pending.request, resources)
                 .map_err(|_| uncertain_failure())?
         };
@@ -1381,6 +1421,25 @@ impl RuntimeBackend for DockerRuntimeBackend {
         if environment.resources.network_access == crate::DockerNetworkAccess::Isolated {
             return Err(definitive_failure());
         }
+        let recovery_only = is_service_recovery(request);
+        let prior = if recovery_only {
+            let resources = self.inspect(request, environment.resources.clone())?;
+            if !resources.running
+                || self
+                    .inspect_registered_app_server(
+                        request,
+                        &resources,
+                        &environment.readiness,
+                        environment.readiness.app_server_process_generation,
+                    )?
+                    .is_some()
+            {
+                return Err(definitive_failure());
+            }
+            resources
+        } else {
+            environment.resources
+        };
         let target_app_server_process_generation = environment
             .readiness
             .app_server_process_generation
@@ -1395,8 +1454,9 @@ impl RuntimeBackend for DockerRuntimeBackend {
             realization_digest: profile.realization_digest.clone(),
             environment_generation: target_environment_generation,
             target_app_server_process_generation,
-            prior: environment.resources,
-            resources: None,
+            resources: recovery_only.then(|| prior.clone()),
+            prior,
+            recovery_only,
         })?;
         match self.reconcile_pending_restart(profile) {
             Ok(observation) => Ok(observation),
@@ -1567,6 +1627,7 @@ impl DockerRuntimeControllerService {
         &mut self,
         request: RuntimeControllerRequest,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        reject_service_recovery_key(&request.idempotency_key)?;
         self.controller.handle(request, &mut self.backend)
     }
 
@@ -1574,7 +1635,119 @@ impl DockerRuntimeControllerService {
         &mut self,
         request: RuntimeControllerRemoteRequest,
     ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
+        reject_service_recovery_key(request.idempotency_key())?;
         self.controller.handle_remote(request, &mut self.backend)
+    }
+
+    /// Reconcile at most one registered environment per service tick. The
+    /// caller holds the same mutex as local administration and remote control.
+    /// Docker owns compute restart; this path only restores retained services.
+    pub fn recover_next_environment(
+        &mut self,
+        after: &mut Option<Id>,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if let Some(pending) = &self.backend.state.pending {
+            return if pending.recovery_only {
+                self.controller
+                    .handle(pending.request.clone(), &mut self.backend)
+                    .map(Some)
+            } else {
+                Ok(None)
+            };
+        }
+        let snapshot = self.controller.capability_snapshot()?;
+        let Some(capability) = snapshot
+            .environments
+            .iter()
+            .find(|environment| {
+                after
+                    .as_ref()
+                    .is_none_or(|after| environment.environment_id > *after)
+            })
+            .or_else(|| snapshot.environments.first())
+        else {
+            *after = None;
+            return Ok(None);
+        };
+        *after = Some(capability.environment_id.clone());
+        if !capability.restart_supported {
+            return Ok(None);
+        }
+        let profile = self
+            .controller
+            .profile(&capability.profile_id)
+            .cloned()
+            .ok_or_else(|| HostControlError::backend_failure(false))?;
+        let environment = self
+            .backend
+            .state
+            .environments
+            .get(&capability.environment_id)
+            .cloned()
+            .ok_or_else(|| HostControlError::backend_failure(false))?;
+        let observed_request = observation_request(&profile, &capability.environment_id)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        // Complete a backend commit whose Controller receipt did not survive.
+        if environment.environment_generation != capability.environment_generation
+            || environment.readiness.app_server_process_generation
+                != capability.app_server_process_generation
+        {
+            return self
+                .controller
+                .handle(observed_request, &mut self.backend)
+                .map(Some);
+        }
+        self.backend
+            .realization(&profile)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let resources = self
+            .backend
+            .inspect(&observed_request, environment.resources.clone())
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if !resources.running || resources.network_access == crate::DockerNetworkAccess::Isolated {
+            return Ok(None);
+        }
+        if !capability.running {
+            let observed = self
+                .controller
+                .handle(observed_request.clone(), &mut self.backend)?;
+            if observed.error_code.is_some() || observed.running != Some(true) {
+                return Ok(Some(observed));
+            }
+        }
+        if self
+            .backend
+            .inspect_registered_app_server(
+                &observed_request,
+                &resources,
+                &environment.readiness,
+                environment.readiness.app_server_process_generation,
+            )
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let digest = Digest::of_json(&serde_json::json!({
+            "profile": profile.realization_digest,
+            "environmentId": capability.environment_id,
+            "environmentGeneration": capability.environment_generation,
+            "processGeneration": capability.app_server_process_generation,
+            "computeInstanceId": resources.compute_instance_id,
+        }))
+        .map_err(|_| HostControlError::invalid("service recovery identity is invalid"))?;
+        let request = RuntimeControllerRequest {
+            operation: RuntimeControllerOperation::RestartEnvironment,
+            project_id: Some(profile.project_id),
+            profile_generation: Some(profile.generation),
+            expected_environment_generation: Some(capability.environment_generation),
+            idempotency_key: Id::new(format!(
+                "{SERVICE_RECOVERY_PREFIX}{}",
+                &digest.as_str()[7..39]
+            ))?,
+            ..observed_request
+        };
+        self.controller.handle(request, &mut self.backend).map(Some)
     }
 
     pub fn register_fresh_host(
@@ -2002,6 +2175,22 @@ fn observation(
         retained_codex_home: true,
         ownership: Box::new(environment.resources.container_ownership.clone()),
     }
+}
+
+fn is_service_recovery(request: &RuntimeControllerRequest) -> bool {
+    request
+        .idempotency_key
+        .as_str()
+        .starts_with(SERVICE_RECOVERY_PREFIX)
+}
+
+fn reject_service_recovery_key(key: &Id) -> Result<(), HostControlError> {
+    if key.as_str().starts_with(SERVICE_RECOVERY_PREFIX) {
+        return Err(HostControlError::invalid(
+            "service recovery identity is reserved for local reconciliation",
+        ));
+    }
+    Ok(())
 }
 
 fn observation_request(
@@ -2472,6 +2661,7 @@ mod tests {
         app_servers: BTreeMap<Id, AppServerProcess>,
         fail_next_inspect: bool,
         fail_next_ssh: bool,
+        ssh_failures_remaining: usize,
         uncertain_before_next_start: bool,
         uncertain_after_next_start: bool,
         fresh_absence_error: bool,
@@ -2661,8 +2851,9 @@ mod tests {
                 state.app_servers.get(&resources.environment_id),
                 Some(process)
             );
-            if state.fail_next_ssh {
+            if state.fail_next_ssh || state.ssh_failures_remaining > 0 {
                 state.fail_next_ssh = false;
+                state.ssh_failures_remaining = state.ssh_failures_remaining.saturating_sub(1);
                 return Err(ProviderFailure {
                     retryable: true,
                     may_have_mutated: true,
@@ -3327,7 +3518,370 @@ mod tests {
             },
             ssh_host_public_key: public_key(key_seed),
             desktop_authorized_public_key: public_key(key_seed.saturating_add(1)),
-            radio_authorized_public_key: public_key(key_seed.saturating_add(2)),
+            radio_authorized_public_key: Some(public_key(key_seed.saturating_add(2))),
+        }
+    }
+
+    fn open_recovery_service(
+        root: &Path,
+        fake: &Arc<Mutex<FakeDockerState>>,
+    ) -> DockerRuntimeControllerService {
+        DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                root.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+            )
+            .unwrap(),
+            backend: DockerRuntimeBackend::open_with_provider(
+                root.join("docker"),
+                target(),
+                Box::new(FakeDockerLifecycle {
+                    state: Arc::clone(fake),
+                }),
+            )
+            .unwrap(),
+        }
+    }
+
+    fn recovery_fixture(
+        radio: bool,
+    ) -> (
+        PathBuf,
+        DockerRuntimeControllerService,
+        Arc<Mutex<FakeDockerState>>,
+    ) {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-service-recovery-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        let mut resources = fake_resources(&target(), false);
+        let mut readiness = readiness(&resources, 3);
+        if !radio {
+            resources.private_control_ingress = None;
+            readiness.radio_authorized_public_key = None;
+        }
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
+            ..FakeDockerState::default()
+        }));
+        let mut service = open_recovery_service(&root, &fake);
+        service
+            .import_environment(
+                profile(&target(), &resources),
+                realization(&target(), &resources),
+                1,
+                readiness,
+                resources,
+            )
+            .unwrap();
+        fake.lock().unwrap().calls.clear();
+        (root, service, fake)
+    }
+
+    #[test]
+    fn service_recovery_preserves_compute_and_reuses_healthy_radio_and_remote_only_clients() {
+        for radio in [true, false] {
+            let (root, mut service, fake) = recovery_fixture(radio);
+            let mut cursor = None;
+            assert!(
+                service
+                    .recover_next_environment(&mut cursor)
+                    .unwrap()
+                    .is_none()
+            );
+            let retained = {
+                let mut state = fake.lock().unwrap();
+                let resources = state.environments.values_mut().next().unwrap();
+                resources.running = true; // Docker restored the retained primary.
+                resources.clone()
+            };
+            let receipt = service
+                .recover_next_environment(&mut cursor)
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
+            assert_eq!(receipt.environment_generation, Some(2));
+            assert_eq!(receipt.app_server_process_generation, Some(4));
+            assert!(
+                service
+                    .recover_next_environment(&mut cursor)
+                    .unwrap()
+                    .is_none()
+            );
+            let capability = service.capability_snapshot().unwrap();
+            drop(service);
+            let mut service = open_recovery_service(&root, &fake);
+            assert_eq!(service.capability_snapshot().unwrap(), capability);
+            assert!(
+                service
+                    .recover_next_environment(&mut cursor)
+                    .unwrap()
+                    .is_none()
+            );
+            let state = fake.lock().unwrap();
+            assert_eq!(
+                state.environments.get(&retained.environment_id),
+                Some(&retained)
+            );
+            assert!(
+                !state
+                    .calls
+                    .iter()
+                    .any(|call| matches!(*call, "start" | "stop"))
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "start-app")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "restore-ssh")
+                    .count(),
+                1
+            );
+            drop(state);
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn service_recovery_reopens_uncertain_readiness_once_and_respects_a_concurrent_stop() {
+        for stopped in [false, true] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            {
+                let mut state = fake.lock().unwrap();
+                state.environments.values_mut().next().unwrap().running = true;
+                state.ssh_failures_remaining = 2;
+            }
+            let receipt = service
+                .recover_next_environment(&mut None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                receipt.error_code,
+                Some(RuntimeControllerErrorCode::Uncertain)
+            );
+            let pending = service.backend.state.pending.as_ref().unwrap();
+            assert!(pending.recovery_only);
+            let key = pending.request.idempotency_key.clone();
+            drop(service);
+            if stopped {
+                let mut state = fake.lock().unwrap();
+                state.environments.values_mut().next().unwrap().running = false;
+                state.app_servers.clear();
+            }
+            let mut service = open_recovery_service(&root, &fake);
+            let receipt = service
+                .recover_next_environment(&mut None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.idempotency_key, key);
+            assert_eq!(
+                receipt.outcome,
+                if stopped {
+                    RuntimeControllerOutcome::Failed
+                } else {
+                    RuntimeControllerOutcome::Restarted
+                }
+            );
+            assert!(service.backend.state.pending.is_none());
+            assert!(
+                service
+                    .recover_next_environment(&mut None)
+                    .unwrap()
+                    .is_none()
+            );
+            let state = fake.lock().unwrap();
+            assert!(
+                !state
+                    .calls
+                    .iter()
+                    .any(|call| matches!(*call, "start" | "stop"))
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "start-app")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                state.environments.values().next().unwrap().running,
+                !stopped
+            );
+            drop(state);
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn service_recovery_rejects_missing_foreign_and_restricted_compute_before_effects() {
+        for case in ["missing", "foreign", "restricted"] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            {
+                let mut state = fake.lock().unwrap();
+                match case {
+                    "missing" => state.environments.clear(),
+                    "foreign" => {
+                        state.environments.values_mut().next().unwrap().owner_id =
+                            Id::new("other-project").unwrap()
+                    }
+                    "restricted" => {
+                        state
+                            .environments
+                            .values_mut()
+                            .next()
+                            .unwrap()
+                            .network_access = DockerNetworkAccess::Isolated
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            assert!(service.recover_next_environment(&mut None).is_err());
+            assert!(service.backend.state.pending.is_none());
+            assert!(
+                fake.lock()
+                    .unwrap()
+                    .calls
+                    .iter()
+                    .all(|call| *call == "inspect")
+            );
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn service_recovery_identity_is_private_and_survives_a_crash_before_backend_intent() {
+        struct CrashingBackend;
+        impl RuntimeBackend for CrashingBackend {
+            fn registered_resource_set_fingerprint(
+                &self,
+                _: &RegisteredEnvironmentProfile,
+                _: &RuntimeEnvironmentRecord,
+            ) -> Result<Digest, RuntimeBackendFailure> {
+                unreachable!()
+            }
+            fn observe(
+                &mut self,
+                _: &RegisteredEnvironmentProfile,
+                _: &Id,
+                _: Option<&RuntimeEnvironmentRecord>,
+            ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+                unreachable!()
+            }
+            fn stop_retained(
+                &mut self,
+                _: &RegisteredEnvironmentProfile,
+                _: &RuntimeEnvironmentRecord,
+                _: &RuntimeControllerRequest,
+            ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+                unreachable!()
+            }
+            fn restart(
+                &mut self,
+                _: &RegisteredEnvironmentProfile,
+                _: &RuntimeEnvironmentRecord,
+                _: &RuntimeControllerRequest,
+            ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+                panic!("injected loss before backend intent")
+            }
+        }
+        let (root, mut service, fake) = recovery_fixture(false);
+        fake.lock()
+            .unwrap()
+            .environments
+            .values_mut()
+            .next()
+            .unwrap()
+            .running = true;
+        let observe = observation_request(
+            &profile(&target(), &fake_resources(&target(), false)),
+            &Id::new("env-project-1").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            service.handle(observe.clone()).unwrap().outcome,
+            RuntimeControllerOutcome::Observed
+        );
+        fake.lock().unwrap().calls.clear();
+        let recovery = request(
+            RuntimeControllerOperation::RestartEnvironment,
+            "service-recovery-crash",
+            Some(1),
+        );
+        assert!(service.handle(recovery.clone()).is_err());
+        assert!(
+            service
+                .handle_remote(RuntimeControllerRemoteRequest::Retained(recovery.clone()))
+                .is_err()
+        );
+        assert!(fake.lock().unwrap().calls.is_empty());
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            service.controller.handle(recovery, &mut CrashingBackend)
+        }));
+        assert!(interrupted.is_err());
+        assert!(service.backend.state.pending.is_none());
+        drop(service);
+        let mut service = open_recovery_service(&root, &fake);
+        let observed = service.handle(observe).unwrap();
+        assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(observed.environment_generation, Some(2));
+        assert_eq!(observed.app_server_process_generation, Some(4));
+        assert!(
+            !fake
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|call| matches!(*call, "start" | "stop"))
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn remote_only_readiness_preserves_exact_key_and_network_boundaries() {
+        let mut resources = fake_resources(&target(), false);
+        let original = readiness(&resources, 3);
+        let legacy = serde_json::to_value(&original).unwrap();
+        assert!(legacy["radioAuthorizedPublicKey"].is_string());
+        assert_eq!(
+            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(legacy).unwrap(),
+            original
+        );
+        let mut remote_only = original.clone();
+        remote_only.radio_authorized_public_key = None;
+        assert!(remote_only.validate_for_resources(&resources).is_err());
+        resources.private_control_ingress = None;
+        remote_only.validate_for_resources(&resources).unwrap();
+        let encoded = serde_json::to_value(&remote_only).unwrap();
+        assert!(encoded.get("radioAuthorizedPublicKey").is_none());
+        assert_eq!(
+            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(encoded).unwrap(),
+            remote_only
+        );
+        for key in [
+            original.desktop_authorized_public_key,
+            original.ssh_host_public_key,
+            "invalid".to_owned(),
+        ] {
+            remote_only.radio_authorized_public_key = Some(key);
+            assert!(remote_only.validate().is_err());
         }
     }
 
@@ -3878,7 +4432,7 @@ mod tests {
         successor_readiness.app_server_process_generation = 2;
         successor_readiness.app_server_runtime_digest = Digest::of_text("codex-runtime-2");
         successor_readiness.ssh_endpoint.host_port = 22023;
-        successor_readiness.radio_authorized_public_key = public_key(9);
+        successor_readiness.radio_authorized_public_key = Some(public_key(9));
 
         let successor_contract = |resources: &DockerResourceSet, generation| {
             let mut realization = realization(&target, resources);
@@ -3936,7 +4490,7 @@ mod tests {
         assert_eq!(service.backend.state.realizations.len(), 1);
 
         let mut refreshed_readiness = successor_readiness;
-        refreshed_readiness.radio_authorized_public_key = public_key(10);
+        refreshed_readiness.radio_authorized_public_key = Some(public_key(10));
         let (refreshed_profile, refreshed_realization) = successor_contract(&replacement, 3);
 
         let mut crossed_readiness = refreshed_readiness.clone();
@@ -4261,6 +4815,12 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+        assert!(
+            service
+                .recover_next_environment(&mut None)
+                .unwrap()
+                .is_none()
+        );
         let state = fake.lock().unwrap();
         assert!(state.calls.is_empty());
         assert!(
@@ -4529,7 +5089,7 @@ mod tests {
         assert!(persisted.contains("\"appServerProcessGeneration\":7"));
         assert!(persisted.contains(&readiness.ssh_host_public_key));
         assert!(persisted.contains(&readiness.desktop_authorized_public_key));
-        assert!(persisted.contains(&readiness.radio_authorized_public_key));
+        assert!(persisted.contains(readiness.radio_authorized_public_key.as_deref().unwrap()));
         assert!(!persisted.contains("\"pid\""));
         assert!(!persisted.contains("socketPath"));
         assert!(!persisted.contains("privateKey"));

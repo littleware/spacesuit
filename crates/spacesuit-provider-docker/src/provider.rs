@@ -3547,7 +3547,7 @@ done
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
         desktop_authorized_public_key: &[u8],
-        radio_authorized_public_key: &[u8],
+        radio_authorized_public_key: Option<&[u8]>,
         environment_generation: u64,
         expected_host_public_key: &str,
     ) -> Result<DockerDesktopSshReady, ProviderFailure> {
@@ -3555,7 +3555,7 @@ done
             recorded,
             process,
             Some(desktop_authorized_public_key),
-            Some((radio_authorized_public_key, environment_generation)),
+            radio_authorized_public_key.map(|key| (key, environment_generation)),
             Some(expected_host_public_key),
         )
     }
@@ -4806,6 +4806,9 @@ done
             }
             match self.observe_expected(&expected, false) {
                 Ok(mut resources) => {
+                    if !expected.strong_network_control() {
+                        self.ensure_primary_restart_policy(&expected, &resources)?;
+                    }
                     if self.workspace_checkpoint.is_some()
                         && let Some(remote) = &remote
                         && !self.remote_workspace_matches(&expected, remote)?
@@ -9427,6 +9430,55 @@ done
         )
     }
 
+    fn ensure_primary_restart_policy(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        resources: &DockerResourceSet,
+    ) -> Result<(), ProviderFailure> {
+        let id = resources
+            .compute_instance_id
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        let before = self
+            .observe_container(&expected.container_name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        if expected.strong_network_control()
+            || before.id != id.as_str()
+            || !expected.container_matches(&before, false)
+        {
+            return Err(provider_contract());
+        }
+        if before.host_config.restart_policy.is_unless_stopped() {
+            return Ok(());
+        }
+        if !before.host_config.restart_policy.is_disabled() {
+            return Err(provider_contract());
+        }
+        self.successful_docker(
+            strings([
+                "container",
+                "update",
+                "--restart",
+                "unless-stopped",
+                id.as_str(),
+            ]),
+            true,
+        )?;
+        let after = self
+            .observe_container(&expected.container_name)
+            .map_err(|_| uncertain())?
+            .ok_or_else(uncertain)?;
+        if after.id != before.id
+            || after.state.running != before.state.running
+            || !expected.container_matches(&after, false)
+            || !after.host_config.restart_policy.is_unless_stopped()
+        {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
     fn create_primary_container_direct(
         &mut self,
         expected: &ExpectedWorkspace,
@@ -9480,7 +9532,7 @@ done
                 "--network",
                 network.name.as_str(),
                 "--restart",
-                "no",
+                "unless-stopped",
                 "--user",
                 expected.runtime_user.as_str(),
             ]));
@@ -11959,6 +12011,14 @@ fn publish_compose_environment(
 
 fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, ProviderFailure> {
     let mut service = JsonMap::new();
+    service.insert(
+        "restart".to_owned(),
+        json!(if expected.strong_network_control() {
+            "no"
+        } else {
+            "unless-stopped"
+        }),
+    );
     let mut labels = expected.container_labels.clone();
     if let Some(identity) = &expected.dev_container_attach {
         labels.insert(
@@ -14799,7 +14859,7 @@ impl ContainerHostConfig {
             && self.links.is_empty()
             && observed_security_options == expected_security_options
             && !self.auto_remove
-            && self.restart_policy.is_disabled()
+            && (self.restart_policy.is_disabled() || self.restart_policy.is_unless_stopped())
     }
 
     fn is_restricted_networked_primary(&self, expected_gpus: &[DockerGpuIntent]) -> bool {
@@ -18432,7 +18492,7 @@ mod tests {
         assert!(
             initialize
                 .windows(2)
-                .any(|pair| pair == ["--restart", "no"])
+                .any(|pair| pair == ["--restart", "unless-stopped"])
         );
         assert!(
             !initialize
@@ -18471,6 +18531,17 @@ mod tests {
         assert!(provider.create_primary_container(&expected, false).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
+        assert!(
+            create
+                .windows(2)
+                .any(|pair| pair == ["--restart", "unless-stopped"])
+        );
+        let overlay: serde_yaml_ng::Value =
+            serde_yaml_ng::from_slice(&super::primary_compose_overlay(&expected).unwrap()).unwrap();
+        assert_eq!(
+            overlay["services"]["spacesuit"]["restart"],
+            "unless-stopped"
+        );
         assert!(create.windows(2).any(|pair| pair
             == [
                 "--network",
@@ -18486,6 +18557,113 @@ mod tests {
                 .iter()
                 .any(|value| value == &super::host_engine_mount())
         );
+    }
+
+    #[test]
+    fn ordinary_restart_policy_is_adopted_in_place_after_exact_ownership_checks() {
+        struct RestartPolicyRunner {
+            container: serde_json::Value,
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for RestartPolicyRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(arguments.to_vec());
+                let stdout = if arguments.windows(2).any(|pair| pair == ["container", "ls"]) {
+                    serde_json::to_vec(
+                        self.container["Name"]
+                            .as_str()
+                            .unwrap()
+                            .trim_start_matches('/'),
+                    )
+                    .unwrap()
+                } else if arguments
+                    .windows(2)
+                    .any(|pair| pair == ["container", "inspect"])
+                {
+                    serde_json::to_vec(&self.container).unwrap()
+                } else if arguments
+                    .windows(2)
+                    .any(|pair| pair == ["container", "update"])
+                {
+                    assert_eq!(
+                        arguments.last().unwrap(),
+                        self.container["Id"].as_str().unwrap()
+                    );
+                    assert!(
+                        arguments
+                            .windows(2)
+                            .any(|pair| pair == ["--restart", "unless-stopped"])
+                    );
+                    self.container["HostConfig"]["RestartPolicy"]["Name"] = json!("unless-stopped");
+                    Vec::new()
+                } else {
+                    panic!("unexpected restart-policy command")
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1", "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable", "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        for (policy, foreign) in [
+            ("no", false),
+            ("unless-stopped", false),
+            ("always", false),
+            ("no", true),
+        ] {
+            let (resources, _, _, container, _) = recorded_resources();
+            let mut container: serde_json::Value = serde_json::from_slice(&container).unwrap();
+            container["HostConfig"]["RestartPolicy"]["Name"] = json!(policy);
+            if foreign {
+                container["Id"] = json!("other-container");
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(RestartPolicyRunner {
+                    container,
+                    calls: Arc::clone(&calls),
+                }),
+            );
+            let result = provider.ensure_primary_restart_policy(&expected, &resources);
+            assert_eq!(result.is_ok(), policy != "always" && !foreign);
+            if result.is_ok() {
+                provider
+                    .ensure_primary_restart_policy(&expected, &resources)
+                    .unwrap();
+            }
+            let calls = calls.lock().unwrap();
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|call| call.windows(2).any(|pair| pair == ["container", "update"]))
+                    .count(),
+                usize::from(policy == "no" && !foreign)
+            );
+            assert!(calls.iter().all(|call| {
+                call.windows(2).any(|pair| {
+                    pair == ["container", "ls"]
+                        || pair == ["container", "inspect"]
+                        || pair == ["container", "update"]
+                })
+            }));
+        }
     }
 
     #[test]
