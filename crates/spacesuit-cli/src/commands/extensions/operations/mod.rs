@@ -1080,9 +1080,9 @@ fn reconcile_absent_environment(
     }
     if !runtime::absent_docker_cleanup_is_staged(state) {
         let record = runtime::load_docker_operation_record(store, state)?;
-        if let Some(credential_ref) =
-            remote_cleanup_credential(record.radio_credential_ref(), record.retains_remote_state())?
-        {
+        let credential_ref =
+            radio_cleanup_credential(record.radio_credential_ref(), record.retains_radio_state())?;
+        if record.retains_remote_state() {
             radio::unregister_removed_environment(
                 &state.project_id,
                 &state.environment_id,
@@ -1097,11 +1097,11 @@ fn reconcile_absent_environment(
     runtime::finalize_absent_docker_cleanup(store, state)
 }
 
-fn remote_cleanup_credential(
+fn radio_cleanup_credential(
     credential_ref: Option<&Id>,
-    retains_remote_state: bool,
+    retains_radio_state: bool,
 ) -> Result<Option<&Id>, CommandError> {
-    match (credential_ref, retains_remote_state) {
+    match (credential_ref, retains_radio_state) {
         (Some(credential_ref), true) => Ok(Some(credential_ref)),
         (None, false) => Ok(None),
         (Some(_), false) | (None, true) => {
@@ -1776,7 +1776,7 @@ mod tests {
     use super::{
         ALL_REMOVE_COMPONENTS, RemoveComponent, confirmation_is_remove_all, confirmation_is_yes,
         environment_remove_human_preview, environment_remove_preview, inactive_resources,
-        lock_unchanged_environment, remote_cleanup_credential, remove_component_selection,
+        lock_unchanged_environment, radio_cleanup_credential, remove_component_selection,
         remove_environment, require_stopped_destructive_state, require_unchanged_environment_set,
         require_unchanged_remove_state,
     };
@@ -1786,12 +1786,12 @@ mod tests {
     fn full_removal_reconciles_recorded_radio_state_without_relying_on_current_ingress() {
         let credential = Id::new("credential-1").unwrap();
         assert_eq!(
-            remote_cleanup_credential(Some(&credential), true).unwrap(),
+            radio_cleanup_credential(Some(&credential), true).unwrap(),
             Some(&credential)
         );
-        assert!(remote_cleanup_credential(None, false).unwrap().is_none());
-        assert!(remote_cleanup_credential(None, true).is_err());
-        assert!(remote_cleanup_credential(Some(&credential), false).is_err());
+        assert!(radio_cleanup_credential(None, false).unwrap().is_none());
+        assert!(radio_cleanup_credential(None, true).is_err());
+        assert!(radio_cleanup_credential(Some(&credential), false).is_err());
     }
 
     #[test]

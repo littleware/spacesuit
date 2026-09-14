@@ -664,7 +664,7 @@ impl DockerOperationRecord {
         self.retains_radio_state() || self.runtime_controller.requires_reconciliation()
     }
 
-    fn retains_radio_state(&self) -> bool {
+    pub(crate) fn retains_radio_state(&self) -> bool {
         self.radio_credential_ref().is_some() || self.resources.private_control_ingress.is_some()
     }
 
@@ -5069,6 +5069,7 @@ mod tests {
         record.radio_credential = DockerRadioCredentialRegistration::Unregistered;
         assert!(record.runtime_controller.requires_reconciliation());
         assert!(record.retains_remote_state());
+        assert!(!record.retains_radio_state());
         assert!(super::validate_radio_relaunch_transition(false, Some(&record)).is_ok());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();

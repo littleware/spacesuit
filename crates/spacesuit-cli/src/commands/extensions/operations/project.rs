@@ -271,11 +271,8 @@ fn stop_environment_with_control_plane(
         .into());
     }
     let mut record = load_docker_operation_record(store, state)?;
-    if delete_claim.is_none()
-        && record.resources().private_control_ingress.is_some()
-        && record.radio_credential_ref().is_some()
-    {
-        let observation = if fence_hub_route {
+    if delete_claim.is_none() && record.retains_remote_state() {
+        let observation = if fence_hub_route && record.retains_radio_state() {
             radio::reconcile_environment_before_local_stop(
                 &state.project_id,
                 &state.environment_id,
