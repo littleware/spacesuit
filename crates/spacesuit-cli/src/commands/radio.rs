@@ -1252,15 +1252,28 @@ fn observe_controller_environment(
 /// Remove the optional Hub and Runtime Controller registrations only after all
 /// local resources for the environment have been removed. Exact retries are
 /// idempotent, and the Controller registration is removed before the Hub route
-/// that carries its generation fence.
+/// that carries its generation fence. Remote-only registrations use the
+/// independent Controller path without contacting the Hub.
 pub(crate) fn unregister_removed_environment(
     project_id: &Id,
     environment_id: &Id,
     recorded_environment_generation: u64,
-    recorded_credential_ref: &Id,
+    recorded_credential_ref: Option<&Id>,
     superseded_credential_ref: Option<&Id>,
     controller_registration: &runtime::DockerRuntimeControllerRegistration,
 ) -> Result<(), CommandError> {
+    let Some(recorded_credential_ref) = recorded_credential_ref else {
+        if superseded_credential_ref.is_some() {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        return unregister_controller_environment(
+            &radio_system()?,
+            project_id,
+            environment_id,
+            recorded_environment_generation,
+            controller_registration,
+        );
+    };
     with_hub_lifecycle_reconciliation(|system, hub_transport| {
         let environment_id = RadioId::new(environment_id.as_str().to_owned())?;
         let project_id = RadioId::new(project_id.as_str().to_owned())?;
