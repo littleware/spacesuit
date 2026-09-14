@@ -23,6 +23,22 @@ Spacesuit refuses the apply and requires a new inspection.
 
 ## Direct Remote enrollment
 
+Ordinary default-allow environments use Docker's `unless-stopped` policy.
+After Docker or WSL returns, Docker restarts environments that were running;
+explicitly stopped environments stay stopped. Local launch upgrades older
+owned containers to this policy in place, preserving their container identity,
+workspace, and Codex home. Restricted environments retain disabled automatic
+restart because they require fresh native network admission.
+
+An enabled Runtime Controller restores missing app-server and SSH services in
+its registered, running default-allow environments. Native launch registers
+these environments even when Slack Radio is disabled. Recovery needs no local
+SSH connection or phone action to start. It reuses retained enrollment and
+public keys, preserves task history, and never stops, starts, removes, or
+recreates compute. A missing or changed owned resource blocks repair. The
+Controller's health check describes the service, not every environment's
+readiness; inspect the affected environment if reconnection still fails.
+
 Codex retains Remote enrollment in its environment Codex home. After a
 container or Docker restart, reconnecting through the generated Desktop/SSH
 alias restores missing app-server and SSH processes and selects the current
@@ -33,9 +49,9 @@ strict even when the port changes.
 
 SSH reconnect does not start a deliberately stopped container or recreate a
 removed one. Run `spacesuit launch` from the project for those operations, adding
-`--session` for a named environment. A phone connection alone does not trigger
-this local SSH recovery; use local launch or an eligible Runtime Controller
-restart. Restricted networking requires its existing native controller and
+`--session` for a named environment. Without an enabled Runtime Controller,
+a phone connection alone cannot trigger this local SSH recovery. Restricted
+networking requires its existing native controller and
 verified admission; otherwise run local launch explicitly.
 
 Before reporting readiness, launch verifies authenticated SSH execution and

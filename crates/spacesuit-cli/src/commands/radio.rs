@@ -230,6 +230,17 @@ impl RemoteLifecycleReconciliation {
         active: &mut runtime::ActiveDockerEnvironment,
         registered_environment_generation: u64,
     ) -> Result<(), CommandError> {
+        if active.resources.private_control_ingress.is_none() {
+            let system = radio_system()?;
+            unregister_controller_environment(
+                &system,
+                &active.resources.owner_id,
+                &active.resources.environment_id,
+                registered_environment_generation,
+                active.runtime_controller_registration(),
+            )?;
+            return active.complete_runtime_controller_unregistration();
+        }
         with_hub_lifecycle_reconciliation(|system, transport| {
             let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
             let current = existing_environment_route_via(system, transport, &environment_id)?;
@@ -449,35 +460,7 @@ pub(crate) fn reconcile_remote_lifecycle(
             .prepare_local_app_server_start_at_generation(active, registered_generation)?;
     }
 
-    let observation =
-        reconcile_registered_controller(active.runtime_controller_registration(), || {
-            let transport = controller_reconciliation_transport(&system)?;
-            observe_controller_registration(
-                &system,
-                transport,
-                &active.resources.owner_id,
-                &active.resources.environment_id,
-            )
-        })?;
-    let observed_process_generation = match observation {
-        Some(observation) if observation.capability.is_none() && observation.receipt.is_none() => {
-            let registration = active.runtime_controller_registration().clone();
-            unregister_controller_environment(
-                &system,
-                &active.resources.owner_id,
-                &active.resources.environment_id,
-                active.environment_generation(),
-                &registration,
-            )?;
-            active.complete_runtime_controller_unregistration()?;
-            None
-        }
-        Some(observation) => active.reconcile_runtime_controller_state(
-            observation.capability.as_ref(),
-            observation.receipt.as_ref(),
-        )?,
-        None => None,
-    };
+    let observed_process_generation = reconcile_local_controller(&system, active)?;
 
     expectation.maximum_environment_generation = active.environment_generation();
     expectation.maximum_process_generation =
@@ -486,6 +469,57 @@ pub(crate) fn reconcile_remote_lifecycle(
     reconciliation.retained_credential_ref =
         retained_radio_credential(&expectation, reconciliation.retained_route.as_ref())?;
     Ok(reconciliation)
+}
+
+/// Remote-only activation shares Controller fencing without using the Hub.
+pub(crate) fn reconcile_remote_only_lifecycle(
+    active: &mut runtime::ActiveDockerEnvironment,
+) -> Result<RemoteLifecycleReconciliation, CommandError> {
+    let system = radio_system()?;
+    let mut reconciliation = RemoteLifecycleReconciliation::default();
+    if let Some(generation) = active
+        .runtime_controller_registration()
+        .superseded_environment_generation(active.environment_generation())
+    {
+        reconciliation.prepare_local_app_server_start_at_generation(active, generation)?;
+    }
+    reconciliation.app_server_process_generation = reconcile_local_controller(&system, active)?;
+    Ok(reconciliation)
+}
+
+fn reconcile_local_controller(
+    system: &DockerRadioSystem,
+    active: &mut runtime::ActiveDockerEnvironment,
+) -> Result<Option<u64>, CommandError> {
+    let observation =
+        reconcile_registered_controller(active.runtime_controller_registration(), || {
+            let transport = controller_reconciliation_transport(system)?;
+            observe_controller_registration(
+                system,
+                transport,
+                &active.resources.owner_id,
+                &active.resources.environment_id,
+            )
+        })?;
+    match observation {
+        Some(observation) if observation.capability.is_none() && observation.receipt.is_none() => {
+            let registration = active.runtime_controller_registration().clone();
+            unregister_controller_environment(
+                system,
+                &active.resources.owner_id,
+                &active.resources.environment_id,
+                active.environment_generation(),
+                &registration,
+            )?;
+            active.complete_runtime_controller_unregistration()?;
+            Ok(None)
+        }
+        Some(observation) => active.reconcile_runtime_controller_state(
+            observation.capability.as_ref(),
+            observation.receipt.as_ref(),
+        ),
+        None => Ok(None),
+    }
 }
 
 fn retained_radio_credential(
@@ -1557,6 +1591,45 @@ pub(crate) fn register_remote_lifecycle_profile(
     ssh: &DockerDesktopSshReady,
     codex_runtime: &CodexRuntimeIdentity,
 ) -> Result<RemoteLifecycleRegistration, CommandError> {
+    register_lifecycle_profile(
+        Some(credential),
+        project_id,
+        active,
+        process,
+        desktop_authorized_public_key,
+        ssh,
+        codex_runtime,
+    )
+}
+
+pub(crate) fn register_remote_only_lifecycle_profile(
+    project_id: &str,
+    active: &mut runtime::ActiveDockerEnvironment,
+    process: &AppServerProcess,
+    desktop_authorized_public_key: &[u8],
+    ssh: &DockerDesktopSshReady,
+    codex_runtime: &CodexRuntimeIdentity,
+) -> Result<RemoteLifecycleRegistration, CommandError> {
+    register_lifecycle_profile(
+        None,
+        project_id,
+        active,
+        process,
+        desktop_authorized_public_key,
+        ssh,
+        codex_runtime,
+    )
+}
+
+fn register_lifecycle_profile(
+    credential: Option<&RadioEnvironmentCredential>,
+    project_id: &str,
+    active: &mut runtime::ActiveDockerEnvironment,
+    process: &AppServerProcess,
+    desktop_authorized_public_key: &[u8],
+    ssh: &DockerDesktopSshReady,
+    codex_runtime: &CodexRuntimeIdentity,
+) -> Result<RemoteLifecycleRegistration, CommandError> {
     let system = radio_system()?;
     let registered = with_enabled_controller_reconciliation(&system, |system, transport| {
         let project_id = RadioId::new(project_id.to_owned())?;
@@ -1568,32 +1641,65 @@ pub(crate) fn register_remote_lifecycle_profile(
             &active.resources.environment_id,
         )?;
         active.reconcile_runtime_controller_state(controller_capability.as_ref(), None)?;
-        let current = existing_lifecycle_profile(system, &project_id, &environment_id)?;
         let resource_set_fingerprint =
             DockerRuntimeRealization::fingerprint_imported_resources(&active.resources)?;
-        let (expected_profile_generation, hub_profile) = next_lifecycle_profile(
-            &project_id,
-            &active.resources.environment_id,
-            active.plan_fingerprint(),
-            &resource_set_fingerprint,
-            &credential.credential_ref,
-            current.as_ref(),
-        )?;
+        let hub_registration = credential
+            .map(|credential| -> Result<_, CommandError> {
+                let current = existing_lifecycle_profile(system, &project_id, &environment_id)?;
+                Ok(next_lifecycle_profile(
+                    &project_id,
+                    &active.resources.environment_id,
+                    active.plan_fingerprint(),
+                    &resource_set_fingerprint,
+                    &credential.credential_ref,
+                    current.as_ref(),
+                )?)
+            })
+            .transpose()?;
+        let canonical_profile_id =
+            lifecycle_profile_id(&project_id, &active.resources.environment_id)?;
+        let mut profile_generation = match &hub_registration {
+            Some((_, profile)) => profile.profile_generation,
+            None => match &controller_capability {
+                Some(capability)
+                    if capability.profile_id.as_str() == canonical_profile_id.as_str() =>
+                {
+                    capability.profile_generation
+                }
+                Some(_) => return Err(HostControlError::provider_contract_mismatch().into()),
+                None => 1,
+            },
+        };
 
         let runtime_id = Id::new(LOCAL_RUNTIME_ID)?;
         let core_project_id = Id::new(project_id.as_str().to_owned())?;
-        let core_profile_id = Id::new(hub_profile.profile_id.as_str().to_owned())?;
-        let realization = DockerRuntimeRealization {
+        let core_profile_id = Id::new(canonical_profile_id.as_str().to_owned())?;
+        let mut realization = DockerRuntimeRealization {
             contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
             runtime_id: runtime_id.clone(),
             project_id: core_project_id.clone(),
             profile_id: core_profile_id.clone(),
-            profile_generation: hub_profile.profile_generation,
+            profile_generation,
             target_fingerprint: active.provider.target().fingerprint().clone(),
             plan_fingerprint: active.plan_fingerprint().clone(),
             resource_set_fingerprint,
         };
+        if hub_registration.is_none()
+            && controller_capability.is_some()
+            && !active
+                .runtime_controller_registration()
+                .matches_realization(&realization.digest()?)
+        {
+            profile_generation = profile_generation
+                .checked_add(1)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            realization.profile_generation = profile_generation;
+        }
+        let realization_digest = realization.digest()?;
         let fresh_claim = active.fresh_claim().cloned();
+        if fresh_claim.is_some() && credential.is_none() {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
         let project_quota = if let Some(claim) = &fresh_claim {
             super::fresh::FreshOperation::load(
                 claim.project_id.as_str(),
@@ -1609,16 +1715,16 @@ pub(crate) fn register_remote_lifecycle_profile(
             profile_id: core_profile_id.clone(),
             runtime_id,
             project_id: core_project_id,
-            generation: hub_profile.profile_generation,
+            generation: profile_generation,
             backend_kind: Id::new(DOCKER_RUNTIME_BACKEND_KIND)?,
-            realization_digest: realization.digest()?,
+            realization_digest: realization_digest.clone(),
             project_quota,
         };
-        let readiness = DockerEnvironmentReadinessRegistration::new(
+        let readiness = DockerEnvironmentReadinessRegistration::for_clients(
             process,
             ssh,
             desktop_authorized_public_key,
-            &credential.public_key,
+            credential.map(|credential| credential.public_key.as_slice()),
         )?;
         let app_server_process_generation = readiness.app_server_process_generation;
         let import = match &fresh_claim {
@@ -1644,7 +1750,8 @@ pub(crate) fn register_remote_lifecycle_profile(
         };
         let import_fence = active.begin_runtime_controller_import(
             core_profile_id.clone(),
-            hub_profile.profile_generation,
+            profile_generation,
+            realization_digest,
         )?;
         retry_reconciliation(|| {
             let response = controller_admin_via(system, transport, &import)?;
@@ -1658,8 +1765,7 @@ pub(crate) fn register_remote_lifecycle_profile(
                             && receipt.project_id == claim.project_id
                             && receipt.environment_id.as_ref() == Some(&claim.environment_id)
                             && receipt.profile_id.as_ref() == Some(&core_profile_id)
-                            && receipt.profile_generation
-                                == Some(hub_profile.profile_generation)
+                            && receipt.profile_generation == Some(profile_generation)
                             && receipt.environment_generation
                                 == Some(active.environment_generation())
                             && receipt.app_server_process_generation
@@ -1674,11 +1780,16 @@ pub(crate) fn register_remote_lifecycle_profile(
             validate_controller_registration_response(
                 response,
                 &core_profile_id,
-                hub_profile.profile_generation,
+                profile_generation,
                 app_server_process_generation,
             )
         })?;
         active.complete_runtime_controller_import(&import_fence)?;
+
+        let Some((expected_profile_generation, hub_profile)) = hub_registration else {
+            return Ok(());
+        };
+        let credential = credential.ok_or_else(HostControlError::provider_contract_mismatch)?;
 
         if fresh_claim.is_some() {
             register_environment(
@@ -1748,6 +1859,15 @@ fn validate_controller_registration_response(
     }
 }
 
+fn lifecycle_profile_id(project_id: &RadioId, environment_id: &Id) -> Result<RadioId, RadioError> {
+    let identity = Digest::of_text(&format!(
+        "spacesuit-runtime-profile/v1:{}:{}",
+        project_id.as_str(),
+        environment_id.as_str(),
+    ));
+    RadioId::new(format!("runtime-profile-{}", &identity.as_str()[7..31]))
+}
+
 fn next_lifecycle_profile(
     project_id: &RadioId,
     environment_id: &Id,
@@ -1757,13 +1877,7 @@ fn next_lifecycle_profile(
     current: Option<&HubLifecycleProfile>,
 ) -> Result<(Option<u64>, HubLifecycleProfile), RadioError> {
     let runtime_id = RadioId::new(LOCAL_RUNTIME_ID)?;
-    let identity = Digest::of_text(&format!(
-        "spacesuit-runtime-profile/v1:{}:{}",
-        project_id.as_str(),
-        environment_id.as_str(),
-    ));
-    let canonical_profile_id =
-        RadioId::new(format!("runtime-profile-{}", &identity.as_str()[7..31]))?;
+    let canonical_profile_id = lifecycle_profile_id(project_id, environment_id)?;
     let environment_id = RadioId::new(environment_id.as_str().to_owned())?;
     let (expected_profile_generation, profile_generation) = match current {
         None => (None, 1),

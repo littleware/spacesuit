@@ -664,15 +664,13 @@ pub(crate) fn activate_clients(
     let remote_reconciliation = if radio_configuration.is_some() {
         radio::reconcile_remote_lifecycle(&project, active)?
     } else {
-        radio::RemoteLifecycleReconciliation::default()
+        radio::reconcile_remote_only_lifecycle(active)?
     };
     let process = active.start_app_server_with_generation(
         runtime.runtime_digest.clone(),
         remote_reconciliation.app_server_process_generation,
         |active| {
-            if radio_configuration.is_some() {
-                remote_reconciliation.prepare_local_app_server_start(active)?;
-            }
+            remote_reconciliation.prepare_local_app_server_start(active)?;
             Ok(())
         },
     )?;
@@ -730,7 +728,16 @@ pub(crate) fn activate_clients(
     let (radio, remote_lifecycle) = match radio_preparation {
         RadioPreparation::Disabled => (
             RadioLaunchStatus::disabled(),
-            RemoteLifecycleLaunchStatus::disabled(),
+            RemoteLifecycleLaunchStatus::from_registration(
+                radio::register_remote_only_lifecycle_profile(
+                    &project,
+                    active,
+                    &process,
+                    identity.public_key(),
+                    &ready,
+                    runtime,
+                ),
+            ),
         ),
         RadioPreparation::Ready(credential) if active.fresh_claim().is_some() => {
             active.record_fresh_registration(crate::commands::fresh::FreshRegistration {
