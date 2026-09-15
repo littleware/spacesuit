@@ -1218,6 +1218,7 @@ impl ProviderInboundEnvelope {
     }
 
     /// Called solely by exact, already-admitted Hub Stop/Delete recovery.
+    #[cfg(any(unix, test))]
     pub(crate) fn authorize_lifecycle_record(mut self) -> Result<Self, RadioError> {
         self.contract_version = INTERNAL_LIFECYCLE_VERSION;
         self.action_source = ActionSource::AuthorizedLifecycle;

@@ -723,12 +723,14 @@ impl HubState {
         self.project_setups.get(project)
     }
 
+    #[cfg(unix)]
     pub(crate) fn pending_project_setups(&self) -> impl Iterator<Item = &HubProjectSetup> {
         self.project_setups
             .values()
             .filter(|setup| !setup.ready && setup.failure.is_none())
     }
 
+    #[cfg(unix)]
     pub(crate) fn active_provider(&self) -> Option<&HubProviderRegistration> {
         self.active_provider_registration_id
             .as_ref()
@@ -898,6 +900,7 @@ impl HubState {
         Ok(())
     }
 
+    #[cfg(unix)]
     pub(crate) fn fail_project_setup(
         &mut self,
         project: &RadioId,

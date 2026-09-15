@@ -253,7 +253,7 @@ grammars remain unchanged.
   Kit objects remain adapter-private.
 - The app-level scope set is exactly `{connections:write}` and the bot-token
   scope set is exactly `{groups:history, app_mentions:read, chat:write,
-  files:read, files:write}`. Manifest validation, provider-grant validation,
+  files:read, files:write, groups:read, groups:write}`. Manifest validation, provider-grant validation,
   and negative missing/extra-scope fixtures enforce set equality; a superset is
   invalid even when it contains every required scope. These symbolic sets and
   the Slack API compatibility window are frozen at release and may be recorded

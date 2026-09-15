@@ -1414,13 +1414,34 @@ impl SlackTransport {
             .test_api_root
             .as_ref()
             .map_or(url, |root| format!("{root}/{method}"));
-        let mut response = self
-            .agent
-            .post(&url)
-            .header("Authorization", authorization.as_str())
-            .header("Content-Type", "application/json; charset=utf-8")
-            .send_json(body)
-            .map_err(map_http_error)?;
+        let mut response = if matches!(
+            method,
+            "conversations.info" | "conversations.list" | "conversations.members"
+        ) {
+            let fields = body
+                .as_object()
+                .ok_or_else(|| malformed_provider("Slack query request is not an object"))?;
+            let mut request = self
+                .agent
+                .get(&url)
+                .header("Authorization", authorization.as_str());
+            for (name, value) in fields {
+                let value = match value {
+                    Value::String(value) => value.clone(),
+                    Value::Bool(_) | Value::Number(_) => value.to_string(),
+                    _ => return Err(malformed_provider("Slack query parameter is not a scalar")),
+                };
+                request = request.query(name, value);
+            }
+            request.call()
+        } else {
+            self.agent
+                .post(&url)
+                .header("Authorization", authorization.as_str())
+                .header("Content-Type", "application/json; charset=utf-8")
+                .send_json(body)
+        }
+        .map_err(map_http_error)?;
         validate_http_status(&response)?;
         let retry_after_seconds = retry_after_seconds(&response)?;
         let granted_scopes = response
@@ -2116,7 +2137,7 @@ fn authenticate_socket_application(socket: &mut SlackSocket) -> Result<RadioId, 
 }
 
 impl SlackConnection {
-    #[cfg(any(unix, test))]
+    #[cfg(unix)]
     pub(crate) fn observed_provider_identity(&self) -> Result<crate::ProviderIdentity, RadioError> {
         let app = self
             .application_id
@@ -2132,7 +2153,7 @@ impl SlackConnection {
         ))
     }
 
-    #[cfg(any(unix, test))]
+    #[cfg(unix)]
     fn project_channel_call(
         &self,
         method: &'static str,
@@ -2155,7 +2176,7 @@ impl SlackConnection {
 
     /// Reconcile a deterministic, private, app-created channel after an
     /// interrupted create. A visible foreign name collision never grants access.
-    #[cfg(any(unix, test))]
+    #[cfg(unix)]
     pub(crate) fn ensure_project_channel(
         &self,
         project: &RadioId,
@@ -2268,7 +2289,7 @@ impl SlackConnection {
         ))
     }
 
-    #[cfg(any(unix, test))]
+    #[cfg(unix)]
     fn validate_project_channel(
         &self,
         value: &Value,
@@ -2311,7 +2332,7 @@ impl SlackConnection {
         Ok(())
     }
 
-    #[cfg(any(unix, test))]
+    #[cfg(unix)]
     fn restore_project_channel(
         &self,
         channel: &RadioId,
@@ -2339,7 +2360,7 @@ impl SlackConnection {
         Ok(true)
     }
 
-    #[cfg(any(unix, test))]
+    #[cfg(unix)]
     pub(crate) fn ensure_project_owner(
         &self,
         channel: &RadioId,
@@ -7977,7 +7998,7 @@ fn stable_slack_id(namespace: &str, components: &[&str]) -> Result<RadioId, Radi
     RadioId::new(format!("{namespace}:{}", &digest.as_str()[7..]))
 }
 
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 fn managed_project_channel_name(
     installation: &RadioId,
     project: &RadioId,
@@ -8047,10 +8068,18 @@ pub(crate) fn project_setup_test_connection(
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            assert_eq!(
-                line.split_whitespace().nth(1),
-                Some(format!("/{method}").as_str())
+            let query_method = matches!(
+                method,
+                "conversations.info" | "conversations.list" | "conversations.members"
             );
+            let mut request_line = line.split_whitespace();
+            assert_eq!(
+                request_line.next(),
+                Some(if query_method { "GET" } else { "POST" })
+            );
+            let target = request_line.next().unwrap().to_owned();
+            let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+            assert_eq!(path, format!("/{method}"));
             let mut length = 0;
             let mut chunked = false;
             loop {
@@ -8084,7 +8113,21 @@ pub(crate) fn project_setup_test_connection(
                 body.resize(length, 0);
                 reader.read_exact(&mut body).unwrap();
             }
-            requests.push(serde_json::from_slice(&body).unwrap());
+            if query_method {
+                assert!(body.is_empty());
+                // Keep wire encoding visible so cursor assertions catch escaping errors.
+                let fields: serde_json::Map<String, Value> = query
+                    .split('&')
+                    .map(|field| {
+                        let (name, value) = field.split_once('=').unwrap();
+                        (name.to_owned(), json!(value))
+                    })
+                    .collect();
+                requests.push(Value::Object(fields));
+            } else {
+                assert!(query.is_empty());
+                requests.push(serde_json::from_slice(&body).unwrap());
+            }
             if response.is_null() {
                 continue;
             } // Effect happened; reply was lost.
@@ -8832,7 +8875,7 @@ mod tests {
             ),
             (
                 "conversations.members",
-                json!({"ok": true, "members": ["UBOT"], "response_metadata": {"next_cursor": "page-2"}}),
+                json!({"ok": true, "members": ["UBOT"], "response_metadata": {"next_cursor": "page+/2=="}}),
             ),
             (
                 "conversations.members",
@@ -8853,9 +8896,17 @@ mod tests {
             .ensure_project_owner(&channel, &id("UOWNER"))
             .unwrap();
         let requests = server.join().unwrap();
+        assert_eq!(
+            requests[0],
+            json!({"types": "private_channel", "exclude_archived": "false", "limit": "200", "cursor": ""})
+        );
         assert_eq!(requests[1], json!({"name": name, "is_private": true}));
         assert_eq!(requests[3]["users"], "UOWNER");
-        assert_eq!(requests[6]["cursor"], "page-2");
+        assert_eq!(requests[4], json!({"channel": "CSETUP"}));
+        assert_eq!(
+            requests[6],
+            json!({"channel": "CSETUP", "limit": "200", "cursor": "page%2B%2F2%3D%3D"})
+        );
     }
 
     #[cfg(unix)]

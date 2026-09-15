@@ -279,7 +279,7 @@ pub(crate) fn settings_digest(
 
 /// Existing creation identities and signed progress controls retain their
 /// original domain bytes across a metadata upgrade.
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 pub(crate) fn creation_provider_identity(
     provider: &crate::ProviderIdentity,
 ) -> Result<Value, RadioError> {
