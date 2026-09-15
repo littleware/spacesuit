@@ -22171,6 +22171,7 @@ mod tests {
                     Err(error) => panic!("Delete observation did not arrive: {error}"),
                 }
             };
+            observation_connection.set_nonblocking(false).unwrap();
             observation_connection
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
@@ -22383,6 +22384,7 @@ mod tests {
                 Err(error) => panic!("Controller request was not received: {error}"),
             }
         };
+        connection.set_nonblocking(false).unwrap();
         connection
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
