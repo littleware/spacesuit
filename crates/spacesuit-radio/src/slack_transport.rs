@@ -8039,6 +8039,8 @@ pub(crate) fn project_setup_test_connection(
                     Err(error) => panic!("expected Slack method {method}: {error}"),
                 }
             };
+            // Accepted sockets inherit nonblocking mode on BSD platforms.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();

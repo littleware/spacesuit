@@ -476,7 +476,7 @@ mod tests {
 
         static NEXT_SOCKET: AtomicU64 = AtomicU64::new(1);
         let socket = std::env::temp_dir().join(format!(
-            "spacesuit-runtime-controller-client-{}-{}.sock",
+            "ss-rc-client-{}-{}.sock",
             std::process::id(),
             NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
         ));
@@ -526,12 +526,13 @@ mod tests {
     fn unix_client_bounds_health_and_lifecycle_io_separately() {
         use std::os::unix::net::UnixStream;
 
-        let (health, _) = UnixStream::pair().unwrap();
+        // Keep both endpoints connected while configuring their socket options.
+        let (health, _health_peer) = UnixStream::pair().unwrap();
         configure_io_timeout(&health, &RuntimeControllerControlRequest::Health).unwrap();
         assert_eq!(health.read_timeout().unwrap(), Some(HEALTH_IO_TIMEOUT));
         assert_eq!(health.write_timeout().unwrap(), Some(HEALTH_IO_TIMEOUT));
 
-        let (lifecycle, _) = UnixStream::pair().unwrap();
+        let (lifecycle, _lifecycle_peer) = UnixStream::pair().unwrap();
         configure_io_timeout(
             &lifecycle,
             &RuntimeControllerControlRequest::Runtime {
@@ -562,7 +563,7 @@ mod tests {
 
         static NEXT_SOCKET: AtomicU64 = AtomicU64::new(1);
         let socket = std::env::temp_dir().join(format!(
-            "spacesuit-runtime-controller-unknown-outcome-{}-{}.sock",
+            "ss-rc-outcome-{}-{}.sock",
             std::process::id(),
             NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
         ));

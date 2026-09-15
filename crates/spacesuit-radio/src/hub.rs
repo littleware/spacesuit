@@ -12576,9 +12576,12 @@ mod tests {
     };
 
     fn root(name: &str) -> PathBuf {
+        // Leave room for socket filenames under macOS's long temporary root.
+        let digest = Digest::of_bytes(name.as_bytes());
         std::env::temp_dir().join(format!(
-            "spacesuit-hub-runtime-{}-{name}",
-            std::process::id()
+            "ss-hub-{}-{}",
+            std::process::id(),
+            &digest.as_str()[7..23]
         ))
     }
 
@@ -17352,7 +17355,7 @@ mod tests {
             }
             attempts
         };
-        let controller_socket = config.state_root.join("idle-controller.sock");
+        let controller_socket = config.state_root.join("c.sock");
         let controller = UnixListener::bind(&controller_socket).unwrap();
         controller.set_nonblocking(true).unwrap();
         let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -19183,7 +19186,7 @@ mod tests {
 
         let http_proxy = TcpListener::bind("127.0.0.1:0").unwrap();
         http_proxy.set_nonblocking(true).unwrap();
-        let controller_socket = config.state_root.join("notification-controller.sock");
+        let controller_socket = config.state_root.join("c.sock");
         let controller = UnixListener::bind(&controller_socket).unwrap();
         controller.set_nonblocking(true).unwrap();
         let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -20567,7 +20570,7 @@ mod tests {
         server
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let controller_socket = config.state_root.join("creation-controller.sock");
+        let controller_socket = config.state_root.join("c.sock");
         let controller = UnixListener::bind(&controller_socket).unwrap();
         controller.set_nonblocking(true).unwrap();
         let mut live = HubLiveSlack {
