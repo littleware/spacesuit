@@ -275,6 +275,8 @@ pub(crate) struct DockerRuntimeControllerFence {
     profile_id: Id,
     profile_generation: u64,
     environment_generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    realization_digest: Option<Digest>,
 }
 
 impl DockerRuntimeControllerFence {
@@ -287,6 +289,7 @@ impl DockerRuntimeControllerFence {
             profile_id,
             profile_generation,
             environment_generation,
+            realization_digest: None,
         };
         fence.validate()?;
         Ok(fence)
@@ -316,15 +319,19 @@ impl DockerRuntimeControllerFence {
         if environment_generation < self.environment_generation {
             return Err(HostControlError::provider_contract_mismatch());
         }
-        Self::new(
-            self.profile_id.clone(),
-            self.profile_generation,
+        Ok(Self {
             environment_generation,
-        )
+            ..self.clone()
+        })
     }
 }
 
 impl DockerRuntimeControllerRegistration {
+    pub(crate) fn matches_realization(&self, digest: &Digest) -> bool {
+        matches!(self, Self::Registered { current }
+            if current.realization_digest.as_ref() == Some(digest))
+    }
+
     #[must_use]
     pub(crate) const fn requires_reconciliation(&self) -> bool {
         !matches!(self, Self::Unregistered)
@@ -695,9 +702,11 @@ impl DockerOperationRecord {
 
     #[must_use]
     pub(crate) fn retains_remote_state(&self) -> bool {
-        self.radio_credential_ref().is_some()
-            || self.runtime_controller.requires_reconciliation()
-            || self.resources.private_control_ingress.is_some()
+        self.retains_radio_state() || self.runtime_controller.requires_reconciliation()
+    }
+
+    pub(crate) fn retains_radio_state(&self) -> bool {
+        self.radio_credential_ref().is_some() || self.resources.private_control_ingress.is_some()
     }
 
     fn set_radio_credential_ref(&mut self, credential_ref: Id) -> Result<bool, HostControlError> {
@@ -2017,12 +2026,14 @@ impl ActiveDockerEnvironment {
         &mut self,
         profile_id: Id,
         profile_generation: u64,
+        realization_digest: Digest,
     ) -> Result<DockerRuntimeControllerFence, CommandError> {
-        let pending = DockerRuntimeControllerFence::new(
+        let mut pending = DockerRuntimeControllerFence::new(
             profile_id,
             profile_generation,
             self.environment_generation(),
         )?;
+        pending.realization_digest = Some(realization_digest);
         if self
             .operation_record
             .begin_runtime_controller_import(pending.clone())?
@@ -2704,7 +2715,7 @@ pub(crate) fn validate_radio_relaunch_transition(
 ) -> Result<(), CommandError> {
     validate_radio_relaunch_state(
         radio_enabled,
-        previous.is_some_and(DockerOperationRecord::retains_remote_state),
+        previous.is_some_and(DockerOperationRecord::retains_radio_state),
     )
 }
 
@@ -2725,9 +2736,9 @@ pub(crate) fn validate_project_radio_relaunch_transition(
 
 fn validate_radio_relaunch_state(
     radio_enabled: bool,
-    retains_remote_state: bool,
+    retains_radio_state: bool,
 ) -> Result<(), CommandError> {
-    if !radio_enabled && retains_remote_state {
+    if !radio_enabled && retains_radio_state {
         return Err(HostControlError::invalid(
             "Radio cannot be disabled while this environment retains Radio state; fully remove the environment with `spacesuit remove [--project NAME] [--session NAME]`, then launch it again",
         )
@@ -5122,7 +5133,7 @@ mod tests {
     }
 
     #[test]
-    fn radio_cannot_be_disabled_while_remote_state_is_retained() {
+    fn radio_cannot_be_disabled_while_radio_state_is_retained() {
         assert!(validate_radio_relaunch_state(true, true).is_ok());
         assert!(validate_radio_relaunch_state(false, false).is_ok());
 
@@ -5133,6 +5144,49 @@ mod tests {
                 if error.code.as_str() == "OPS_INVALID_REQUEST"
                     && error.message.contains("spacesuit remove")
         ));
+    }
+
+    #[test]
+    fn remote_only_controller_registration_allows_relaunch_with_radio_disabled() {
+        let (root, store, _state, mut record) = registered_native_environment_fixture();
+        assert!(super::validate_radio_relaunch_transition(false, Some(&record)).is_err());
+        record.radio_credential = DockerRadioCredentialRegistration::Unregistered;
+        assert!(record.runtime_controller.requires_reconciliation());
+        assert!(record.retains_remote_state());
+        assert!(!record.retains_radio_state());
+        assert!(super::validate_radio_relaunch_transition(false, Some(&record)).is_ok());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn controller_realization_fingerprint_survives_forward_observation_and_import_replay() {
+        let mut current =
+            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 1).unwrap();
+        let legacy = serde_json::to_value(&current).unwrap();
+        assert!(legacy.get("realizationDigest").is_none());
+        let reopened: DockerRuntimeControllerFence = serde_json::from_value(legacy).unwrap();
+        assert_eq!(reopened, current);
+        let digest = Digest::of_text("registered-realization");
+        current.realization_digest = Some(digest.clone());
+        let registered = DockerRuntimeControllerRegistration::Registered {
+            current: current.clone(),
+        };
+        let advanced = super::resolved_runtime_controller_registration(
+            &registered,
+            Some(&controller_capability("profile-1", 1, 2)),
+            false,
+        )
+        .unwrap();
+        assert!(advanced.matches_realization(&digest));
+        assert!(!advanced.matches_realization(&Digest::of_text("changed-realization")));
+        let pending =
+            super::pending_runtime_controller_registration(&registered, current.clone()).unwrap();
+        let reopened: DockerRuntimeControllerRegistration =
+            serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
+        let completed =
+            super::completed_runtime_controller_registration(&reopened, &current).unwrap();
+        assert!(completed.matches_realization(&digest));
     }
 
     fn cleanup_observation(kind: &str, scope: DurabilityScope) -> ResourceObservation {

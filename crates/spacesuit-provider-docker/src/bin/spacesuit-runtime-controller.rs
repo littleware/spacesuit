@@ -20,7 +20,8 @@ use spacesuit_core::runtime_control::{
 use spacesuit_core::host_control::HostControlErrorCode;
 #[cfg(unix)]
 use spacesuit_core::runtime_control::{
-    RuntimeControllerControlResponse, read_bounded_runtime_controller_json,
+    RuntimeControllerControlResponse, RuntimeControllerOutcome,
+    read_bounded_runtime_controller_json,
 };
 #[cfg(unix)]
 use spacesuit_provider_docker::{
@@ -243,10 +244,43 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
             }
         })?;
     drop(failure_sender);
-    let failure = failure_receiver
-        .recv()
-        .map_err(|_| io::Error::other("controller listener stopped unexpectedly"))?;
-    return Err(failure.into());
+    let mut recovery_cursor = None;
+    let mut reported_recovery_failure = false;
+    loop {
+        match failure_receiver.recv_timeout(Duration::from_secs(1)) {
+            Ok(failure) => return Err(failure.into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::other("controller listener stopped unexpectedly").into());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(mut service) = service.try_lock() {
+                    // A failure leaves exact durable progress for the next
+                    // bounded tick; it never authorizes compute replacement.
+                    let failed = match service.recover_next_environment(&mut recovery_cursor) {
+                        Ok(Some(receipt))
+                            if receipt.outcome == RuntimeControllerOutcome::Restarted =>
+                        {
+                            eprintln!(
+                                "Restored retained client services for {}.",
+                                receipt.environment_id
+                            );
+                            reported_recovery_failure = false;
+                            false
+                        }
+                        Ok(Some(receipt)) => receipt.error_code.is_some(),
+                        Ok(None) => false,
+                        Err(_) => true,
+                    };
+                    if failed && !reported_recovery_failure {
+                        eprintln!(
+                            "Retained service recovery is blocked; inspect the affected environment."
+                        );
+                        reported_recovery_failure = true;
+                    }
+                }
+            }
+        }
+    }
 
     fn configure_stream(stream: &UnixStream) -> io::Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
