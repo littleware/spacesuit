@@ -496,7 +496,7 @@ pub(super) fn read_regular_file(
         .map_err(|_| ssh_io("SSH file read").into())
 }
 
-fn regular_file(path: &Path, maximum: u64) -> Result<bool, CommandError> {
+pub(super) fn regular_file(path: &Path, maximum: u64) -> Result<bool, CommandError> {
     let Some(metadata) = optional_metadata(path)? else {
         return Ok(false);
     };
