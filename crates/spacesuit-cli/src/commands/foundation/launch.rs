@@ -579,7 +579,7 @@ pub(crate) fn activate_prepared_project(
     rebuild: bool,
 ) -> Result<LaunchedProject, CommandError> {
     let store = OperationsStore::for_current_user()?;
-    let environment_set = store.lock_environment_set()?;
+    let environment_set = super::lock_environment_set(&store)?;
     activate_prepared_project_locked(&environment_set, prepared, environment_instance, rebuild)
 }
 

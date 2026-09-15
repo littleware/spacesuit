@@ -5,7 +5,7 @@ use std::{
     net::{Shutdown, SocketAddr, TcpStream},
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -16,7 +16,7 @@ use spacesuit_core::{
     configuration::{Digest, ProjectConfigurationOverrides},
     environment::{EnvironmentInstanceId, derive_environment_id},
     host_control::{HostControlError, Id},
-    operations::{EnvironmentSetGuard, LifecycleState, OperationsStore},
+    operations::{LifecycleState, OperationsStore},
 };
 use spacesuit_provider_docker::{
     AppServerRequest, DockerDesktopSshEndpoint, DockerFoundationProvider, DockerFoundationRequest,
@@ -25,10 +25,12 @@ use spacesuit_provider_docker::{
 
 use crate::commands::{CommandError, runtime};
 
-use super::{activate_prepared_project_locked, controller, desktop_ssh, prepare_project};
+use super::{
+    activate_prepared_project_locked, controller, desktop_ssh, lock_environment_set,
+    prepare_project,
+};
 
 const MAX_SELECTOR_BYTES: usize = 16 * 1024;
-const LOCK_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Args)]
 pub(crate) struct SshConnectCommand {
@@ -256,22 +258,6 @@ fn inspect(
         return Err(HostControlError::provider_contract_mismatch().into());
     }
     Ok(response)
-}
-
-fn lock_environment_set(store: &OperationsStore) -> Result<EnvironmentSetGuard, CommandError> {
-    let deadline = Instant::now() + LOCK_TIMEOUT;
-    loop {
-        match store.lock_environment_set() {
-            Ok(guard) => return Ok(guard),
-            Err(error)
-                if error.message == "environment state is being changed by another operation"
-                    && Instant::now() < deadline =>
-            {
-                thread::sleep(Duration::from_millis(50));
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
 }
 
 pub(super) fn socket_address(
