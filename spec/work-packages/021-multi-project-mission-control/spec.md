@@ -623,6 +623,12 @@ single WP-021 result.
 
 ## ADDED
 
+- The runtime-authority continuation tracks the first amended copies of existing
+  `ARC-SYS-0001`, `FR-RADIO-007-LIFECYCLE`,
+  `FR-HOST-CONTROL-009-RUNTIME-CONTROLLER`, and
+  `IFC-HOST-CONTROL-RUNTIME-002` from the supporting archive. These are canonical
+  document overrides at their original paths, not new product interfaces.
+
 - The Controller connection correction tracks the directly amended existing
   `SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER` and `TC-CON-HOST-CONTROL-002`
   from the supporting archive. This preserves the connection-isolation
