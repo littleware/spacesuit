@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-10'
+updated: '2026-09-17'
 implements:
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
@@ -363,7 +363,7 @@ starting, restarting, or silently changing its controller.
     attachment/outbox/lifecycle records and bounded per-route artifacts, and
     Hub-owned SSH identity. Each stage is idempotent and fenced by current
     recorded generations. Route absence still removes a matching retained
-    lifecycle profile. Project/provider registrations, notification policy,
+    Controller inventory. Project/provider registrations, notification policy,
     unrelated routes, Hub/Controller workloads, and existing stores remain.
 
 ### Live task Settings
@@ -832,8 +832,8 @@ provider-specific launch/render handling; no public interface or schema changes.
 - `ProjectRoute`: project, accepted plan, provider channel, owner ACL,
   notification policy, eligible/default environments, and revision.
 - `EnvironmentRoute`: runtime, environment, generation, app-server, session,
-  workspace/Codex ownership, SSH endpoint, Controller environment registration/
-  capability, explicit ready/unavailable disposition, and observed state.
+  workspace/Codex ownership, SSH endpoint, explicit ready/unavailable disposition,
+  and observed state. Runtime capabilities are transient Controller observations.
 - `ThreadRoute`: Codex thread, provider attachment, model/effort, Radio writer fence,
   pending requests, current turn, and reconciliation state.
 - `TaskSnapshot`: authoritative state/timestamps plus bounded optional
@@ -963,3 +963,32 @@ and credential records are removed. A pending/uncertain receipt remains
 visibly pending/uncertain and never reopens work or reports success. Report
 Deleted only from the authoritative completed cleanup receipt. The project,
 its provider/channel registration and all other environments remain.
+
+### Runtime capabilities without duplicated registration (2026-09-17)
+
+The Hub owns no authoritative lifecycle-profile registry. Use the existing
+bounded, expiring authenticated Controller snapshot for lifecycle presentation,
+selection and admission, matching runtime/project/environment and environment/
+process generations to the current session route. Stale or absent capability
+hides or defers lifecycle controls and never prevents session control. Discovery
+is authorized by an existing exact project/environment route or admitted job,
+including a retained stopped route, without requiring a saved profile. No
+synthetic capability is inferred from an old registration.
+
+Freeze the selected capability and revision in each existing bounded lifecycle
+job. Validate the current route/owner and capability at admission and dispatch;
+the Controller independently rejects stale mutation targets. Lost responses
+replay the original admitted request, never rewrite it to a newer revision.
+Retain pending Delete results after route removal. Fresh readiness uses its
+exact Created receipt and ready session route, with no Hub profile publication.
+Credential retirement is fenced by routes and admitted jobs; a discarded
+runtime projection cannot pin a secret forever.
+
+Hub state advances from v3 to v4. Read and validate retained v3 state and preserve
+all project/provider routes, credentials, conversations, jobs, idempotency and
+uncertain outcomes. Discard only the superseded lifecycle-profile projection;
+never rewrite an admitted job's frozen request or claim it succeeded. Migrate
+through the existing atomic store write, after protected backup and quiescence
+for installed services. V4 requires the matching Hub binary; rollback restores
+an untouched backup only before new work, otherwise repair forward. No public
+provider, session or remote lifecycle API version changes.

@@ -317,6 +317,10 @@ impl RuntimeController {
         )?;
         let mut next = self.state.clone();
         let environment_removed = next.environments.remove(environment_id).is_some();
+        if environment_removed {
+            next.retired_profile_generation =
+                next.retired_profile_generation.max(profile_generation);
+        }
         let profile_removed = environment_removed
             && !next
                 .environments
@@ -346,6 +350,25 @@ impl RuntimeController {
     #[must_use]
     pub fn profile(&self, profile_id: &Id) -> Option<&RegisteredEnvironmentProfile> {
         self.state.profiles.get(profile_id)
+    }
+
+    /// A new inventory entry must never reuse a retired mutation fence. Keep
+    /// one high-water mark, rather than an unbounded set of retired identities.
+    pub fn next_profile_generation(&self) -> Result<u64, HostControlError> {
+        self.state
+            .profiles
+            .values()
+            .map(|profile| profile.generation)
+            .chain(std::iter::once(self.state.retired_profile_generation))
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| HostControlError::invalid("runtime profile generation is exhausted"))
+    }
+
+    #[must_use]
+    pub fn retired_profile_generation(&self) -> u64 {
+        self.state.retired_profile_generation
     }
 
     #[must_use]
@@ -3305,6 +3328,31 @@ mod tests {
                 .unwrap()
                 .available
         );
+    }
+
+    #[test]
+    fn inventory_revision_allocation_reads_legacy_state_and_fails_closed_on_exhaustion() {
+        let directory = TestDirectory::new();
+        let original = controller(&directory);
+        let root = directory.path().join("controller");
+        drop(original);
+        let path = root.join("controller-state.json");
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("retiredProfileGeneration");
+        std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let mut restored = RuntimeController::open(root.clone(), id("runtime-1"), quota()).unwrap();
+        assert_eq!(restored.next_profile_generation().unwrap(), 2);
+        restored.state.retired_profile_generation = u64::MAX;
+        restored.store.save(&restored.state).unwrap();
+        drop(restored);
+        let restored = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(restored.next_profile_generation().is_err());
+        assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
     #[test]

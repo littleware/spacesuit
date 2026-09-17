@@ -11,15 +11,21 @@ that Slack cannot unarchive are replaced automatically. Established preferences,
 environment defaults, accepted work and unrelated registrations remain intact.
 Missing SSH public halves are recovered from valid private keys; private-key
 loss or changed trusted host pins uses an exact journaled credential successor.
-Old credentials remain until every retained route/profile has moved forward.
+Old credentials remain until their exact retained routes and admitted work
+have moved forward.
 
 The shared provider contract is **v5**: generic identity and transport, signed
 interaction provenance, complete existing work/owner workflows and Slack-owned
 rendering. This corrects the first continuation's missing version increment.
-Private readers accept actual v3/v4 retained wire records and Hub v1/v2 metadata;
-current writes use provider v5 and Hub v3. Job/delivery IDs, deduplication,
+Private readers accept actual v3/v4 retained wire records and Hub v1/v2/v3
+metadata; current writes use provider v5 and Hub v4. Job/delivery IDs, deduplication,
 watermarks, pending replies, attachment targets, Settings authority and expiry,
 New task IDs and progress signatures retain their original semantics.
+
+Runtime management now has one authority: the Controller selects its internal
+revisions, while the Hub consumes current capabilities without a duplicate
+lifecycle-profile registry. Direct client discovery and connection to a running
+owned app-server do not require registration synchronization.
 
 The installed environment carrying the owner's phone session remains running.
 This PR prepares a tested candidate for deliberate later installation; physical
@@ -389,3 +395,98 @@ and repeated launch through the pinned `.git/pr86-native-verify.ps1`, including
 environment, Radio and remote-lifecycle Ready with the same environment
 generation. Linux/container evidence does not substitute for that result.
 No new Slack messages were sent. Broader release qualification remains open.
+
+## One runtime authority and independent clients (2026-09-17)
+
+The repeated native failure had a specific cause: the Controller retained
+revision 27, the Hub retained 26, and native launch reused 27 for a changed
+realization. Both native previous/pending records then held 27 with different
+digests. Plan fingerprints include fresh observation timestamps, so a changed
+realization does not necessarily mean changed compute. This was separate from
+the connection-isolation issue above. The owner approved replacing that
+synchronization design; the unpublished counter patch was discarded.
+
+The completed T013 correction changes fourteen existing production files:
+
+- Native launch/runtime/radio and operation cleanup discover the exact running
+  app-server directly and treat cached profile records as historical hints.
+  Client connection setup precedes optional runtime-management reconciliation.
+  A verified current Hub route can advance a stale local environment-generation
+  cache without restarting its discovered process.
+- The Docker provider and Controller admin/state owner accept exact owned facts
+  through private `ReconcileEnvironment` and `ReleaseEnvironment` actions.
+  Callers supply no profile revision. Exact repeats reuse the committed result;
+  changed observations receive the next internal revision. An interrupted
+  backend-first write finishes its original validated core record before new
+  input is processed. Fresh still completes its original claim.
+- The existing core store retains one retirement high-water mark, preventing
+  release/reimport from making an old mutation fence valid again. There is no
+  per-environment tombstone registry. Historical state defaults the missing
+  field to zero and considers its retained inventory; exhaustion fails closed.
+- Hub runtime/state/compatibility remove the duplicate profile registry and its
+  admin surface. New lifecycle work uses a fresh Controller capability and
+  freezes the exact request. Recovery retains original requests, idempotency
+  keys, uncertain outcomes and receipts even after inventory changes.
+  Migration validates then removes only the v3 profile map and writes v4;
+  all remaining retained work, credentials and metadata survive unchanged.
+
+The direct amendments are ADR-022, ARC-SYS-0001, the runtime Controller IFC and
+requirement/specification/testcase, the Radio lifecycle requirement and Mission
+Control specification, and this package's specification/plan/tasks/handoff.
+Public runtime v3, provider v5 and session contracts are unchanged. No new
+service, process, dependency, database, polling or retry loop is introduced.
+Ownership, quiescence, network admission and stale-target checks still govern
+actual lifecycle mutations.
+
+Validation performed:
+
+- Trusted full canonical validation passed before implementation against base
+  `47c11371e0a3f6e91d8a1f723a290c3b034ee419`, using the unchanged enforcement root
+  above. Publication requires the same bootstrap against the final committed
+  head; the PR records that exact head and result.
+- `cargo fmt --all -- --check` and
+  `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+  passed. `cargo test --locked --workspace --all-targets --all-features --quiet`
+  passed **1,063 tests**, with 16 opt-in tests ignored by that command.
+- `cargo test --locked -p spacesuit-radio --lib pinned_upstream_command_source_matches_reviewed_table -- --ignored`
+  passed separately against the pinned upstream source.
+- The opt-in provider test
+  `provider::tests::mounted_engine_discovers_the_existing_process_without_runtime_registration`
+  passed in a task-owned container with the engine socket and an exact owned
+  fixture. Two independent provider instances discovered the same PID/socket/
+  process generation, initialized the app-server API and completed `thread/list`.
+  Crossed instance, runtime and ownership inputs were rejected; final discovery
+  returned the unchanged process. No task was started, interrupted or modified.
+- Regression tests cover lost replies, stale/ambiguous native caches, changed
+  public SSH keys without compute replacement, interrupted import/release,
+  revision reuse prevention, foreign ownership, quota and pending Fresh,
+  original receipt replay, and Hub migration/recovery across queued,
+  dispatched, uncertain and terminal jobs.
+- Production Controller and Hub Dockerfiles built matched Linux/amd64
+  candidates, with their immutable image identities pinned in the native
+  verifier. Against isolated copies of the actual failed retained state,
+  Controller reconciliation produced revisions **28, 28, 29, 29**. The changed
+  observation after a simulated backend-first interruption recovered correctly.
+  Other inventories, Fresh claims, receipts and running identities were preserved.
+  Production Hub `admin-once` migrated the actual v3 metadata and reopened v4;
+  an exact JSON comparison proved that only version and profile-map removal
+  changed. The running installation's original state remained unchanged.
+- Full testing exposed a separate initial-state lock race: closing a lock file
+  while a concurrently spawned child still holds an inherited descriptor can
+  leave its lock alive. The empty-read path now explicitly unlocks, matching
+  the existing successful-read path. A deterministic fork/lock probe reproduced
+  close-only failure and explicit-unlock success; subsequent workspace checks
+  passed. No delay or retry was added.
+
+The candidate images are prepared, not installed by this continuation. The
+Windows `.git/pr86-native-verify.ps1` is updated to the published source and
+matched images, takes a new protected backup, and uses normal product commands
+for installation. It checks first/repeated environment, Radio and lifecycle
+Ready, plus unchanged environment and app-server identities/generations. The
+script builds an isolated candidate CLI; it does not replace the global CLI.
+
+**PR #86 remains draft and unmerged until that native Windows first/repeated
+launch succeeds.** The current container has the engine socket but cannot
+execute Windows host binaries; mounted-engine/API/migration checks do not prove
+that complete native journey. Broader release qualification remains open.
+No Slack message was sent and no user environment was restarted or deleted.

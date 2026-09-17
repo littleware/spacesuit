@@ -6296,6 +6296,47 @@ done
         }
     }
 
+    /// Discover the single running app-server in an exactly owned environment.
+    /// Its endpoint carries its process generation, independently of lifecycle
+    /// management records held by other processes or clients.
+    pub fn discover_app_server(
+        &mut self,
+        recorded: &DockerResourceSet,
+        instance_id: &Id,
+        runtime_digest: &Digest,
+    ) -> Result<Option<AppServerProcess>, ProviderFailure> {
+        let resources = match self.owned_running_resources(recorded, "app-server discovery")? {
+            Ok(resources) => resources,
+            Err(_) => return Err(provider_contract()),
+        };
+        if self
+            .current_codex_runtime(&resources)?
+            .is_none_or(|runtime| runtime.runtime_digest != *runtime_digest)
+        {
+            return Err(provider_contract());
+        }
+        let processes = self.observe_codex_processes(&resources)?;
+        let process = match processes.as_slice() {
+            [] => return Ok(None),
+            [process] => process,
+            _ => return Err(provider_contract()),
+        };
+        let generation = app_server_socket_generation(instance_id, &process.socket_path)
+            .ok_or_else(provider_contract)?;
+        if !self.container_socket_exists(&resources, &process.socket_path)? {
+            return Err(provider_contract());
+        }
+        Ok(Some(AppServerProcess {
+            app_server_instance_id: instance_id.clone(),
+            process_generation: generation,
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            socket_path: process.socket_path.clone(),
+            pid: Some(process.pid),
+            running: true,
+            runtime_digest: runtime_digest.clone(),
+        }))
+    }
+
     fn inspect_app_server(
         &mut self,
         request: AppServerRequest,
@@ -14249,6 +14290,14 @@ fn app_server_socket(request: &AppServerRequest) -> String {
     )
 }
 
+fn app_server_socket_generation(instance_id: &Id, socket: &str) -> Option<u64> {
+    let identity = Digest::of_text(instance_id.as_str());
+    let prefix = format!("{APP_SERVER_ROOT}/{}-", &identity.as_str()[7..23]);
+    let value = socket.strip_prefix(&prefix)?.strip_suffix(".sock")?;
+    let generation = value.parse::<u64>().ok()?;
+    (generation > 0 && generation.to_string() == value).then_some(generation)
+}
+
 // Read kernel metadata without opening a session, inspecting credentials, or
 // changing the process. Recheck PID lifetimes and identities after the socket
 // snapshot so process exit/reuse cannot turn a mixed observation into proof.
@@ -20004,6 +20053,113 @@ mod tests {
         .unwrap();
         assert!(unlabeled.labels.is_empty());
         assert!(!expected.volume_matches(&unlabeled, false));
+    }
+
+    #[test]
+    fn discovered_socket_generation_rejects_crossed_and_noncanonical_endpoints() {
+        let instance = Id::new("app-server-environment-1").unwrap();
+        let request = super::AppServerRequest::new(
+            recorded_resources().0,
+            instance.clone(),
+            41,
+            Digest::of_text("runtime"),
+        )
+        .unwrap();
+        let socket = super::app_server_socket(&request);
+        assert_eq!(
+            super::app_server_socket_generation(&instance, &socket),
+            Some(41)
+        );
+        for invalid in [
+            socket.replace("-41.sock", "-0.sock"),
+            socket.replace("-41.sock", "-041.sock"),
+            socket.replace("-41.sock", "-+41.sock"),
+            socket.replace("-41.sock", "-18446744073709551616.sock"),
+            socket.replace("-41.sock", "-41.sock/extra"),
+            socket.replace("/tmp/", "/tmp/other/"),
+            super::app_server_socket(
+                &super::AppServerRequest::new(
+                    recorded_resources().0,
+                    Id::new("app-server-other-environment").unwrap(),
+                    41,
+                    Digest::of_text("runtime"),
+                )
+                .unwrap(),
+            ),
+        ] {
+            assert_eq!(
+                super::app_server_socket_generation(&instance, &invalid),
+                None,
+                "{invalid}"
+            );
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-002: read-only qualification against an owned running
+    // environment, independent of any Controller or Hub process/registration.
+    #[test]
+    #[ignore = "requires SPACESUIT_RUNTIME_DISCOVERY_FIXTURE and the mounted Docker engine"]
+    fn mounted_engine_discovers_the_existing_process_without_runtime_registration() {
+        let fixture: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(std::env::var("SPACESUIT_RUNTIME_DISCOVERY_FIXTURE").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let target: DockerTarget = serde_json::from_value(fixture["target"].clone()).unwrap();
+        let resources: super::DockerResourceSet =
+            serde_json::from_value(fixture["resources"].clone()).unwrap();
+        let instance: Id = serde_json::from_value(fixture["instanceId"].clone()).unwrap();
+        let digest: Digest = serde_json::from_value(fixture["runtimeDigest"].clone()).unwrap();
+        let generation = fixture["processGeneration"].as_u64().unwrap();
+        let mut original = None;
+        for _ in 0..2 {
+            let mut provider = DockerFoundationProvider::new_for_mounted_engine(target.clone());
+            let process = provider
+                .discover_app_server(&resources, &instance, &digest)
+                .unwrap()
+                .unwrap();
+            assert_eq!(process.process_generation, generation);
+            assert_eq!(
+                process.primary_container_id,
+                resources.container_ownership.resource_id
+            );
+            assert!(process.running && process.pid.is_some());
+            let responses = crate::app_server_requests(
+                &mut provider,
+                &resources,
+                &process,
+                &[("thread/list", serde_json::json!({"limit": 1}))],
+            )
+            .unwrap();
+            assert!(responses[0]["data"].is_array());
+            if let Some(original) = &original {
+                assert_eq!(&process, original);
+            }
+            original = Some(process);
+        }
+        let mut provider = DockerFoundationProvider::new_for_mounted_engine(target);
+        assert!(
+            provider
+                .discover_app_server(&resources, &Id::new("app-server-crossed").unwrap(), &digest)
+                .is_err()
+        );
+        assert!(
+            provider
+                .discover_app_server(&resources, &instance, &Digest::of_text("untrusted-runtime"))
+                .is_err()
+        );
+        let mut crossed = resources.clone();
+        crossed.container_ownership.resource_id = Id::new("unowned-container").unwrap();
+        assert!(
+            provider
+                .discover_app_server(&crossed, &instance, &digest)
+                .is_err()
+        );
+        assert_eq!(
+            provider
+                .discover_app_server(&resources, &instance, &digest)
+                .unwrap(),
+            original
+        );
     }
 
     #[test]

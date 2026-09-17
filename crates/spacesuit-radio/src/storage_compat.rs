@@ -3,12 +3,29 @@
 //! Convert only named contract fields, never recursively rewrite user content,
 //! attachment payloads, Controller receipts, or encrypted spool identities.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
 use spacesuit_agent_session::decode_strict_json;
 use spacesuit_core::configuration::Digest;
 
 use crate::contract::{CONTRACT_VERSION, RETAINED_INGRESS_VERSION};
-use crate::{ProviderInboundEnvelope, ProviderOutboundEnvelope, RadioError, RadioErrorCode};
+use crate::{
+    ProviderInboundEnvelope, ProviderOutboundEnvelope, RadioError, RadioErrorCode, RadioId,
+};
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct LegacyLifecycleProfile {
+    pub project_id: RadioId,
+    pub runtime_id: RadioId,
+    pub profile_id: RadioId,
+    pub profile_generation: u64,
+    pub environment_id: RadioId,
+    pub plan_fingerprint: Digest,
+    pub resource_set_fingerprint: Digest,
+    pub environment_credential_ref: RadioId,
+}
 
 fn invalid() -> RadioError {
     RadioError::new(
@@ -168,10 +185,11 @@ pub(crate) fn metadata(bytes: &[u8], kind: MetadataKind) -> Result<Value, RadioE
         ),
     };
     match value.get("version").and_then(Value::as_str) {
-        Some(version) if version == current => return Ok(value),
+        Some("4.0.0") if matches!(kind, MetadataKind::Hub) => return Ok(value),
+        Some(version) if version == current => return migrate_hub_inventory(value, kind),
         Some("2.0.0") if matches!(kind, MetadataKind::Hub) => {
             value["version"] = json!(current);
-            return Ok(value);
+            return migrate_hub_inventory(value, kind);
         }
         Some(version) if version == old => {}
         _ => return Err(invalid()),
@@ -200,7 +218,7 @@ pub(crate) fn metadata(bytes: &[u8], kind: MetadataKind) -> Result<Value, RadioE
         }
     }
     value["version"] = json!(current);
-    Ok(value)
+    migrate_hub_inventory(value, kind)
 }
 
 /// Preserve the original ordered serde encoding of an admitted Settings stamp.
@@ -289,6 +307,43 @@ pub(crate) fn creation_provider_identity(
         let kind = object.remove("providerKind").ok_or_else(invalid)?;
         object.insert("provider".into(), kind);
     }
+    Ok(value)
+}
+
+// Remove only the obsolete projection. Admitted jobs keep their original
+// request versions, target revisions, receipts and delivery identities.
+fn migrate_hub_inventory(mut value: Value, kind: MetadataKind) -> Result<Value, RadioError> {
+    if !matches!(kind, MetadataKind::Hub) {
+        return Ok(value);
+    }
+    let profiles = value
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("lifecycleProfiles")
+        .ok_or_else(invalid)?;
+    let profiles: std::collections::BTreeMap<RadioId, LegacyLifecycleProfile> =
+        serde_json::from_value(profiles).map_err(|_| invalid())?;
+    let mut credentials = std::collections::BTreeSet::new();
+    if profiles.len() > 256
+        || profiles.iter().any(|(id, p)| {
+            id != &p.environment_id
+                || p.profile_generation == 0
+                || value
+                    .get("projects")
+                    .and_then(|projects| projects.get(p.project_id.as_str()))
+                    .is_none()
+                || value
+                    .get("environments")
+                    .and_then(|environments| environments.get(id.as_str()))
+                    .is_some_and(|environment| {
+                        environment.get("projectId") != Some(&json!(p.project_id))
+                    })
+                || !credentials.insert(&p.environment_credential_ref)
+        })
+    {
+        return Err(invalid());
+    }
+    value["version"] = json!(crate::HUB_STATE_VERSION);
     Ok(value)
 }
 

@@ -676,19 +676,32 @@ pub(super) fn activate_environment_clients(
     project_root: Option<&Path>,
 ) -> Result<CodexClientConnections, CommandError> {
     let project = active.resources.owner_id.as_str().to_owned();
-    let remote_reconciliation = if radio_configuration.is_some() {
-        radio::reconcile_remote_lifecycle(&project, active)?
-    } else {
-        radio::reconcile_remote_only_lifecycle(active)?
-    };
-    let process = active.start_app_server_with_generation(
-        runtime.runtime_digest.clone(),
-        remote_reconciliation.app_server_process_generation,
-        |active| {
-            remote_reconciliation.prepare_local_app_server_start(active)?;
-            Ok(())
-        },
-    )?;
+    let (process, remote_reconciliation) =
+        match active.discover_running_app_server(&runtime.runtime_digest)? {
+            Some(process) => {
+                let route = if radio_configuration.is_some() {
+                    radio::reconcile_session_route(&project, active, &runtime.runtime_digest)?
+                } else {
+                    radio::RemoteLifecycleReconciliation::default()
+                };
+                (process, route)
+            }
+            None => {
+                // Starting a missing process changes runtime state. Connecting to
+                // an existing one above never consults lifecycle registration.
+                let reconciliation = if radio_configuration.is_some() {
+                    radio::reconcile_remote_lifecycle(&project, active)?
+                } else {
+                    radio::reconcile_remote_only_lifecycle(active)?
+                };
+                let process = active.start_app_server_with_generation(
+                    runtime.runtime_digest.clone(),
+                    reconciliation.app_server_process_generation,
+                    |active| reconciliation.prepare_local_app_server_start(active),
+                )?;
+                (process, reconciliation)
+            }
+        };
     let identity = desktop_ssh::prepare_identity(
         &project,
         active.environment_instance_id(),

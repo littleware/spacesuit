@@ -271,7 +271,7 @@ fn stop_environment_with_control_plane(
         .into());
     }
     let mut record = load_docker_operation_record(store, state)?;
-    if delete_claim.is_none() && record.retains_remote_state() {
+    if delete_claim.is_none() {
         let observation = if fence_hub_route && record.retains_radio_state() {
             radio::reconcile_environment_before_local_stop(
                 &state.project_id,
@@ -279,13 +279,11 @@ fn stop_environment_with_control_plane(
                 record.plan_fingerprint(),
                 record.environment_generation(),
                 record.app_server_process_generation(),
-                record.runtime_controller_registration(),
             )?
         } else {
             radio::reconcile_controller_before_local_removal(
                 &state.project_id,
                 &state.environment_id,
-                record.runtime_controller_registration(),
             )?
         };
         if observation.capability.is_some() || observation.receipt.is_some() {
@@ -301,7 +299,7 @@ fn stop_environment_with_control_plane(
             &state.project_id,
             &state.environment_id,
             record.environment_generation(),
-            record.runtime_controller_registration(),
+            record.resources(),
         )?;
         crate::commands::runtime::complete_docker_operation_controller_unregistration(
             store,

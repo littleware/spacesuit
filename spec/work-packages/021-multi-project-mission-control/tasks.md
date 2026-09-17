@@ -357,7 +357,7 @@ Fresh has its own bounded preparation and settlement below.
   the existing TargetedControl fields: optional Radio job ID, turn
   reference/generation, app-server process generation and Radio writer fence.
   Validate them against current active state, the exact current core/driver
-  route and Hub lifecycle profile/environment authority. Persist dispatch
+  route and Hub lifecycle job/environment authority. Persist dispatch
   before I/O and never replay a Dispatched uncertain command or substitute a
   new target on reconnect.
   Recover exact orphan ingress under its original scope/digest/expiry before
@@ -573,3 +573,33 @@ claims that remain unproved. This does not accept the broader release gates.
   - Recovery and Docker work cannot cause connection contention failures;
     registration acknowledges only its actual result, and live wait authority
     expires independently. Native qualification remains explicit until passed.
+
+### T013 - One runtime authority and independent client connections
+- Depends on: [T005, T011, T012]
+- Impacts:
+  - Requirements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-007-LIFECYCLE, NFR-PLATFORM-REL-003]
+  - Specs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-HOST-CONTROL-002]
+- Steps:
+  1. Amend ADR-022 and direct contracts for the owner-approved authority change;
+     pass full canonical validation before implementation.
+  2. Let the Controller reconcile exact owned environment inputs and allocate
+     internal revisions; recover interrupted imports without native counters.
+  3. Discover existing app-server connections directly; retain lifecycle safety
+     only when actually starting, replacing or deleting runtime resources.
+  4. Remove Hub runtime registration, use fresh exact capabilities, and migrate
+     retained state while preserving jobs, requests, credentials and work.
+  5. Prove recovery and client behavior, run complete checks and mounted-engine
+     probes, update the PR and native verifier with remaining claims explicit.
+- Definition of done:
+  - Connections and handover require only exact endpoint/authentication/API
+    compatibility. Runtime lifecycle has one authority; ordinary reconciliation
+    needs no user repair, synchronized counter or duplicate Hub profile.
+    Required native and broader release qualification remains explicit.
+
+T013 implementation and available automated, packaging and mounted-engine checks
+are complete. [Runtime authority validation](handoff.md#one-runtime-authority-and-independent-clients-2026-09-17)
+records the migration, recovery, direct API connection evidence and remaining
+native Windows first/repeated-launch qualification. The PR remains draft until
+that native check passes; broader release gates are not accepted by these tests.

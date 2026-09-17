@@ -285,6 +285,31 @@ fn admin_response(
                 quota: service.installation_quota(),
             }
         }
+        DockerControllerAdminRequest::ReconcileEnvironment {
+            plan_fingerprint,
+            project_quota,
+            environment_generation,
+            readiness,
+            resources,
+        } => {
+            let app_server_process_generation = readiness.app_server_process_generation;
+            match service.reconcile_environment(
+                plan_fingerprint,
+                project_quota,
+                environment_generation,
+                readiness,
+                *resources,
+            ) {
+                Ok(profile) => DockerControllerAdminResponse::Registered {
+                    profile_id: profile.profile_id,
+                    profile_generation: profile.generation,
+                    app_server_process_generation,
+                },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
         DockerControllerAdminRequest::ImportEnvironment {
             profile,
             realization,
@@ -306,6 +331,31 @@ fn admin_response(
                     profile_id,
                     profile_generation,
                     app_server_process_generation,
+                },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
+        DockerControllerAdminRequest::ReleaseEnvironment {
+            runtime_id,
+            project_id,
+            environment_id,
+            environment_generation,
+            resources,
+        } => {
+            match service.release_environment(
+                &runtime_id,
+                &project_id,
+                &environment_id,
+                environment_generation,
+                &resources,
+            ) {
+                Ok(_) => DockerControllerAdminResponse::Released {
+                    runtime_id,
+                    project_id,
+                    environment_id,
+                    environment_generation,
                 },
                 Err(error) => DockerControllerAdminResponse::Failed {
                     failure: classify_error(&error),

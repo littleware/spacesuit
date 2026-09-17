@@ -239,3 +239,30 @@ registrations absent. Assert the other environment, its data and the project
 registration are unchanged. Missing compute or native record alone fails that
 claim. No worker/process/store/dependency is added. Preserve all v1/v2 request,
 receipt, digest and idempotency data across v3 upgrade; old replay is unchanged.
+
+## Single-authority runtime and connection coverage (2026-09-17)
+
+1. Given one exact owned running app-server and absent, unavailable or stale
+   Controller/native profile state, connecting discovers the current process
+   directly and reuses its socket without a Controller request or lifecycle
+   mutation. Cover a remotely advanced process generation and a second client;
+   reject foreign ownership, wrong runtime, multiple processes and crossed sockets.
+2. Given retained Controller 27 and legacy Hub 26/native ambiguous 27, ordinary
+   native reconciliation succeeds from the owned current environment alone.
+   Repeating the same input is idempotent; changed plans/readiness use Controller
+   successors. Lost replies, restart, and backend-first interrupted persistence
+   converge without resets, caller revision guesses or extra retries. Retire and
+   reimport after restart, then prove a previously valid request cannot target
+   the new entry. Cover legacy state, public-key repair and revision exhaustion.
+3. Given a Hub route and fresh Controller capability but no saved runtime profile,
+   lifecycle controls work for the exact environment, including stopped routes.
+   Unknown, stale, crossed or unsupported capabilities cannot admit a mutation.
+   Controller loss affects lifecycle availability only, not session handover.
+4. Given retained v3 Hub state with pending, terminal, unknown and Delete jobs,
+   migration preserves their exact frozen requests, idempotency and delivery.
+   Subsequent lifecycle dispatch checks current capability and stale targets
+   cannot affect replacement compute. New v4 state reopens durably.
+5. Cover Fresh creation completion and exact cleanup/credential retirement without
+   the redundant Hub projection. Preserve other projects/environments and all
+   owned work. Run full workspace checks and real mounted-engine copied-state
+   probes; report native Windows first/repeated launch separately until proven.

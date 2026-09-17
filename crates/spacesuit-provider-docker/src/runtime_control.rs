@@ -473,6 +473,36 @@ fn validate_environment_state(
     }
 }
 
+// Compute may be replaced, but retained data and the ownership lineage may not.
+fn retained_resource_lineage_matches(
+    current: &DockerResourceSet,
+    next: &DockerResourceSet,
+) -> bool {
+    current.owner_id == next.owner_id
+        && current.environment_id == next.environment_id
+        && current.target_fingerprint == next.target_fingerprint
+        && current.environment_instance_id == next.environment_instance_id
+        && current.workspace_id == next.workspace_id
+        && current.creation_nonce == next.creation_nonce
+        && current.runtime_user == next.runtime_user
+        && current.volume_name == next.volume_name
+        && current.codex_session_volume_name == next.codex_session_volume_name
+        && current.network_name == next.network_name
+        && current.private_control_ingress == next.private_control_ingress
+        && current.private_engine == next.private_engine
+        && require_exact_ownership(current.workspace_ownership(), next.workspace_ownership())
+            .is_ok()
+        && require_exact_ownership(current.codex_home_ownership(), next.codex_home_ownership())
+            .is_ok()
+        && match (&current.network_ownership, &next.network_ownership) {
+            (Some(current), Some(next)) => require_exact_ownership(current, next).is_ok(),
+            (None, None) => true,
+            _ => false,
+        }
+        && require_same_ownership_lineage(&current.container_ownership, &next.container_ownership)
+            .is_ok()
+}
+
 struct DockerBackendStore {
     root: PathBuf,
     state_path: PathBuf,
@@ -757,15 +787,11 @@ impl DockerRuntimeBackend {
                             .profile_generation
                             .checked_add(1)
                             .is_some_and(|next| next == realization.profile_generation)
-                        && current.resources == observed
+                        && prior_realization.accepts_resources(&observed)
                         && current.readiness.app_server_instance_id
                             == readiness.app_server_instance_id
                         && current.readiness.app_server_runtime_digest
                             == readiness.app_server_runtime_digest
-                        && current.readiness.ssh_endpoint == readiness.ssh_endpoint
-                        && current.readiness.ssh_host_public_key == readiness.ssh_host_public_key
-                        && current.readiness.desktop_authorized_public_key
-                            == readiness.desktop_authorized_public_key
                 });
             let successor_environment = self
                 .state
@@ -790,43 +816,7 @@ impl DockerRuntimeBackend {
                         && current.readiness.ssh_host_public_key == readiness.ssh_host_public_key
                         && current.readiness.desktop_authorized_public_key
                             == readiness.desktop_authorized_public_key
-                        && current.resources.environment_instance_id
-                            == observed.environment_instance_id
-                        && current.resources.workspace_id == observed.workspace_id
-                        && current.resources.creation_nonce == observed.creation_nonce
-                        && current.resources.runtime_user == observed.runtime_user
-                        && current.resources.volume_name == observed.volume_name
-                        && current.resources.codex_session_volume_name
-                            == observed.codex_session_volume_name
-                        && current.resources.network_name == observed.network_name
-                        && current.resources.private_control_ingress
-                            == observed.private_control_ingress
-                        && current.resources.private_engine == observed.private_engine
-                        && require_exact_ownership(
-                            current.resources.workspace_ownership(),
-                            observed.workspace_ownership(),
-                        )
-                        .is_ok()
-                        && require_exact_ownership(
-                            current.resources.codex_home_ownership(),
-                            observed.codex_home_ownership(),
-                        )
-                        .is_ok()
-                        && match (
-                            &current.resources.network_ownership,
-                            &observed.network_ownership,
-                        ) {
-                            (Some(recorded), Some(replacement)) => {
-                                require_exact_ownership(recorded, replacement).is_ok()
-                            }
-                            (None, None) => true,
-                            (Some(_), None) | (None, Some(_)) => false,
-                        }
-                        && require_same_ownership_lineage(
-                            &current.resources.container_ownership,
-                            &observed.container_ownership,
-                        )
-                        .is_ok()
+                        && retained_resource_lineage_matches(&current.resources, &observed)
                 });
             if !exact_environment && !same_compute_profile_successor && !successor_environment {
                 return Err(HostControlError::invalid(
@@ -1490,6 +1480,178 @@ impl DockerRuntimeControllerService {
         })
     }
 
+    /// Reconcile locally owned runtime facts. Only this state owner allocates
+    /// profile revisions; callers need no synchronized registration record.
+    pub fn reconcile_environment(
+        &mut self,
+        plan_fingerprint: Digest,
+        project_quota: RuntimeControllerQuota,
+        mut environment_generation: u64,
+        readiness: DockerEnvironmentReadinessRegistration,
+        resources: DockerResourceSet,
+    ) -> Result<RegisteredEnvironmentProfile, HostControlError> {
+        let runtime_id = self.controller.capability_snapshot()?.runtime_id;
+        let identity = Digest::of_text(&format!(
+            "spacesuit-runtime-profile/v1:{}:{}",
+            resources.owner_id, resources.environment_id,
+        ));
+        let profile_id = self
+            .controller
+            .environment(&resources.environment_id)
+            .map(|environment| environment.profile_id.clone())
+            .or_else(|| {
+                self.backend
+                    .state
+                    .environments
+                    .get(&resources.environment_id)
+                    .and_then(|environment| {
+                        self.backend
+                            .state
+                            .realizations
+                            .get(&environment.realization_digest)
+                    })
+                    .map(|realization| realization.profile_id.clone())
+            })
+            .unwrap_or(Id::new(format!(
+                "runtime-profile-{}",
+                &identity.as_str()[7..31]
+            ))?);
+        let initial_generation = if self.controller.profile(&profile_id).is_some()
+            || self
+                .backend
+                .state
+                .environments
+                .contains_key(&resources.environment_id)
+        {
+            1 // Existing or interrupted imports select their retained revision below.
+        } else {
+            self.controller.next_profile_generation()?
+        };
+        let mut realization = DockerRuntimeRealization {
+            contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
+            runtime_id: runtime_id.clone(),
+            project_id: resources.owner_id.clone(),
+            profile_id: profile_id.clone(),
+            profile_generation: initial_generation,
+            target_fingerprint: resources.target_fingerprint.clone(),
+            plan_fingerprint,
+            resource_set_fingerprint: DockerRuntimeRealization::fingerprint_imported_resources(
+                &resources,
+            )?,
+        };
+        let mut profile = RegisteredEnvironmentProfile {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            profile_id,
+            runtime_id,
+            project_id: resources.owner_id.clone(),
+            generation: initial_generation,
+            backend_kind: Id::new(DOCKER_RUNTIME_BACKEND_KIND)?,
+            realization_digest: realization.digest()?,
+            project_quota,
+        };
+        profile.validate()?;
+        self.backend.validate_import(
+            &profile,
+            &realization,
+            environment_generation,
+            &readiness,
+            &resources,
+        )?;
+
+        // Import persists provider facts before the core inventory. Complete an
+        // interrupted write using those exact validated facts, not new input.
+        if let Some(retained) = self
+            .backend
+            .state
+            .environments
+            .get(&resources.environment_id)
+            .cloned()
+        {
+            let retained_realization = self
+                .backend
+                .state
+                .realizations
+                .get(&retained.realization_digest)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?
+                .clone();
+            if retained_realization.runtime_id != profile.runtime_id
+                || retained_realization.project_id != profile.project_id
+                || retained_realization.profile_id != profile.profile_id
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            let current = self.controller.profile(&profile.profile_id);
+            if current
+                .is_none_or(|current| current.realization_digest != retained.realization_digest)
+            {
+                let recovered = RegisteredEnvironmentProfile {
+                    generation: retained_realization.profile_generation,
+                    realization_digest: retained.realization_digest.clone(),
+                    project_quota: current.map_or(project_quota, |current| current.project_quota),
+                    ..profile.clone()
+                };
+                // These facts passed provider observation before the backend's
+                // durable write. Finish that write, even if the process has
+                // since changed; the new input is observed separately below.
+                let environment = imported_environment_record(
+                    &recovered,
+                    retained.environment_generation,
+                    &retained.readiness,
+                    &retained.resources,
+                );
+                self.controller
+                    .register_imported_environment(recovered, environment)?;
+            }
+        }
+        if let Some(retained) = self
+            .backend
+            .state
+            .environments
+            .get(&resources.environment_id)
+            && environment_generation < retained.environment_generation
+            && readiness.app_server_process_generation
+                == retained.readiness.app_server_process_generation
+            && require_exact_ownership(
+                &retained.resources.container_ownership,
+                &resources.container_ownership,
+            )
+            .is_ok()
+        {
+            environment_generation = retained.environment_generation;
+        }
+        if let Some(current) = self.controller.profile(&profile.profile_id) {
+            realization.profile_generation = current.generation;
+            profile.generation = current.generation;
+            profile.contract_version = current.contract_version.clone();
+            profile.realization_digest = realization.digest()?;
+            let same_readiness = self
+                .backend
+                .state
+                .environments
+                .get(&resources.environment_id)
+                .is_some_and(|retained| {
+                    retained.environment_generation == environment_generation
+                        && retained.readiness == readiness
+                });
+            if profile != *current || !same_readiness {
+                profile.generation = current
+                    .generation
+                    .checked_add(1)
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?;
+                realization.profile_generation = profile.generation;
+                profile.realization_digest = realization.digest()?;
+            }
+        }
+        self.import_environment(
+            profile.clone(),
+            realization,
+            environment_generation,
+            readiness,
+            resources,
+        )?;
+        Ok(profile)
+    }
+
     pub fn import_environment(
         &mut self,
         mut profile: RegisteredEnvironmentProfile,
@@ -1498,6 +1660,30 @@ impl DockerRuntimeControllerService {
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
+        if self
+            .controller
+            .environment(&resources.environment_id)
+            .is_none()
+        {
+            match self
+                .backend
+                .state
+                .environments
+                .get(&resources.environment_id)
+            {
+                Some(retained) if retained.realization_digest != profile.realization_digest => {
+                    return Err(HostControlError::invalid(
+                        "interrupted import must finish its retained revision",
+                    ));
+                }
+                None if profile.generation <= self.controller.retired_profile_generation() => {
+                    return Err(HostControlError::invalid(
+                        "runtime import cannot reuse a retired revision",
+                    ));
+                }
+                _ => {}
+            }
+        }
         if let Some(current) = self.controller.profile(&profile.profile_id)
             && current.generation == profile.generation
         {
@@ -1525,6 +1711,72 @@ impl DockerRuntimeControllerService {
         }
         self.controller
             .register_imported_environment(profile, environment)
+    }
+
+    pub fn release_environment(
+        &mut self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        environment_generation: u64,
+        resources: &DockerResourceSet,
+    ) -> Result<bool, HostControlError> {
+        if environment_generation == 0
+            || self.controller.capability_snapshot()?.runtime_id != *runtime_id
+            || resources.owner_id != *project_id
+            || resources.environment_id != *environment_id
+            || resources.target_fingerprint != *self.backend.state.target.fingerprint()
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let core = self.controller.environment(environment_id);
+        let backend = self.backend.state.environments.get(environment_id);
+        let resource_fingerprint =
+            DockerRuntimeRealization::fingerprint_imported_resources(resources)?;
+        if core.is_some_and(|environment| {
+            environment.project_id != *project_id
+                || !(environment.environment_generation == environment_generation
+                    && require_exact_ownership(
+                        &environment.ownership,
+                        &resources.container_ownership,
+                    )
+                    .is_ok()
+                    || environment.environment_generation.checked_add(1)
+                        == Some(environment_generation)
+                        && require_same_ownership_lineage(
+                            &environment.ownership,
+                            &resources.container_ownership,
+                        )
+                        .is_ok())
+        }) || backend.is_some_and(|environment| {
+            !(environment.environment_generation == environment_generation
+                && DockerRuntimeRealization::fingerprint_imported_resources(&environment.resources)
+                    .as_ref()
+                    == Ok(&resource_fingerprint)
+                || environment.environment_generation.checked_add(1)
+                    == Some(environment_generation)
+                    && retained_resource_lineage_matches(&environment.resources, resources))
+        }) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let core_fence = core.map(|environment| DockerControllerEnvironmentFence {
+            profile_id: environment.profile_id.clone(),
+            profile_generation: environment.profile_generation,
+            environment_generation: environment.environment_generation,
+        });
+        let backend_fence = self
+            .backend
+            .environment_unregistration_fence(environment_id)?;
+        let Some(current) = backend_fence.or_else(|| core_fence.clone()) else {
+            return Ok(false);
+        };
+        let previous = core_fence.filter(|fence| fence != &current);
+        self.unregister_environment(
+            runtime_id,
+            project_id,
+            environment_id,
+            &DockerControllerUnregistrationFences { previous, current },
+        )
     }
 
     pub fn unregister_environment(
@@ -2035,6 +2287,20 @@ pub enum DockerControllerAdminRequest {
         result: DockerFreshHostResult,
     },
     QueryInstallationQuota,
+    ReconcileEnvironment {
+        plan_fingerprint: Digest,
+        project_quota: RuntimeControllerQuota,
+        environment_generation: u64,
+        readiness: DockerEnvironmentReadinessRegistration,
+        resources: Box<DockerResourceSet>,
+    },
+    ReleaseEnvironment {
+        runtime_id: Id,
+        project_id: Id,
+        environment_id: Id,
+        environment_generation: u64,
+        resources: Box<DockerResourceSet>,
+    },
     ImportEnvironment {
         profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
@@ -2115,6 +2381,12 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    Released {
+        runtime_id: Id,
+        project_id: Id,
+        environment_id: Id,
+        environment_generation: u64,
+    },
     FreshHostRegistered {
         #[serde(rename = "runtimeId")]
         runtime_id: Id,
@@ -2956,6 +3228,33 @@ mod tests {
             }
         }
 
+        fn reopen(&mut self) {
+            let quota = self.service.installation_quota();
+            // Drop the original store's exclusive owner before reopening it.
+            self.service.controller = RuntimeController::open(
+                self.root.join("closed-controller"),
+                Id::new("runtime-1").unwrap(),
+                quota,
+            )
+            .unwrap();
+            self.service = DockerRuntimeControllerService {
+                controller: RuntimeController::open(
+                    self.root.join("controller"),
+                    Id::new("runtime-1").unwrap(),
+                    self.service.installation_quota(),
+                )
+                .unwrap(),
+                backend: DockerRuntimeBackend::open_with_provider(
+                    self.root.join("docker"),
+                    target(),
+                    Box::new(FakeDockerLifecycle {
+                        state: Arc::clone(&self.fake),
+                    }),
+                )
+                .unwrap(),
+            };
+        }
+
         fn imported_resources(&self) -> DockerFreshEnvironmentImport {
             let mut resources = fake_resources_for(
                 &target(),
@@ -3000,6 +3299,457 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    // TC-CON-HOST-CONTROL-002: native callers supply facts, not profile counters.
+    #[test]
+    fn reconcile_owns_revisions_and_recovers_backend_first_commits() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import.clone()).unwrap();
+        let reconcile = |service: &mut DockerRuntimeControllerService, plan: &str| {
+            service
+                .reconcile_environment(
+                    Digest::of_text(plan),
+                    import.profile.project_quota,
+                    1,
+                    import.readiness.clone(),
+                    *import.resources.clone(),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            reconcile(&mut fixture.service, "resolved-project-plan-1"),
+            import.profile
+        );
+        let changed = reconcile(&mut fixture.service, "new-observation");
+        assert_eq!(changed.generation, 2);
+        assert_eq!(changed.profile_id, import.profile.profile_id);
+        assert_eq!(reconcile(&mut fixture.service, "new-observation"), changed);
+
+        // Crash after the provider's durable write but before core publication.
+        let mut realization = import.realization.clone();
+        realization.profile_generation = 3;
+        realization.plan_fingerprint = Digest::of_text("interrupted-observation");
+        let pending = RegisteredEnvironmentProfile {
+            generation: 3,
+            realization_digest: realization.digest().unwrap(),
+            ..changed
+        };
+        fixture
+            .service
+            .backend
+            .import_environment(
+                &pending,
+                realization,
+                1,
+                import.readiness.clone(),
+                *import.resources.clone(),
+            )
+            .unwrap();
+        fixture.reopen();
+        let recovered = reconcile(&mut fixture.service, "latest-observation");
+        assert_eq!(recovered.generation, 4);
+        assert_eq!(recovered.profile_id, import.profile.profile_id);
+        fixture.reopen();
+        assert_eq!(
+            reconcile(&mut fixture.service, "latest-observation"),
+            recovered
+        );
+        assert_eq!(
+            fixture.service.capability_snapshot().unwrap().environments[0].profile_generation,
+            4
+        );
+        assert!(
+            fixture
+                .fake
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .all(|call| matches!(*call, "inspect" | "inspect-app"))
+        );
+        let mut stop = request(
+            RuntimeControllerOperation::StopEnvironment,
+            "original-stop",
+            Some(1),
+        );
+        stop.environment_id = import.resources.environment_id.clone();
+        stop.profile_generation = Some(4);
+        let receipt = fixture.service.handle(stop.clone()).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::StoppedRetained);
+        let mut stopped = *import.resources.clone();
+        stopped.running = false;
+        fixture
+            .service
+            .reconcile_environment(
+                Digest::of_text("after-stop"),
+                import.profile.project_quota,
+                1,
+                import.readiness.clone(),
+                stopped,
+            )
+            .unwrap();
+        fixture.reopen();
+        assert_eq!(fixture.service.handle(stop).unwrap(), receipt);
+        assert_eq!(
+            fixture
+                .fake
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .filter(|call| **call == "stop")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn reconcile_recovers_initial_import_without_requiring_native_identity_or_old_process() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import.clone()).unwrap();
+        // A backend-only initial write has an older, non-derived profile ID.
+        fixture.service.controller = RuntimeController::open(
+            fixture.root.join("empty-controller"),
+            import.profile.runtime_id.clone(),
+            import.profile.project_quota,
+        )
+        .unwrap();
+        let mut changed = import.clone();
+        changed.environment_generation = 2;
+        changed.readiness.app_server_process_generation = 2;
+        let process = fake_app_server(
+            &changed
+                .readiness
+                .app_server_request(*changed.resources.clone(), 2)
+                .unwrap(),
+            true,
+        );
+        fixture
+            .fake
+            .lock()
+            .unwrap()
+            .app_servers
+            .insert(changed.resources.environment_id.clone(), process);
+        let result = fixture
+            .service
+            .reconcile_environment(
+                Digest::of_text("current-plan"),
+                changed.profile.project_quota,
+                2,
+                changed.readiness.clone(),
+                *changed.resources.clone(),
+            )
+            .unwrap();
+        assert_eq!(result.profile_id, import.profile.profile_id);
+        assert_eq!(result.generation, 2);
+        let environment = &fixture.service.capability_snapshot().unwrap().environments[0];
+        assert_eq!(
+            (
+                environment.environment_generation,
+                environment.app_server_process_generation
+            ),
+            (2, 2)
+        );
+        // A connection with old native logical generations observes the same process.
+        assert_eq!(
+            fixture
+                .service
+                .reconcile_environment(
+                    Digest::of_text("current-plan"),
+                    changed.profile.project_quota,
+                    1,
+                    changed.readiness,
+                    *changed.resources
+                )
+                .unwrap(),
+            result
+        );
+    }
+
+    #[test]
+    fn retired_inventory_cannot_reauthorize_an_old_lifecycle_request() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import.clone()).unwrap();
+        fixture
+            .service
+            .release_environment(
+                &import.profile.runtime_id,
+                &import.profile.project_id,
+                &import.resources.environment_id,
+                1,
+                &import.resources,
+            )
+            .unwrap();
+        fixture.reopen();
+        assert!(
+            fixture
+                .service
+                .import_environment(
+                    import.profile.clone(),
+                    import.realization.clone(),
+                    1,
+                    import.readiness.clone(),
+                    *import.resources.clone()
+                )
+                .is_err()
+        );
+        let current = fixture
+            .service
+            .reconcile_environment(
+                import.realization.plan_fingerprint.clone(),
+                import.profile.project_quota,
+                1,
+                import.readiness.clone(),
+                *import.resources.clone(),
+            )
+            .unwrap();
+        assert_eq!(current.generation, 2);
+        let mut stale = request(
+            RuntimeControllerOperation::StopEnvironment,
+            "stale-before-release",
+            Some(1),
+        );
+        stale.environment_id = import.resources.environment_id.clone();
+        let receipt = fixture.service.handle(stale).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+        assert!(
+            fixture
+                .fake
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .all(|call| *call != "stop")
+        );
+        assert!(
+            fixture.fake.lock().unwrap().environments[&import.resources.environment_id].running
+        );
+    }
+
+    #[test]
+    fn local_readiness_repair_changes_only_the_controller_inventory_revision() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import.clone()).unwrap();
+        let original_resources = fixture.fake.lock().unwrap().environments.clone();
+        let original_processes = fixture.fake.lock().unwrap().app_servers.clone();
+        let mut repaired = import.readiness.clone();
+        repaired.desktop_authorized_public_key = public_key(8);
+        repaired.radio_authorized_public_key = Some(public_key(9));
+        repaired.ssh_host_public_key = public_key(10);
+        let result = fixture
+            .service
+            .reconcile_environment(
+                import.realization.plan_fingerprint.clone(),
+                import.profile.project_quota,
+                1,
+                repaired.clone(),
+                *import.resources.clone(),
+            )
+            .unwrap();
+        assert_eq!(result.generation, 2);
+        assert_eq!(
+            fixture.service.backend.state.environments[&import.resources.environment_id].readiness,
+            repaired
+        );
+        assert_eq!(
+            fixture.fake.lock().unwrap().environments,
+            original_resources
+        );
+        assert_eq!(fixture.fake.lock().unwrap().app_servers, original_processes);
+        assert_eq!(
+            fixture
+                .service
+                .reconcile_environment(
+                    import.realization.plan_fingerprint,
+                    import.profile.project_quota,
+                    1,
+                    repaired,
+                    *import.resources
+                )
+                .unwrap(),
+            result
+        );
+    }
+
+    #[test]
+    fn reconcile_rejects_pending_mutation_and_foreign_facts_without_writes() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        // An admitted Fresh claim can only finish through its original completion.
+        assert!(
+            fixture
+                .service
+                .reconcile_environment(
+                    import.realization.plan_fingerprint.clone(),
+                    import.profile.project_quota,
+                    1,
+                    import.readiness.clone(),
+                    *import.resources.clone()
+                )
+                .is_err()
+        );
+        assert!(fixture.service.backend.state.environments.is_empty());
+        fixture.finish(import.clone()).unwrap();
+        let paths = [
+            fixture.root.join("controller/controller-state.json"),
+            fixture.root.join("docker/docker-runtime-state.json"),
+        ];
+        let before = paths.each_ref().map(|path| fs::read(path).unwrap());
+        for crossing in ["owner", "target", "container", "generation", "quota"] {
+            let mut resources = *import.resources.clone();
+            let mut generation = 1;
+            let mut quota = import.profile.project_quota;
+            match crossing {
+                "owner" => resources.owner_id = Id::new("foreign-project").unwrap(),
+                "target" => resources.target_fingerprint = Digest::of_text("foreign-engine"),
+                "container" => {
+                    resources.container_ownership.resource_id =
+                        Id::new("foreign-container").unwrap()
+                }
+                "generation" => generation = 0,
+                "quota" => quota.max_environments = 3,
+                _ => unreachable!(),
+            }
+            assert!(
+                fixture
+                    .service
+                    .reconcile_environment(
+                        Digest::of_text("new-plan"),
+                        quota,
+                        generation,
+                        import.readiness.clone(),
+                        resources
+                    )
+                    .is_err(),
+                "{crossing}"
+            );
+            assert_eq!(
+                paths.each_ref().map(|path| fs::read(path).unwrap()),
+                before,
+                "{crossing}"
+            );
+        }
+    }
+
+    #[test]
+    fn release_selects_controller_revisions_and_preserves_exact_ownership_after_interruption() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import.clone()).unwrap();
+        let mut realization = import.realization.clone();
+        realization.profile_generation = 2;
+        realization.plan_fingerprint = Digest::of_text("interrupted");
+        let profile = RegisteredEnvironmentProfile {
+            generation: 2,
+            realization_digest: realization.digest().unwrap(),
+            ..import.profile.clone()
+        };
+        fixture
+            .service
+            .backend
+            .import_environment(
+                &profile,
+                realization,
+                1,
+                import.readiness.clone(),
+                *import.resources.clone(),
+            )
+            .unwrap();
+        let release = |service: &mut DockerRuntimeControllerService,
+                       resources: &DockerResourceSet| {
+            service.release_environment(
+                &import.profile.runtime_id,
+                &resources.owner_id,
+                &resources.environment_id,
+                1,
+                resources,
+            )
+        };
+        let mut crossed = *import.resources.clone();
+        crossed.container_ownership.resource_id = Id::new("foreign-container").unwrap();
+        assert!(release(&mut fixture.service, &crossed).is_err());
+        // Crash in release after removing backend data. The remaining core proof
+        // still excludes a crossed instance; no cached profile counter is needed.
+        fixture
+            .service
+            .backend
+            .unregister_environment(
+                &profile.runtime_id,
+                &profile.project_id,
+                &import.resources.environment_id,
+                &profile.profile_id,
+                2,
+                1,
+            )
+            .unwrap();
+        fixture.reopen();
+        assert!(release(&mut fixture.service, &crossed).is_err());
+        assert!(release(&mut fixture.service, &import.resources).unwrap());
+        fixture.reopen();
+        assert!(!release(&mut fixture.service, &import.resources).unwrap());
+        assert!(
+            fixture
+                .service
+                .capability_snapshot()
+                .unwrap()
+                .environments
+                .is_empty()
+        );
+        assert!(
+            fixture
+                .fake
+                .lock()
+                .unwrap()
+                .environments
+                .contains_key(&import.resources.environment_id)
+        );
+    }
+
+    #[test]
+    fn release_retired_compute_requires_the_retained_data_lineage() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import.clone()).unwrap();
+        let mut replacement = *import.resources.clone();
+        replacement.container_ownership.resource_id = Id::new("replacement-compute").unwrap();
+        let release = |service: &mut DockerRuntimeControllerService,
+                       resources: &DockerResourceSet,
+                       generation| {
+            service.release_environment(
+                &import.profile.runtime_id,
+                &resources.owner_id,
+                &resources.environment_id,
+                generation,
+                resources,
+            )
+        };
+        assert!(release(&mut fixture.service, &replacement, 1).is_err());
+        assert!(release(&mut fixture.service, &replacement, 3).is_err());
+        let mut foreign = replacement.clone();
+        foreign.volume_ownership.as_mut().unwrap().resource_id = Id::new("foreign-data").unwrap();
+        assert!(release(&mut fixture.service, &foreign, 2).is_err());
+        assert!(release(&mut fixture.service, &replacement, 2).unwrap());
+        assert!(
+            fixture
+                .service
+                .capability_snapshot()
+                .unwrap()
+                .environments
+                .is_empty()
+        );
+        assert!(
+            fixture
+                .fake
+                .lock()
+                .unwrap()
+                .environments
+                .contains_key(&import.resources.environment_id)
+        );
     }
 
     #[test]
@@ -4376,7 +5126,7 @@ mod tests {
     }
 
     #[test]
-    fn local_import_accepts_only_compute_or_radio_profile_successors() {
+    fn local_import_preserves_compute_ownership_through_readiness_successors() {
         let target = target();
         let root = std::env::temp_dir().join(format!(
             "spacesuit-docker-runtime-successor-{}-{}",
@@ -4495,7 +5245,7 @@ mod tests {
         let (refreshed_profile, refreshed_realization) = successor_contract(&replacement, 3);
 
         let mut crossed_readiness = refreshed_readiness.clone();
-        crossed_readiness.desktop_authorized_public_key = public_key(11);
+        crossed_readiness.app_server_instance_id = Id::new("crossed-app-server").unwrap();
         assert!(
             service
                 .import_environment(

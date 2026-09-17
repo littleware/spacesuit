@@ -33,10 +33,10 @@ It has no provider credentials or project mounts.
 
 ## Detailed behavior
 
-1. Local launch registers the exact running environment identity, ownership,
-   retained resources, readiness, and generations in the bounded registry,
-   then exact-registers/revalidates the matching Hub route before Radio is
-   reported ready.
+1. Local launch prepares client connections and the exact Hub session route.
+   When remote lifecycle is enabled it separately reconciles the exact running
+   environment into the Controller inventory. Radio readiness does not depend
+   on a second runtime registration in the Hub.
 2. Enabling remote lifecycle deploys the Controller with exactly one runtime
    authority and its journal. Disabled mode deploys no privileged service.
 3. Hub requests use the closed versioned IFC over the private authenticated
@@ -67,7 +67,58 @@ It has no provider credentials or project mounts.
    repetition returns stable absence; stale, crossed, pending, or foreign state
    fails before mutation. This local deregistration is not added to the remote
    lifecycle request union and still runs when the Hub route is
-   absent but its matching lifecycle profile remains.
+   absent but its matching Controller inventory remains.
+
+### One runtime inventory and independent client connections (2026-09-17)
+
+The Controller is the sole authority for runtime-management profiles and their
+revisions. Local launch supplies exact owned resources, environment generation,
+current plan, project quota and public readiness through a closed private
+`ReconcileEnvironment` request. It supplies no profile revision. The Controller
+selects its existing profile identity, reuses an identical committed import or
+allocates the strict next internal revision, validates current ownership and
+readiness, and durably completes the import before returning that identity and
+revision. A changed plan (including fresh observation timestamps) or public
+readiness can advance this internal revision without replacing compute.
+No Hub or native registration counter participates in selection.
+The existing Controller state retains one bounded revision high-water mark
+when inventory is retired. A later ordinary import starts above every retained
+or retired revision, so an old lifecycle request cannot become current again
+after release/relaunch. Historical state without that field reads as zero and
+uses its existing inventory revisions; no per-environment tombstone store is
+introduced. Exhaustion fails before publication.
+
+The existing Controller core/backend stores remain one authority, serialized by
+its state owner. Reconcile a validated backend-first interrupted import into the
+core before accepting a subsequent import; reject crossed identity, ownership,
+quota, pending mutations and exhaustion. Exact repeated input is idempotent,
+including after a lost response or restart. Fresh completion keeps its existing
+claim and one allocated identity; it does not depend on a Hub profile.
+
+Native retained profile records are compatibility/cleanup hints, not admission
+requirements for connecting or importing. A successful import records the
+Controller's actual receipt without requiring a previous/pending counter to
+match. An interrupted or legacy ambiguous native import cannot block a later
+reconciliation. Destructive cleanup still resolves exact current Controller
+state against locally owned resources and generations; a stale hint cannot
+widen its target or authorize another environment.
+
+Connecting to an existing running app-server inspects the exact owned container
+and its single managed process/socket directly. Its positive process generation
+is discovered from that endpoint and its runtime identity is checked. Neither
+Controller availability nor lifecycle registration is required for discovery,
+authentication, attachment or client handover. Missing/conflicting processes,
+foreign resources and incompatible runtimes still fail explicitly. Starting or
+replacing a process is a lifecycle mutation and retains the existing quiescence,
+Controller retirement and network-admission checks before effects.
+
+The Hub retains provider routes, credentials and jobs, but no runtime profile
+registry. It obtains runtime capabilities from the existing authenticated
+Controller snapshot. New lifecycle controls require a fresh exact runtime,
+project, environment and process match; each admitted job freezes that snapshot's
+profile revision and continues to use the Controller's exact stale-target and
+idempotency checks. Stopped routes can request capabilities on demand. No new
+poller, retry, dependency, process or store is introduced.
 
 ### Independent connection handling (2026-09-17)
 
@@ -330,7 +381,7 @@ the remote Controller interface. The existing local import carries normalized
 public readiness keys only, never private keys. Fresh host-admin input remains
 typed and closed; it never passes request-supplied commands or credentials in
 arguments. Configured secrets remain in the common native launch path.
-Local deregistration accepts identities and generation fences only; it carries
+Local deregistration accepts owned resource identities and generation fences; it carries
 no provider content, session key, runtime override, or remote purge authority.
 
 ## Observability

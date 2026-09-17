@@ -625,7 +625,7 @@ Drive Slack ingress from Socket Mode events rather than periodic provider
 history polling; reserve history reads for bounded reconnect reconciliation.
 Keep one push-driven provider connection open for the lifetime of Radio,
 including when no environment is registered, so later provider events can be
-accepted. When no registered environment or retained lifecycle profile remains,
+accepted. When no registered environment or admitted lifecycle job remains,
 schedule no history read, environment session, app-server, or Controller call.
 A registered but unavailable retained environment may accept an exact inspect
 event, or an eligible default-allow restart event, without idle downstream
@@ -650,7 +650,7 @@ dispatch one native interrupt for the first authoritative current active
 target observed after admission. Freeze the existing targeted-control Radio
 job ID, turn reference/generation, app-server process generation and Radio
 writer fence. Validate those fields against the current active turn, the exact
-current core/driver route and the Hub's admitted lifecycle profile/environment
+current core/driver route and the Hub's admitted lifecycle job/environment
 authority before dispatch. After reconnect, never replay a command recorded
 Dispatched with uncertain outcome or substitute another target within that
 attempt. Hold queued jobs, other
@@ -692,7 +692,7 @@ is ready. Full environment removal first completes exact owned runtime cleanup,
 then generation-fenced idempotent local deregistration removes the Controller
 profile, Hub route/thread/attachment/outbox/lifecycle records, bounded per-route
 artifacts, and Hub-owned SSH identity. An already absent route does not excuse a
-matching retained lifecycle profile from cleanup.
+matching retained Controller inventory from cleanup.
 
 ### 6. Recovery and strong-network integration
 
@@ -949,13 +949,14 @@ old identity until settlement and record the exact replacement in the existing
 native credential journal before installing its public key in the verified owned
 environment. This explicit repair path permits an exact credential successor in
 the same compute generation; general same-generation credential substitution
-remains rejected. Advance the existing lifecycle profile when its credential
+remains rejected. Reconcile the Controller public readiness when its credential
 changes, preserve process/work identities, and retire the previous credential
-only after exact Hub/Controller registration converges. Unsafe paths and foreign
+only after the exact Hub route and Controller public readiness have moved forward. Unsafe paths and foreign
 ownership are errors, never permission to overwrite another identity.
 
-Hub metadata advances to `3.0.0` for bounded pending setup and historical channel
-ownership records, with strict reads of `1.0.0` and `2.0.0`. Retained provider-v3/v4
+Automatic setup introduced Hub metadata `3.0.0` for bounded pending setup and
+historical channel ownership, with strict reads of `1.0.0` and `2.0.0`. The
+runtime-authority correction below advances current writes to `4.0.0`. Retained provider-v3/v4
 payload handling, native operation journals, limits and uncertain-work rules
 remain unchanged. No new process, service, listener, dependency or data store is
 introduced; the existing 4 MiB Hub metadata bound and project bound still apply.
@@ -976,7 +977,8 @@ with strict private reads of actual v3/v4 retained records and their original
 digests and Settings stamps. Keep raw spool bytes, identifiers and expiry
 unchanged. This supersedes the v4 writer references above; no workflow or
 provider implementation is added. The automatic setup metadata transition
-remains Hub v3 with strict v1/v2 reads.
+was Hub v3 with strict v1/v2 reads; the runtime-authority correction below
+defines the current Hub v4 writer and retained v3 migration.
 
 ### Complete SSH launch repair (2026-09-10)
 
@@ -988,7 +990,7 @@ The private ensure-environment-credential request may carry the endpoint and
 host public key freshly observed by the trusted runtime provider. A changed
 pin allocates the same deterministic Hub credential successor; it never
 silently overwrites an established pin. Native launch journals that successor,
-installs its public key, advances the lifecycle profile, and defers retirement
+installs its public key, reconciles Controller public readiness, and defers retirement
 while the optional Controller still references the old credential. The
 additional production footprint is the existing Docker SSH launch method and
 its colocated tests. No new process, store or public operation is introduced.
@@ -1012,3 +1014,33 @@ operation timeout. The additional authored file is the existing native
 foundation/controller.rs with colocated request-boundary tests; no new
 public action, process, service, listener or store is introduced. Validate this
 bounded completion before implementation and rerun the package checks.
+
+### Single runtime authority and independent clients (2026-09-17)
+
+The owner explicitly approved full implementation of the architecture correction
+in this task. It supersedes the held counter-recovery patch. The Controller owns
+runtime-management revisions; the Hub discovers capabilities and owns only its
+routes/credentials/jobs; an authorized compatible client connects independently.
+ADR-022 and SPEC-HOST-CONTROL-009 define the boundary and recovery behavior.
+Preserve global plan freshness, exact ownership, mutation fences and pending work.
+
+Implement in existing Controller provider/admin, native runtime/radio/launch,
+provider app-server discovery and Hub state/runtime files with colocated tests.
+Expected footprint: roughly 12–14 production files, replacing synchronization
+code with Controller reconciliation, direct discovery and derived capability
+use; no new service, listener, database, dependency or retry loop. Keep the
+private legacy import for retained/Fresh compatibility; add closed private reconcile/release
+actions without caller profile revisions. Public runtime v3, provider
+v5 and session contracts remain unchanged. Hub private state becomes v4 with
+bounded read migration from v3 and no duplicate runtime inventory. The existing
+Controller state retains one revision high-water mark across retirement; legacy
+state defaults it from zero plus current inventory, and no tombstone registry
+is added.
+
+Use the existing protected backup/quiescence and forward-repair policy for
+installed services. No transcript, credential or environment reset is permitted.
+Test meaningful connection, stale-target, interrupted persistence, migration,
+Fresh/Delete and credential cleanup paths, then all package acceptance commands,
+matched images and copied actual failure state against the mounted engine.
+Update PR #86 and the pinned native verifier; report native first/repeated launch
+as unproved if this environment cannot execute the Windows host binary.

@@ -50,6 +50,14 @@ gate, not an implementation entry condition.
 
 ## Goals and non-goals
 
+On 2026-09-17 the owner explicitly approved replacing duplicated lifecycle
+registration with one Controller-owned runtime inventory and independent client
+connections. Implement the correction in T013; validate its canonical amendment
+before source changes under the existing accepted entry gates. Given a running
+owned compatible app-server, connecting or handing over clients must succeed
+without Controller registration synchronization. The Hub consumes current
+capabilities for mutations and preserves exact pending job fences on migration.
+
 The owner's 2026-09-17 correction requires independent Controller connection
 handling under the existing WP-021 authority. Given stalled Docker/recovery
 work or a slow client, when another client connects, then health and quota
@@ -243,7 +251,7 @@ This reuses existing projection versioning and adds no credential store.
   Hub routes, threads, attachments, bounded artifacts, Hub-owned SSH identity,
   and Runtime Controller registration. The cascade is idempotent and fenced by
   the recorded environment, route, and profile generations, including when the
-  Hub route is already absent but its lifecycle profile remains.
+  Hub route is already absent but its Controller inventory remains.
 - Support several independent environments for one project while using the
   literal `default` instance whenever `--session` is omitted.
 - Preserve exact Codex-owned thread recovery over retained workspace and Codex
@@ -365,7 +373,7 @@ When the owner successfully relaunches the same retained environment
 Then local launch exact-registers and revalidates its current generations before Radio work resumes
 When the owner instead confirms full removal of the environment
 Then Spacesuit removes only its exact Hub records bounded artifacts Hub-owned SSH identity and Controller registration
-And retries converge even when the route is absent but its retained lifecycle profile remains
+And retries converge even when the route is absent but its Controller inventory remains
 And unrelated routes installation registrations workloads and stores remain unchanged
 ```
 
@@ -574,12 +582,12 @@ replay. Focused lifecycle proof must additionally stall provider,
 agent-session/app-server, and Controller I/O while local Hub administration
 remains bounded; prove Socket Mode dispatch is push/event-driven and remains
 available while Radio runs, performs zero history/environment/agent/Controller
-work when no environment or lifecycle profile remains, and performs zero idle
+work when no environment or admitted lifecycle job remains, and performs zero idle
 downstream work while an unavailable retained environment has no admitted
 lifecycle pending and waits for an event;
 prove worker quiescence before compute stop, exact relaunch revalidation, and
 idempotent generation-fenced full removal both with a current route and with
-only a retained lifecycle profile.
+only retained Controller inventory.
 Full macOS Docker
 Desktop/OrbStack qualification remains deferred to the owner's physical
 MacBook Pro. Journey 12 records the explicit Kubernetes control-plane
@@ -644,6 +652,14 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- FR-RADIO-007-LIFECYCLE: authorize demand discovery from retained routes and jobs.
+
+- ADR-022, ARC-SYS-0001, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER,
+  IFC-HOST-CONTROL-RUNTIME-002: one Controller-owned runtime inventory,
+  independent client discovery, private reconciliation and retained-state migration.
+
+- `SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER` and `TC-CON-HOST-CONTROL-002`: replace duplicate runtime registration with Controller-owned reconciliation, independent client discovery and exact retained-job recovery.
 
 - `SPEC-RADIO-001-CORE`, `SPEC-RADIO-002-SLACK`, `TC-CON-RADIO-001`,
   `TC-SEC-RADIO-004` and the directly added canonical artifacts define the
