@@ -406,13 +406,16 @@ realization does not necessarily mean changed compute. This was separate from
 the connection-isolation issue above. The owner approved replacing that
 synchronization design; the unpublished counter patch was discarded.
 
-The completed T013 correction changes fourteen existing production files:
+The completed T013 correction changes fifteen existing production files:
 
 - Native launch/runtime/radio and operation cleanup discover the exact running
   app-server directly and treat cached profile records as historical hints.
   Client connection setup precedes optional runtime-management reconciliation.
   A verified current Hub route can advance a stale local environment-generation
-  cache without restarting its discovered process.
+  cache without restarting its discovered process. The native network-controller
+  private contract advances to 1.6 so normal launch replaces an older resident
+  still using the removed Hub profile API through its existing managed upgrade
+  path. The app-server client protocol is unchanged.
 - The Docker provider and Controller admin/state owner accept exact owned facts
   through private `ReconcileEnvironment` and `ReleaseEnvironment` actions.
   Callers supply no profile revision. Exact repeats reuse the committed result;
@@ -477,6 +480,11 @@ Validation performed:
   the existing successful-read path. A deterministic fork/lock probe reproduced
   close-only failure and explicit-unlock success; subsequent workspace checks
   passed. No delay or retry was added.
+- After the private native contract upgrade, formatting, Clippy and the complete
+  CLI test targets passed again (142 tests, two opt-in tests ignored). The
+  Windows cross-target compilation
+  attempt is unproved because this Linux environment lacks the MinGW C compiler;
+  native compilation and execution remain part of the pinned Windows verifier.
 
 The candidate images are prepared, not installed by this continuation. The
 Windows `.git/pr86-native-verify.ps1` is updated to the published source and

@@ -95,6 +95,12 @@ quota, pending mutations and exhaustion. Exact repeated input is idempotent,
 including after a lost response or restart. Fresh completion keeps its existing
 claim and one allocated identity; it does not depend on a Hub profile.
 
+The native network controller advances its existing private management contract
+from 1.5 to 1.6 for this reconciliation behavior. Normal launch replaces an older
+resident through the existing controlled shutdown/start path before delegating
+Radio setup to it. The new process discovers and reuses the running app-server;
+this private management upgrade does not change client API compatibility.
+
 Native retained profile records are compatibility/cleanup hints, not admission
 requirements for connecting or importing. A successful import records the
 Controller's actual receipt without requiring a previous/pending counter to

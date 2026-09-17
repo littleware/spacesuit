@@ -1026,7 +1026,13 @@ Preserve global plan freshness, exact ownership, mutation fences and pending wor
 
 Implement in existing Controller provider/admin, native runtime/radio/launch,
 provider app-server discovery and Hub state/runtime files with colocated tests.
-Expected footprint: roughly 12–14 production files, replacing synchronization
+Advance the existing native network-controller private contract to 1.6: its
+Radio reconciliation now depends on Controller-owned inventory, so launch must
+replace a retained 1.5 management process through its existing shutdown/start
+path. Reuse the verified running app-server and retain data; old management code
+must not call the removed Hub profile API. Client app-server/session contracts
+do not change.
+Expected footprint: roughly 12–15 production files, replacing synchronization
 code with Controller reconciliation, direct discovery and derived capability
 use; no new service, listener, database, dependency or retry loop. Keep the
 private legacy import for retained/Fresh compatibility; add closed private reconcile/release
