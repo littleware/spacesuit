@@ -1640,7 +1640,8 @@ impl DockerRuntimeControllerService {
     }
 
     /// Reconcile at most one registered environment per service tick. The
-    /// caller holds the same mutex as local administration and remote control.
+    /// caller serializes it with local administration and remote control;
+    /// connection handling must remain independent of this provider work.
     /// Docker owns compute restart; this path only restores retained services.
     pub fn recover_next_environment(
         &mut self,

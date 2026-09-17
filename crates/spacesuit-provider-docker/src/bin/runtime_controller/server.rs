@@ -1,0 +1,553 @@
+//! Socket I/O never owns Controller state. One execution loop serializes all
+//! durable work, while connections read a bounded committed capability view.
+use std::{
+    io::{self, Read},
+    os::unix::net::{UnixListener, UnixStream},
+    sync::{
+        Arc, RwLock, Weak,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use spacesuit_core::runtime_control::{
+    FreshWaitLease, RuntimeControllerCapabilitySnapshot, RuntimeControllerOutcome,
+};
+
+use super::*;
+
+const CONNECTION_LIMIT: usize = 32;
+const QUEUE_LIMIT: usize = 2 * CONNECTION_LIMIT;
+const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
+const DISCONNECT_CHECK: Duration = Duration::from_millis(100);
+
+enum Work {
+    Control(
+        RuntimeControllerControlRequest,
+        SyncSender<RuntimeControllerControlResponse>,
+    ),
+    Admin(Box<DockerControllerAdminRequest>, SyncSender<AdminReply>),
+    ListenerFailed(io::Error),
+}
+
+enum AdminReply {
+    Complete(Box<DockerControllerAdminResponse>),
+    Waiting {
+        lease: Arc<FreshWaitLease>,
+        completion: Receiver<DockerControllerAdminResponse>,
+    },
+}
+
+struct Published {
+    capability: Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure>,
+    // A snapshot must not extend connection authority or retain a true liveness
+    // bit while Docker blocks the next publication.
+    lease: Weak<FreshWaitLease>,
+}
+
+impl Published {
+    fn health(&self) -> RuntimeControllerControlResponse {
+        match &self.capability {
+            Ok(capability) => {
+                let mut capability = capability.clone();
+                if self.lease.strong_count() == 0 {
+                    if let Some(host) = &mut capability.fresh_host {
+                        host.available = false;
+                    }
+                    for environment in &mut capability.environments {
+                        environment.delete_supported = false;
+                    }
+                }
+                RuntimeControllerControlResponse::Healthy {
+                    capability: Box::new(capability),
+                }
+            }
+            Err(failure) => RuntimeControllerControlResponse::Failed { failure: *failure },
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Connections {
+    work: SyncSender<Work>,
+    published: Arc<RwLock<Published>>,
+    quota: RuntimeControllerQuota,
+}
+
+struct Waiting {
+    runtime_id: Id,
+    host_id: Id,
+    host_generation: u64,
+    allow_delete: bool,
+    completion: SyncSender<DockerControllerAdminResponse>,
+}
+
+struct Owner {
+    service: DockerRuntimeControllerService,
+    published: Arc<RwLock<Published>>,
+    lease: Weak<FreshWaitLease>,
+    waiting: Option<Waiting>,
+}
+
+impl Owner {
+    fn publish(&self) -> io::Result<()> {
+        // Validate and build before taking the publication lock. No filesystem
+        // or provider operation can run while a connection is reading it.
+        let capability = self
+            .service
+            .capability_snapshot()
+            .map_err(|e| classify_error(&e));
+        *self
+            .published
+            .write()
+            .map_err(|_| io::Error::other("controller publication failed"))? = Published {
+            capability,
+            lease: self.lease.clone(),
+        };
+        Ok(())
+    }
+
+    fn complete_wait(&mut self) -> io::Result<()> {
+        if self.lease.strong_count() == 0 {
+            self.waiting = None;
+        }
+        let response = self.waiting.as_ref().and_then(|wait| {
+            let claim = (|| {
+                if wait.allow_delete
+                    && let Some(claim) = self.service.claim_delete(
+                        &wait.runtime_id,
+                        &wait.host_id,
+                        wait.host_generation,
+                    )?
+                {
+                    return Ok(Some(DockerControllerAdminResponse::DeleteClaim {
+                        claim: Box::new(claim),
+                    }));
+                }
+                if let Some(claim) = self.service.claim_fresh_launch(
+                    &wait.runtime_id,
+                    &wait.host_id,
+                    wait.host_generation,
+                )? {
+                    return Ok(Some(DockerControllerAdminResponse::FreshClaim {
+                        claim: Box::new(claim),
+                    }));
+                }
+                let available =
+                    self.service
+                        .capability_snapshot()?
+                        .fresh_host
+                        .is_some_and(|host| {
+                            host.host_id == wait.host_id
+                                && host.host_generation == wait.host_generation
+                                && host.available
+                        });
+                Ok((!available).then_some(DockerControllerAdminResponse::FreshEmpty))
+            })();
+            match claim {
+                Ok(response) => response,
+                Err(error) => Some(DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                }),
+            }
+        });
+        self.publish()?;
+        if let Some(response) = response
+            && let Some(wait) = self.waiting.take()
+        {
+            let _ = wait.completion.send(response);
+        }
+        Ok(())
+    }
+
+    fn handle(&mut self, work: Work) -> io::Result<()> {
+        match work {
+            Work::ListenerFailed(error) => return Err(error),
+            Work::Control(request, reply) => {
+                let response = control_response(&mut self.service, request);
+                self.complete_wait()?;
+                let _ = reply.send(response);
+            }
+            Work::Admin(request, reply) => {
+                let allow_delete = matches!(
+                    *request,
+                    DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+                );
+                let response = if let DockerControllerAdminRequest::WaitAndClaimFreshLaunch {
+                    runtime_id,
+                    host_id,
+                    host_generation,
+                }
+                | DockerControllerAdminRequest::WaitAndClaimHostOperation {
+                    runtime_id,
+                    host_id,
+                    host_generation,
+                } = *request
+                {
+                    let admission = if allow_delete {
+                        self.service
+                            .begin_host_wait(&runtime_id, &host_id, host_generation)
+                    } else {
+                        self.service
+                            .begin_fresh_wait(&runtime_id, &host_id, host_generation)
+                    };
+                    match admission {
+                        Ok(lease) => {
+                            let lease = Arc::new(lease);
+                            self.lease = Arc::downgrade(&lease);
+                            let (completion, receiver) = mpsc::sync_channel(1);
+                            self.waiting = Some(Waiting {
+                                runtime_id,
+                                host_id,
+                                host_generation,
+                                allow_delete,
+                                completion,
+                            });
+                            // Transfer the only strong lease to the connection.
+                            // An abandoned admission drops it here, before claim.
+                            let _ = reply.send(AdminReply::Waiting {
+                                lease,
+                                completion: receiver,
+                            });
+                            return self.complete_wait();
+                        }
+                        Err(error) => DockerControllerAdminResponse::Failed {
+                            failure: classify_error(&error),
+                        },
+                    }
+                } else {
+                    admin_response(&mut self.service, *request)
+                };
+                self.complete_wait()?;
+                let _ = reply.send(AdminReply::Complete(Box::new(response)));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        if let Ok(mut published) = self.published.write() {
+            published.capability = Err(RuntimeControllerControlFailure::Unavailable);
+        }
+    }
+}
+
+pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
+    let service = open_service(configuration.runtime)?;
+    let published = Arc::new(RwLock::new(Published {
+        capability: Ok(service.capability_snapshot()?),
+        lease: Weak::new(),
+    }));
+    let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
+    let connections = Connections {
+        work,
+        published: Arc::clone(&published),
+        quota: service.installation_quota(),
+    };
+    // Only Hub and Controller mount the control volume. Its socket allows the
+    // unprivileged Hub to connect without inheriting the engine socket group.
+    let control = bind_socket(&configuration.socket, 0o711, 0o666)?;
+    let admin = bind_socket(&configuration.admin_socket, 0o700, 0o600)?;
+    listen(control, connections.clone(), false)?;
+    listen(admin, connections, true)?;
+    let mut owner = Owner {
+        service,
+        published,
+        lease: Weak::new(),
+        waiting: None,
+    };
+    let mut recovery_cursor = None;
+    let mut reported_recovery_failure = false;
+    loop {
+        // Queued requests run before the next recovery tick. Nothing in the
+        // acceptors or health/quota path waits for this loop or for Docker.
+        match requests.recv_timeout(Duration::from_secs(1)) {
+            Ok(work) => owner.handle(work)?,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::other("controller listeners stopped").into());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let failed = match owner.service.recover_next_environment(&mut recovery_cursor) {
+                    Ok(Some(receipt)) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
+                        eprintln!(
+                            "Restored retained client services for {}.",
+                            receipt.environment_id
+                        );
+                        reported_recovery_failure = false;
+                        false
+                    }
+                    Ok(Some(receipt)) => receipt.error_code.is_some(),
+                    Ok(None) => false,
+                    Err(_) => true,
+                };
+                owner.complete_wait()?;
+                if failed && !reported_recovery_failure {
+                    eprintln!(
+                        "Retained service recovery is blocked; inspect the affected environment."
+                    );
+                    reported_recovery_failure = true;
+                }
+            }
+        }
+    }
+}
+
+struct ConnectionPermit(Arc<AtomicUsize>);
+
+impl ConnectionPermit {
+    fn acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
+        active
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < CONNECTION_LIMIT).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self(Arc::clone(active)))
+    }
+}
+
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+fn listen(listener: UnixListener, connections: Connections, admin: bool) -> io::Result<()> {
+    thread::Builder::new()
+        .name(
+            if admin {
+                "controller-admin"
+            } else {
+                "controller-control"
+            }
+            .to_owned(),
+        )
+        .spawn(move || {
+            let active = Arc::new(AtomicUsize::new(0));
+            let result: io::Result<()> = (|| {
+                loop {
+                    let stream = match listener.accept() {
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        result => result?.0,
+                    };
+                    dispatch(stream, connections.clone(), admin, &active)?;
+                }
+            })();
+            if let Err(error) = result {
+                let _ = connections.work.send(Work::ListenerFailed(error));
+            }
+        })?;
+    Ok(())
+}
+
+fn dispatch(
+    mut stream: UnixStream,
+    connections: Connections,
+    admin: bool,
+    active: &Arc<AtomicUsize>,
+) -> io::Result<()> {
+    let Some(permit) = ConnectionPermit::acquire(active) else {
+        // Capacity exhaustion closes only this connection. Never write a
+        // response (or read a frame) on the socket acceptance thread.
+        return Ok(());
+    };
+    thread::Builder::new()
+        .name("controller-connection".to_owned())
+        .spawn(move || {
+            let _permit = permit;
+            let _ = (|| {
+                stream.set_read_timeout(Some(IO_TIMEOUT))?;
+                stream.set_write_timeout(Some(IO_TIMEOUT))?;
+                if admin {
+                    connections.admin(&mut stream)
+                } else {
+                    connections.control(&mut stream)
+                }
+            })();
+        })?;
+    Ok(())
+}
+
+impl Connections {
+    fn submit<T>(
+        &self,
+        work: impl FnOnce(SyncSender<T>) -> Work,
+    ) -> Result<Receiver<T>, RuntimeControllerControlFailure> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.work
+            .try_send(work(reply))
+            .map_err(|_| RuntimeControllerControlFailure::Unavailable)?;
+        Ok(receiver)
+    }
+
+    fn control(&self, stream: &mut UnixStream) -> io::Result<()> {
+        let response = match read_runtime_controller_frame(&mut *stream) {
+            Ok(RuntimeControllerControlRequest::Health) => match self.published.read() {
+                Ok(published) => published.health(),
+                Err(_) => RuntimeControllerControlResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Unavailable,
+                },
+            },
+            Ok(request) => self
+                .submit(|reply| Work::Control(request, reply))
+                .and_then(|reply| {
+                    reply
+                        .recv()
+                        .map_err(|_| RuntimeControllerControlFailure::Unavailable)
+                })
+                .unwrap_or_else(|failure| RuntimeControllerControlResponse::Failed { failure }),
+            Err(_) => RuntimeControllerControlResponse::Failed {
+                failure: RuntimeControllerControlFailure::Invalid,
+            },
+        };
+        write_runtime_controller_frame(stream, &response)
+    }
+
+    fn admin(&self, stream: &mut UnixStream) -> io::Result<()> {
+        let response =
+            match read_runtime_controller_frame::<DockerControllerAdminRequest>(&mut *stream) {
+                Ok(DockerControllerAdminRequest::QueryInstallationQuota) => {
+                    DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
+                }
+                Ok(request) => {
+                    let waiting = matches!(
+                        request,
+                        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+                            | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+                    );
+                    match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
+                        Ok(reply) if waiting => {
+                            return wait_for_host(stream, reply, Instant::now() + WAIT_TIMEOUT);
+                        }
+                        Ok(reply) => match reply.recv() {
+                            Ok(AdminReply::Complete(response)) => *response,
+                            _ => DockerControllerAdminResponse::Failed {
+                                failure: RuntimeControllerControlFailure::Unavailable,
+                            },
+                        },
+                        Err(failure) => DockerControllerAdminResponse::Failed { failure },
+                    }
+                }
+                Err(_) => DockerControllerAdminResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Invalid,
+                },
+            };
+        write_runtime_controller_frame(stream, &response)
+    }
+}
+
+fn connected(stream: &mut UnixStream) -> bool {
+    matches!(stream.read(&mut [0_u8; 1]), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+}
+
+fn receive_while_connected<T>(
+    stream: &mut UnixStream,
+    reply: Receiver<T>,
+    deadline: Instant,
+) -> Option<T> {
+    while Instant::now() < deadline && connected(stream) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match reply.recv_timeout(remaining.min(DISCONNECT_CHECK)) {
+            Ok(value) => return (Instant::now() < deadline && connected(stream)).then_some(value),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    None
+}
+
+fn wait_for_host(
+    stream: &mut UnixStream,
+    reply: Receiver<AdminReply>,
+    deadline: Instant,
+) -> io::Result<()> {
+    stream.set_nonblocking(true)?;
+    let response = match receive_while_connected(stream, reply, deadline) {
+        Some(AdminReply::Waiting { lease, completion }) => {
+            let response = receive_while_connected(stream, completion, deadline);
+            // Drop on EOF/expiry independently of a blocked state owner.
+            drop(lease);
+            response
+        }
+        Some(AdminReply::Complete(response)) => Some(*response),
+        None => None,
+    }
+    .unwrap_or(DockerControllerAdminResponse::FreshEmpty);
+    stream.set_nonblocking(false)?;
+    write_runtime_controller_frame(stream, &response)
+}
+
+fn bind_socket(
+    path: &std::path::Path,
+    parent_mode: u32,
+    socket_mode: u32,
+) -> io::Result<UnixListener> {
+    use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "controller socket path must be absolute",
+        ));
+    }
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "controller socket has no parent",
+        )
+    })?;
+    match std::fs::symlink_metadata(parent) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "controller socket parent is not a regular directory",
+            ));
+        }
+        Ok(_) => {
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(parent_mode))?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(parent)?;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(parent_mode))?;
+        }
+        Err(error) => return Err(error),
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => match UnixStream::connect(path) {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "controller socket already has a live listener",
+                ));
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                ) =>
+            {
+                std::fs::remove_file(path)?;
+            }
+            Err(error) => return Err(error),
+        },
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "controller socket path is occupied",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(socket_mode))?;
+    Ok(listener)
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

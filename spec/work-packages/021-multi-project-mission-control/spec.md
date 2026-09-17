@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-11'
+updated: '2026-09-17'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
@@ -49,6 +49,15 @@ package on 2026-08-29; deferred physical-macOS release proof remains a final
 gate, not an implementation entry condition.
 
 ## Goals and non-goals
+
+The owner's 2026-09-17 correction requires independent Controller connection
+handling under the existing WP-021 authority. Given stalled Docker/recovery
+work or a slow client, when another client connects, then health and quota
+remain responsive and accepted registration waits for its real result without
+a lock-contention failure. Fresh/Delete wait expiry and disconnect still
+remove availability independently. This changes neither the wire contract nor
+the single authority for durable state; the precise bounds and test intent are
+in SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER and TC-CON-HOST-CONTROL-002.
 
 The owner activated a bounded direct Codex Remote pairing amendment on
 2026-09-04. The authoritative phone route must reach the existing environment
@@ -605,6 +614,11 @@ single WP-021 result.
 ## Spec delta
 
 ## ADDED
+
+- The Controller connection correction tracks the directly amended existing
+  `SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER` and `TC-CON-HOST-CONTROL-002`
+  from the supporting archive. This preserves the connection-isolation
+  contract and tests at their canonical paths without adding an interface.
 
 - The automatic-launch continuation tracks directly amended existing
   `FR-RADIO-001-BINDING`, `FR-RADIO-002-SLACK-SOCKET`,

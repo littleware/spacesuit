@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-11'
+updated: '2026-09-17'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -552,3 +552,24 @@ T011 implementation and available automated/packaging checks are complete.
 [Automatic launch validation](handoff.md#automatic-launch-validation-2026-09-11)
 records exact commands, recovery coverage, fixture provenance and native/live
 claims that remain unproved. This does not accept the broader release gates.
+
+### T012 - Isolate Controller connections from lifecycle execution
+- Depends on: [T005, T011]
+- Impacts:
+  - Requirements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003]
+  - Specs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-HOST-CONTROL-002]
+- Steps:
+  1. Record the reproduced service-lock contention and validate the owner's
+     bounded independent-connection amendment before implementation.
+  2. Separate bounded connection handling and committed health/quota reads
+     from one queued state owner, preserving exact completion and wait leases.
+  3. Prove blocked provider/recovery and slow-client isolation, delayed real
+     completion, lease expiry/disconnect, overload and owner-failure behavior.
+  4. Run package acceptance, build the matching Controller candidate, and
+     repeat native Windows launch before declaring PR #86 merge-ready.
+- Definition of done:
+  - Recovery and Docker work cannot cause connection contention failures;
+    registration acknowledges only its actual result, and live wait authority
+    expires independently. Native qualification remains explicit until passed.

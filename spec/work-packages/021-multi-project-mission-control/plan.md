@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-11'
+updated: '2026-09-17'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
 requirements_impacted: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
@@ -41,6 +41,22 @@ The implementation must still satisfy this package's front door and preserve
 the existing job, delivery, deduplication, and history identities.
 
 ## Architecture delta and footprint
+
+The 2026-09-17 Controller correction separates the existing socket acceptors
+and bounded connection handlers from one queued state owner. That owner alone
+executes persistence, Docker operations and recovery; a short in-memory
+publication lock protects validated capability snapshots, never provider I/O.
+Connection-owned Fresh wait leases fence cached availability even while the
+owner is blocked. Queued requests take precedence over background recovery.
+Replace the current shared service mutex and contention rejection in the
+Controller binary, using one private server module and its focused tests plus
+the existing provider recovery comment. Expect approximately 400–600 server
+production lines replacing approximately 370, with no new dependency,
+process, socket, store, public field or CLI retry. Validate this bounded
+amendment before source; prove blocked-work and slow-client isolation, lease
+loss, actual completion, overload bounds and unchanged ownership before the
+full package checks. Native Windows repeated-launch qualification remains
+required and cannot be inferred from Linux tests.
 
 The owner-approved Fresh increment adds one opt-in ordinary-user native launch
 worker in the existing executable, one protected local registration record

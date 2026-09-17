@@ -328,3 +328,64 @@ this development environment. Full Slack Web/iPhone and native cached-controller
 launch journeys, physical macOS/Windows, remaining architectures and disruptive
 fault/recovery cells remain separate. Deliberate later installation must follow
 the plan's protected snapshot and quiescence procedure. G8R/G10/G9 stay open.
+
+## Controller connection isolation (2026-09-17)
+
+The latest native Windows launch reached environment Ready and Radio Ready,
+but remote lifecycle returned `OPS_BACKEND_FAILURE`. The Controller used one
+service mutex for recovery, Docker inspection and request processing. Admin
+requests returned unavailable on `try_lock` contention; health blocked on the
+same lock. Its acceptors also performed frame I/O inline. An exact retained
+import failed with unavailable and later succeeded unchanged. Five of twelve
+read-only quota probes failed on contention; their handler does no Docker work.
+This identifies the reproduced defect without claiming a stack trace of the
+original native failure.
+
+T012 replaces that mutex with one state owner and a bounded request queue.
+The two existing acceptors dispatch bounded connection handlers; health and
+quota read committed data independently. Registration acknowledges its real
+result after publication. A connection-owned Fresh wait lease masks stale
+availability after disconnect/expiry even while the owner is blocked. Existing
+protocols, durable stores, fences and CLI retry constants remain unchanged.
+The new private server module has 553 production lines replacing approximately
+370; six focused tests cover blocked work/partial frames, completion, lease
+loss, second-wait rejection, capacity, invalid frames and owner loss.
+
+Validation and deployment evidence:
+
+- Trusted full canonical validation passed before implementation, against
+  base `47c11371e0a3f6e91d8a1f723a290c3b034ee419` and the unchanged enforcement
+  root recorded above. Repeat the committed-head check before publishing.
+- `cargo fmt --all -- --check` and
+  `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+  passed. `cargo test --locked --workspace --all-targets --all-features --quiet`
+  passed **1,067 tests**, with **15 existing ignored tests**.
+- The normal Runtime Controller Dockerfile built
+  `spacesuit-runtime-controller:pr86-connections-20260917`, image ID
+  `sha256:4e56deb4e746a4703f67c3cc1f90256d97a9dea853da185b7e9d52fd6b56365c`.
+- A disposable container probe copied the original consistent Controller
+  backup and held a Docker subprocess on a FIFO, without an engine socket.
+  The prior image returned quota unavailable and blocked health beyond two
+  seconds. The candidate returned quota/health in 121/128 ms including Docker
+  exec overhead, held registration pending, then committed it after release.
+  Both probe containers and copied volumes were removed. The final rebuild
+  retained the identical executable and runtime platform manifest; only its
+  build attestation changed the selected image index identity.
+- Stopped the sole Controller writer, retained an additional labelled state
+  backup, and replaced only the Controller through the existing Compose
+  service with the same Windows target, privileges, isolation and volumes.
+  The original three backups remain intact. The installed candidate is healthy;
+  its Windows configured-image record now selects this candidate.
+- Against the real mounted engine, **12 exact retained imports**, **12 health
+  requests** and **12 quota requests** all succeeded concurrently. Health took
+  133–149 ms, quota 143–175 ms and imports 870–1,057 ms, including Docker exec
+  overhead. All three retained profiles/environments and backend realizations
+  remained unchanged; the selected profile/environment/process generations
+  stayed 27/8/15. These probes used the current exact import and did not finish
+  native or Hub registration bookkeeping on the host's behalf.
+
+The remaining PR #86 merge condition is the corrected native Windows first
+and repeated launch through the pinned `.git/pr86-native-verify.ps1`, including
+environment, Radio and remote-lifecycle Ready with the same environment
+generation. Linux/container evidence does not substitute for that result.
+No new Slack messages were sent. Broader release qualification remains open.
