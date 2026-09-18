@@ -62,6 +62,11 @@ restore exactly those container IDs that were running before the backup, even
 after a partial stop or copy failure. Inject failures at these boundaries and
 at Controller installation; retain original backup volumes and failed results.
 This adds no product code, contract, runtime resource, dependency or retry.
+The subsequent instrumented Windows run passed Controller installation and
+first/repeated launch with all required services Ready and identities reused
+between launches. Both matched candidate services are now installed and healthy.
+That result completes the native launch check; it does not identify the earlier
+lock holder or justify a speculative product change.
 
 The 2026-09-17 Controller correction separates the existing socket acceptors
 and bounded connection handlers from one queued state owner. That owner alone

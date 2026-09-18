@@ -28,11 +28,13 @@ lifecycle-profile registry. Direct client discovery and connection to a running
 owned app-server do not require registration synchronization.
 
 The installed environment carrying the owner's phone session remains running.
-The 2026-09-18 native attempt installed the candidate Hub but failed before
-Controller installation; the previous Controller was restored healthy. See the
-latest investigation below. Physical macOS/Windows qualification, disruptive
-native fault tests and aggregate
-G8R/G10/G9 acceptance remain separate.
+The latest 2026-09-18 native Windows run passed Controller installation and
+first/repeated launch with environment, Radio and remote lifecycle Ready.
+Both matched candidate services are healthy; the repeated launch reused the
+same environment and app-server identities/generations. The earlier native
+installation-lock holder remains unidentified, and the PR stays draft pending
+that investigation. Broader physical-platform qualification, disruptive native
+fault tests and aggregate G8R/G10/G9 acceptance remain separate.
 
 ## Container continuation
 
@@ -508,8 +510,8 @@ passed the native Windows MSVC release build and configuration validation. It
 completed new protected backups and installed the matched candidate Hub. The
 next command, `radio remote-lifecycle enable`, failed with
 `OPS_INVALID_REQUEST: environment state is being changed by another operation`.
-Neither first nor repeated launch ran. Native compilation is now proved;
-native launch qualification is still blocked.
+Neither first nor repeated launch ran in that attempt. Native compilation was
+proved then; the later successful launch observation is recorded below.
 
 The error is emitted by `OperationsStore` on a failed nonblocking file-lock
 acquisition. This command takes `environment-set.lock` before selecting the
@@ -550,11 +552,12 @@ or terminate anything. A current file-user observation is not proof of the
 historical lock holder; an unavailable query or an empty result stays explicit.
 The failed-verification receipt also includes a current lock observation.
 
-The accompanying PowerShell tests pass nine scenarios in the isolated Linux
+The accompanying PowerShell tests pass ten scenarios in the isolated Linux
 PowerShell container: success, partial stop, copy failure, restoration failure,
 Controller installation failure, an originally stopped service, reuse of
-completed backups, rejection of replaced app-server identity, and diagnostic-only
-execution. The C# interop declaration compiles there, but the native Windows
+completed backups, rejection of replaced app-server identity, diagnostic-only
+execution, and diagnostic initialization failure before external effects.
+The C# interop declaration compiles there, but the native Windows
 lock fixture is explicitly skipped. Running this test script under Windows
 PowerShell 5.1 or PowerShell 7 also exercises that isolated native fixture;
 that native diagnostic test has not yet run. These tooling checks do not prove
@@ -578,10 +581,30 @@ initializes that query before any external command, so a failure observation
 does not first wait for C# compilation. A focused additional scenario proves
 initialization failure stops in preflight without any external effects.
 
-Next: run the instrumented verifier once to exercise Controller installation
-and first/repeated launch with its immediate post-failure lock observation.
-The existing source build cache and completed backups are reused. The query
-can identify only processes still present when sampled; a later successful
-run alone cannot establish the cause of the original contention. Make only
-the product correction supported by the resulting evidence, and do not mark
-PR #86 ready or merge it on the existing automated results.
+### Native Windows launch passed (2026-09-18)
+
+The owner ran the instrumented verifier with the project root supplied:
+`& '<project>\.git\pr86-native-verify.ps1' -ProjectPath '<project>'`.
+It reused the existing source build cache and completed protected backups,
+installed the candidate Controller, and passed both launch checks against
+unchanged product revision `1d2bcc612582276bf54654bbecc0a8fdb77ab931`:
+
+- First and repeated launch: environment, Radio and remote lifecycle Ready.
+- Repeated launch: same environment ID/generation and app-server
+  instance ID/process generation as the first launch.
+- Hub image: `sha256:d4a184d19578e4132229a474ccbdad8f5d54185b3e49af761f8e25c3771776c5`.
+- Controller image: `sha256:385618ccb5c2455ad13c5b72628eb623f4827521a679d0f577a8f7a1b26076b2`.
+
+The saved native receipt was read independently through the mounted engine.
+Live inspection confirmed both services healthy on those exact images and
+both existing project containers still running with their prior container IDs.
+The isolated verifier does not replace the globally installed Windows CLI.
+
+This passes T013's native first/repeated-launch cell. It does not identify the
+historical competing Windows process: this run needed no failure observation,
+and no product lock change was made. The bounded query can observe only current
+file users, so neither this success nor the earlier empty query establishes
+that the original contention has been corrected. Keep that investigation open
+and PR #86 draft/unmerged; no additional idle diagnostic or blind repeat run
+can supply the missing historical evidence. Broader release qualification and
+the isolated native held-lock diagnostic fixture remain unproved.

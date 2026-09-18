@@ -57,8 +57,11 @@ pre-existing container IDs and reports the failure without claiming launch
 success. Native lock contention must be investigated with bounded metadata;
 an unavailable or empty owner observation does not identify the historical
 lock holder. Diagnostic mode performs no build or installation and does not
-change service state. The 2026-09-18 Windows run passed compilation but failed
-before launch; it does not complete the native acceptance cell.
+change service state. The first 2026-09-18 Windows run failed before launch;
+the subsequent instrumented run passed first/repeated launch with environment,
+Radio and remote lifecycle Ready and unchanged identities between launches.
+This completes that native launch cell, but does not identify the original
+competing process or establish a product correction for the contention.
 
 On 2026-09-17 the owner explicitly approved replacing duplicated lifecycle
 registration with one Controller-owned runtime inventory and independent client
