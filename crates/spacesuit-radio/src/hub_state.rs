@@ -2128,6 +2128,7 @@ impl HubState {
 
     /// Durably accept one exact Hub-owned lifecycle operation. Exact provider
     /// redelivery is idempotent; identity reuse with changed content is not.
+    #[cfg(any(unix, test))]
     pub(crate) fn accept_lifecycle_job(
         &mut self,
         job: HubLifecycleJob,
@@ -2856,6 +2857,7 @@ impl HubState {
             .ok_or_else(|| error(RadioErrorCode::Binding, "lifecycle job is missing"))
     }
 
+    #[cfg(any(unix, test))]
     fn validate_new_lifecycle_job(&self, job: &HubLifecycleJob) -> Result<(), RadioError> {
         self.projects.get(&job.project_id).ok_or_else(|| {
             error(
@@ -4010,6 +4012,7 @@ fn event_receipts_collide(receipts: &VecDeque<EventReceipt>) -> bool {
     })
 }
 
+#[cfg(any(unix, test))]
 fn same_lifecycle_ingress(left: &HubLifecycleJob, right: &HubLifecycleJob) -> bool {
     left.job_id == right.job_id
         && left.project_id == right.project_id
