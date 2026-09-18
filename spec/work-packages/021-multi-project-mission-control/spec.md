@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-17'
+updated: '2026-09-18'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
@@ -49,6 +49,16 @@ package on 2026-08-29; deferred physical-macOS release proof remains a final
 gate, not an implementation entry condition.
 
 ## Goals and non-goals
+
+Native qualification includes the installer failure path. Given existing
+running shared services, when verification temporarily stops them for retained
+state backup and a later step fails, then the backup scope restores their exact
+pre-existing container IDs and reports the failure without claiming launch
+success. Native lock contention must be investigated with bounded metadata;
+an unavailable or empty owner observation does not identify the historical
+lock holder. Diagnostic mode performs no build or installation and does not
+change service state. The 2026-09-18 Windows run passed compilation but failed
+before launch; it does not complete the native acceptance cell.
 
 On 2026-09-17 the owner explicitly approved replacing duplicated lifecycle
 registration with one Controller-owned runtime inventory and independent client

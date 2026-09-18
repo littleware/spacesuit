@@ -603,3 +603,13 @@ are complete. [Runtime authority validation](handoff.md#one-runtime-authority-an
 records the migration, recovery, direct API connection evidence and remaining
 native Windows first/repeated-launch qualification. The PR remains draft until
 that native check passes; broader release gates are not accepted by these tests.
+
+The 2026-09-18 native run passed MSVC compilation and Hub installation, then
+failed at the native installation lock before Controller installation or either
+launch. T013's native qualification remains blocked. Complete its verification
+tooling correction under the existing acceptance intent: preserve the source
+candidate, diagnose the actual competing native operation, restore pre-backup
+service state on every backup exit, and inject partial-stop, copy, restoration
+and post-backup installation failures. Keep protected backups intact and
+unproved Windows observations explicit. Do not add speculative product retries
+or treat a later uncontended success as identification of this failure's owner.

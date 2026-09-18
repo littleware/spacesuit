@@ -28,8 +28,10 @@ lifecycle-profile registry. Direct client discovery and connection to a running
 owned app-server do not require registration synchronization.
 
 The installed environment carrying the owner's phone session remains running.
-This PR prepares a tested candidate for deliberate later installation; physical
-macOS/Windows qualification, disruptive native fault tests and aggregate
+The 2026-09-18 native attempt installed the candidate Hub but failed before
+Controller installation; the previous Controller was restored healthy. See the
+latest investigation below. Physical macOS/Windows qualification, disruptive
+native fault tests and aggregate
 G8R/G10/G9 acceptance remain separate.
 
 ## Container continuation
@@ -486,8 +488,8 @@ Validation performed:
   attempt is unproved because this Linux environment lacks the MinGW C compiler;
   native compilation and execution remain part of the pinned Windows verifier.
 
-The candidate images are prepared, not installed by this continuation. The
-Windows `.git/pr86-native-verify.ps1` is updated to the published source and
+At the end of the 2026-09-17 continuation, candidate images were prepared, not
+installed. The Windows `.git/pr86-native-verify.ps1` was updated to the published source and
 matched images, takes a new protected backup, and uses normal product commands
 for installation. It checks first/repeated environment, Radio and lifecycle
 Ready, plus unchanged environment and app-server identities/generations. The
@@ -498,3 +500,68 @@ launch succeeds.** The current container has the engine socket but cannot
 execute Windows host binaries; mounted-engine/API/migration checks do not prove
 that complete native journey. Broader release qualification remains open.
 No Slack message was sent and no user environment was restarted or deleted.
+
+## Native installation lock investigation (2026-09-18)
+
+The owner's run of product revision `1d2bcc612582276bf54654bbecc0a8fdb77ab931`
+passed the native Windows MSVC release build and configuration validation. It
+completed new protected backups and installed the matched candidate Hub. The
+next command, `radio remote-lifecycle enable`, failed with
+`OPS_INVALID_REQUEST: environment state is being changed by another operation`.
+Neither first nor repeated launch ran. Native compilation is now proved;
+native launch qualification is still blocked.
+
+The error is emitted by `OperationsStore` on a failed nonblocking file-lock
+acquisition. This command takes `environment-set.lock` before selecting the
+Docker target or entering Controller setup; its image selection remained the
+previous image. Rebuilding the exact source on Linux and holding that lock in
+a separate process reproduced the exact error and exit 2 with no Docker call.
+Releasing the lock let the same command reach Docker. The guard already
+explicitly unlocks on drop. Ordinary native SSH endpoint verification and
+native lifecycle operations use the same lock, but this historical log does
+not identify the competing Windows process. Do not label it a stale
+registration, leaked lock, SSH process or Controller-loop failure without
+further evidence, and do not add speculative retries.
+
+The old verifier also had a confirmed cleanup defect: after stopping services
+for backup it restored them only if the copy failed. Thus the later CLI error
+left the prior Controller stopped. Its retained state had no pending operation
+or Fresh claim, and its old format remained readable by the original image.
+Starting that exact retained Controller restored healthy service without
+restarting either project environment. The candidate Hub remains healthy;
+the original protected backup volumes remain untouched.
+
+The verifier is now reviewable in
+`tests/platform/windows/pr86-native-verify.ps1`. Its backup scope restores only
+the exact container IDs that were running before backup on success or failure,
+including a partial stop. It reports restoration failures and attempts the
+other restorations. A subsequent CLI lock rejection therefore leaves these
+services running. Installation failures have separate Hub/Controller phase
+labels. Existing complete backups are
+reused without a stop or copy. It still pins the unchanged product source and
+matched images; no product retry, delay, lock bypass or lifecycle change is
+included in this investigation.
+
+`-Diagnose` queries only the existing native state lock and bounded current
+file-user metadata using Windows Restart Manager. It reports PID, process name,
+start time and an allowlisted Spacesuit operation name, never raw command
+arguments, selectors or credentials. It does not build, install, stop, restart
+or terminate anything. A current file-user observation is not proof of the
+historical lock holder; an unavailable query or an empty result stays explicit.
+The failed-verification receipt also includes a current lock observation.
+
+The accompanying PowerShell tests pass nine scenarios in the isolated Linux
+PowerShell container: success, partial stop, copy failure, restoration failure,
+Controller installation failure, an originally stopped service, reuse of
+completed backups, rejection of replaced app-server identity, and diagnostic-only
+execution. The C# interop declaration compiles there, but the native Windows
+lock fixture is explicitly skipped. Running this test script under Windows
+PowerShell 5.1 or PowerShell 7 also exercises that isolated native fixture;
+that native diagnostic test has not yet run. These tooling checks do not prove
+the owner's native launch or identify their competing operation.
+
+Next: obtain the Windows lock observation, identify/reproduce the competing
+native operation, then make only the correction supported by that evidence.
+Do not rerun the complete build/installation merely to see whether contention
+has disappeared, and do not mark PR #86 ready or merge it on the existing
+automated results.

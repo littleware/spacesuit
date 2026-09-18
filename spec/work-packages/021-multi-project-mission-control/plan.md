@@ -42,6 +42,27 @@ the existing job, delivery, deduplication, and history identities.
 
 ## Architecture delta and footprint
 
+The 2026-09-18 native verification failed before either launch: Hub installation
+succeeded, then the CLI rejected Controller enablement at the existing native
+environment-set lock. The retained Controller image selection did not change.
+The old verifier left the previously stopped Controller down because its
+recovery covered backup errors only. Restore that exact workload and correct
+the verification tooling before drawing conclusions about runtime inventory.
+Keep the candidate product unchanged pending evidence identifying the competing
+native operation; do not infer an owner from an empty persistent lock file or
+add acquisition retries. Track the existing PowerShell verifier and a focused
+test beside the other platform tests (approximately 400–600 lines including
+the existing script). Include an isolated Windows file-lock fixture in that
+test; only Windows execution can establish its native result. This fixture
+does not identify the owner's historical lock holder or pass native launch
+qualification. Add a diagnostic-only mode that queries the existing
+Windows lock and bounded process metadata, without building, installing,
+restarting, terminating processes, or reading credentials. Backup cleanup must
+restore exactly those container IDs that were running before the backup, even
+after a partial stop or copy failure. Inject failures at these boundaries and
+at Controller installation; retain original backup volumes and failed results.
+This adds no product code, contract, runtime resource, dependency or retry.
+
 The 2026-09-17 Controller correction separates the existing socket acceptors
 and bounded connection handlers from one queued state owner. That owner alone
 executes persistence, Docker operations and recovery; a short in-memory
