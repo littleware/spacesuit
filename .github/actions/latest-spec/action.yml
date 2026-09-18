@@ -1,0 +1,61 @@
+name: Fetch the latest private specification
+description: Materialize the current private spec main for contract tests
+inputs:
+  ssh-key:
+    description: Read-only deploy key for example/specifications
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check out the current specification main
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        repository: example/specifications
+        ref: main
+        path: .spacesuit-spec-inputs
+        ssh-key: ${{ inputs.ssh-key }}
+        persist-credentials: false
+
+    - name: Materialize canonical paths and record the fetched revision
+      shell: python {0}
+      run: |
+        import io
+        import os
+        from pathlib import Path, PurePosixPath
+        import shutil
+        import stat
+        import subprocess
+        import tarfile
+
+        workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+        source = workspace / ".spacesuit-spec-inputs"
+        if source.is_symlink() or source.resolve() != source:
+            raise RuntimeError("The specification checkout must be a real workspace directory")
+        command = ["git", "-C", str(source)]
+        revision = subprocess.check_output(command + ["rev-parse", "HEAD"], text=True).strip()
+        payload = subprocess.check_output(command + ["archive", "--format=tar", "HEAD", "spec"])
+        with tarfile.open(fileobj=io.BytesIO(payload)) as archive:
+            for member in archive.getmembers():
+                if member.isdir():
+                    continue
+                path = PurePosixPath(member.name)
+                if not member.isfile() or path.is_absolute() or ".." in path.parts or path.parts[0] != "spec":
+                    raise RuntimeError("Unexpected specification archive entry")
+                target = (workspace / member.name).resolve()
+                if not target.is_relative_to(workspace / "spec"):
+                    raise RuntimeError("Specification path escaped its canonical directory")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.extractfile(member).read())
+        def remove_readonly(function, path, exception):
+            target = Path(path)
+            if not isinstance(exception[1], PermissionError) or not target.resolve().is_relative_to(source):
+                raise exception[1]
+            target.chmod(target.stat().st_mode | stat.S_IWUSR)
+            function(path)
+
+        # Git pack files are read-only on Windows. Retry only permission failures
+        # inside the resolved task-owned checkout.
+        shutil.rmtree(source, onerror=remove_readonly)
+        print(f"Using latest example/specifications main: {revision}")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write(f"Specification: `example/specifications@main` (`{revision}`).\n")

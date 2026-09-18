@@ -9,9 +9,16 @@ Spacesuit product.
   directly; do not restate product requirements, architecture, gates,
   testcase details, or work-package status here.
 - `spec/_generated/` contains disposable derived views, never authored truth.
+- Canonical specifications are maintained in the private
+  `example/specifications` repository. This product repository's `/spec/` is an
+  ignored working copy. Never stage, commit, or publish its contents or a
+  specification transport archive in the product repository.
+- Before implementation validation, fetch the latest `main` from the private
+  specification repository and refresh the local inputs without overwriting
+  uncommitted work. Do not pin specification revisions; record the fetched
+  revision in the result. A failed fetch must not silently use a stale copy.
 - Consult `spec/README.md` for the specification tree's current lifecycle and
-  storage policy. Do not assume canonical specification files should be staged,
-  committed, moved, or published.
+  storage policy.
 - If canonical artifacts conflict, stop and report the exact conflict. Do not
   choose one silently or weaken an invariant to continue.
 

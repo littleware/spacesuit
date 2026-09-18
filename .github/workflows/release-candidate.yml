@@ -73,6 +73,11 @@ jobs:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
 
+      - name: Fetch the latest private specification for contract tests
+        uses: ./.github/actions/latest-spec
+        with:
+          ssh-key: ${{ secrets.SPACESUIT_SPEC_READ_KEY }}
+
       - name: Select the pinned Rust toolchain
         shell: pwsh
         run: |
