@@ -112,19 +112,120 @@ jobs:
           cargo test --locked --workspace --all-features
           exit $LASTEXITCODE
 
-  image:
-    name: Build and scan the multi-architecture candidate images
+  build-platforms:
+    name: Build candidate images on native ${{ matrix.architecture }}
     needs: source
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out the frozen revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+
+      - name: Derive unique candidate tags
+        id: identity
+        shell: bash
+        env:
+          SHORT_REVISION: ${{ needs.source.outputs.short_revision }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          reference="ghcr.io/${owner}/spacesuit"
+          radio_hub_reference="ghcr.io/${owner}/spacesuit-radio-hub"
+          runtime_controller_reference="ghcr.io/${owner}/spacesuit-runtime-controller"
+          candidate="candidate-$SHORT_REVISION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCHITECTURE"
+          echo "reference=$reference" >> "$GITHUB_OUTPUT"
+          echo "radio_hub_reference=$radio_hub_reference" >> "$GITHUB_OUTPUT"
+          echo "runtime_controller_reference=$runtime_controller_reference" >> "$GITHUB_OUTPUT"
+          echo "tags=$reference:$candidate" >> "$GITHUB_OUTPUT"
+          echo "radio_hub_tags=$radio_hub_reference:$candidate" >> "$GITHUB_OUTPUT"
+          echo "runtime_controller_tags=$runtime_controller_reference:$candidate" >> "$GITHUB_OUTPUT"
+          printf 'Candidate tag: `%s`\n\nThis workflow does not publish final release aliases or accept a release gate.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Authenticate to GHCR when publishing
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the pinned Debian 13 slim image
+        id: build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: images/base/Dockerfile
+          platforms: linux/${{ matrix.architecture }}
+          provenance: mode=max
+          pull: true
+          push: ${{ github.event_name == 'push' || inputs.publish_image }}
+          sbom: true
+          tags: ${{ steps.identity.outputs.tags }}
+          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
+          build-args: |
+            CODEX_RELEASE=${{ needs.source.outputs.codex_release }}
+
+      - name: Build the containerized Radio Hub image
+        id: radio-hub-build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: images/radio-hub/Dockerfile
+          platforms: linux/${{ matrix.architecture }}
+          provenance: mode=max
+          pull: true
+          push: ${{ github.event_name == 'push' || inputs.publish_image }}
+          sbom: true
+          tags: ${{ steps.identity.outputs.radio_hub_tags }}
+          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
+
+      - name: Build the containerized Runtime Controller image
+        id: runtime-controller-build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: images/runtime-controller/Dockerfile
+          platforms: linux/${{ matrix.architecture }}
+          provenance: mode=max
+          pull: true
+          push: ${{ github.event_name == 'push' || inputs.publish_image }}
+          sbom: true
+          tags: ${{ steps.identity.outputs.runtime_controller_tags }}
+          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
+
+  image:
+    name: Assemble and scan every candidate platform
+    needs:
+      - source
+      - build-platforms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     outputs:
-      image_digest: ${{ steps.build.outputs.digest }}
+      image_digest: ${{ steps.merge.outputs.base }}
       image_reference: ${{ steps.identity.outputs.reference }}
-      radio_hub_digest: ${{ steps.radio-hub-build.outputs.digest }}
-      runtime_controller_digest: ${{ steps.runtime-controller-build.outputs.digest }}
+      radio_hub_digest: ${{ steps.merge.outputs.radio_hub }}
+      runtime_controller_digest: ${{ steps.merge.outputs.runtime_controller }}
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -152,9 +253,6 @@ jobs:
           echo "runtime_controller_tags=$runtime_controller_reference:$candidate" >> "$GITHUB_OUTPUT"
           printf 'Candidate tag: `%s`\n\nThis workflow does not publish final release aliases or accept a release gate.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
@@ -166,49 +264,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build the pinned Debian 13 slim image
-        id: build
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
-        with:
-          context: .
-          file: images/base/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          provenance: mode=max
-          pull: true
-          push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
-          tags: ${{ steps.identity.outputs.tags }}
-          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
-          build-args: |
-            CODEX_RELEASE=${{ needs.source.outputs.codex_release }}
-
-      - name: Build the containerized Radio Hub image
-        id: radio-hub-build
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
-        with:
-          context: .
-          file: images/radio-hub/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          provenance: mode=max
-          pull: true
-          push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
-          tags: ${{ steps.identity.outputs.radio_hub_tags }}
-          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
-
-      - name: Build the containerized Runtime Controller image
-        id: runtime-controller-build
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
-        with:
-          context: .
-          file: images/runtime-controller/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          provenance: mode=max
-          pull: true
-          push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
-          tags: ${{ steps.identity.outputs.runtime_controller_tags }}
-          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
+      - name: Assemble unique multi-architecture candidates from immutable inputs
+        id: merge
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        shell: bash
+        env:
+          BASE_REFERENCE: ${{ steps.identity.outputs.reference }}
+          RADIO_HUB_REFERENCE: ${{ steps.identity.outputs.radio_hub_reference }}
+          RUNTIME_CONTROLLER_REFERENCE: ${{ steps.identity.outputs.runtime_controller_reference }}
+          SHORT_REVISION: ${{ needs.source.outputs.short_revision }}
+        run: |
+          set -euo pipefail
+          candidate="candidate-$SHORT_REVISION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for component in base radio_hub runtime_controller; do
+            reference_key="${component^^}_REFERENCE"
+            reference="${!reference_key}"
+            sources=()
+            for architecture in amd64 arm64; do
+              if ! digest="$(docker buildx imagetools inspect "$reference:$candidate-$architecture" --format '{{.Manifest.Digest}}')"; then
+                echo "Cannot resolve the $architecture candidate for this attempt; re-run all jobs to build both architectures." >&2
+                exit 1
+              fi
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+              sources+=("$reference@$digest")
+            done
+            docker buildx imagetools create --tag "$reference:$candidate" "${sources[@]}"
+            digest="$(docker buildx imagetools inspect "$reference:$candidate" --format '{{.Manifest.Digest}}')"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "$component=$digest" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Resolve every published candidate platform digest
         id: platforms
@@ -216,11 +300,11 @@ jobs:
         shell: bash
         env:
           BASE_REFERENCE: ${{ steps.identity.outputs.reference }}
-          BASE_DIGEST: ${{ steps.build.outputs.digest }}
+          BASE_DIGEST: ${{ steps.merge.outputs.base }}
           RADIO_HUB_REFERENCE: ${{ steps.identity.outputs.radio_hub_reference }}
-          RADIO_HUB_DIGEST: ${{ steps.radio-hub-build.outputs.digest }}
+          RADIO_HUB_DIGEST: ${{ steps.merge.outputs.radio_hub }}
           RUNTIME_CONTROLLER_REFERENCE: ${{ steps.identity.outputs.runtime_controller_reference }}
-          RUNTIME_CONTROLLER_DIGEST: ${{ steps.runtime-controller-build.outputs.digest }}
+          RUNTIME_CONTROLLER_DIGEST: ${{ steps.merge.outputs.runtime_controller }}
         run: |
           set -euo pipefail
           for component in base radio_hub runtime_controller; do

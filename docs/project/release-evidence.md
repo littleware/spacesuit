@@ -38,9 +38,15 @@ qualification is claimed here.
 
 The candidate workflow resolves one source revision and one official Codex
 release, then builds the base, Radio Hub, and Runtime Controller for Linux
-AMD64 and ARM64. Published candidates use a unique source/run/attempt tag.
+AMD64 and ARM64 on native architecture runners. Each architecture uses its
+own candidate tag; publication combines their immutable inputs into the
+multi-architecture candidate. Published candidates use a unique
+source/run/attempt tag.
 Version-tag triggers also create candidates; this workflow cannot move
 `latest`, major, minor, or final version aliases.
+
+Use **Re-run all jobs** when retrying a candidate, so both architecture builds
+belong to the new attempt. Assembly fails if either input is unavailable.
 
 When candidate publication is enabled, each of the six immutable platform
 images is scanned for OS/library vulnerabilities and secrets. Unfixed
