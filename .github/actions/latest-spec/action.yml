@@ -15,7 +15,6 @@ runs:
         path: .spacesuit-spec-inputs
         ssh-key: ${{ inputs.ssh-key }}
         persist-credentials: false
-        sparse-checkout: spec
 
     - name: Materialize canonical paths and record the fetched revision
       shell: python {0}
