@@ -38,6 +38,11 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
+      - name: Fetch the latest private specification for contract tests
+        uses: ./.github/actions/latest-spec
+        with:
+          ssh-key: ${{ secrets.SPACESUIT_SPEC_READ_KEY }}
+
       - name: Record the native cell
         run: |
           uname -a
