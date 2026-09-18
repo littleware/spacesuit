@@ -9,6 +9,7 @@ RUN cargo build --locked --release --package spacesuit-radio --bin spacesuit-rad
 FROM debian:13-slim
 
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes \
     && apt-get install --yes --no-install-recommends ca-certificates openssh-client tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 spacesuit \
