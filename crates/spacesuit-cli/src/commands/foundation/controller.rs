@@ -23,7 +23,7 @@ use spacesuit_provider_docker::{
     RemoteTunnel,
 };
 
-use crate::commands::{CommandError, extensions::operations, runtime};
+use crate::commands::{CommandError, extensions::operations, radio, runtime};
 
 use super::launch::RemoteLifecycleLaunchStatus;
 use super::{
@@ -31,7 +31,9 @@ use super::{
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
-const CONTROLLER_CONTRACT_VERSION: &str = "1.4.0";
+// Older residents reconcile the removed Hub profile registry. The existing
+// managed upgrade path must replace them before delegating Radio activation.
+const CONTROLLER_CONTRACT_VERSION: &str = "1.6.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -223,6 +225,7 @@ struct ControlRequest {
 )]
 enum ControlAction {
     CheckProjectionSources,
+    ReconcileRadio {},
     Health,
     Shutdown,
     RecordNativeClient {
@@ -305,7 +308,7 @@ pub(crate) fn ensure(
                     )
                     .is_ok()
                 {
-                    return Ok(ControllerHandle { record: current });
+                    return reconcile_cached_radio(current, &paths.record, prepared);
                 }
                 thread::sleep(Duration::from_millis(100));
             }
@@ -331,7 +334,7 @@ pub(crate) fn ensure(
                 },
             )?;
             if response.projection_sources_match == Some(true) {
-                return Ok(ControllerHandle { record });
+                return reconcile_cached_radio(record, &paths.record, prepared);
             }
         }
         let _ = send_control(
@@ -381,6 +384,35 @@ pub(crate) fn ensure(
         thread::sleep(Duration::from_millis(100));
     }
     Err(HostControlError::backend_failure(true).into())
+}
+
+fn reconcile_cached_radio(
+    mut record: ControllerRecord,
+    record_path: &Path,
+    prepared: &PreparedProject,
+) -> Result<ControllerHandle, CommandError> {
+    if prepared.configuration.radio_enabled() {
+        radio::ensure_project_for_launch(
+            &prepared.configuration,
+            record.resources.owner_id.as_str(),
+        )?;
+        send_control(
+            &record,
+            ControlRequest {
+                token: record.control_token.clone(),
+                action: ControlAction::ReconcileRadio {},
+            },
+        )?;
+        record = read_record(record_path)?
+            .filter(|current| {
+                record_matches(current, prepared, &record.environment_instance_id)
+                    && current.process_id == record.process_id
+                    && current.control_token == record.control_token
+                    && current.radio == RadioLaunchStatus::ready()
+            })
+            .ok_or_else(|| HostControlError::backend_failure(false))?;
+    }
+    Ok(ControllerHandle { record })
 }
 
 fn run_controller(
@@ -489,6 +521,24 @@ fn controller_loop(
                 if !constant_time_equal(request.token.as_bytes(), record.control_token.as_bytes()) {
                     continue;
                 }
+                if matches!(request.action, ControlAction::ReconcileRadio {}) {
+                    let result = reconcile_controller_radio(
+                        record,
+                        record_path,
+                        launched,
+                        tunnel,
+                        configuration,
+                    );
+                    let _ = write_control_result(
+                        &mut stream,
+                        &ControlResponse {
+                            ok: result.is_ok(),
+                            projection_sources_match: None,
+                            authentication_refresh: None,
+                        },
+                    );
+                    continue;
+                }
                 if let ControlAction::RefreshAuthentication {
                     state_digest,
                     source_version,
@@ -563,6 +613,63 @@ fn controller_loop(
             Err(_) => return Err(HostControlError::backend_failure(true).into()),
         }
     }
+}
+
+fn reconcile_controller_radio(
+    record: &mut ControllerRecord,
+    record_path: &Path,
+    launched: &mut super::LaunchedProject,
+    tunnel: &RemoteTunnel,
+    configuration: &ConfigurationDocument,
+) -> Result<(), CommandError> {
+    if !configuration.radio_enabled() {
+        return Err(
+            HostControlError::invalid("Radio is not configured for this controller").into(),
+        );
+    }
+    let _environment_set = launched.active.lock_unchanged_environment()?;
+    launched
+        .active
+        .provider
+        .borrow_network_admission(
+            &launched.active.resources,
+            record.network_admission_epoch.as_ref(),
+        )
+        .map_err(runtime::provider_failure)?;
+    record.radio = RadioLaunchStatus::unavailable(None);
+    write_record(record_path, record)?;
+    let result = (|| {
+        let clients = super::launch::activate_environment_clients(
+            &mut launched.active,
+            Some(configuration),
+            &launched.runtime,
+            Some(&record.project_root),
+        )?;
+        tunnel.retarget(clients.process.clone())?;
+        launched.process = clients.process;
+        launched.desktop_ssh = clients.desktop_ssh;
+        launched.radio = clients.radio;
+        launched.remote_lifecycle = clients.remote_lifecycle;
+        if launched.active.fresh_registration().is_some() {
+            launched.retry_fresh_registration_locked()?;
+        }
+        record.app_server = launched.process.clone();
+        record.desktop_ssh = launched.desktop_ssh.clone();
+        record.radio = launched.radio.clone();
+        record.remote_lifecycle = launched.remote_lifecycle.clone();
+        write_record(record_path, record)?;
+        if record.radio != RadioLaunchStatus::ready() {
+            return Err(HostControlError::backend_failure(false).into());
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        record.app_server.running = false;
+        record.radio = RadioLaunchStatus::unavailable(None);
+        record.remote_lifecycle = RemoteLifecycleLaunchStatus::unavailable(None);
+        let _ = write_record(record_path, record);
+    }
+    result
 }
 
 fn refresh_controller_authentication(
@@ -645,7 +752,9 @@ fn send_control_response(
 ) -> Result<ControlResponse, CommandError> {
     let timeout = if matches!(
         request.action,
-        ControlAction::RefreshAuthentication { .. } | ControlAction::CheckProjectionSources
+        ControlAction::RefreshAuthentication { .. }
+            | ControlAction::CheckProjectionSources
+            | ControlAction::ReconcileRadio {}
     ) {
         Duration::from_secs(5 * 60)
     } else {
@@ -1024,6 +1133,31 @@ mod tests {
         })
         .unwrap();
         assert_eq!(response, serde_json::json!({"ok": false}));
+    }
+
+    #[test]
+    fn private_radio_reconciliation_accepts_no_credentials_or_target_authority() {
+        let request = serde_json::to_value(super::ControlRequest {
+            token: "private-controller-token".to_owned(),
+            action: super::ControlAction::ReconcileRadio {},
+        })
+        .unwrap();
+        assert_eq!(
+            request["action"],
+            serde_json::json!({"kind": "reconcileRadio"})
+        );
+        assert!(serde_json::from_value::<super::ControlRequest>(request.clone()).is_ok());
+        for field in [
+            "credentials",
+            "projectId",
+            "environmentId",
+            "channelId",
+            "sourcePath",
+        ] {
+            let mut crossed = request.clone();
+            crossed["action"][field] = serde_json::json!("caller-supplied-authority");
+            assert!(serde_json::from_value::<super::ControlRequest>(crossed).is_err());
+        }
     }
 
     #[test]

@@ -1,0 +1,367 @@
+---
+id: SPEC-HOST-CONTROL-001-OPERATIONS
+aliases: []
+type: spec
+title: Operations lifecycle and ownership contract
+status: draft
+module: host-control
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-11'
+implements:
+- FR-HOST-CONTROL-001-COMMAND
+- FR-HOST-CONTROL-002-LIFECYCLE
+- FR-HOST-CONTROL-003-OWNERSHIP
+- FR-HOST-CONTROL-004-DURABILITY
+- FR-HOST-CONTROL-005-CONCURRENCY
+- FR-HOST-CONTROL-006-OPERATIONS
+- FR-HOST-CONTROL-008-RADIO
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-OPS-002
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-PRIV-001
+- NFR-PLATFORM-REL-001
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+interfaces:
+  provides: [IFC-HOST-CONTROL-OPERATIONS-001]
+  consumes:
+  - IFC-CONFIGURATION-POLICY-PLAN-001
+  - IFC-WORKSPACE-MANAGED-STATE-001
+  - IFC-PROJECTIONS-MATERIALIZATION-001
+  - IFC-CODEX-SESSION-001
+  - IFC-ENVIRONMENT-DEFINITION-001
+  - IFC-NETWORK-CONTROL-ENFORCEMENT-001
+  - IFC-BACKEND-DOCKER-PROVIDER-001
+  - IFC-KUBERNETES-TARGETS-ACCESS-001
+  - IFC-RADIO-PROVIDER-001
+  - IFC-RADIO-AGENT-DRIVER-001
+related_adrs: [ADR-003, ADR-007, ADR-012, ADR-013, ADR-022]
+---
+
+# SPEC-HOST-CONTROL-001-OPERATIONS: Operations lifecycle and ownership contract
+
+## Overview
+
+The native Rust launcher parses operational requests, coordinates
+modules and providers, journals lifecycle intent and receipts, owns identities,
+locks, leases, durability decisions, machine results, diagnostics, and
+cleanup, and terminates after bounded work or an explicitly attached native
+Codex client. When Radio is enabled, the launcher ensures or administers the
+installation-scoped Hub workload and exits. Optional remote lifecycle uses the
+separate Runtime Controller defined by its own closed contract.
+The Hub's private administration/state-owner path is isolated from its
+provider, agent-session/app-server, and Controller live-I/O worker, so a
+one-shot launcher never waits on unrelated external I/O.
+
+## Public interfaces
+
+- Provides: `IFC-HOST-CONTROL-OPERATIONS-001`.
+- Consumes: all resolved component contracts and the selected provider.
+
+## Detailed behavior
+
+The owner-approved deletion/reconnect amendment in `ADR-024` adds explicit
+`storage.workspace` and `storage.codex_home` choices. Each managed connection
+loads the current project document and eligible sources. Native-client model,
+effort, service tier, and applicable explicit upstream settings use that
+document with explicit invocation overrides taking precedence. Environment
+configuration is staged and activated before readiness. A changed immutable
+container setting uses exact owned replacement with workspace/Codex-state
+transfer; a copied/generated projection is re-materialized at this connection
+boundary. A changed acquisition selector does not reset an existing checkout.
+Strong-controller reuse performs refresh even when only source contents changed.
+Container-local destruction is coupled to compute, and omitted granular
+scopes must remain intact or the destructive request is rejected.
+
+1. Discover the project and environment identity without reading project
+   content for command construction; parse exactly one closed discriminated
+   operation and one closed global, project, or environment scope without shell
+   interpolation. Initialization is project-scoped; global maintenance carries
+   no fabricated environment identity. Reject unknown kinds, fields, invalid
+   action or scope combinations, sentinel identities, or command options that
+   attempt to grant authority before journaling or mutation.
+   Require the accepted plan fingerprint exactly for plan-consuming operation
+   families and forbid it for plan-free operations. Require destructive
+   authorization exactly for reset, recreate, recovery apply, and garbage-
+   collection apply; verify its binding to the operation, scope, and plan
+   before journaling. Removal instead uses its closed selection, ownership-
+   proven preview, interactive confirmation or `--yes`, and no public
+   authorization-token field.
+   Authentication status may report redacted host-source availability at any
+   explicit scope without a plan; refresh is environment-scoped and bound to
+   that environment's accepted plan before host authentication is projected.
+   Capture the opaque authentication source and compare its complete bytes to
+   the current owned target before lifecycle mutation. An exact stable match
+   returns `unchanged: true` and `codexRestarted: false` without publication,
+   process restart, registration changes, connection closure, or state updates.
+   Compare through the existing secret-stdin boundary and return only equality;
+   never export target bytes or persist a credential hash. Validate target
+   ancestry, regular-file type, owner, mode, and stable metadata. A missing
+   target requires publication; an unsafe or indeterminate comparison fails
+   without mutation. Neither matching account identity nor prior source
+   metadata proves current equality, because Codex can renew the target itself.
+   A different available authentication snapshot replaces the exact app-server
+   process that caches the previous login. Capture the opaque source before
+   quiescence; an unavailable or unstable capture changes neither the target
+   nor the running process. Serialize against lifecycle changes, quiesce the
+   exact Radio route and retire its Controller registration through the
+   existing fences, stop the owned app-server, publish the snapshot atomically,
+   and start a strictly later app-server process generation. Reconnect the
+   existing Desktop SSH, Radio, and native network-controller transports to
+   that generation before reporting success. Preserve the container, network
+   namespace and admission epoch, workspace, Codex history, and unrelated
+   processes. If any required publication, restart, or reconnection fails,
+   return failure with the exact retained state available for supported local
+   recovery. A file-publication receipt alone is not refresh success. This
+   operation does not parse credential identity or freshness, initiate upstream
+   token refresh or login, or write credentials back to the host.
+   Radio exposes only local `enable`, `ensure`, `status`, provider-installation
+   registration, project-channel registration/detachment, `stop`, `disable`,
+   `panic`, `uninstall`, and remote-lifecycle enable/disable. Project
+   registration requires the exact accepted plan and immutable provider/project
+   identities. Enable resolves provider secret references into Hub-mounted files
+   without prompting. Remote-lifecycle enablement explicitly deploys the
+   privileged Controller; a later successful local `spacesuit launch` imports
+   that exact owned environment for observe and retained stop, plus restart
+   only when it uses default-allow networking.
+   Disabling remote lifecycle removes that authority without stopping healthy
+   environments. Uninstall alone requires destructive authorization. Provider
+   events, Hub payloads, and agent processes never enter this surface.
+   Local environment stop first marks an existing exact Hub route unavailable
+   and waits for its live worker to acknowledge quiescence before backend stop.
+   Local launch must exact-register and revalidate the realized route before
+   returning Radio ready.
+   A no-subcommand `spacesuit` invocation normalizes before dispatch to the
+   exact non-attaching `launch` request used by `spacesuit launch`; both forms
+   share discovery, plan compilation, create/reuse, official app-server launch,
+   errors, and output. `spacesuit launch --connect` or `-c` changes only the
+   closed attachment field and launches the installed native Codex client after
+   that same realization. No separate `connect` or `start` operation exists.
+   `spacesuit init` is the distinct plan-free `InitOperation`, scoped to the
+   project and normalized with template `spacesuit-default/9`. It renders the
+   frozen `init-template.yaml` contract into exactly six UTF-8 files:
+   `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`,
+   `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`,
+   `.devcontainer/devcontainer.json`, and `.devcontainer/.gitignore`. An explicit local-only source
+   renders an empty managed Git workspace declaration. Otherwise the renderer
+   requires one valid credential-free local Git `origin` and uses an explicit
+   typed ref, the current symbolic branch, or the exact detached commit. It
+   derives the stable project ID and obtains the image reference/digest only
+   from the installed build's verified signed compatibility manifest. It
+   performs no network, backend, environment, credential, or Codex-session
+   access. Preview carries the fully rendered bytes, byte length, content
+   digest, and ordered manifest digest. Atomic creation uses those identical
+   bytes, refuses every existing or conflicting target or ancestor, and
+   returns `InitializationOperationResult`, never an environment identity.
+   The environment-activating `launch`, `codex`, and `exec` commands discover
+   the nearest initialized ancestor when `--project` is omitted; their
+   `--project <path>` selects that exact project root and is required outside
+   an initialized project tree. `init --project <path>`
+   similarly selects its target root. For removal only, `--project` names an
+   existing registered project rather than a filesystem path. Omitted
+   environment sessions normalize to the literal ID `default`.
+2. Acquire the minimum lock, journal intent, compile or load the exact plan,
+   and preflight every dependency before credential-bearing work.
+3. Invoke component and provider operations with stable operation and
+   idempotency IDs, journal every observed receipt, and expose cancellable
+   progress at safe points.
+4. Reconcile interrupted state by inspecting receipts and exact provider
+   identities. Unknown state remains partial; it is never declared success.
+5. Maintain distinct `compute`, `workspace`, `codex-session`, `credentials`,
+   `caches`, `copied-input`, `runtime-overlay`, `service-state`,
+   `controller-journal`, `engine`, `radio-state`, `radio-spool`,
+   and `radio-staging` scopes. Accept
+   only the canonical pairs: compute replaceable/ephemeral; workspace and
+   Codex-session durable; credentials refreshable/ephemeral; caches, copied
+   input, and runtime overlay replaceable/ephemeral; service state
+   durable/replaceable/ephemeral; controller journal durable; engine
+   durable/replaceable/ephemeral; Radio state and TTL spool durable;
+   and Radio staging replaceable/ephemeral. The journal remains
+   host-owned and is never sent to a provider resource or destructive scope.
+6. Keep retention decisions separate from destructive selection and consent.
+   Preview exact effects and ownership, then mutate only resources whose
+   immutable ownership is proven. `spacesuit remove` selects the current
+   project's `default` session when selectors are omitted, accepts an existing
+   registered name through `--project`, and accepts only `compute`,
+   `workspace`, `codex-session`, and `engine` through `--component`. Omitting
+   the component list selects all four. Full removal first reconciles and
+   deregisters the target environment's exact Controller registration through
+   the independent Controller administration path. An unavailable or
+   inconsistent Hub cannot block removal of exact ownership-proven local
+   resources. After those resources are absent, generation-fenced Hub cleanup
+   removes the target route/thread/attachment/outbox/lifecycle records, bounded
+   route artifacts/content keys, and Hub-owned SSH identity. If that cleanup is
+   temporarily unavailable, report the local removal as applied with Hub
+   reconciliation pending, retain the inert lifecycle record, and resume the
+   same idempotent cleanup without broadening its target. Remove the inert
+   lifecycle record only after the Hub-owned target state is also absent. The
+   cascade is generation-fenced and idempotent at each boundary;
+   it cleans a matching retained lifecycle profile even when the Hub route is
+   already absent. Shared Hub and Controller workloads/stores, installation
+   configuration, provider/project registrations, notification policy,
+   unrelated routes, and unrelated environments remain untouched. Granular
+   component removal does not trigger the registration cascade.
+   `remove hub` and `remove controller` remove only their respective workload
+   containers while retaining installation state and named volumes. `remove
+   all` accepts no project, session, or component selector; after the exact
+   phrase `remove all` or `--yes`, remove every environment and both workloads
+   and remove their shared system network only when neither workload remains,
+   while retaining installation configuration, authentication, named service
+   volumes, images, build caches, the installed binary, and project
+   definitions. Every form supports dry-run and human or JSON output. A
+   refused or interrupted batch does not expand its candidate set and remains
+   safely retryable.
+7. Coordinate top-level operations with the minimum locks and race-safe
+   allocation of ports, networks, names, namespaces, and storage; conflicting
+   destructive or allocation mutations serialize without blocking unrelated
+   environments.
+8. Keep reusable worker-pool orchestration absent while `SCOPE-036` is
+   deferred; ordinary independent top-level environments do not share or reuse
+   one another's owned runtime state.
+9. On enforcement loss, close start, attachment, and credential gates before
+   containment, disconnect Codex, and represent each workload origin as either
+   a typed proven observation or an explicit no-proof `unverified` observation.
+   Quiescing requires visible progress; critical-uncontained requires at least
+   one running or unverified origin; and quiesced requires every
+   origin independently proven paused or stopped. Preserve durable state.
+   During recovery, keep all origins proven paused or stopped and all gates
+   closed while one same-plan typed aggregate records stabilized health,
+   realized-state inspection, the full required negative probe suite, and the
+   unchanged fingerprint binding. Open gates and publish healthy only after
+   that aggregate passes and a current denial proof exists.
+10. For every restricted local create, restart, restore, or network-namespace
+    change, start the primary container only under the trusted admission
+    supervisor with a fresh one-use nonce and automatic ungated restart
+    disabled. Keep project entrypoints, hooks, attach/exec, Codex, Radio turns,
+    and credentials closed until the network contract proves exact namespace
+    identity, atomic policy installation, helper exit and removal, final
+    capability/seccomp/device state, and independent probes. Journal the
+    release against the plan, nonce, and namespace. Stale or missing evidence
+    leaves the environment unadmitted.
+11. Keep the Radio Hub outside every agent environment, non-root and without
+    engine socket, runtime-management credential, project mount, or arbitrary
+    host runner. Keep provider secrets only in Hub-mounted files. Local panic
+    closes new provider dispatch and safely cancels Radio-owned work without
+    mutating official clients or unrelated environments.
+    The Hub admin socket and authoritative state commits run independently of
+    blocking provider, agent-session/app-server, and Controller calls in the
+    same Hub process; no second service or store is introduced.
+12. Execute Radio setup in one closed local sequence: resolve configured
+    provider secret references without a shell or prompt; create/update only
+    owned Hub secret/state resources; ensure the exact Hub image/configuration;
+    validate the provider installation; and register immutable owner,
+    installation, project-channel, eligible-environment, and plan identities.
+    Ordinary provider roots then create thread routes naturally; no pair/bind
+    messages or bot-created binding root are required. Enabling the optional
+    Runtime Controller and importing exact environment registrations from local
+    launch are separate from provider setup, carry no provider credential, and
+    expose no arbitrary runtime request. Registered Fresh creation uses the
+    separately enabled native worker and bounded Runtime Controller v2 contract;
+    ordinary setup/administration remains ephemeral. Reject stale,
+    ambiguous, cross-principal, cross-channel, unowned, or plan-divergent setup
+    records.
+    With no ready environment route, Socket Mode remains push/event-driven and
+    host control permits no environment-session/app-server background work;
+    only explicitly accepted Fresh creation may use its enabled Controller and
+    native worker before a route exists. A live provider connection is not
+    environment readiness.
+13. Implement status and doctor inspection, bounded log snapshots, redacted
+    diagnostics archives, explicit recover, export, and ownership-proven
+    garbage collection as separate typed operation families. Package update
+    and rollback remain in the native distribution channel; host control never
+    downloads or activates a Spacesuit executable.
+    The diagnostic source allowlist never opens or reads complete process-
+    environment listings/blocks, core files, minidumps, crash dumps, crash-
+    report artifacts, or debugger memory images, including after ordinary
+    bundle consent; it may retain only typed redacted process-outcome metadata.
+14. Render human, JSON, and JSONL output from the same operation-specific
+   result family, with payload-only machine stdout and diagnostic stderr.
+   Machine envelopes discriminate outcomes, progress, lifecycle, errors,
+   receipts, and enforcement state; no public boundary accepts an untyped
+   result, detail, payload, or enforcement-proof object.
+
+## Data contracts
+
+- Schemas: host-control provider-root bundle with closed operation/result and
+  machine-payload unions, dedicated initialization request/result and frozen
+  six-file template manifest, exact enforcement-state tuples, distinct proven and
+  no-proof-unverified origin observations, a typed recovery-verification
+  aggregate, plus append-only journal records. Component results use versioned
+  digest-backed contract-record references rather than generic cross-module
+  objects.
+- Events: lifecycle and progress sequence numbers are monotonic per operation;
+  receipts are immutable and compensations append new records.
+
+## Error handling
+
+- Stable categories distinguish configuration, prerequisite, policy, backend,
+  Codex, timeout, cancellation, destructive refusal, and internal failure.
+- Initialization source and template/render mismatches use
+  `OPS_INIT_SOURCE_INVALID` and `OPS_INIT_TEMPLATE_MISMATCH` before any output
+  path is created.
+- Retry occurs only for classified idempotent steps with the same key.
+- User hooks and external effects are not assumed idempotent and require an
+  explicit retry or compensation contract.
+
+## Failure modes and recovery
+
+- What can go wrong: initialization input or template drift, unresolved token,
+  preview/write digest mismatch, conflicting destination, crash during atomic
+  creation, crash between intent and receipt, provider timeout, duplicate
+  process, stale lease, state corruption, or unknown ownership.
+- Detection: journal sequence and checksums, process locks, provider inspection,
+  ownership graph comparison, and state schema validation.
+- Recovery/fallback: inspect, reconcile, retry safe work, or stop for review;
+  never delete uncertain resources or run a host harness.
+- Full-environment removal recovery resumes the exact fixed cascade from its
+  last durable boundary. It treats a matching absent record as idempotent but
+  rejects stale/crossed route, credential, environment, or profile generations.
+- Idempotency/consistency: stable IDs and receipt comparison make repeated
+  controller calls converge without sacrificing durable state.
+
+## Security considerations
+
+- Threats: command injection, forged labels, cleanup overreach, TOCTOU path
+  swaps, secret-bearing diagnostics, process-environment or memory-dump
+  collection, and enforcement control loss.
+- Mitigations: typed argv, immutable identities, open-handle/path checks where
+  available, preview/authorization, redaction, and fail-closed quiescence.
+
+## Observability
+
+- Logs: bounded component events with stable redaction labels and loss counters.
+- Metrics: operation phase latency, partial states, lock/lease contention,
+  ownership mismatch, durability action, and enforcement state.
+- Traces: operation ID links plan, component requests, receipts, probes, and
+  final outcome.
+
+## Test hooks
+
+- Deterministic clock/time: injected lease, retention, timeout, and journal clock.
+- Seeded randomness/stable IDs: injectable ID/port allocator with collision fixtures.
+- Initialization fixtures: byte-exact remote branch, explicit-ref, detached-
+  commit, and local-only renders; verified and invalid installed image records;
+  missing/invalid origin; token, escaping, BOM, line-ending, content-digest,
+  manifest-digest, collision, link, reparse-point, and interruption cases.
+- Fakes/stubs for external dependencies: crash points before/after every
+  provider call, stale locks, partial receipts, and ownership mismatches.
+
+## Automatic Radio launch continuation (2026-09-10)
+
+Apply WP-021 T011 during normal launch of a Radio-enabled project. Resolve its
+configured `owner_user_id` and token sources, submit the exact project setup to
+the Hub, and await verified completion through bounded private status reads.
+No registration prompt or command is required. Keep provider network effects on
+the Hub live worker. Repair missing Hub key material through an exact deterministic
+credential successor and the existing native replacement journal, including
+same-compute-generation repair; retain the prior key until Hub and optional
+Controller registration settles. Preserve all accepted work and process IDs.
+
+
+Automatic Radio reconciliation also applies to launch that reuses a healthy
+resident network controller. The native caller supplies current configured
+credentials to the Hub, then the authenticated private controller uses the
+common environment SSH/registration path under its existing ownership and
+network admission. No credential or target selector crosses that request.
+Readback after completion governs Ready; cached readiness alone is insufficient.

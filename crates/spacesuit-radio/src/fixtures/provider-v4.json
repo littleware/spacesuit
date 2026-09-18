@@ -1,0 +1,64 @@
+{
+  "inbound": {
+    "action": {
+      "kind": "set-model",
+      "modelId": "model-1"
+    },
+    "actionSource": "text-command",
+    "contentDigest": "sha256:95c404ff62370368de3efe802e80881efcb3bde398fbcf563f63e6f6a4aaca54",
+    "contractVersion": "4.0.0",
+    "conversation": {
+      "conversationId": "channel-1",
+      "externalShared": false,
+      "provider": {
+        "applicationId": "app-1",
+        "installationId": "install-1",
+        "providerKind": "slack",
+        "tenantId": "tenant-1"
+      },
+      "threadId": "thread-1"
+    },
+    "correlationId": "correlation-1",
+    "deliveryId": "delivery-1",
+    "jobId": "job-1",
+    "messageId": "message-1",
+    "principal": {
+      "provider": {
+        "applicationId": "app-1",
+        "installationId": "install-1",
+        "providerKind": "slack",
+        "tenantId": "tenant-1"
+      },
+      "role": "owner",
+      "userId": "owner-1"
+    },
+    "providerTimestamp": "2026-09-10T00:00:00Z",
+    "receivedAt": "2026-09-10T00:00:00Z"
+  },
+  "outbound": {
+    "commandId": "command-1",
+    "contentDigest": "sha256:b82e164a7ba9c49d6651c53b584e4e3b0e8e97aa2d6692b3eb26497207f6620f",
+    "contractVersion": "4.0.0",
+    "conversation": {
+      "conversationId": "channel-1",
+      "externalShared": false,
+      "provider": {
+        "applicationId": "app-1",
+        "installationId": "install-1",
+        "providerKind": "slack",
+        "tenantId": "tenant-1"
+      },
+      "threadId": "thread-1"
+    },
+    "correlationId": "correlation-1",
+    "jobId": "job-1",
+    "notificationHint": "normal",
+    "presentation": {
+      "interruptInteractionCorrelationRef": "synthetic-interrupt-correlation",
+      "kind": "active-turn",
+      "steerInteractionCorrelationRef": "synthetic-steer-correlation",
+      "text": "synthetic active turn"
+    },
+    "presentationId": "presentation-1"
+  }
+}

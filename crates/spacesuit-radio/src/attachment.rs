@@ -15,8 +15,8 @@ use crate::{
     RadioId, RadioTimestamp, RemotePrincipal,
 };
 
-const INTENT_VERSION: &str = "spacesuit.radio-attachment-intent/v1";
-const PENDING_VERSION: &str = "spacesuit.radio-pending-attachment/v1";
+const INTENT_VERSION: &str = "spacesuit.radio-attachment-intent/v2";
+const PENDING_VERSION: &str = "spacesuit.radio-pending-attachment/v2";
 const OWNED_REF_PREFIX: &str = "radio-attachment-v1.";
 const RANDOM_COMPONENT_BYTES: usize = 16;
 const MAX_PROVIDER_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
@@ -229,7 +229,11 @@ impl PendingAttachmentRecord {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, RadioError> {
-        let value: Self = serde_json::from_slice(bytes)
+        let stored = crate::storage_compat::metadata(
+            bytes,
+            crate::storage_compat::MetadataKind::PendingAttachment,
+        )?;
+        let value: Self = serde_json::from_value(stored)
             .map_err(|_| attachment_error("pending attachment record is not typed JSON"))?;
         value.validate()?;
         Ok(value)

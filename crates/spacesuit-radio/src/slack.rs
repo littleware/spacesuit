@@ -1,3 +1,7 @@
+pub(crate) const MISSION_CONTROL_NEW_TASK_ACTION_ID: &str = "spacesuit_radio_new_task";
+pub(crate) const MISSION_CONTROL_NEW_PROJECT_TASK_ACTION_ID: &str =
+    "spacesuit_radio_new_project_task";
+
 use std::collections::BTreeSet;
 
 use crate::codex_command_catalog::{CommandDisposition, SlackCommandOperation, find_codex_command};
@@ -25,12 +29,14 @@ pub(crate) const MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID: &str =
 pub(crate) const MISSION_CONTROL_MORE_FORK: &str = "fork";
 pub(crate) const MISSION_CONTROL_MORE_MODELS: &str = "models";
 pub(crate) const MISSION_CONTROL_MORE_ARCHIVE: &str = "archive";
-pub const BOT_TOKEN_SCOPES: [&str; 5] = [
+pub const BOT_TOKEN_SCOPES: [&str; 7] = [
     "app_mentions:read",
     "chat:write",
     "files:read",
     "files:write",
     "groups:history",
+    "groups:read",
+    "groups:write",
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,7 +96,7 @@ pub fn parse_slack_message(
         } else {
             parse_control(command)
         }?;
-        return Ok((ActionSource::LeadingAppMention, action));
+        return Ok((ActionSource::TextCommand, action));
     }
 
     if let Some(command) = leading_slash_command(text) {
@@ -101,8 +107,7 @@ pub fn parse_slack_message(
                 "Slack controls cannot carry attachments",
             ));
         }
-        return parse_slash_control(command)
-            .map(|action| (ActionSource::LeadingAppMention, action));
+        return parse_slash_control(command).map(|action| (ActionSource::TextCommand, action));
     }
 
     if event_kind == SlackEventKind::AppMention {
@@ -471,6 +476,29 @@ pub fn escape_slack_text(input: &str) -> String {
         .replace("@everyone", "@\u{200b}everyone")
 }
 
+impl crate::ProviderIdentity {
+    #[must_use]
+    pub fn slack(
+        installation_id: crate::RadioId,
+        tenant_id: crate::RadioId,
+        application_id: crate::RadioId,
+    ) -> Self {
+        Self::new(
+            crate::RadioId::new("slack").expect("fixed provider kind"),
+            installation_id,
+            tenant_id,
+            application_id,
+        )
+    }
+}
+
+impl crate::AcceptedProviderCapabilities {
+    #[must_use]
+    pub fn slack(provider: crate::ProviderIdentity) -> Self {
+        Self::new(provider, crate::IngressTransport::OutboundSession)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -519,7 +547,7 @@ mod tests {
             vec![],
         )
         .unwrap();
-        assert_eq!(source, ActionSource::LeadingAppMention);
+        assert_eq!(source, ActionSource::TextCommand);
         assert!(matches!(action, InboundAction::Steer { .. }));
 
         let (source, action) = parse_slack_message(
@@ -538,7 +566,7 @@ mod tests {
         for text in ["/status", "  <@B012345> /status  "] {
             let (source, action) =
                 parse_slack_message(SlackEventKind::Message, text, &bot(), vec![]).unwrap();
-            assert_eq!(source, ActionSource::LeadingAppMention);
+            assert_eq!(source, ActionSource::TextCommand);
             assert_eq!(action, InboundAction::Status);
         }
 
@@ -721,7 +749,7 @@ mod tests {
             vec![],
         )
         .unwrap();
-        assert_eq!(source, ActionSource::LeadingAppMention);
+        assert_eq!(source, ActionSource::TextCommand);
         assert!(matches!(
             action,
             InboundAction::NewThread { text }
@@ -756,7 +784,7 @@ mod tests {
                 vec![],
             )
             .unwrap();
-            assert_eq!(source, ActionSource::LeadingAppMention);
+            assert_eq!(source, ActionSource::TextCommand);
             assert_eq!(action, expected);
         }
     }

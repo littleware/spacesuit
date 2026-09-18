@@ -18,7 +18,7 @@ use spacesuit_core::process::{
 
 #[cfg(any(windows, target_os = "macos"))]
 use super::desktop_ssh::ssh_command;
-use super::desktop_ssh::{ensure_directory, read_regular_file, replace_file};
+use super::desktop_ssh::{ensure_directory, read_regular_file, regular_file, replace_file};
 use crate::commands::CommandError;
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -196,7 +196,9 @@ fn validate_config(config: &Value) -> Result<(), CommandError> {
 }
 
 fn lock_config(path: &Path) -> Result<File, CommandError> {
-    read_regular_file(path, 0)?;
+    // Windows denies reads through other handles while the file is locked.
+    // Inspect its type and size without reading before waiting for the lock.
+    regular_file(path, 0)?;
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -216,7 +218,7 @@ fn lock_config(path: &Path) -> Result<File, CommandError> {
     }
 }
 
-fn apply_config(home: &Path) -> Result<(), CommandError> {
+fn apply_config(_home: &Path) -> Result<(), CommandError> {
     #[cfg(windows)]
     let command = {
         use winreg::{RegKey, enums::HKEY_CLASSES_ROOT};
@@ -244,11 +246,13 @@ fn apply_config(home: &Path) -> Result<(), CommandError> {
 
     #[cfg(any(windows, target_os = "macos"))]
     {
-        let outcome = command.env("CODEX_HOME", home.as_os_str()).run_supervised(
-            None,
-            SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
-            CancellationToken::default(),
-        )?;
+        let outcome = command
+            .env("CODEX_HOME", _home.as_os_str())
+            .run_supervised(
+                None,
+                SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
+                CancellationToken::default(),
+            )?;
         if outcome.termination != SupervisedTermination::Natural
             || outcome.process != (NativeProcessTermination::Exit { exit_code: 0 })
         {
@@ -386,6 +390,40 @@ mod tests {
                     .any(|connection| connection["sshAlias"] == alias)
             );
         }
+    }
+
+    #[test]
+    fn registration_waits_for_an_existing_configuration_lock() {
+        use std::sync::mpsc;
+
+        let fixture = Fixture::new();
+        let lock = lock_config(&fixture.0.join("config.spacesuit.lock")).unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                started_tx.send(()).unwrap();
+                result_tx
+                    .send(register_at(&fixture.0, "spacesuit-example", "Example"))
+                    .unwrap();
+            });
+            started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(matches!(
+                result_rx.recv_timeout(Duration::from_millis(200)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            drop(lock);
+            assert!(
+                result_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap()
+            );
+        });
+        assert_eq!(
+            fixture.read()["remoteConnections"][0]["projects"][0]["remotePath"],
+            "/workspace"
+        );
     }
 
     #[test]

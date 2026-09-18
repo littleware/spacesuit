@@ -1082,14 +1082,14 @@ fn reconcile_absent_environment(
         let record = runtime::load_docker_operation_record(store, state)?;
         let credential_ref =
             radio_cleanup_credential(record.radio_credential_ref(), record.retains_radio_state())?;
-        if record.retains_remote_state() {
+        {
             radio::unregister_removed_environment(
                 &state.project_id,
                 &state.environment_id,
                 record.environment_generation(),
                 credential_ref,
                 record.superseded_radio_credential_ref(),
-                record.runtime_controller_registration(),
+                record.resources(),
             )?;
         }
         runtime::stage_absent_docker_cleanup_finalization(store, state)?;

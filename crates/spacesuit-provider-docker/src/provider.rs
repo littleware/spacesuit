@@ -310,6 +310,29 @@ absent)
     ;;
 esac
 "#;
+const DESKTOP_SSH_HOST_KEY_PROBE_SCRIPT: &str = r#"set -eu
+directory=$1
+private=$2
+public=$3
+ancestor=$directory
+while [ "$ancestor" != / ] && [ -n "$ancestor" ]; do
+  [ ! -L "$ancestor" ] || exit 41
+  ancestor=${ancestor%/*}
+done
+[ ! -e "$directory" ] || [ -d "$directory" ] || exit 41
+for key in "$private" "$public"; do
+  [ ! -L "$key" ] || exit 41
+  [ ! -e "$key" ] || [ -f "$key" ] || exit 41
+done
+[ -x /usr/bin/ssh-keygen ] || exit 43
+[ -f "$private" ] || exit 42
+if key=$(/usr/bin/ssh-keygen -y -P '' -f "$private" 2>/dev/null); then
+  case "$key" in 'ssh-ed25519 '*) printf '%s\n' "$key";; *) exit 42;; esac
+else
+  exit 42
+fi
+"#;
+
 const DESKTOP_SSH_FILE_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1
 mode=$2
@@ -3384,7 +3407,49 @@ done
             {
                 return Err(provider_contract());
             }
-        } else if host_public_key.is_none() {
+        } else {
+            let mut probe = self.docker(strings([
+                "container",
+                "exec",
+                "--user",
+                resources.runtime_user.as_str(),
+                resources.container_name.as_str(),
+                "/bin/sh",
+                "-c",
+                DESKTOP_SSH_HOST_KEY_PROBE_SCRIPT,
+                "spacesuit-ssh-host-probe",
+                directory.as_str(),
+                host_key.as_str(),
+                host_public_key_path.as_str(),
+            ]))?;
+            let derived = match probe.exit_code {
+                Some(0) => Some(
+                    normalize_ed25519_public_key(&probe.stdout).ok_or_else(provider_contract)?,
+                ),
+                Some(42) => None,
+                Some(41) => return Err(provider_contract()),
+                _ => {
+                    return Err(ProviderFailure {
+                        retryable: true,
+                        may_have_mutated: false,
+                    });
+                }
+            };
+            probe.stdout.zeroize();
+            probe.stderr.zeroize();
+            if let Some(derived) = &derived
+                && host_public_key.as_ref() != Some(derived)
+            {
+                self.publish_desktop_ssh_file(
+                    &resources,
+                    &host_public_key_path,
+                    "0600",
+                    format!("{derived}\n").into_bytes(),
+                )?;
+            }
+            host_public_key = derived;
+        }
+        if host_public_key.is_none() {
             self.container_exec(
                 &resources,
                 resources.runtime_user.as_str(),
@@ -6229,6 +6294,47 @@ done
             }
             thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    /// Discover the single running app-server in an exactly owned environment.
+    /// Its endpoint carries its process generation, independently of lifecycle
+    /// management records held by other processes or clients.
+    pub fn discover_app_server(
+        &mut self,
+        recorded: &DockerResourceSet,
+        instance_id: &Id,
+        runtime_digest: &Digest,
+    ) -> Result<Option<AppServerProcess>, ProviderFailure> {
+        let resources = match self.owned_running_resources(recorded, "app-server discovery")? {
+            Ok(resources) => resources,
+            Err(_) => return Err(provider_contract()),
+        };
+        if self
+            .current_codex_runtime(&resources)?
+            .is_none_or(|runtime| runtime.runtime_digest != *runtime_digest)
+        {
+            return Err(provider_contract());
+        }
+        let processes = self.observe_codex_processes(&resources)?;
+        let process = match processes.as_slice() {
+            [] => return Ok(None),
+            [process] => process,
+            _ => return Err(provider_contract()),
+        };
+        let generation = app_server_socket_generation(instance_id, &process.socket_path)
+            .ok_or_else(provider_contract)?;
+        if !self.container_socket_exists(&resources, &process.socket_path)? {
+            return Err(provider_contract());
+        }
+        Ok(Some(AppServerProcess {
+            app_server_instance_id: instance_id.clone(),
+            process_generation: generation,
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            socket_path: process.socket_path.clone(),
+            pid: Some(process.pid),
+            running: true,
+            runtime_digest: runtime_digest.clone(),
+        }))
     }
 
     fn inspect_app_server(
@@ -14184,6 +14290,14 @@ fn app_server_socket(request: &AppServerRequest) -> String {
     )
 }
 
+fn app_server_socket_generation(instance_id: &Id, socket: &str) -> Option<u64> {
+    let identity = Digest::of_text(instance_id.as_str());
+    let prefix = format!("{APP_SERVER_ROOT}/{}-", &identity.as_str()[7..23]);
+    let value = socket.strip_prefix(&prefix)?.strip_suffix(".sock")?;
+    let generation = value.parse::<u64>().ok()?;
+    (generation > 0 && generation.to_string() == value).then_some(generation)
+}
+
 // Read kernel metadata without opening a session, inspecting credentials, or
 // changing the process. Recheck PID lifetimes and identities after the socket
 // snapshot so process exit/reuse cannot turn a mixed observation into proof.
@@ -17501,6 +17615,62 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn local_ssh_host_probe_recovers_public_key_and_distinguishes_loss_from_unsafe_paths() {
+        use std::{fs, os::unix::fs::symlink, process::Command};
+
+        let root =
+            std::env::temp_dir().join(format!("spacesuit-ssh-host-probe-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let directory = root.join("ssh");
+        fs::create_dir(&directory).unwrap();
+        let private = directory.join("host_key");
+        let public = directory.join("host_key.pub");
+        let probe = || {
+            Command::new("/bin/sh")
+                .args(["-c", super::DESKTOP_SSH_HOST_KEY_PROBE_SCRIPT, "probe"])
+                .args([&directory, &private, &public])
+                .output()
+                .unwrap()
+        };
+        assert_eq!(probe().status.code(), Some(42));
+        assert!(
+            Command::new("/usr/bin/ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(&private)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let original_private = fs::read(&private).unwrap();
+        let expected = super::normalize_ed25519_public_key(&fs::read(&public).unwrap()).unwrap();
+        fs::remove_file(&public).unwrap();
+        let recovered = probe();
+        assert!(recovered.status.success());
+        assert_eq!(
+            super::normalize_ed25519_public_key(&recovered.stdout).as_ref(),
+            Some(&expected)
+        );
+        assert_eq!(fs::read(&private).unwrap(), original_private);
+        assert!(!public.exists()); // The observation itself never publishes or rotates keys.
+        fs::write(&public, &expected).unwrap();
+        fs::remove_file(&private).unwrap();
+        assert_eq!(probe().status.code(), Some(42));
+        assert_eq!(fs::read_to_string(&public).unwrap(), expected);
+        fs::write(&private, b"interrupted-private-key").unwrap();
+        assert_eq!(probe().status.code(), Some(42));
+        fs::remove_file(&private).unwrap();
+        symlink(&public, &private).unwrap();
+        assert_eq!(probe().status.code(), Some(41));
+        fs::remove_file(&private).unwrap();
+        fs::rename(&directory, root.join("retained")).unwrap();
+        symlink(root.join("retained"), &directory).unwrap();
+        assert_eq!(probe().status.code(), Some(41));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn ssh_restore_rejects_missing_or_changed_host_key_before_any_mutation() {
         let expected_host_public_key = ed25519_public_key(1);
@@ -19883,6 +20053,113 @@ mod tests {
         .unwrap();
         assert!(unlabeled.labels.is_empty());
         assert!(!expected.volume_matches(&unlabeled, false));
+    }
+
+    #[test]
+    fn discovered_socket_generation_rejects_crossed_and_noncanonical_endpoints() {
+        let instance = Id::new("app-server-environment-1").unwrap();
+        let request = super::AppServerRequest::new(
+            recorded_resources().0,
+            instance.clone(),
+            41,
+            Digest::of_text("runtime"),
+        )
+        .unwrap();
+        let socket = super::app_server_socket(&request);
+        assert_eq!(
+            super::app_server_socket_generation(&instance, &socket),
+            Some(41)
+        );
+        for invalid in [
+            socket.replace("-41.sock", "-0.sock"),
+            socket.replace("-41.sock", "-041.sock"),
+            socket.replace("-41.sock", "-+41.sock"),
+            socket.replace("-41.sock", "-18446744073709551616.sock"),
+            socket.replace("-41.sock", "-41.sock/extra"),
+            socket.replace("/tmp/", "/tmp/other/"),
+            super::app_server_socket(
+                &super::AppServerRequest::new(
+                    recorded_resources().0,
+                    Id::new("app-server-other-environment").unwrap(),
+                    41,
+                    Digest::of_text("runtime"),
+                )
+                .unwrap(),
+            ),
+        ] {
+            assert_eq!(
+                super::app_server_socket_generation(&instance, &invalid),
+                None,
+                "{invalid}"
+            );
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-002: read-only qualification against an owned running
+    // environment, independent of any Controller or Hub process/registration.
+    #[test]
+    #[ignore = "requires SPACESUIT_RUNTIME_DISCOVERY_FIXTURE and the mounted Docker engine"]
+    fn mounted_engine_discovers_the_existing_process_without_runtime_registration() {
+        let fixture: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(std::env::var("SPACESUIT_RUNTIME_DISCOVERY_FIXTURE").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let target: DockerTarget = serde_json::from_value(fixture["target"].clone()).unwrap();
+        let resources: super::DockerResourceSet =
+            serde_json::from_value(fixture["resources"].clone()).unwrap();
+        let instance: Id = serde_json::from_value(fixture["instanceId"].clone()).unwrap();
+        let digest: Digest = serde_json::from_value(fixture["runtimeDigest"].clone()).unwrap();
+        let generation = fixture["processGeneration"].as_u64().unwrap();
+        let mut original = None;
+        for _ in 0..2 {
+            let mut provider = DockerFoundationProvider::new_for_mounted_engine(target.clone());
+            let process = provider
+                .discover_app_server(&resources, &instance, &digest)
+                .unwrap()
+                .unwrap();
+            assert_eq!(process.process_generation, generation);
+            assert_eq!(
+                process.primary_container_id,
+                resources.container_ownership.resource_id
+            );
+            assert!(process.running && process.pid.is_some());
+            let responses = crate::app_server_requests(
+                &mut provider,
+                &resources,
+                &process,
+                &[("thread/list", serde_json::json!({"limit": 1}))],
+            )
+            .unwrap();
+            assert!(responses[0]["data"].is_array());
+            if let Some(original) = &original {
+                assert_eq!(&process, original);
+            }
+            original = Some(process);
+        }
+        let mut provider = DockerFoundationProvider::new_for_mounted_engine(target);
+        assert!(
+            provider
+                .discover_app_server(&resources, &Id::new("app-server-crossed").unwrap(), &digest)
+                .is_err()
+        );
+        assert!(
+            provider
+                .discover_app_server(&resources, &instance, &Digest::of_text("untrusted-runtime"))
+                .is_err()
+        );
+        let mut crossed = resources.clone();
+        crossed.container_ownership.resource_id = Id::new("unowned-container").unwrap();
+        assert!(
+            provider
+                .discover_app_server(&crossed, &instance, &digest)
+                .is_err()
+        );
+        assert_eq!(
+            provider
+                .discover_app_server(&resources, &instance, &digest)
+                .unwrap(),
+            original
+        );
     }
 
     #[test]

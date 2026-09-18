@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     fs,
-    io::Cursor,
+    io::{Cursor, Write as _},
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
@@ -651,22 +651,40 @@ fn symlink_entries_and_roots_are_rejected() {
     );
 }
 
-#[cfg(unix)]
 #[test]
-fn case_folded_result_collisions_are_rejected() {
+fn result_collection_checks_case_folded_names_on_each_filesystem() {
     let roots = TestRoots::new();
     let store = roots.store();
     let collision_id = identifier("drop-collision");
     let collision = store.prepare_result_drop(&collision_id).unwrap();
     fs::write(collision.join("A.txt"), b"one").unwrap();
-    fs::write(collision.join("a.txt"), b"two").unwrap();
-    assert_eq!(
-        store
-            .collect_result_files(&collision_id)
-            .unwrap_err()
-            .code(),
-        SessionErrorCode::File
-    );
+    // On a case-insensitive filesystem, writing this path would overwrite the
+    // first fixture file. Create exclusively so distinct entries are required
+    // before exercising the collector's collision rejection.
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(collision.join("a.txt"))
+    {
+        Ok(mut second) => {
+            second.write_all(b"two").unwrap();
+            drop(second);
+            assert_eq!(
+                store
+                    .collect_result_files(&collision_id)
+                    .unwrap_err()
+                    .code(),
+                SessionErrorCode::File
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let collected = store.collect_result_files(&collision_id).unwrap();
+            assert_eq!(collected.files.len(), 1);
+            assert_eq!(collected.files[0].display_name, "A.txt");
+            assert_eq!(collected.body, b"one");
+        }
+        Err(error) => panic!("case-collision fixture creation failed: {error}"),
+    }
 }
 
 #[cfg(unix)]

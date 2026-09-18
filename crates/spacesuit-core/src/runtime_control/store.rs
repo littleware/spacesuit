@@ -98,6 +98,8 @@ pub(crate) struct DurableControllerState {
     pub runtime_id: Id,
     pub installation_quota: RuntimeControllerQuota,
     pub profiles: BTreeMap<Id, RegisteredEnvironmentProfile>,
+    #[serde(default)]
+    pub retired_profile_generation: u64,
     pub environments: BTreeMap<Id, RuntimeEnvironmentRecord>,
     pub receipts: BTreeMap<Id, StoredReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,6 +123,7 @@ impl DurableControllerState {
             runtime_id,
             installation_quota,
             profiles: BTreeMap::new(),
+            retired_profile_generation: 0,
             environments: BTreeMap::new(),
             receipts: BTreeMap::new(),
             pending: None,

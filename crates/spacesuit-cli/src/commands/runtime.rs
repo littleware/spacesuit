@@ -69,8 +69,7 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
     DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
-    DockerComposeProjectImageBuilder, DockerControllerEnvironmentFence,
-    DockerControllerUnregistrationFences, DockerDesktopSshReady, DockerEngineAuthorityRequest,
+    DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerEngineAuthorityRequest,
     DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
     DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
     DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
@@ -228,6 +227,47 @@ fn completed_radio_credential_replacement(
     }
 }
 
+fn repaired_radio_credential_registration(
+    recorded: &DockerRadioCredentialRegistration,
+    expected: &Id,
+    replacement: Id,
+    environment_generation: u64,
+) -> Result<DockerRadioCredentialRegistration, HostControlError> {
+    let expected_radio = spacesuit_radio::RadioId::new(expected.as_str().to_owned())
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    if spacesuit_radio::environment_credential_replacement_ref(&expected_radio)
+        .map_err(|_| HostControlError::provider_contract_mismatch())?
+        .as_str()
+        != replacement.as_str()
+        || environment_generation == 0
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let previous = match recorded {
+        DockerRadioCredentialRegistration::Registered {
+            credential_ref,
+            observed_environment_generation,
+        } if credential_ref == expected
+            && *observed_environment_generation == environment_generation =>
+        {
+            expected.clone()
+        }
+        DockerRadioCredentialRegistration::ReplacementPending {
+            previous,
+            next,
+            observed_environment_generation,
+        } if next == expected && *observed_environment_generation == environment_generation => {
+            previous.clone()
+        }
+        _ => return Err(HostControlError::provider_contract_mismatch()),
+    };
+    Ok(DockerRadioCredentialRegistration::ReplacementPending {
+        previous,
+        next: replacement,
+        observed_environment_generation: environment_generation,
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DockerRuntimeControllerFence {
@@ -261,76 +301,6 @@ impl DockerRuntimeControllerFence {
             Ok(())
         }
     }
-
-    fn matches_profile_with_forward_environment(
-        &self,
-        capability: &RuntimeControllerEnvironmentCapability,
-    ) -> bool {
-        self.profile_id == capability.profile_id
-            && self.profile_generation == capability.profile_generation
-            && capability.environment_generation >= self.environment_generation
-    }
-
-    fn with_environment_generation(
-        &self,
-        environment_generation: u64,
-    ) -> Result<Self, HostControlError> {
-        if environment_generation < self.environment_generation {
-            return Err(HostControlError::provider_contract_mismatch());
-        }
-        Ok(Self {
-            environment_generation,
-            ..self.clone()
-        })
-    }
-}
-
-impl DockerRuntimeControllerRegistration {
-    pub(crate) fn matches_realization(&self, digest: &Digest) -> bool {
-        matches!(self, Self::Registered { current }
-            if current.realization_digest.as_ref() == Some(digest))
-    }
-
-    #[must_use]
-    pub(crate) const fn requires_reconciliation(&self) -> bool {
-        !matches!(self, Self::Unregistered)
-    }
-
-    /// Native activation advances the environment generation only after
-    /// verifying replacement compute. Keep the older registration's fence for
-    /// exact deregistration; observing it would inspect the removed container.
-    pub(crate) fn superseded_environment_generation(
-        &self,
-        native_environment_generation: u64,
-    ) -> Option<u64> {
-        let recorded = match self {
-            Self::Unregistered => return None,
-            Self::Registered { current } => current.environment_generation,
-            Self::ImportPending { pending, .. } => pending.environment_generation,
-        };
-        (recorded < native_environment_generation).then_some(recorded)
-    }
-
-    pub(crate) fn cleanup_fences(&self) -> Option<DockerControllerUnregistrationFences> {
-        let convert = |fence: &DockerRuntimeControllerFence| DockerControllerEnvironmentFence {
-            profile_id: fence.profile_id.clone(),
-            profile_generation: fence.profile_generation,
-            environment_generation: fence.environment_generation,
-        };
-        match self {
-            Self::Unregistered => None,
-            Self::Registered { current } => Some(DockerControllerUnregistrationFences {
-                previous: None,
-                current: convert(current),
-            }),
-            Self::ImportPending { previous, pending } => {
-                Some(DockerControllerUnregistrationFences {
-                    previous: previous.as_ref().map(convert),
-                    current: convert(pending),
-                })
-            }
-        }
-    }
 }
 
 fn resolved_runtime_controller_registration(
@@ -338,116 +308,20 @@ fn resolved_runtime_controller_registration(
     capability: Option<&RuntimeControllerEnvironmentCapability>,
     absent_completes_cleanup: bool,
 ) -> Result<DockerRuntimeControllerRegistration, HostControlError> {
-    match (recorded, capability) {
-        (DockerRuntimeControllerRegistration::Unregistered, None) => {
-            Ok(DockerRuntimeControllerRegistration::Unregistered)
-        }
-        (DockerRuntimeControllerRegistration::Unregistered, Some(_)) => {
-            Err(HostControlError::provider_contract_mismatch())
-        }
-        (DockerRuntimeControllerRegistration::Registered { current }, Some(capability))
-            if current.matches_profile_with_forward_environment(capability) =>
-        {
-            Ok(DockerRuntimeControllerRegistration::Registered {
-                current: current.with_environment_generation(capability.environment_generation)?,
-            })
-        }
-        (DockerRuntimeControllerRegistration::Registered { .. }, None)
-            if absent_completes_cleanup =>
-        {
-            Ok(DockerRuntimeControllerRegistration::Unregistered)
-        }
-        (DockerRuntimeControllerRegistration::Registered { .. }, None | Some(_)) => {
-            Err(HostControlError::provider_contract_mismatch())
-        }
-        (DockerRuntimeControllerRegistration::ImportPending { pending, .. }, Some(capability))
-            if pending.matches_profile_with_forward_environment(capability) =>
-        {
-            Ok(DockerRuntimeControllerRegistration::Registered {
-                current: pending.with_environment_generation(capability.environment_generation)?,
-            })
-        }
-        (
-            DockerRuntimeControllerRegistration::ImportPending {
-                previous: Some(previous),
-                pending,
-            },
-            Some(capability),
-        ) if previous.matches_profile_with_forward_environment(capability) => {
-            Ok(DockerRuntimeControllerRegistration::ImportPending {
-                previous: Some(
-                    previous.with_environment_generation(capability.environment_generation)?,
-                ),
-                pending: pending.clone(),
-            })
-        }
-        (DockerRuntimeControllerRegistration::ImportPending { .. }, None)
-            if absent_completes_cleanup =>
-        {
-            Ok(DockerRuntimeControllerRegistration::Unregistered)
-        }
-        (DockerRuntimeControllerRegistration::ImportPending { previous: None, .. }, None) => {
-            Ok(recorded.clone())
-        }
-        (DockerRuntimeControllerRegistration::ImportPending { .. }, None | Some(_)) => {
-            Err(HostControlError::provider_contract_mismatch())
-        }
+    if let Some(capability) = capability {
+        return Ok(DockerRuntimeControllerRegistration::Registered {
+            current: DockerRuntimeControllerFence::new(
+                capability.profile_id.clone(),
+                capability.profile_generation,
+                capability.environment_generation,
+            )?,
+        });
     }
-}
-
-fn pending_runtime_controller_registration(
-    recorded: &DockerRuntimeControllerRegistration,
-    pending: DockerRuntimeControllerFence,
-) -> Result<DockerRuntimeControllerRegistration, HostControlError> {
-    match recorded {
-        DockerRuntimeControllerRegistration::Unregistered => {
-            Ok(DockerRuntimeControllerRegistration::ImportPending {
-                previous: None,
-                pending,
-            })
-        }
-        DockerRuntimeControllerRegistration::Registered { current }
-            if current.profile_id == pending.profile_id
-                && current.profile_generation <= pending.profile_generation
-                && current.environment_generation <= pending.environment_generation =>
-        {
-            Ok(DockerRuntimeControllerRegistration::ImportPending {
-                previous: Some(current.clone()),
-                pending,
-            })
-        }
-        DockerRuntimeControllerRegistration::ImportPending {
-            previous,
-            pending: recorded,
-        } if recorded == &pending => Ok(DockerRuntimeControllerRegistration::ImportPending {
-            previous: previous.clone(),
-            pending,
-        }),
-        DockerRuntimeControllerRegistration::Registered { .. }
-        | DockerRuntimeControllerRegistration::ImportPending { .. } => {
-            Err(HostControlError::provider_contract_mismatch())
-        }
-    }
-}
-
-fn completed_runtime_controller_registration(
-    recorded: &DockerRuntimeControllerRegistration,
-    imported: &DockerRuntimeControllerFence,
-) -> Result<DockerRuntimeControllerRegistration, HostControlError> {
-    match recorded {
-        DockerRuntimeControllerRegistration::ImportPending { pending, .. }
-            if pending == imported =>
-        {
-            Ok(DockerRuntimeControllerRegistration::Registered {
-                current: imported.clone(),
-            })
-        }
+    Ok(if absent_completes_cleanup {
         DockerRuntimeControllerRegistration::Unregistered
-        | DockerRuntimeControllerRegistration::Registered { .. }
-        | DockerRuntimeControllerRegistration::ImportPending { .. } => {
-            Err(HostControlError::provider_contract_mismatch())
-        }
-    }
+    } else {
+        recorded.clone()
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -633,11 +507,6 @@ impl DockerOperationRecord {
     }
 
     #[must_use]
-    pub(crate) fn runtime_controller_registration(&self) -> &DockerRuntimeControllerRegistration {
-        &self.runtime_controller
-    }
-
-    #[must_use]
     pub(crate) fn radio_credential_ref(&self) -> Option<&Id> {
         match &self.radio_credential {
             DockerRadioCredentialRegistration::Unregistered => None,
@@ -660,10 +529,6 @@ impl DockerOperationRecord {
     }
 
     #[must_use]
-    pub(crate) fn retains_remote_state(&self) -> bool {
-        self.retains_radio_state() || self.runtime_controller.requires_reconciliation()
-    }
-
     pub(crate) fn retains_radio_state(&self) -> bool {
         self.radio_credential_ref().is_some() || self.resources.private_control_ingress.is_some()
     }
@@ -714,6 +579,16 @@ impl DockerOperationRecord {
         capability: Option<&RuntimeControllerEnvironmentCapability>,
         absent_completes_cleanup: bool,
     ) -> Result<bool, HostControlError> {
+        if capability.is_some_and(|capability| {
+            capability.runtime_id.as_str() != "local-runtime"
+                || capability.project_id != self.resources.owner_id
+                || capability.environment_id != self.resources.environment_id
+                || capability.environment_generation != self.environment_generation
+                || Some(capability.app_server_process_generation)
+                    != self.app_server_process_generation
+        }) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
         let resolved = resolved_runtime_controller_registration(
             &self.runtime_controller,
             capability,
@@ -723,31 +598,6 @@ impl DockerOperationRecord {
         self.runtime_controller = resolved;
         self.validate()?;
         Ok(changed)
-    }
-
-    fn begin_runtime_controller_import(
-        &mut self,
-        pending: DockerRuntimeControllerFence,
-    ) -> Result<bool, HostControlError> {
-        pending.validate()?;
-        if pending.environment_generation > self.environment_generation {
-            return Err(HostControlError::provider_contract_mismatch());
-        }
-        let next = pending_runtime_controller_registration(&self.runtime_controller, pending)?;
-        let changed = next != self.runtime_controller;
-        self.runtime_controller = next;
-        self.validate()?;
-        Ok(changed)
-    }
-
-    fn complete_runtime_controller_import(
-        &mut self,
-        imported: &DockerRuntimeControllerFence,
-    ) -> Result<bool, HostControlError> {
-        self.runtime_controller =
-            completed_runtime_controller_registration(&self.runtime_controller, imported)?;
-        self.validate()?;
-        Ok(true)
     }
 
     pub(crate) fn replace_resources(
@@ -832,9 +682,8 @@ impl DockerOperationRecord {
     }
 }
 
-/// Persist one exact Controller capability and observation atomically before
-/// a local stop or removal mutates Docker. An interrupted import resolves only
-/// to its recorded previous or pending profile fence.
+/// Persist the Controller's exact ownership-checked observation before a local
+/// stop or removal mutates Docker. Cached profile revisions are only hints.
 pub(crate) fn reconcile_docker_operation_controller_state(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
@@ -902,20 +751,10 @@ fn validate_docker_delete_claim(
     target: &Digest,
 ) -> Result<(), CommandError> {
     claim.validate()?;
-    let fences = record
-        .runtime_controller
-        .cleanup_fences()
-        .ok_or_else(HostControlError::destructive_refused)?;
-    let matches = |fence: &DockerControllerEnvironmentFence| {
-        fence.profile_id == claim.profile_id
-            && Some(fence.profile_generation) == claim.request.profile_generation
-            && Some(fence.environment_generation) <= claim.request.expected_environment_generation
-    };
     if record.target.fingerprint() != target
         || Some(&record.resources.owner_id) != claim.request.project_id.as_ref()
         || record.resources.environment_id != claim.request.environment_id
         || Some(record.environment_generation) > claim.request.expected_environment_generation
-        || (!matches(&fences.current) && !fences.previous.as_ref().is_some_and(matches))
         || spacesuit_provider_docker::DockerRuntimeRealization::fingerprint_imported_resources(
             &record.resources,
         )? != claim.resource_set_fingerprint
@@ -1807,14 +1646,52 @@ impl ActiveDockerEnvironment {
         Ok(())
     }
 
-    #[must_use]
-    pub(crate) fn superseded_radio_credential_ref(&self) -> Option<&Id> {
-        self.operation_record.superseded_radio_credential_ref()
+    pub(crate) fn record_radio_credential_repair(
+        &mut self,
+        expected: &Id,
+        replacement: Id,
+    ) -> Result<(), CommandError> {
+        self.operation_record.radio_credential = repaired_radio_credential_registration(
+            &self.operation_record.radio_credential,
+            expected,
+            replacement,
+            self.environment_generation(),
+        )?;
+        self.operation_record.validate()?;
+        persist_docker_operation_state(
+            &self.store,
+            &mut self.state,
+            &self.operation_record,
+            LifecycleState::Ready,
+        )?;
+        Ok(())
     }
 
     #[must_use]
-    pub(crate) fn runtime_controller_registration(&self) -> &DockerRuntimeControllerRegistration {
-        self.operation_record.runtime_controller_registration()
+    pub(crate) fn current_radio_credential_ref(&self) -> Option<&Id> {
+        self.operation_record.radio_credential_ref()
+    }
+
+    pub(crate) fn current_generation_radio_credential_ref(&self) -> Option<&Id> {
+        match &self.operation_record.radio_credential {
+            DockerRadioCredentialRegistration::Registered {
+                credential_ref,
+                observed_environment_generation,
+            } if *observed_environment_generation == self.environment_generation() => {
+                Some(credential_ref)
+            }
+            DockerRadioCredentialRegistration::ReplacementPending {
+                next,
+                observed_environment_generation,
+                ..
+            } if *observed_environment_generation == self.environment_generation() => Some(next),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn superseded_radio_credential_ref(&self) -> Option<&Id> {
+        self.operation_record.superseded_radio_credential_ref()
     }
 
     pub(crate) fn lock_unchanged_environment(&self) -> Result<EnvironmentSetGuard, CommandError> {
@@ -1938,47 +1815,43 @@ impl ActiveDockerEnvironment {
         )
     }
 
-    pub(crate) fn begin_runtime_controller_import(
+    /// Cache the Controller's receipt for exact cleanup compatibility. This
+    /// record neither allocates runtime revisions nor admits connections.
+    pub(crate) fn record_runtime_controller_inventory(
         &mut self,
         profile_id: Id,
         profile_generation: u64,
-        realization_digest: Digest,
-    ) -> Result<DockerRuntimeControllerFence, CommandError> {
-        let mut pending = DockerRuntimeControllerFence::new(
+    ) -> Result<(), CommandError> {
+        let current = DockerRuntimeControllerFence::new(
             profile_id,
             profile_generation,
             self.environment_generation(),
         )?;
-        pending.realization_digest = Some(realization_digest);
-        if self
-            .operation_record
-            .begin_runtime_controller_import(pending.clone())?
-        {
+        let mut next = self.operation_record.clone();
+        next.runtime_controller = DockerRuntimeControllerRegistration::Registered { current };
+        if next != self.operation_record {
             persist_docker_operation_state(
                 &self.store,
                 &mut self.state,
-                &self.operation_record,
+                &next,
                 LifecycleState::Ready,
             )?;
+            self.operation_record = next;
         }
-        Ok(pending)
+        Ok(())
     }
 
-    pub(crate) fn complete_runtime_controller_import(
+    pub(crate) fn record_discovered_environment_generation(
         &mut self,
-        imported: &DockerRuntimeControllerFence,
+        generation: u64,
     ) -> Result<(), CommandError> {
-        if self
-            .operation_record
-            .complete_runtime_controller_import(imported)?
-        {
-            persist_docker_operation_state(
-                &self.store,
-                &mut self.state,
-                &self.operation_record,
-                LifecycleState::Ready,
-            )?;
-        }
+        let process_generation = self
+            .app_server_process_generation()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let mut next = self.operation_record.clone();
+        next.set_runtime_generations(generation, process_generation)?;
+        persist_docker_operation_state(&self.store, &mut self.state, &next, LifecycleState::Ready)?;
+        self.operation_record = next;
         Ok(())
     }
 
@@ -2182,6 +2055,21 @@ impl ActiveDockerEnvironment {
         self.store.write_environment(&next_state)?;
         self.state = next_state;
         Ok(())
+    }
+
+    pub(crate) fn discover_running_app_server(
+        &mut self,
+        runtime_digest: &Digest,
+    ) -> Result<Option<AppServerProcess>, CommandError> {
+        let instance = Id::new(format!("app-server-{}", self.resources.environment_id))?;
+        let process = self
+            .provider
+            .discover_app_server(&self.resources, &instance, runtime_digest)
+            .map_err(provider_failure)?;
+        if let Some(process) = &process {
+            self.record_app_server_process(process)?;
+        }
+        Ok(process)
     }
 
     pub fn start_app_server_with_generation(
@@ -4678,17 +4566,15 @@ mod tests {
         app_server_generation_candidates, app_server_generation_from_operation_id,
         app_server_start_intent, backend_observations,
         complete_docker_operation_controller_unregistration,
-        completed_radio_credential_replacement, completed_runtime_controller_registration,
-        compose_project_image_reference, creation_nonce, docker_cleanup_scopes, fetch_git_context,
-        finalize_absent_docker_cleanup, inspect_app_server_generations,
-        load_docker_operation_record, lock_unchanged_docker_environment,
-        next_local_environment_generation, next_radio_credential_registration,
-        pending_runtime_controller_registration, prepare_git_context_checkout,
+        completed_radio_credential_replacement, compose_project_image_reference, creation_nonce,
+        docker_cleanup_scopes, fetch_git_context, finalize_absent_docker_cleanup,
+        inspect_app_server_generations, load_docker_operation_record,
+        lock_unchanged_docker_environment, next_local_environment_generation,
+        next_radio_credential_registration, prepare_git_context_checkout,
         reconcile_docker_operation_controller_state, resolve_git_context_commit,
-        resolved_runtime_controller_registration, resource_observations, reuse_or_start_app_server,
-        ssh_remote_authority_text, stage_absent_docker_cleanup_finalization,
-        store_docker_operation_record, successful_app_server_generation_from_events,
-        validate_radio_relaunch_state,
+        resource_observations, reuse_or_start_app_server, ssh_remote_authority_text,
+        stage_absent_docker_cleanup_finalization, store_docker_operation_record,
+        successful_app_server_generation_from_events, validate_radio_relaunch_state,
     };
     use serde_json::json;
     use spacesuit_core::backend::{ProviderResponse, ProviderStatus};
@@ -4709,8 +4595,7 @@ mod tests {
         RuntimeControllerOutcome, RuntimeControllerReceipt,
     };
     use spacesuit_provider_docker::{
-        AppServerProcess, ContainerImage, DockerCleanupScope, DockerControllerEnvironmentFence,
-        DockerControllerUnregistrationFences, DockerDaemonMode, DockerDiscovery,
+        AppServerProcess, ContainerImage, DockerCleanupScope, DockerDaemonMode, DockerDiscovery,
         DockerEndpointKind, DockerEngineAuthorityRequest, DockerFoundationResponse,
         DockerHostArchitecture, DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct,
         DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
@@ -5067,42 +4952,10 @@ mod tests {
         let (root, store, _state, mut record) = registered_native_environment_fixture();
         assert!(super::validate_radio_relaunch_transition(false, Some(&record)).is_err());
         record.radio_credential = DockerRadioCredentialRegistration::Unregistered;
-        assert!(record.runtime_controller.requires_reconciliation());
-        assert!(record.retains_remote_state());
         assert!(!record.retains_radio_state());
         assert!(super::validate_radio_relaunch_transition(false, Some(&record)).is_ok());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn controller_realization_fingerprint_survives_forward_observation_and_import_replay() {
-        let mut current =
-            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 1).unwrap();
-        let legacy = serde_json::to_value(&current).unwrap();
-        assert!(legacy.get("realizationDigest").is_none());
-        let reopened: DockerRuntimeControllerFence = serde_json::from_value(legacy).unwrap();
-        assert_eq!(reopened, current);
-        let digest = Digest::of_text("registered-realization");
-        current.realization_digest = Some(digest.clone());
-        let registered = DockerRuntimeControllerRegistration::Registered {
-            current: current.clone(),
-        };
-        let advanced = super::resolved_runtime_controller_registration(
-            &registered,
-            Some(&controller_capability("profile-1", 1, 2)),
-            false,
-        )
-        .unwrap();
-        assert!(advanced.matches_realization(&digest));
-        assert!(!advanced.matches_realization(&Digest::of_text("changed-realization")));
-        let pending =
-            super::pending_runtime_controller_registration(&registered, current.clone()).unwrap();
-        let reopened: DockerRuntimeControllerRegistration =
-            serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
-        let completed =
-            super::completed_runtime_controller_registration(&reopened, &current).unwrap();
-        assert!(completed.matches_realization(&digest));
     }
 
     fn cleanup_observation(kind: &str, scope: DurabilityScope) -> ResourceObservation {
@@ -5154,126 +5007,6 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_controller_import_resolves_only_to_its_previous_or_pending_fence() {
-        let previous =
-            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 1).unwrap();
-        let pending =
-            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 2, 2).unwrap();
-        let intent = pending_runtime_controller_registration(
-            &DockerRuntimeControllerRegistration::Registered {
-                current: previous.clone(),
-            },
-            pending.clone(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            resolved_runtime_controller_registration(
-                &intent,
-                Some(&controller_capability("profile-1", 1, 1)),
-                false,
-            )
-            .unwrap(),
-            DockerRuntimeControllerRegistration::ImportPending {
-                previous: Some(previous.clone()),
-                pending: pending.clone(),
-            }
-        );
-        assert_eq!(
-            intent.cleanup_fences().unwrap(),
-            DockerControllerUnregistrationFences {
-                previous: Some(DockerControllerEnvironmentFence {
-                    profile_id: Id::new("profile-1").unwrap(),
-                    profile_generation: 1,
-                    environment_generation: 1,
-                }),
-                current: DockerControllerEnvironmentFence {
-                    profile_id: Id::new("profile-1").unwrap(),
-                    profile_generation: 2,
-                    environment_generation: 2,
-                },
-            }
-        );
-        assert_eq!(
-            resolved_runtime_controller_registration(
-                &intent,
-                Some(&controller_capability("profile-1", 2, 2)),
-                false,
-            )
-            .unwrap(),
-            DockerRuntimeControllerRegistration::Registered {
-                current: pending.clone(),
-            }
-        );
-        assert!(
-            resolved_runtime_controller_registration(
-                &intent,
-                Some(&controller_capability("profile-1", 3, 2)),
-                false,
-            )
-            .is_err()
-        );
-        assert!(resolved_runtime_controller_registration(&intent, None, false).is_err());
-        assert_eq!(
-            resolved_runtime_controller_registration(&intent, None, true).unwrap(),
-            DockerRuntimeControllerRegistration::Unregistered
-        );
-        assert_eq!(
-            completed_runtime_controller_registration(&intent, &pending).unwrap(),
-            DockerRuntimeControllerRegistration::Registered { current: pending }
-        );
-    }
-
-    #[test]
-    fn first_controller_import_intent_distinguishes_not_applied_from_applied() {
-        let pending =
-            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 1).unwrap();
-        let intent = pending_runtime_controller_registration(
-            &DockerRuntimeControllerRegistration::Unregistered,
-            pending.clone(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            resolved_runtime_controller_registration(&intent, None, false).unwrap(),
-            intent
-        );
-        assert_eq!(
-            intent.cleanup_fences().unwrap(),
-            DockerControllerUnregistrationFences {
-                previous: None,
-                current: DockerControllerEnvironmentFence {
-                    profile_id: pending.profile_id.clone(),
-                    profile_generation: pending.profile_generation,
-                    environment_generation: pending.environment_generation,
-                },
-            }
-        );
-        assert_eq!(
-            resolved_runtime_controller_registration(
-                &intent,
-                Some(&controller_capability("profile-1", 1, 1)),
-                false,
-            )
-            .unwrap(),
-            DockerRuntimeControllerRegistration::Registered {
-                current: pending.clone(),
-            }
-        );
-        assert_eq!(
-            pending_runtime_controller_registration(&intent, pending).unwrap(),
-            intent
-        );
-        assert!(
-            pending_runtime_controller_registration(
-                &intent,
-                DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 2, 1).unwrap(),
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
     fn radio_credential_identity_survives_remote_generation_advance() {
         let original = Id::new("environment-environment-1-generation-1").unwrap();
         let registered = next_radio_credential_registration(
@@ -5299,6 +5032,54 @@ mod tests {
                 2,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn radio_credential_repair_accepts_only_the_exact_successor_and_keeps_retirement_pending() {
+        let previous = Id::new("environment-retained-generation-1").unwrap();
+        let next = Id::new(
+            spacesuit_radio::environment_credential_replacement_ref(
+                &spacesuit_radio::RadioId::new(previous.as_str()).unwrap(),
+            )
+            .unwrap()
+            .as_str(),
+        )
+        .unwrap();
+        let registered = next_radio_credential_registration(
+            &DockerRadioCredentialRegistration::Unregistered,
+            previous.clone(),
+            1,
+        )
+        .unwrap();
+        assert!(next_radio_credential_registration(&registered, next.clone(), 1).is_err());
+        let pending =
+            super::repaired_radio_credential_registration(&registered, &previous, next.clone(), 1)
+                .unwrap();
+        let recovered: DockerRadioCredentialRegistration =
+            serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
+        assert_eq!(
+            next_radio_credential_registration(&recovered, next.clone(), 1).unwrap(),
+            pending
+        );
+        assert_eq!(
+            completed_radio_credential_replacement(&pending, &previous, &next).unwrap(),
+            DockerRadioCredentialRegistration::Registered {
+                credential_ref: next.clone(),
+                observed_environment_generation: 1
+            }
+        );
+        assert!(
+            super::repaired_radio_credential_registration(
+                &registered,
+                &previous,
+                Id::new("arbitrary-key").unwrap(),
+                1
+            )
+            .is_err()
+        );
+        assert!(
+            super::repaired_radio_credential_registration(&registered, &previous, next, 2).is_err()
         );
     }
 
@@ -5492,12 +5273,9 @@ mod tests {
         record.remote_pairing_offered = true;
         let registration =
             DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 1).unwrap();
-        record
-            .begin_runtime_controller_import(registration.clone())
-            .unwrap();
-        record
-            .complete_runtime_controller_import(&registration)
-            .unwrap();
+        record.runtime_controller = DockerRuntimeControllerRegistration::Registered {
+            current: registration,
+        };
         let credential_ref = Id::new("environment-environment-1-generation-1").unwrap();
         record
             .set_radio_credential_ref(credential_ref.clone())
@@ -5608,14 +5386,16 @@ container: {engine: {host: deny}}
         for import_pending in [false, true] {
             let (root, store, mut state, mut previous) = registered_native_environment_fixture();
             if import_pending {
-                previous
-                    .begin_runtime_controller_import(
-                        DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 2, 1)
+                previous.runtime_controller = DockerRuntimeControllerRegistration::ImportPending {
+                    previous: Some(
+                        DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 1)
                             .unwrap(),
-                    )
-                    .unwrap();
+                    ),
+                    pending: DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 2, 1)
+                        .unwrap(),
+                };
             }
-            let original_registration = previous.runtime_controller_registration().clone();
+            let original_registration = previous.runtime_controller.clone();
             let mut resources = previous.resources().clone();
             resources.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
             let generation =
@@ -5636,12 +5416,6 @@ container: {engine: {host: deny}}
             assert_eq!(generation, 2);
             assert_eq!(recreated.app_server_process_generation(), None);
             assert_eq!(
-                recreated
-                    .runtime_controller_registration()
-                    .superseded_environment_generation(generation),
-                Some(1)
-            );
-            assert_eq!(
                 resources.volume_ownership,
                 previous.resources.volume_ownership
             );
@@ -5660,16 +5434,7 @@ container: {engine: {host: deny}}
             // Losing the Controller reply or the local acknowledgement must
             // leave the original exact fence available for an idempotent retry.
             let mut recovered = load_docker_operation_record(&store, &state).unwrap();
-            assert_eq!(
-                recovered.runtime_controller_registration(),
-                &original_registration
-            );
-            assert_eq!(
-                recovered
-                    .runtime_controller_registration()
-                    .superseded_environment_generation(generation),
-                Some(1)
-            );
+            assert_eq!(&recovered.runtime_controller, &original_registration);
             let before_rejection = state.clone();
             assert!(
                 reconcile_docker_operation_controller_state(
@@ -5704,25 +5469,16 @@ container: {engine: {host: deny}}
                     previous.radio_credential_ref()
                 );
                 assert_eq!(
-                    recovered.runtime_controller_registration(),
+                    &recovered.runtime_controller,
                     &DockerRuntimeControllerRegistration::Unregistered
                 );
             }
             let replacement =
                 DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 3, generation)
                     .unwrap();
-            recovered
-                .begin_runtime_controller_import(replacement.clone())
-                .unwrap();
-            recovered
-                .complete_runtime_controller_import(&replacement)
-                .unwrap();
-            assert_eq!(
-                recovered
-                    .runtime_controller_registration()
-                    .superseded_environment_generation(generation),
-                None
-            );
+            recovered.runtime_controller = DockerRuntimeControllerRegistration::Registered {
+                current: replacement,
+            };
             assert_eq!(recovered.resources(), &resources);
             fs::remove_dir_all(root).unwrap();
         }
@@ -5809,17 +5565,9 @@ container: {engine: {host: deny}}
         .unwrap();
         let recovered = load_docker_operation_record(&store, &state).unwrap();
         assert_eq!(recovered.environment_generation(), 2);
-        assert_eq!(
-            recovered
-                .runtime_controller
-                .cleanup_fences()
-                .unwrap()
-                .current
-                .environment_generation,
-            2
-        );
+        assert!(matches!(&recovered.runtime_controller,
+            DockerRuntimeControllerRegistration::Registered { current } if current.environment_generation == 2));
         assert_eq!(recovered.resources(), record.resources());
-        assert!(recovered.runtime_controller.requires_reconciliation());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -5871,7 +5619,7 @@ container: {engine: {host: deny}}
         assert_eq!(recovered.app_server_process_generation(), Some(2));
         assert_eq!(recovered.radio_credential_ref(), Some(&credential_ref));
         assert!(matches!(
-            recovered.runtime_controller_registration(),
+            &recovered.runtime_controller,
             DockerRuntimeControllerRegistration::Registered { current }
                 if current.profile_id == Id::new("profile-1").unwrap()
                     && current.profile_generation == 1
@@ -5892,7 +5640,7 @@ container: {engine: {host: deny}}
             .unwrap();
         let mut recovered_record = load_docker_operation_record(&store, &recovered_state).unwrap();
         assert!(matches!(
-            recovered_record.runtime_controller_registration(),
+            &recovered_record.runtime_controller,
             DockerRuntimeControllerRegistration::Registered { .. }
         ));
         complete_docker_operation_controller_unregistration(
@@ -5907,7 +5655,7 @@ container: {engine: {host: deny}}
         assert_eq!(record.app_server_process_generation(), Some(2));
         assert_eq!(state.lifecycle, LifecycleState::Ready);
         assert_eq!(
-            record.runtime_controller_registration(),
+            &record.runtime_controller,
             &DockerRuntimeControllerRegistration::Unregistered
         );
         let reference = &state.image.as_ref().unwrap().evidence;
@@ -5917,7 +5665,7 @@ container: {engine: {host: deny}}
         assert_eq!(recovered.app_server_process_generation(), Some(2));
         assert_eq!(recovered.radio_credential_ref(), Some(&credential_ref));
         assert_eq!(
-            recovered.runtime_controller_registration(),
+            &recovered.runtime_controller,
             &DockerRuntimeControllerRegistration::Unregistered
         );
 
@@ -6307,28 +6055,6 @@ container: {engine: {host: deny}}
             .unwrap(),
             5
         );
-        let registration = DockerRuntimeControllerRegistration::Registered {
-            current: DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 4)
-                .unwrap(),
-        };
-        for native_generation in [0, 3, 4] {
-            assert_eq!(
-                registration.superseded_environment_generation(native_generation),
-                None
-            );
-        }
-        assert_eq!(registration.superseded_environment_generation(5), Some(4));
-        let pending = pending_runtime_controller_registration(
-            &registration,
-            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 2, 5).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(pending.superseded_environment_generation(5), None);
-        assert_eq!(pending.superseded_environment_generation(6), Some(5));
-        assert_eq!(
-            DockerRuntimeControllerRegistration::Unregistered.superseded_environment_generation(5),
-            None
-        );
     }
 
     #[test]
@@ -6661,6 +6387,67 @@ network:
             known_hosts: SecretBytes::new(wrong_known_hosts).unwrap(),
         };
         assert!(fetch_git_context(&declaration, &remote, Some(&rejected)).is_err());
+    }
+    // TC-CON-HOST-CONTROL-002: native records are hints, not runtime authority.
+    #[test]
+    fn legacy_runtime_hints_reconcile_from_exact_controller_inventory() {
+        let (root, store, mut state, original) = registered_native_environment_fixture();
+        let mut previous =
+            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 27, 1).unwrap();
+        previous.realization_digest = Some(Digest::of_text("previous"));
+        let mut pending = previous.clone();
+        pending.realization_digest = Some(Digest::of_text("unconfirmed"));
+        for hint in [
+            DockerRuntimeControllerRegistration::Unregistered,
+            DockerRuntimeControllerRegistration::Registered {
+                current: previous.clone(),
+            },
+            DockerRuntimeControllerRegistration::ImportPending {
+                previous: Some(previous),
+                pending,
+            },
+        ] {
+            let mut record = original.clone();
+            record.runtime_controller = hint;
+            let bytes = serde_json::to_vec(&record).unwrap();
+            let mut record: DockerOperationRecord = serde_json::from_slice(&bytes).unwrap();
+            let capability = controller_capability("profile-1", 41, 1);
+            reconcile_docker_operation_controller_state(
+                &store,
+                &mut state,
+                &mut record,
+                Some(&capability),
+                None,
+            )
+            .unwrap();
+            assert_eq!(record.resources, original.resources);
+            assert!(matches!(&record.runtime_controller,
+                DockerRuntimeControllerRegistration::Registered { current } if current.profile_generation == 41));
+            for field in [
+                "projectId",
+                "environmentId",
+                "runtimeId",
+                "environmentGeneration",
+                "appServerProcessGeneration",
+            ] {
+                let mut value = serde_json::to_value(&capability).unwrap();
+                value[field] = if field.ends_with("Generation") {
+                    serde_json::json!(2)
+                } else {
+                    serde_json::json!("crossed")
+                };
+                let crossed = serde_json::from_value(value).unwrap();
+                let before = record.clone();
+                assert!(
+                    record
+                        .resolve_runtime_controller_registration(Some(&crossed), false)
+                        .is_err()
+                );
+                assert_eq!(record, before);
+            }
+        }
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

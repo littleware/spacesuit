@@ -222,7 +222,7 @@ impl LaunchedProject {
         self.retry_fresh_registration_locked()
     }
 
-    fn retry_fresh_registration_locked(&mut self) -> Result<bool, CommandError> {
+    pub(super) fn retry_fresh_registration_locked(&mut self) -> Result<bool, CommandError> {
         let Some(pending) = self.active.fresh_registration().cloned() else {
             self.radio = RadioLaunchStatus::ready();
             self.remote_lifecycle = RemoteLifecycleLaunchStatus::ready();
@@ -579,7 +579,7 @@ pub(crate) fn activate_prepared_project(
     rebuild: bool,
 ) -> Result<LaunchedProject, CommandError> {
     let store = OperationsStore::for_current_user()?;
-    let environment_set = store.lock_environment_set()?;
+    let environment_set = super::lock_environment_set(&store)?;
     activate_prepared_project_locked(&environment_set, prepared, environment_instance, rebuild)
 }
 
@@ -661,19 +661,47 @@ pub(crate) fn activate_clients(
     project_root: Option<&Path>,
 ) -> Result<CodexClientConnections, CommandError> {
     let project = active.resources.owner_id.as_str().to_owned();
-    let remote_reconciliation = if radio_configuration.is_some() {
-        radio::reconcile_remote_lifecycle(&project, active)?
-    } else {
-        radio::reconcile_remote_only_lifecycle(active)?
-    };
-    let process = active.start_app_server_with_generation(
-        runtime.runtime_digest.clone(),
-        remote_reconciliation.app_server_process_generation,
-        |active| {
-            remote_reconciliation.prepare_local_app_server_start(active)?;
-            Ok(())
-        },
-    )?;
+    if let Some(configuration) = radio_configuration {
+        radio::ensure_project_for_launch(configuration, &project)?;
+    }
+    activate_environment_clients(active, radio_configuration, runtime, project_root)
+}
+
+// Cached-controller launch completes project setup using the caller's current
+// credentials before entering this same environment reconciliation path.
+pub(super) fn activate_environment_clients(
+    active: &mut runtime::ActiveDockerEnvironment,
+    radio_configuration: Option<&spacesuit_core::configuration::ConfigurationDocument>,
+    runtime: &CodexRuntimeIdentity,
+    project_root: Option<&Path>,
+) -> Result<CodexClientConnections, CommandError> {
+    let project = active.resources.owner_id.as_str().to_owned();
+    let (process, remote_reconciliation) =
+        match active.discover_running_app_server(&runtime.runtime_digest)? {
+            Some(process) => {
+                let route = if radio_configuration.is_some() {
+                    radio::reconcile_session_route(&project, active, &runtime.runtime_digest)?
+                } else {
+                    radio::RemoteLifecycleReconciliation::default()
+                };
+                (process, route)
+            }
+            None => {
+                // Starting a missing process changes runtime state. Connecting to
+                // an existing one above never consults lifecycle registration.
+                let reconciliation = if radio_configuration.is_some() {
+                    radio::reconcile_remote_lifecycle(&project, active)?
+                } else {
+                    radio::reconcile_remote_only_lifecycle(active)?
+                };
+                let process = active.start_app_server_with_generation(
+                    runtime.runtime_digest.clone(),
+                    reconciliation.app_server_process_generation,
+                    |active| reconciliation.prepare_local_app_server_start(active),
+                )?;
+                (process, reconciliation)
+            }
+        };
     let identity = desktop_ssh::prepare_identity(
         &project,
         active.environment_instance_id(),
@@ -684,22 +712,47 @@ pub(crate) fn activate_clients(
         Ready(radio::RadioEnvironmentCredential),
     }
 
-    let radio_preparation = match radio_configuration.as_ref() {
+    let mut radio_preparation = match radio_configuration.as_ref() {
         None => RadioPreparation::Disabled,
         Some(configuration) => {
+            // A pending repair is ahead of the old Hub route. Continue that
+            // exact replacement after a crash instead of restoring its old key.
+            let pending_credential = active
+                .current_generation_radio_credential_ref()
+                .map(|id| spacesuit_radio::RadioId::new(id.as_str().to_owned()))
+                .transpose()?;
             let credential_ref = radio::owned_environment_credential_ref(
                 &active.resources.environment_id,
                 active.environment_generation(),
-                remote_reconciliation.retained_credential_ref.as_ref(),
+                pending_credential
+                    .as_ref()
+                    .or(remote_reconciliation.retained_credential_ref.as_ref()),
             )?;
+            let retained = active
+                .current_radio_credential_ref()
+                .is_some_and(|id| id.as_str() == credential_ref.as_str())
+                || remote_reconciliation.retained_credential_ref.as_ref() == Some(&credential_ref);
             active.record_radio_credential_ref(Id::new(credential_ref.as_str().to_owned())?)?;
-            match radio::prepare_environment_credential(configuration, &credential_ref)? {
-                Some(credential) => RadioPreparation::Ready(credential),
+            match radio::prepare_environment_credential(
+                configuration,
+                &credential_ref,
+                retained,
+                None,
+            )? {
+                Some(credential) => {
+                    if credential.credential_ref != credential_ref {
+                        active.record_radio_credential_repair(
+                            &Id::new(credential_ref.as_str().to_owned())?,
+                            Id::new(credential.credential_ref.as_str().to_owned())?,
+                        )?;
+                    }
+                    RadioPreparation::Ready(credential)
+                }
                 None => return Err(HostControlError::backend_failure(false).into()),
             }
         }
     };
-    let ready = match &radio_preparation {
+    let mut ready = match &radio_preparation {
         RadioPreparation::Ready(credential) => active.start_environment_ssh(
             &process,
             identity.public_key(),
@@ -707,6 +760,33 @@ pub(crate) fn activate_clients(
         )?,
         RadioPreparation::Disabled => active.start_desktop_ssh(&process, identity.public_key())?,
     };
+    if let RadioPreparation::Ready(credential) = &mut radio_preparation {
+        let configuration =
+            radio_configuration.ok_or_else(|| HostControlError::backend_failure(false))?;
+        let checked = radio::prepare_environment_credential(
+            configuration,
+            &credential.credential_ref,
+            true,
+            Some(&ready),
+        )?
+        .ok_or_else(|| HostControlError::backend_failure(false))?;
+        if checked.credential_ref != credential.credential_ref
+            || checked.public_key != credential.public_key
+        {
+            if checked.credential_ref != credential.credential_ref {
+                active.record_radio_credential_repair(
+                    &Id::new(credential.credential_ref.as_str())?,
+                    Id::new(checked.credential_ref.as_str())?,
+                )?;
+            }
+            ready = active.start_environment_ssh(
+                &process,
+                identity.public_key(),
+                Some((&checked.public_key, active.environment_generation())),
+            )?;
+            *credential = checked;
+        }
+    }
     let selector = project_root
         .map(|root| {
             super::ssh_connect::ConnectionSelector::new(
@@ -773,14 +853,16 @@ pub(crate) fn activate_clients(
                 &ready,
                 runtime,
             );
-            if let Some(retired) = active.superseded_radio_credential_ref().cloned() {
-                radio::retire_superseded_environment_credential(
+            if remote_lifecycle.is_ok()
+                && let Some(retired) = active.superseded_radio_credential_ref().cloned()
+                && radio::retire_superseded_environment_credential(
                     &project,
                     &active.resources.environment_id,
                     active.environment_generation(),
                     &credential.credential_ref,
                     &retired,
-                )?;
+                )?
+            {
                 active.complete_radio_credential_replacement(
                     &retired,
                     &Id::new(credential.credential_ref.as_str().to_owned())?,

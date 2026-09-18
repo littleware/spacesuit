@@ -6,7 +6,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use spacesuit_agent_session::decode_strict_json;
 use spacesuit_core::{
     configuration::{Digest, canonical_json_bytes},
     host_control::Id as HostControlId,
@@ -24,7 +23,7 @@ use crate::{
     RadioTimestamp, RuntimeControllerClientErrorCode, ThreadLifecycle,
 };
 
-pub const HUB_STATE_VERSION: &str = "1.0.0";
+pub const HUB_STATE_VERSION: &str = "4.0.0";
 pub const MAX_HUB_EVENT_DEDUP: usize = 4_096;
 pub const MAX_HUB_OUTBOX_METADATA: usize = 1_024;
 pub const MAX_HUB_LIFECYCLE_JOBS: usize = 256;
@@ -73,6 +72,8 @@ impl ProjectNotificationPolicy {
 pub struct HubRadioMode {
     enabled: bool,
     panic_locked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    launch_disabled: bool,
 }
 
 impl HubRadioMode {
@@ -100,6 +101,18 @@ pub struct HubProviderRegistration {
     pub credential_ref: RadioId,
 }
 
+impl HubProviderRegistration {
+    #[must_use]
+    pub fn identity(&self) -> ProviderIdentity {
+        ProviderIdentity::new(
+            self.provider_kind.clone(),
+            self.installation_id.clone(),
+            self.tenant_id.clone(),
+            self.application_id.clone(),
+        )
+    }
+}
+
 /// One locally registered project channel. Provider coordinates are opaque route data.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -114,6 +127,28 @@ pub struct HubProjectRoute {
     pub default_environment_id: Option<RadioId>,
     pub notification_policy: ProjectNotificationPolicy,
     pub authorized_principals: BTreeSet<RadioId>,
+}
+
+/// Durable local launch intent. Provider calls run on the existing live worker.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubProjectSetup {
+    pub project_id: RadioId,
+    pub credential_ref: RadioId,
+    pub owner_user_id: Option<RadioId>,
+    pub provider_registration_id: Option<RadioId>,
+    pub conversation_id: Option<RadioId>,
+    pub ready: bool,
+    pub failure: Option<HubProjectSetupFailure>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HubProjectSetupFailure {
+    Credentials,
+    Authority,
+    Channel,
+    Capacity,
 }
 
 /// Hub-only reference to a generation-bound private SSH forced-command session.
@@ -138,21 +173,6 @@ pub struct HubEnvironmentRoute {
     pub plan_fingerprint: Digest,
     pub driver_compatibility: AcceptedDriverCompatibility,
     pub session: HubEnvironmentSessionRoute,
-}
-
-/// Non-secret Hub projection of one project's locally registered lifecycle
-/// profile. The Runtime Controller remains authoritative for the full profile.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HubLifecycleProfile {
-    pub project_id: RadioId,
-    pub runtime_id: RadioId,
-    pub profile_id: RadioId,
-    pub profile_generation: u64,
-    pub environment_id: RadioId,
-    pub plan_fingerprint: Digest,
-    pub resource_set_fingerprint: Digest,
-    pub environment_credential_ref: RadioId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -657,7 +677,12 @@ pub struct HubState {
     notification_control_revision: u64,
     providers: BTreeMap<RadioId, HubProviderRegistration>,
     projects: BTreeMap<RadioId, HubProjectRoute>,
-    lifecycle_profiles: BTreeMap<RadioId, HubLifecycleProfile>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    project_setups: BTreeMap<RadioId, HubProjectSetup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    historical_projects: Vec<HubProjectRoute>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_provider_registration_id: Option<RadioId>,
     environments: BTreeMap<RadioId, HubEnvironmentRoute>,
     unavailable_environments: BTreeSet<RadioId>,
     cleanup_pending_environments: BTreeSet<RadioId>,
@@ -676,6 +701,284 @@ impl Default for HubState {
     }
 }
 
+#[cfg(any(unix, test))]
+impl HubState {
+    pub(crate) fn project_setup(&self, project: &RadioId) -> Option<&HubProjectSetup> {
+        self.project_setups.get(project)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn pending_project_setups(&self) -> impl Iterator<Item = &HubProjectSetup> {
+        self.project_setups
+            .values()
+            .filter(|setup| !setup.ready && setup.failure.is_none())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn active_provider(&self) -> Option<&HubProviderRegistration> {
+        self.active_provider_registration_id
+            .as_ref()
+            .and_then(|id| self.providers.get(id))
+    }
+
+    pub(crate) fn request_project_setup(
+        &mut self,
+        project_id: RadioId,
+        credential_ref: RadioId,
+        owner_user_id: Option<RadioId>,
+    ) -> Result<(), RadioError> {
+        if !self.mode.enabled || self.mode.panic_locked {
+            return Err(error(RadioErrorCode::Disabled, "Radio is disabled"));
+        }
+        if !self.project_setups.contains_key(&project_id)
+            && self.project_setups.len() >= MAX_PROJECTS
+        {
+            return Err(error(
+                RadioErrorCode::QueueFull,
+                "project setup bound is full",
+            ));
+        }
+        if let Some(current) = self.project_setups.get_mut(&project_id)
+            && current.credential_ref == credential_ref
+            && (owner_user_id.is_none() || current.owner_user_id == owner_user_id)
+        {
+            current.ready = false;
+            current.failure = None;
+            return Ok(());
+        }
+        self.project_setups.insert(
+            project_id.clone(),
+            HubProjectSetup {
+                project_id,
+                credential_ref,
+                owner_user_id,
+                provider_registration_id: None,
+                conversation_id: None,
+                ready: false,
+                failure: None,
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn reconcile_setup_provider(
+        &mut self,
+        project_id: &RadioId,
+        identity: &ProviderIdentity,
+    ) -> Result<HubProviderRegistration, RadioError> {
+        let setup = self
+            .project_setups
+            .get(project_id)
+            .cloned()
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project setup is missing"))?;
+        let existing = self
+            .providers
+            .values()
+            .find(|provider| provider.identity() == *identity);
+        let owner = setup
+            .owner_user_id
+            .clone()
+            .or_else(|| existing.map(|p| p.owner_user_id.clone()))
+            .ok_or_else(|| {
+                error(
+                    RadioErrorCode::Authority,
+                    "Slack owner identity is not configured",
+                )
+            })?;
+        if existing.is_some_and(|provider| provider.owner_user_id != owner) {
+            return Err(error(
+                RadioErrorCode::Authority,
+                "configured owner differs from the registered owner",
+            ));
+        }
+        if let Some(project) = self.projects.get(project_id) {
+            let provider = &self.providers[&project.provider_registration_id];
+            if provider.owner_user_id != owner
+                || provider.tenant_id != identity.tenant_id
+                || provider.application_id != identity.application_id
+                || provider.provider_kind != identity.provider_kind
+            {
+                return Err(error(
+                    RadioErrorCode::Authority,
+                    "project belongs to another installation or owner",
+                ));
+            }
+        }
+        let provider = match existing {
+            Some(provider) => provider.clone(),
+            None => {
+                // Retire only unused aliases of this authenticated app and
+                // configured owner. Referenced history and other installations
+                // remain intact, even when they are currently inactive.
+                self.providers.retain(|id, old| {
+                    old.owner_user_id != owner
+                        || old.tenant_id != identity.tenant_id
+                        || old.application_id != identity.application_id
+                        || old.provider_kind != identity.provider_kind
+                        || self
+                            .projects
+                            .values()
+                            .chain(self.historical_projects.iter())
+                            .any(|p| &p.provider_registration_id == id)
+                        || self
+                            .creation_jobs
+                            .iter()
+                            .any(|j| &j.provider_registration_id == id)
+                        || self
+                            .project_setups
+                            .values()
+                            .any(|s| s.provider_registration_id.as_ref() == Some(id))
+                });
+                if self
+                    .active_provider_registration_id
+                    .as_ref()
+                    .is_some_and(|id| !self.providers.contains_key(id))
+                {
+                    self.active_provider_registration_id = None;
+                }
+                let registration = HubProviderRegistration {
+                    provider_registration_id: RadioId::new(format!(
+                        "provider-{}",
+                        identity.installation_id.as_str()
+                    ))?,
+                    provider_kind: identity.provider_kind.clone(),
+                    installation_id: identity.installation_id.clone(),
+                    tenant_id: identity.tenant_id.clone(),
+                    application_id: identity.application_id.clone(),
+                    owner_user_id: owner.clone(),
+                    credential_ref: RadioId::new(format!(
+                        "slack-{}",
+                        identity.installation_id.as_str()
+                    ))?,
+                };
+                self.register_provider(registration.clone())?;
+                registration
+            }
+        };
+        let setup = self
+            .project_setups
+            .get_mut(project_id)
+            .expect("checked setup");
+        if setup.provider_registration_id.as_ref() != Some(&provider.provider_registration_id) {
+            setup.conversation_id = self
+                .projects
+                .get(project_id)
+                .filter(|p| p.provider_registration_id == provider.provider_registration_id)
+                .map(|p| p.conversation_id.clone());
+        }
+        setup.owner_user_id = Some(owner);
+        setup.provider_registration_id = Some(provider.provider_registration_id.clone());
+        self.active_provider_registration_id = Some(provider.provider_registration_id.clone());
+        Ok(provider)
+    }
+
+    pub(crate) fn observe_setup_channel(
+        &mut self,
+        project: &RadioId,
+        channel: RadioId,
+    ) -> Result<(), RadioError> {
+        self.project_setups
+            .get_mut(project)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project setup is missing"))?
+            .conversation_id = Some(channel);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn fail_project_setup(
+        &mut self,
+        project: &RadioId,
+        failure: HubProjectSetupFailure,
+    ) {
+        if let Some(setup) = self.project_setups.get_mut(project) {
+            setup.ready = false;
+            setup.failure = Some(failure);
+        }
+    }
+
+    pub(crate) fn complete_project_setup(&mut self, project: &RadioId) -> Result<(), RadioError> {
+        let setup = self
+            .project_setups
+            .get(project)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project setup is missing"))?;
+        let provider_id = setup
+            .provider_registration_id
+            .clone()
+            .ok_or_else(|| error(RadioErrorCode::Binding, "setup provider is missing"))?;
+        let channel = setup
+            .conversation_id
+            .clone()
+            .ok_or_else(|| error(RadioErrorCode::Binding, "setup channel is missing"))?;
+        let owner = setup
+            .owner_user_id
+            .clone()
+            .ok_or_else(|| error(RadioErrorCode::Authority, "setup owner is missing"))?;
+        let mut route = self
+            .projects
+            .get(project)
+            .cloned()
+            .unwrap_or(HubProjectRoute {
+                project_id: project.clone(),
+                display_name: Some(project.as_str().chars().take(150).collect()),
+                project_channel_registration_id: RadioId::new(format!(
+                    "project-{}",
+                    Digest::of_bytes(project.as_str().as_bytes())
+                        .as_str()
+                        .trim_start_matches("sha256:")
+                ))?,
+                provider_registration_id: provider_id.clone(),
+                conversation_id: channel.clone(),
+                default_environment_id: None,
+                notification_policy: ProjectNotificationPolicy::default(),
+                authorized_principals: BTreeSet::from([owner.clone()]),
+            });
+        if self
+            .projects
+            .values()
+            .chain(self.historical_projects.iter())
+            .any(|p| {
+                p.project_id != *project
+                    && p.provider_registration_id == provider_id
+                    && p.conversation_id == channel
+            })
+        {
+            return Err(error(
+                RadioErrorCode::Authority,
+                "channel belongs to another project",
+            ));
+        }
+        if route.provider_registration_id != provider_id || route.conversation_id != channel {
+            self.historical_projects.push(route.clone());
+        }
+        route.provider_registration_id = provider_id;
+        route.conversation_id = channel;
+        route.authorized_principals.insert(owner);
+        if self.projects.contains_key(project) {
+            self.notification_control_revision = self.next_notification_control_revision()?;
+            self.projects.insert(project.clone(), route);
+        } else {
+            self.register_project(route)?;
+        }
+        self.historical_projects.retain(|p| {
+            self.attachments.values().any(|a| {
+                a.project_id == p.project_id
+                    && a.provider_registration_id == p.provider_registration_id
+                    && a.conversation_id == p.conversation_id
+            }) || self.creation_jobs.iter().any(|j| {
+                j.project_id == p.project_id
+                    && j.provider_registration_id == p.provider_registration_id
+                    && j.conversation_id == p.conversation_id
+            })
+        });
+        self.historical_projects.dedup();
+        self.project_setups
+            .get_mut(project)
+            .expect("checked setup")
+            .ready = true;
+        Ok(())
+    }
+}
+
 impl HubState {
     #[must_use]
     pub fn new() -> Self {
@@ -685,7 +988,9 @@ impl HubState {
             notification_control_revision: 0,
             providers: BTreeMap::new(),
             projects: BTreeMap::new(),
-            lifecycle_profiles: BTreeMap::new(),
+            project_setups: BTreeMap::new(),
+            historical_projects: Vec::new(),
+            active_provider_registration_id: None,
             environments: BTreeMap::new(),
             unavailable_environments: BTreeSet::new(),
             cleanup_pending_environments: BTreeSet::new(),
@@ -702,17 +1007,32 @@ impl HubState {
         self.mode = HubRadioMode {
             enabled: true,
             panic_locked: false,
+            launch_disabled: false,
         };
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn enable_for_launch(&mut self) -> Result<(), RadioError> {
+        if self.mode.panic_locked || self.mode.launch_disabled {
+            return Err(error(
+                RadioErrorCode::Disabled,
+                "Radio was explicitly disabled",
+            ));
+        }
+        self.local_enable();
+        Ok(())
     }
 
     pub fn local_disable(&mut self) {
         self.mode.enabled = false;
+        self.mode.launch_disabled = true;
     }
 
     pub fn local_panic(&mut self) {
         self.mode = HubRadioMode {
             enabled: false,
             panic_locked: true,
+            launch_disabled: true,
         };
     }
 
@@ -832,81 +1152,12 @@ impl HubState {
         let revision = self.next_notification_control_revision()?;
         self.lifecycle_jobs
             .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
-        self.lifecycle_profiles
-            .retain(|_, profile| &profile.project_id != project_id);
         self.projects.remove(project_id);
+        self.project_setups.remove(project_id);
+        self.historical_projects
+            .retain(|route| &route.project_id != project_id);
         self.notification_control_revision = revision;
         Ok(())
-    }
-
-    /// Register or replace one environment's non-secret lifecycle projection.
-    /// Exact retries are idempotent. Every changed replacement is fenced by
-    /// the exact current generation and advances by exactly one generation.
-    pub fn register_lifecycle_profile(
-        &mut self,
-        expected_profile_generation: Option<u64>,
-        profile: HubLifecycleProfile,
-    ) -> Result<bool, RadioError> {
-        if self
-            .environments
-            .get(&profile.environment_id)
-            .is_none_or(|environment| {
-                environment.project_id != profile.project_id
-                    || environment.session.credential_ref != profile.environment_credential_ref
-            })
-            || profile.profile_generation == 0
-        {
-            return Err(error(
-                RadioErrorCode::Binding,
-                "lifecycle profile projection is invalid",
-            ));
-        }
-        let key = profile.environment_id.clone();
-        if let Some(current) = self.lifecycle_profiles.get(&key) {
-            if current == &profile {
-                return Ok(false);
-            }
-            if expected_profile_generation != Some(current.profile_generation)
-                || current
-                    .profile_generation
-                    .checked_add(1)
-                    .is_none_or(|next| next != profile.profile_generation)
-                || profile.runtime_id != current.runtime_id
-                || profile.profile_id != current.profile_id
-                || profile.environment_id != current.environment_id
-            {
-                return Err(error(
-                    RadioErrorCode::Conflict,
-                    "lifecycle profile replacement is stale or changes immutable identity",
-                ));
-            }
-        } else if expected_profile_generation.is_some() || profile.profile_generation != 1 {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "initial lifecycle profile projection must start at generation one",
-            ));
-        } else if self.lifecycle_profiles.len() == MAX_ENVIRONMENTS {
-            return Err(error(
-                RadioErrorCode::QueueFull,
-                "lifecycle profile bound is full",
-            ));
-        }
-        if self
-            .lifecycle_profiles
-            .iter()
-            .any(|(environment_id, current)| {
-                environment_id != &key
-                    && (current.environment_id == profile.environment_id
-                        || current.environment_credential_ref == profile.environment_credential_ref)
-            })
-        {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "lifecycle profile identity conflicts",
-            ));
-        }
-        self.lifecycle_profiles.insert(key, profile);
-        Ok(true)
     }
 
     pub fn set_notification_policy(
@@ -1686,7 +1937,7 @@ impl HubState {
                 "environment creation has not settled",
             ));
         }
-        if expected_route_generation == Some(0) {
+        if !self.projects.contains_key(project_id) || expected_route_generation == Some(0) {
             return Err(error(
                 RadioErrorCode::Conflict,
                 "environment route is stale",
@@ -1706,24 +1957,10 @@ impl HubState {
                 }
                 Some(route.session.credential_ref.clone())
             }
-            None => {
-                let retained_profile = self.lifecycle_profiles.get(environment_id);
-                if retained_profile.is_some_and(|profile| {
-                    &profile.project_id != project_id
-                        || &profile.environment_credential_ref != expected_credential_ref
-                }) {
-                    return Err(error(
-                        RadioErrorCode::Conflict,
-                        "environment lifecycle profile is stale or belongs to another project",
-                    ));
-                }
-                None
-            }
+            None => None,
         };
         if self.environments.iter().any(|(id, route)| {
             id != environment_id && &route.session.credential_ref == expected_credential_ref
-        }) || self.lifecycle_profiles.iter().any(|(id, profile)| {
-            id != environment_id && &profile.environment_credential_ref == expected_credential_ref
         }) {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -1742,7 +1979,6 @@ impl HubState {
         {
             project.default_environment_id = None;
         }
-        next.lifecycle_profiles.remove(environment_id);
         next.unavailable_environments.remove(environment_id);
         next.cleanup_pending_environments.remove(environment_id);
         next.outbox
@@ -1762,40 +1998,6 @@ impl HubState {
         next.validate()?;
         *self = next;
         Ok(credential_ref)
-    }
-
-    #[must_use]
-    pub fn lifecycle_profile(
-        &self,
-        project_id: &RadioId,
-        environment_id: &RadioId,
-    ) -> Option<&HubLifecycleProfile> {
-        self.lifecycle_profiles
-            .get(environment_id)
-            .filter(|profile| &profile.project_id == project_id)
-    }
-
-    #[must_use]
-    pub fn default_lifecycle_profile(&self, project_id: &RadioId) -> Option<&HubLifecycleProfile> {
-        let environment_id = self.project(project_id)?.default_environment_id.as_ref()?;
-        self.lifecycle_profile(project_id, environment_id)
-    }
-
-    #[must_use]
-    pub fn active_lifecycle_profile(
-        &self,
-        project_id: &RadioId,
-        environment_id: &RadioId,
-    ) -> Option<&HubLifecycleProfile> {
-        let profile = self.lifecycle_profile(project_id, environment_id)?;
-        self.environments
-            .get(environment_id)
-            .filter(|environment| {
-                environment.project_id == *project_id
-                    && environment.session.credential_ref == profile.environment_credential_ref
-                    && environment.plan_fingerprint == profile.plan_fingerprint
-            })
-            .map(|_| profile)
     }
 
     #[must_use]
@@ -1832,10 +2034,6 @@ impl HubState {
 
     pub fn environment_routes(&self) -> impl Iterator<Item = &HubEnvironmentRoute> {
         self.environments.values()
-    }
-
-    pub fn lifecycle_profiles(&self) -> impl Iterator<Item = &HubLifecycleProfile> {
-        self.lifecycle_profiles.values()
     }
 
     pub fn thread_routes(&self) -> impl Iterator<Item = &HubThreadRoute> {
@@ -1930,7 +2128,10 @@ impl HubState {
 
     /// Durably accept one exact Hub-owned lifecycle operation. Exact provider
     /// redelivery is idempotent; identity reuse with changed content is not.
-    pub fn accept_lifecycle_job(&mut self, job: HubLifecycleJob) -> Result<bool, RadioError> {
+    pub(crate) fn accept_lifecycle_job(
+        &mut self,
+        job: HubLifecycleJob,
+    ) -> Result<bool, RadioError> {
         if let Some(old) = self
             .lifecycle_jobs
             .iter()
@@ -2330,8 +2531,7 @@ impl HubState {
             || self.environments.contains_key(&job.environment_id)
                 && !self.unavailable_environments.contains(&job.environment_id)
             || receipt.outcome == RuntimeControllerOutcome::Deleted
-                && (self.environments.contains_key(&job.environment_id)
-                    || self.lifecycle_profiles.contains_key(&job.environment_id))
+                && self.environments.contains_key(&job.environment_id)
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -2663,7 +2863,6 @@ impl HubState {
                 "lifecycle project is not registered",
             )
         })?;
-        let profile = self.active_lifecycle_profile(&job.project_id, &job.environment_id);
         let route = self.environments.get(&job.environment_id);
         let retries_failed_stop = job.action != HubLifecycleAction::Restart
             && job.controller_capability_running
@@ -2694,12 +2893,7 @@ impl HubState {
                             == job.expected_app_server_process_generation
                         && failed
                 });
-        if profile.is_none_or(|profile| {
-            profile.runtime_id != job.runtime_id
-                || profile.project_id != job.project_id
-                || profile.profile_id != job.profile_id
-                || profile.profile_generation != job.profile_generation
-        }) || route.is_none_or(|route| {
+        if route.is_none_or(|route| {
             route.project_id != job.project_id
                 || route.environment_generation != job.expected_environment_generation
                 || route.app_server_process_generation != job.expected_app_server_process_generation
@@ -2827,7 +3021,9 @@ impl HubState {
     }
 
     fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
-        let state: Self = decode_strict_json(bytes)
+        let value =
+            crate::storage_compat::metadata(bytes, crate::storage_compat::MetadataKind::Hub)?;
+        let state: Self = serde_json::from_value(value)
             .map_err(|_| error(RadioErrorCode::Integrity, "Hub state JSON is not strict"))?;
         state.validate()?;
         Ok(state)
@@ -2835,10 +3031,39 @@ impl HubState {
 
     fn validate(&self) -> Result<(), RadioError> {
         let invalid = self.version != HUB_STATE_VERSION
-            || (self.mode.enabled && self.mode.panic_locked)
+            || (self.mode.enabled && (self.mode.panic_locked || self.mode.launch_disabled))
             || self.providers.len() > MAX_PROVIDERS
             || self.projects.len() > MAX_PROJECTS
-            || self.lifecycle_profiles.len() > MAX_ENVIRONMENTS
+            || self.project_setups.len() > MAX_PROJECTS
+            || self.historical_projects.len() > MAX_ATTACHMENTS + MAX_HUB_LIFECYCLE_JOBS
+            || self
+                .active_provider_registration_id
+                .as_ref()
+                .is_some_and(|id| !self.providers.contains_key(id))
+            || self.project_setups.iter().any(|(id, setup)| {
+                id != &setup.project_id
+                    || setup
+                        .provider_registration_id
+                        .as_ref()
+                        .is_some_and(|provider| !self.providers.contains_key(provider))
+                    || (setup.ready
+                        && (setup.failure.is_some()
+                            || self.projects.get(id).is_none_or(|route| {
+                                Some(&route.provider_registration_id)
+                                    != setup.provider_registration_id.as_ref()
+                                    || Some(&route.conversation_id)
+                                        != setup.conversation_id.as_ref()
+                                    || setup.owner_user_id.as_ref().is_none_or(|owner| {
+                                        !route.authorized_principals.contains(owner)
+                                    })
+                            })))
+            })
+            || self.historical_projects.iter().any(|route| {
+                !self.projects.contains_key(&route.project_id)
+                    || !self.providers.contains_key(&route.provider_registration_id)
+                    || route.authorized_principals.is_empty()
+                    || route.authorized_principals.len() > MAX_ACL_PRINCIPALS
+            })
             || self.environments.len() > MAX_ENVIRONMENTS
             || self.unavailable_environments.len() > self.environments.len()
             || self.cleanup_pending_environments.len() > self.unavailable_environments.len()
@@ -2901,19 +3126,6 @@ impl HubState {
                         })
             })
             || project_routes_collide(self.projects.values())
-            || self
-                .lifecycle_profiles
-                .iter()
-                .any(|(environment_id, profile)| {
-                    environment_id != &profile.environment_id
-                        || profile.profile_generation == 0
-                        || !self.projects.contains_key(&profile.project_id)
-                        || self
-                            .environments
-                            .get(environment_id)
-                            .is_some_and(|environment| environment.project_id != profile.project_id)
-                })
-            || lifecycle_profiles_collide(self.lifecycle_profiles.values())
             || self.environments.iter().any(|(id, route)| {
                 id != &route.environment_id
                     || route.route_generation == 0
@@ -3090,16 +3302,12 @@ impl HubState {
                     && receipt.environment_generation == Some(environment.environment_generation)
                     && receipt.app_server_process_generation
                         == Some(environment.app_server_process_generation)
-                    && self
-                        .active_lifecycle_profile(&job.project_id, &environment.environment_id)
-                        .is_some_and(|profile| {
-                            profile.runtime_id.as_str() == request.runtime_id.as_str()
-                                && receipt
-                                    .profile_id
-                                    .as_ref()
-                                    .is_some_and(|id| id.as_str() == profile.profile_id.as_str())
-                                && receipt.profile_generation == Some(profile.profile_generation)
-                        })
+                    && receipt.runtime_id == request.runtime_id
+                    && receipt.project_id.as_str() == environment.project_id.as_str()
+                    && receipt
+                        .environment_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() == environment.environment_id.as_str())
             }
         }
     }
@@ -3685,15 +3893,6 @@ fn creation_jobs_collide(jobs: &VecDeque<HubCreationJob>) -> bool {
     })
 }
 
-fn lifecycle_profiles_collide<'a>(profiles: impl Iterator<Item = &'a HubLifecycleProfile>) -> bool {
-    let mut environment_ids = BTreeSet::new();
-    let mut credential_refs = BTreeSet::new();
-    profiles.into_iter().any(|profile| {
-        !environment_ids.insert(&profile.environment_id)
-            || !credential_refs.insert(&profile.environment_credential_ref)
-    })
-}
-
 fn project_routes_collide<'a>(routes: impl Iterator<Item = &'a HubProjectRoute>) -> bool {
     let mut registrations = BTreeSet::new();
     let mut channels = BTreeSet::new();
@@ -3747,8 +3946,11 @@ fn attachment_matches(state: &HubState, attachment: &HubProviderAttachment) -> b
     let project_matches = state
         .projects
         .get(&attachment.project_id)
-        .is_some_and(|project| {
-            project.provider_registration_id == attachment.provider_registration_id
+        .into_iter()
+        .chain(state.historical_projects.iter())
+        .any(|project| {
+            project.project_id == attachment.project_id
+                && project.provider_registration_id == attachment.provider_registration_id
                 && project.conversation_id == attachment.conversation_id
                 && project
                     .authorized_principals
@@ -3882,21 +4084,7 @@ fn lifecycle_waits_for_quiescence(state: &HubState, job: &HubLifecycleJob) -> bo
 }
 
 fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
-    let profile_matches = match state.lifecycle_profiles.get(&job.environment_id) {
-        Some(profile) => {
-            profile.runtime_id == job.runtime_id
-                && profile.project_id == job.project_id
-                && profile.profile_id == job.profile_id
-                && job.profile_generation <= profile.profile_generation
-        }
-        None => {
-            job.action == HubLifecycleAction::Delete
-                && job.controller_cycles > 0
-                && !state.environments.contains_key(&job.environment_id)
-        }
-    };
     if !state.projects.contains_key(&job.project_id)
-        || !profile_matches
         || job.profile_generation == 0
         || job.expected_environment_generation == 0
         || job.expected_app_server_process_generation == 0
@@ -3957,9 +4145,7 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
         .get(&job.environment_id)
         .filter(|route| route.project_id == job.project_id)
     else {
-        return job.action == HubLifecycleAction::Delete
-            && job.controller_cycles > 0
-            && !state.lifecycle_profiles.contains_key(&job.environment_id);
+        return job.action == HubLifecycleAction::Delete && job.controller_cycles > 0;
     };
     match &job.result {
         Some(HubLifecycleResult::Controller { receipt, .. })
@@ -4084,6 +4270,14 @@ pub struct HubOwnerLease {
     _file: File,
 }
 
+impl Drop for HubOwnerLease {
+    fn drop(&mut self) {
+        // Release ownership explicitly: a concurrently spawned child may
+        // briefly inherit the open description until its close-on-exec runs.
+        let _ = self._file.unlock();
+    }
+}
+
 impl HubStateStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, RadioError> {
         let root = root.into();
@@ -4158,7 +4352,12 @@ impl HubStateStore {
         recover(&paths)?;
         let mut file = match File::open(&paths.current) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Explicitly unlock before initial publication: another thread
+                // may have spawned a child that briefly inherited this handle.
+                File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))?;
+                return Ok(None);
+            }
             Err(_) => return Err(storage("Hub state cannot be read")),
         };
         if file
@@ -4287,6 +4486,126 @@ mod tests {
         state.register_project(project("p1")).unwrap();
         state.local_enable();
         state
+    }
+
+    #[test]
+    fn project_setup_relaunch_preserves_preferences_defaults_and_admitted_work() {
+        let mut state = creation_state();
+        state
+            .bind_environment(None, environment("p1", "e1", 1))
+            .unwrap();
+        state.set_default_environment(&id("p1"), &id("e1")).unwrap();
+        state
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
+            .unwrap();
+        let job = fresh_creation("retained-creation");
+        state.admit_creation(job.clone()).unwrap();
+        let original_project = state.project(&id("p1")).unwrap().clone();
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .unwrap();
+        let identity = provider().identity();
+        let registered = state
+            .reconcile_setup_provider(&id("p1"), &identity)
+            .unwrap();
+        assert_eq!(registered, provider());
+        state
+            .observe_setup_channel(&id("p1"), id("replacement-channel"))
+            .unwrap();
+        let mut state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        assert!(!state.project_setup(&id("p1")).unwrap().ready);
+        state.complete_project_setup(&id("p1")).unwrap();
+        let project = state.project(&id("p1")).unwrap();
+        assert_eq!(project.default_environment_id, Some(id("e1")));
+        assert_eq!(project.notification_policy, ProjectNotificationPolicy::Off);
+        assert_eq!(
+            project.project_channel_registration_id,
+            original_project.project_channel_registration_id
+        );
+        assert_eq!(state.creation_job(&job.job_id).unwrap(), &job);
+        assert_eq!(state.historical_projects, [original_project]);
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .unwrap();
+        assert_eq!(
+            state.project_setup(&id("p1")).unwrap().conversation_id,
+            Some(id("replacement-channel"))
+        );
+        state.complete_project_setup(&id("p1")).unwrap();
+        assert_eq!(state.provider_registrations().count(), 1);
+        assert_eq!(state.historical_projects.len(), 1);
+        assert_eq!(state.creation_job(&job.job_id).unwrap(), &job);
+    }
+
+    #[test]
+    fn project_setup_retires_unused_matching_aliases_and_rejects_foreign_authority() {
+        let mut state = HubState::new();
+        state.local_enable();
+        for n in 0..MAX_PROVIDERS {
+            let mut old = provider();
+            old.provider_registration_id = id(format!("old-provider-{n}"));
+            old.installation_id = id(format!("old-installation-{n}"));
+            old.credential_ref = id(format!("old-credential-{n}"));
+            state.register_provider(old).unwrap();
+        }
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .unwrap();
+        state
+            .reconcile_setup_provider(&id("p1"), &provider().identity())
+            .unwrap();
+        assert_eq!(state.provider_registrations().count(), 1);
+        state
+            .observe_setup_channel(&id("p1"), id("new-channel"))
+            .unwrap();
+        state.complete_project_setup(&id("p1")).unwrap();
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("another-owner")))
+            .unwrap();
+        assert_eq!(
+            state
+                .reconcile_setup_provider(&id("p1"), &provider().identity())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        let mut fresh = HubState::new();
+        fresh.local_enable();
+        fresh
+            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .unwrap();
+        assert_eq!(
+            fresh
+                .reconcile_setup_provider(&id("p1"), &provider().identity())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        fresh.local_disable();
+        assert!(fresh.enable_for_launch().is_err());
+        let mut fresh = HubState::restore(&fresh.bytes().unwrap()).unwrap();
+        assert!(fresh.enable_for_launch().is_err());
+        fresh.local_enable();
+        fresh.enable_for_launch().unwrap();
+        fresh.local_panic();
+        assert!(fresh.enable_for_launch().is_err());
+    }
+
+    #[test]
+    fn project_setup_upgrade_reads_actual_v2_state_without_rewriting_work() {
+        let original: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/hub-v2.json")).unwrap();
+        let state = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
+        let current: serde_json::Value = serde_json::from_slice(&state.bytes().unwrap()).unwrap();
+        let mut expected = original;
+        expected["version"] = serde_json::json!(HUB_STATE_VERSION);
+        expected
+            .as_object_mut()
+            .unwrap()
+            .remove("lifecycleProfiles");
+        assert_eq!(current, expected);
     }
 
     #[test]
@@ -4478,10 +4797,7 @@ mod tests {
             .environment(&attachment.environment_id)
             .unwrap()
             .clone();
-        let profile = state
-            .lifecycle_profile(&job.project_id, &attachment.environment_id)
-            .unwrap()
-            .clone();
+
         assert!(state.creation_job(&job.job_id).unwrap().can_cancel());
         state
             .request_creation_cancel(
@@ -4573,10 +4889,7 @@ mod tests {
             restored.environment(&attachment.environment_id),
             Some(&environment)
         );
-        assert_eq!(
-            restored.lifecycle_profile(&job.project_id, &attachment.environment_id),
-            Some(&profile)
-        );
+
         restored.settle_creation(&job.job_id).unwrap();
         assert_eq!(
             HubState::restore(&restored.bytes().unwrap()).unwrap(),
@@ -4610,9 +4923,6 @@ mod tests {
             .unwrap();
         state
             .bind_environment(None, environment("p1", "fresh-environment", 1))
-            .unwrap();
-        state
-            .register_lifecycle_profile(None, lifecycle_profile_for("p1", "fresh-environment", 1))
             .unwrap();
         let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
         state
@@ -4670,11 +4980,7 @@ mod tests {
                 .is_none()
         );
         assert!(state.environment(&attachment.environment_id).is_some());
-        assert!(
-            state
-                .lifecycle_profile(&job.project_id, &attachment.environment_id)
-                .is_some()
-        );
+
         assert!(state.thread_routes().next().is_none());
         assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
     }
@@ -5183,10 +5489,6 @@ mod tests {
         state
             .bind_environment(None, environment("p1", "fresh-environment", 1))
             .unwrap();
-        assert!(!state.creation_target_ready(state.creation_job(&job.job_id).unwrap()));
-        state
-            .register_lifecycle_profile(None, lifecycle_profile_for("p1", "fresh-environment", 1))
-            .unwrap();
         assert!(state.creation_target_ready(state.creation_job(&job.job_id).unwrap()));
         for changed in 0..3 {
             let mut crossed = state.clone();
@@ -5198,7 +5500,10 @@ mod tests {
             match changed {
                 0 => receipt.environment_generation = Some(2),
                 1 => receipt.app_server_process_generation = Some(2),
-                _ => receipt.profile_generation = Some(2),
+                _ => {
+                    receipt.environment_id =
+                        Some(HostControlId::new("crossed-environment").unwrap())
+                }
             }
             assert!(!crossed.creation_target_ready(crossed.creation_job(&job.job_id).unwrap()));
             let attachment = creation_attachment(crossed.creation_job(&job.job_id).unwrap());
@@ -5722,10 +6027,6 @@ mod tests {
         let mut state = HubState::new();
         state.register_provider(provider()).unwrap();
         state.register_project(project("p1")).unwrap();
-        let profile = lifecycle_profile("p1", 1);
-        state
-            .lifecycle_profiles
-            .insert(profile.environment_id.clone(), profile.clone());
         state.notification_control_revision = u64::MAX;
         let original = state.bytes().unwrap();
 
@@ -5751,10 +6052,6 @@ mod tests {
             .set_notification_policy(&id("p1"), ProjectNotificationPolicy::NeedsAttention)
             .unwrap();
         assert_eq!(state.bytes().unwrap(), original);
-        assert_eq!(
-            state.lifecycle_profiles.get(&profile.environment_id),
-            Some(&profile)
-        );
 
         let mut last_policy_change = state.clone();
         last_policy_change.notification_control_revision = u64::MAX - 1;
@@ -5774,7 +6071,6 @@ mod tests {
         state.detach_project(&id("p1")).unwrap();
         assert_eq!(state.notification_control_revision(), u64::MAX);
         assert!(state.project(&id("p1")).is_none());
-        assert!(state.lifecycle_profiles.is_empty());
     }
 
     #[test]
@@ -5868,31 +6164,6 @@ mod tests {
             driver_compatibility: compatibility(),
             session: session(environment),
         }
-    }
-
-    fn lifecycle_profile_for(
-        project: &str,
-        environment: &str,
-        generation: u64,
-    ) -> HubLifecycleProfile {
-        HubLifecycleProfile {
-            project_id: id(project),
-            runtime_id: id("local-runtime"),
-            profile_id: id(format!("profile-{project}-{environment}")),
-            profile_generation: generation,
-            environment_id: id(environment),
-            plan_fingerprint: if generation == 1 {
-                Digest::of_text("plan")
-            } else {
-                Digest::of_text(&format!("plan-{generation}"))
-            },
-            resource_set_fingerprint: Digest::of_text(&format!("resources-{generation}")),
-            environment_credential_ref: id(format!("credential-{environment}")),
-        }
-    }
-
-    fn lifecycle_profile(project: &str, generation: u64) -> HubLifecycleProfile {
-        lifecycle_profile_for(project, &format!("environment-{project}"), generation)
     }
 
     fn lifecycle_job(action: HubLifecycleAction) -> HubLifecycleJob {
@@ -5990,18 +6261,12 @@ mod tests {
             .set_default_environment(&id("p1"), &id("environment-p1"))
             .unwrap();
         state
-            .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
-            .unwrap();
-        state
     }
 
     #[test]
     fn delete_preserves_its_original_result_through_cleanup_and_delivery_recovery() {
         for delivery_succeeds in [false, true] {
             let mut state = populated();
-            state
-                .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
-                .unwrap();
             let job = lifecycle_job(HubLifecycleAction::Delete);
             let request = job.mutation_request().unwrap();
             let route = state.environment(&job.environment_id).unwrap().clone();
@@ -6097,11 +6362,7 @@ mod tests {
             );
             state = HubState::restore(&state.bytes().unwrap()).unwrap();
             assert!(state.environment(&job.environment_id).is_none());
-            assert!(
-                state
-                    .lifecycle_profile(&job.project_id, &job.environment_id)
-                    .is_none()
-            );
+
             assert!(
                 state
                     .thread_routes()
@@ -6217,7 +6478,6 @@ mod tests {
                 .unwrap(),
             original_request
         );
-        assert_eq!(settled.lifecycle_profiles, state.lifecycle_profiles);
     }
 
     fn reservation(name: &str, project: &str, environment: &str) -> HubProviderAttachment {
@@ -6320,6 +6580,119 @@ mod tests {
                 .code,
             RadioErrorCode::Conflict
         );
+    }
+
+    #[test]
+    fn inventory_migration_preserves_original_work_and_rejects_corrupt_legacy_facts() {
+        for phase in ["queued", "dispatched", "uncertain", "terminal", "delete"] {
+            let mut state = lifecycle_state();
+            let job = lifecycle_job(if phase == "delete" {
+                HubLifecycleAction::Delete
+            } else {
+                HubLifecycleAction::Stop
+            });
+            state.accept_lifecycle_job(job.clone()).unwrap();
+            if phase != "queued" {
+                state.fence_lifecycle_environment(&job.job_id).unwrap();
+                state
+                    .record_lifecycle_controller_cycle(&job.job_id)
+                    .unwrap();
+            }
+            if phase == "uncertain" {
+                state
+                    .complete_lifecycle_controller(
+                        &job.job_id,
+                        HubLifecycleResult::ClientFailure {
+                            failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                        },
+                    )
+                    .unwrap();
+            } else if phase == "terminal" {
+                let receipt = controller_receipt(
+                    state.lifecycle_job(&job.job_id).unwrap(),
+                    RuntimeControllerOutcome::StoppedRetained,
+                    1,
+                    1,
+                );
+                state
+                    .complete_lifecycle_controller(
+                        &job.job_id,
+                        HubLifecycleResult::Controller {
+                            receipt: Box::new(receipt),
+                            recovery_complete: false,
+                        },
+                    )
+                    .unwrap();
+            }
+            let original_request = state
+                .lifecycle_job(&job.job_id)
+                .unwrap()
+                .mutation_request()
+                .unwrap();
+            let mut historical = serde_json::to_value(&state).unwrap();
+            historical["version"] = serde_json::json!("3.0.0");
+            historical["lifecycleProfiles"] = serde_json::json!({"environment-p1": {
+                "projectId": "p1", "runtimeId": "local-runtime", "profileId": "profile-p1-environment-p1",
+                "profileGeneration": 27, "environmentId": "environment-p1",
+                "planFingerprint": Digest::of_text("plan"),
+                "resourceSetFingerprint": Digest::of_text("retained-resources"),
+                "environmentCredentialRef": "credential-environment-p1"
+            }});
+            let restored = HubState::restore(&serde_json::to_vec(&historical).unwrap()).unwrap();
+            assert_eq!(restored, state, "{phase}");
+            assert_eq!(
+                restored
+                    .lifecycle_job(&job.job_id)
+                    .unwrap()
+                    .mutation_request()
+                    .unwrap(),
+                original_request
+            );
+            let path = std::env::temp_dir().join(format!(
+                "spacesuit-hub-inventory-{phase}-{}-{}",
+                std::process::id(),
+                jiff::Timestamp::now().as_nanosecond()
+            ));
+            let store = HubStateStore::open(&path).unwrap();
+            store.write(&restored).unwrap();
+            assert_eq!(store.read().unwrap().unwrap(), state);
+            fs::remove_dir_all(path).unwrap();
+            for corruption in [
+                "generation",
+                "project",
+                "unknown",
+                "duplicate-credential",
+                "map-key",
+            ] {
+                let mut corrupt = historical.clone();
+                match corruption {
+                    "generation" => {
+                        corrupt["lifecycleProfiles"]["environment-p1"]["profileGeneration"] =
+                            serde_json::json!(0)
+                    }
+                    "project" => {
+                        corrupt["lifecycleProfiles"]["environment-p1"]["projectId"] =
+                            serde_json::json!("missing-project")
+                    }
+                    "unknown" => {
+                        corrupt["lifecycleProfiles"]["environment-p1"]["unexpected"] =
+                            serde_json::json!(true)
+                    }
+                    "duplicate-credential" | "map-key" => {
+                        let mut other = corrupt["lifecycleProfiles"]["environment-p1"].clone();
+                        if corruption == "duplicate-credential" {
+                            other["environmentId"] = serde_json::json!("other");
+                        }
+                        corrupt["lifecycleProfiles"]["other"] = other;
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(
+                    HubState::restore(&serde_json::to_vec(&corrupt).unwrap()).is_err(),
+                    "{phase}: {corruption}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -6981,9 +7354,6 @@ mod tests {
     fn lifecycle_restart_atomically_rebases_routes_then_opens_after_recovery() {
         let mut state = populated();
         state
-            .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
-            .unwrap();
-        state
             .reserve_provider_attachment(reservation("reserved", "p1", "environment-p1"))
             .unwrap();
         let before_thread = state.thread(&id("thread-p1-1")).unwrap().clone();
@@ -7059,9 +7429,6 @@ mod tests {
     #[test]
     fn stale_and_crossed_lifecycle_receipts_leave_state_bytes_unchanged() {
         let mut crossed = populated();
-        crossed
-            .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
-            .unwrap();
         let job = lifecycle_job(HubLifecycleAction::Restart);
         crossed.accept_lifecycle_job(job.clone()).unwrap();
         crossed
@@ -7417,12 +7784,6 @@ mod tests {
     #[test]
     fn environment_unregister_cascades_only_environment_owned_state() {
         let mut state = populated();
-        state
-            .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
-            .unwrap();
-        state
-            .register_lifecycle_profile(None, lifecycle_profile("p2", 1))
-            .unwrap();
 
         let p1_job = lifecycle_job(HubLifecycleAction::Stop);
         state.accept_lifecycle_job(p1_job.clone()).unwrap();
@@ -7462,10 +7823,7 @@ mod tests {
         let provider = state.provider(&id("provider-1")).unwrap().clone();
         let p2_project = state.project(&id("p2")).unwrap().clone();
         let p2_environment = state.environment(&id("environment-p2")).unwrap().clone();
-        let p2_profile = state
-            .lifecycle_profile(&id("p2"), &id("environment-p2"))
-            .unwrap()
-            .clone();
+
         let event_dedup = state.event_dedup.clone();
         let before_stale = state.clone();
         assert_eq!(
@@ -7539,15 +7897,7 @@ mod tests {
             state.environment(&id("environment-p2")),
             Some(&p2_environment)
         );
-        assert!(
-            state
-                .lifecycle_profile(&id("p1"), &id("environment-p1"))
-                .is_none()
-        );
-        assert_eq!(
-            state.lifecycle_profile(&id("p2"), &id("environment-p2")),
-            Some(&p2_profile)
-        );
+
         assert!(
             state
                 .thread_routes()
@@ -7575,42 +7925,6 @@ mod tests {
             None
         );
         assert_eq!(state, removed);
-
-        let retained_profile = lifecycle_profile("p1", 1);
-        state
-            .lifecycle_profiles
-            .insert(id("environment-p1"), retained_profile);
-        state.validate().unwrap();
-        let retained = state.clone();
-        assert_eq!(
-            state
-                .unregister_environment(
-                    &id("p1"),
-                    &id("environment-p1"),
-                    None,
-                    &id("credential-environment-p1-generation-2"),
-                )
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Conflict
-        );
-        assert_eq!(state, retained);
-        assert_eq!(
-            state
-                .unregister_environment(
-                    &id("p1"),
-                    &id("environment-p1"),
-                    None,
-                    &id("credential-environment-p1"),
-                )
-                .unwrap(),
-            None
-        );
-        assert!(
-            state
-                .lifecycle_profile(&id("p1"), &id("environment-p1"))
-                .is_none()
-        );
     }
 
     #[test]
@@ -7650,256 +7964,6 @@ mod tests {
             RadioErrorCode::Conflict
         );
         assert_eq!(state, before);
-    }
-
-    #[test]
-    fn lifecycle_profiles_are_bounded_idempotent_and_exactly_generation_fenced() {
-        let mut state = populated();
-        let first = lifecycle_profile("p1", 1);
-        assert!(
-            state
-                .register_lifecycle_profile(None, first.clone())
-                .unwrap()
-        );
-        assert!(
-            !state
-                .register_lifecycle_profile(None, first.clone())
-                .unwrap()
-        );
-
-        let second = lifecycle_profile("p1", 2);
-        assert!(
-            state
-                .register_lifecycle_profile(Some(1), second.clone())
-                .unwrap()
-        );
-        assert_eq!(
-            state.lifecycle_profile(&id("p1"), &id("environment-p1")),
-            Some(&second)
-        );
-
-        let mut stale = lifecycle_profile("p1", 3);
-        assert_eq!(
-            state
-                .register_lifecycle_profile(Some(1), stale.clone())
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Conflict
-        );
-        stale.profile_generation = 4;
-        assert_eq!(
-            state
-                .register_lifecycle_profile(Some(2), stale)
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Conflict
-        );
-        let mut moved = lifecycle_profile("p1", 3);
-        moved.environment_id = id("different-environment");
-        assert_eq!(
-            state
-                .register_lifecycle_profile(Some(2), moved)
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Binding
-        );
-
-        let mut collision = lifecycle_profile("p2", 1);
-        collision.profile_id = second.profile_id.clone();
-        assert!(
-            state
-                .register_lifecycle_profile(None, collision.clone())
-                .unwrap()
-        );
-        assert_eq!(
-            state.lifecycle_profile(&id("p2"), &id("environment-p2")),
-            Some(&collision)
-        );
-
-        let restored = HubState::restore(&state.bytes().unwrap()).unwrap();
-        assert_eq!(
-            restored.lifecycle_profile(&id("p1"), &id("environment-p1")),
-            Some(&second)
-        );
-    }
-
-    #[test]
-    fn same_project_lifecycle_profiles_route_independently_and_reject_crossed_selectors() {
-        let mut state = populated();
-        state
-            .bind_environment(None, environment("p1", "environment-p1-review", 1))
-            .unwrap();
-        let first = lifecycle_profile("p1", 1);
-        let review = lifecycle_profile_for("p1", "environment-p1-review", 1);
-        state
-            .register_lifecycle_profile(None, first.clone())
-            .unwrap();
-        state
-            .register_lifecycle_profile(None, review.clone())
-            .unwrap();
-
-        assert_eq!(
-            state.lifecycle_profile(&id("p1"), &id("environment-p1")),
-            Some(&first)
-        );
-        assert_eq!(
-            state.lifecycle_profile(&id("p1"), &id("environment-p1-review")),
-            Some(&review)
-        );
-        assert_eq!(state.default_lifecycle_profile(&id("p1")), Some(&first));
-        assert!(
-            state
-                .lifecycle_profile(&id("p2"), &id("environment-p1-review"))
-                .is_none()
-        );
-        assert!(
-            state
-                .lifecycle_profile(&id("p1"), &id("environment-missing"))
-                .is_none()
-        );
-
-        let first_job = lifecycle_job(HubLifecycleAction::Restart);
-        let mut review_job = first_job.clone();
-        review_job.job_id = id("lifecycle-job-review");
-        review_job.provider_thread_id = id("provider-thread-review");
-        review_job.content_digest = Digest::of_text("restart-review");
-        review_job.environment_id = review.environment_id.clone();
-        review_job.profile_id = review.profile_id.clone();
-        review_job.controller_capability_revision =
-            lifecycle_capability_revision(&review_job).unwrap();
-        let mut crossed = review_job.clone();
-        crossed.job_id = id("lifecycle-job-crossed");
-        crossed.project_id = id("p2");
-        assert_eq!(
-            state.accept_lifecycle_job(crossed).unwrap_err().code,
-            RadioErrorCode::Authority
-        );
-        assert!(state.accept_lifecycle_job(first_job).unwrap());
-        assert!(state.accept_lifecycle_job(review_job).unwrap());
-    }
-
-    #[test]
-    fn credential_rotation_fences_new_lifecycle_jobs_until_profile_catches_up() {
-        let mut state = populated();
-        let first = lifecycle_profile("p1", 1);
-        state
-            .register_lifecycle_profile(None, first.clone())
-            .unwrap();
-
-        let mut rotated = environment("p1", "environment-p1", 2);
-        rotated.session.credential_ref = id("credential-environment-p1-generation-2");
-        state.bind_environment(Some(1), rotated).unwrap();
-        assert_eq!(
-            state.lifecycle_profile(&id("p1"), &id("environment-p1")),
-            Some(&first)
-        );
-        assert!(
-            state
-                .active_lifecycle_profile(&id("p1"), &id("environment-p1"))
-                .is_none()
-        );
-
-        let mut successor = first;
-        successor.profile_generation = 2;
-        successor.environment_credential_ref = id("credential-environment-p1-generation-2");
-        state
-            .register_lifecycle_profile(Some(1), successor.clone())
-            .unwrap();
-        assert_eq!(
-            state.active_lifecycle_profile(&id("p1"), &id("environment-p1")),
-            Some(&successor)
-        );
-    }
-
-    #[test]
-    fn route_absence_rejects_lifecycle_for_a_retained_profile() {
-        let mut state = lifecycle_state();
-        state
-            .projects
-            .get_mut(&id("p1"))
-            .unwrap()
-            .default_environment_id = None;
-        state.environments.remove(&id("environment-p1"));
-        assert!(
-            state
-                .active_lifecycle_profile(&id("p1"), &id("environment-p1"))
-                .is_none()
-        );
-        assert!(HubState::restore(&state.bytes().unwrap()).is_ok());
-
-        state.projects.remove(&id("p1"));
-        assert!(HubState::restore(&serde_json::to_vec(&state).unwrap()).is_err());
-    }
-
-    #[test]
-    fn lifecycle_resource_fingerprint_changes_require_one_successor_generation() {
-        let mut state = populated();
-        let first = lifecycle_profile("p1", 1);
-        state
-            .register_lifecycle_profile(None, first.clone())
-            .unwrap();
-
-        let mut changed = first.clone();
-        changed.resource_set_fingerprint = Digest::of_text("changed-resources");
-        assert_eq!(
-            state
-                .register_lifecycle_profile(Some(1), changed.clone())
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Conflict
-        );
-        changed.profile_generation = 2;
-        assert!(
-            state
-                .register_lifecycle_profile(Some(1), changed.clone())
-                .unwrap()
-        );
-        assert_eq!(
-            state.lifecycle_profile(&id("p1"), &id("environment-p1")),
-            Some(&changed)
-        );
-
-        let mut invalid_durable_state: serde_json::Value =
-            serde_json::from_slice(&state.bytes().unwrap()).unwrap();
-        invalid_durable_state["lifecycleProfiles"]["environment-p1"]
-            .as_object_mut()
-            .unwrap()
-            .remove("resourceSetFingerprint");
-        assert_eq!(
-            HubState::restore(&serde_json::to_vec(&invalid_durable_state).unwrap())
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Integrity
-        );
-
-        let initial_at_two = lifecycle_profile("p2", 2);
-        assert_eq!(
-            state
-                .register_lifecycle_profile(None, initial_at_two)
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Conflict
-        );
-    }
-
-    #[test]
-    fn detaching_a_project_removes_its_lifecycle_projection() {
-        let mut state = HubState::new();
-        state.register_provider(provider()).unwrap();
-        state.register_project(project("p1")).unwrap();
-        state
-            .bind_environment(None, environment("p1", "environment-p1", 1))
-            .unwrap();
-        state
-            .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
-            .unwrap();
-        state.environments.remove(&id("environment-p1"));
-        state.detach_project(&id("p1")).unwrap();
-        assert!(
-            state
-                .lifecycle_profile(&id("p1"), &id("environment-p1"))
-                .is_none()
-        );
     }
 
     #[test]
@@ -8143,10 +8207,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(bytes, canonical_json_bytes(&value).unwrap());
         let mut incomplete = value.clone();
-        incomplete
-            .as_object_mut()
-            .unwrap()
-            .remove("lifecycleProfiles");
+        incomplete.as_object_mut().unwrap().remove("environments");
         assert!(HubState::restore(&serde_json::to_vec(&incomplete).unwrap()).is_err());
         assert_eq!(
             HubStateStore::open("relative").unwrap_err().code,
@@ -8275,5 +8336,36 @@ mod tests {
                 .environment_route_generation,
             2
         );
+    }
+    #[test]
+    fn historical_creation_metadata_preserves_admission_and_controller_version() {
+        let original: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/hub-v1.json")).unwrap();
+        let restored = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
+        let current: serde_json::Value =
+            serde_json::from_slice(&restored.bytes().unwrap()).unwrap();
+        assert_eq!(current["version"], HUB_STATE_VERSION);
+        let mut expected = original.clone();
+        expected["version"] = serde_json::json!(HUB_STATE_VERSION);
+        expected
+            .as_object_mut()
+            .unwrap()
+            .remove("lifecycleProfiles");
+        for job in expected["creationJobs"].as_array_mut().unwrap() {
+            let kind = job["provider"]
+                .as_object_mut()
+                .unwrap()
+                .remove("provider")
+                .unwrap();
+            job["provider"]["providerKind"] = kind;
+        }
+        assert_eq!(current, expected);
+        assert_eq!(
+            HubState::restore(&serde_json::to_vec(&current).unwrap()).unwrap(),
+            restored
+        );
+        let mut mixed = original;
+        mixed["creationJobs"][0]["provider"]["providerKind"] = serde_json::json!("slack");
+        assert!(HubState::restore(&serde_json::to_vec(&mixed).unwrap()).is_err());
     }
 }

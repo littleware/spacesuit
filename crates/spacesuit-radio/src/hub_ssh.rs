@@ -30,12 +30,88 @@ impl HubSshCredentialStore {
         Ok(Self { root })
     }
 
+    /// Recover the public half, or allocate the exact replacement for lost
+    /// private material. Retained identities are never silently regenerated.
+    pub fn prepare_identity(
+        &self,
+        credential_ref: &RadioId,
+        retained: bool,
+    ) -> Result<(RadioId, String), RadioError> {
+        if let Some(public_key) = self.recover_identity(credential_ref)? {
+            return Ok((credential_ref.clone(), public_key));
+        }
+        let replacement = if retained || self.directory(credential_ref).exists() {
+            crate::environment_credential_replacement_ref(credential_ref)?
+        } else {
+            credential_ref.clone()
+        };
+        let public_key = self.ensure_identity(&replacement)?;
+        Ok((replacement, public_key))
+    }
+
+    fn recover_identity(&self, credential_ref: &RadioId) -> Result<Option<String>, RadioError> {
+        let directory = self.directory(credential_ref);
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => return Err(integrity("SSH identity path is unsafe")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(storage("SSH identity inspection failed")),
+        }
+        let private = directory.join("id_ed25519");
+        match fs::symlink_metadata(&private) {
+            Ok(metadata)
+                if metadata.is_file()
+                    && !metadata.file_type().is_symlink()
+                    && metadata.len() <= 16 * 1024 => {}
+            Ok(_) => return Err(integrity("SSH private key path is unsafe")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(storage("SSH private key inspection failed")),
+        }
+        set_mode(&private, 0o600)?;
+        let outcome = NativeCommand::new(SSH_KEYGEN)
+            .map_err(|_| session("OpenSSH key generator is unavailable"))?
+            .args(["-y", "-P", "", "-f"])
+            .arg(private.as_os_str())
+            .run()
+            .map_err(|_| session("SSH public key recovery failed"))?;
+        if outcome.exit_code != Some(0) || outcome.stdout_truncated || outcome.stderr_truncated {
+            return Ok(None);
+        }
+        let public_key = canonical_public_key(
+            &String::from_utf8(outcome.stdout)
+                .map_err(|_| integrity("SSH derived public key is invalid"))?,
+        );
+        let Ok(public_key) = public_key else {
+            return Ok(None);
+        };
+        let public_path = directory.join("id_ed25519.pub");
+        match fs::symlink_metadata(&public_path) {
+            Ok(metadata)
+                if metadata.is_file()
+                    && !metadata.file_type().is_symlink()
+                    && metadata.len() <= MAX_PUBLIC_KEY_BYTES => {}
+            Ok(_) => return Err(integrity("SSH public key path is unsafe")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(storage("SSH public key inspection failed")),
+        }
+        if self.read_public_key(&directory).as_ref().ok() != Some(&public_key) {
+            replace_private_file(&public_path, format!("{public_key}\n").as_bytes())?;
+        }
+        Ok(Some(public_key))
+    }
+
     /// Create the client identity once and return only its public key.
     pub fn ensure_identity(&self, credential_ref: &RadioId) -> Result<String, RadioError> {
         let directory = self.directory(credential_ref);
         self.remove_identity_stage(credential_ref)?;
-        if directory.exists() {
-            return self.read_public_key(&directory);
+        if fs::symlink_metadata(&directory).is_ok() {
+            return self.recover_identity(credential_ref)?.ok_or_else(|| {
+                RadioError::new(
+                    RadioErrorCode::KeyMissing,
+                    false,
+                    "retained SSH private key requires replacement",
+                )
+            });
         }
 
         let stage = self.staging_directory(credential_ref);
@@ -493,6 +569,52 @@ mod tests {
     }
 
     #[test]
+    fn project_launch_repairs_public_key_and_converges_missing_private_key_replacement() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-hub-ssh-{}-identity-repair",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let store = HubSshCredentialStore::open(&root).unwrap();
+        let credential = RadioId::new("repair-credential").unwrap();
+        let (original, public) = store.prepare_identity(&credential, false).unwrap();
+        let private_path = store.directory(&credential).join("id_ed25519");
+        let private = fs::read(&private_path).unwrap();
+        fs::remove_file(store.directory(&credential).join("id_ed25519.pub")).unwrap();
+        assert_eq!(
+            store.prepare_identity(&credential, true).unwrap(),
+            (original, public.clone())
+        );
+        assert_eq!(fs::read(&private_path).unwrap(), private);
+        fs::remove_file(&private_path).unwrap();
+        let replacement = store.prepare_identity(&credential, true).unwrap();
+        assert_eq!(
+            replacement.0,
+            crate::environment_credential_replacement_ref(&credential).unwrap()
+        );
+        assert_ne!(replacement.1, public);
+        assert_eq!(
+            store.prepare_identity(&credential, true).unwrap(),
+            replacement
+        );
+        assert!(store.directory(&credential).exists());
+        assert!(store.directory(&replacement.0).join("id_ed25519").is_file());
+        let entirely_missing = RadioId::new("lost-directory").unwrap();
+        assert_ne!(
+            store.prepare_identity(&entirely_missing, true).unwrap().0,
+            entirely_missing
+        );
+        let unsafe_id = RadioId::new("unsafe-identity").unwrap();
+        std::os::unix::fs::symlink(store.directory(&replacement.0), store.directory(&unsafe_id))
+            .unwrap();
+        assert_eq!(
+            store.prepare_identity(&unsafe_id, true).unwrap_err().code,
+            RadioErrorCode::Integrity
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn client_arguments_pin_identity_host_and_forwarding_policy() {
         let arguments = ssh_arguments(
             2222,
@@ -526,16 +648,11 @@ mod tests {
         let credential = RadioId::new("credential-1").unwrap();
         let host = RadioId::new("environment.internal").unwrap();
         let directory = store.directory(&credential);
-        fs::create_dir(&directory).unwrap();
-        fs::write(directory.join("id_ed25519"), b"private").unwrap();
-        fs::write(directory.join("id_ed25519.pub"), public_key()).unwrap();
+        let original_key = store.ensure_identity(&credential).unwrap();
         let stage = store.staging_directory(&credential);
         fs::create_dir(&stage).unwrap();
         fs::write(stage.join("partial"), b"private").unwrap();
-        assert_eq!(
-            store.ensure_identity(&credential).unwrap(),
-            canonical_public_key(&public_key()).unwrap()
-        );
+        assert_eq!(store.ensure_identity(&credential).unwrap(), original_key);
         assert!(!stage.exists());
 
         store

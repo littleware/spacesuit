@@ -780,6 +780,9 @@ fn expand_radio(value: &Value) -> Option<Value> {
         "appToken": radio.pointer("/slack/app_token").cloned().unwrap_or(Value::Null),
         "botToken": radio.pointer("/slack/bot_token").cloned().unwrap_or(Value::Null)
     });
+    if let Some(owner) = radio.pointer("/slack/owner_user_id") {
+        slack["ownerUserId"] = owner.clone();
+    }
     if let Some(statusline) = expand_statusline(value, "/radio/slack/statusline") {
         slack["statusline"] = statusline;
     }
@@ -1332,6 +1335,47 @@ workspace:
                 .is_none()
         );
         assert!(!document.compose_build_enabled());
+    }
+
+    #[test]
+    fn radio_owner_identity_expands_from_the_actual_project_without_selection() {
+        let source = MINIMAL_PROJECT.replace(
+            "    app_token:",
+            "    owner_user_id: UOWNER\n    app_token:",
+        );
+        let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        assert_eq!(document.project_id(), "example-project");
+        assert_eq!(
+            document
+                .radio_slack_credentials()
+                .unwrap()
+                .owner_user_id
+                .as_deref(),
+            Some("UOWNER")
+        );
+        assert_eq!(
+            document
+                .resolved_value()
+                .pointer("/capabilities/radio/slack/ownerUserId")
+                .and_then(serde_json::Value::as_str),
+            Some("UOWNER")
+        );
+        for invalid in ["owner@example.com", "owner with spaces", "../owner"] {
+            assert!(
+                ConfigurationDocument::from_yaml_bytes(
+                    source.replace("UOWNER", invalid).as_bytes()
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(MINIMAL_PROJECT.as_bytes())
+                .unwrap()
+                .radio_slack_credentials()
+                .unwrap()
+                .owner_user_id
+                .is_none()
+        );
     }
 
     #[test]

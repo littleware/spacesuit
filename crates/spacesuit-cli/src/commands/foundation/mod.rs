@@ -6,12 +6,20 @@ mod launch;
 mod native_client;
 mod ssh_connect;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
 
 use clap::Args;
 use spacesuit_core::{
-    configuration::ProjectConfigurationOverrides, environment::EnvironmentInstanceId,
+    configuration::ProjectConfigurationOverrides,
+    environment::EnvironmentInstanceId,
+    operations::{EnvironmentSetGuard, OperationsStore},
 };
+
+use super::CommandError;
 
 pub(crate) use controller::existing as existing_network_controller;
 pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
@@ -23,6 +31,28 @@ pub(crate) use launch::{
 };
 pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use ssh_connect::SshConnectCommand;
+
+fn lock_environment_set(store: &OperationsStore) -> Result<EnvironmentSetGuard, CommandError> {
+    lock_environment_set_until(store, Instant::now() + Duration::from_secs(45))
+}
+
+fn lock_environment_set_until(
+    store: &OperationsStore,
+    deadline: Instant,
+) -> Result<EnvironmentSetGuard, CommandError> {
+    loop {
+        match store.lock_environment_set() {
+            Ok(guard) => return Ok(guard),
+            Err(error)
+                if error.message == "environment state is being changed by another operation"
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
 pub(crate) struct ProjectOverrideArguments {
@@ -130,6 +160,55 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn launch_waits_for_an_existing_activation_lock_then_holds_its_own() {
+        use std::sync::mpsc;
+
+        let directory = TestDirectory::new();
+        let store = super::OperationsStore::open(directory.path().join("state")).unwrap();
+        let reconnect = store.lock_environment_set().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                started_tx.send(()).unwrap();
+                result_tx.send(super::lock_environment_set(&store)).unwrap();
+            });
+            started_rx
+                .recv_timeout(super::Duration::from_secs(5))
+                .unwrap();
+            assert!(matches!(
+                result_rx.recv_timeout(super::Duration::from_millis(150)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            drop(reconnect);
+            let launch = result_rx
+                .recv_timeout(super::Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            assert!(store.lock_environment_set().is_err());
+            drop(launch);
+        });
+        assert!(store.lock_environment_set().is_ok());
+    }
+
+    #[test]
+    fn activation_lock_wait_is_bounded_and_preserves_the_existing_holder() {
+        let directory = TestDirectory::new();
+        let store = super::OperationsStore::open(directory.path().join("state")).unwrap();
+        let holder = store.lock_environment_set().unwrap();
+        assert!(
+            super::lock_environment_set_until(
+                &store,
+                super::Instant::now() + super::Duration::from_millis(75),
+            )
+            .is_err()
+        );
+        assert!(store.lock_environment_set().is_err());
+        drop(holder);
+        assert!(super::lock_environment_set_until(&store, super::Instant::now()).is_ok());
     }
 
     #[test]

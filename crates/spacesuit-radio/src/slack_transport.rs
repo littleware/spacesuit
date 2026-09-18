@@ -1,10 +1,11 @@
+use crate::provider_requests::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     fs::{self, OpenOptions},
     io::{Read, Seek, Write},
     net::TcpStream,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -14,23 +15,23 @@ use spacesuit_core::configuration::Digest;
 use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::contract::QuestionAnswer;
-#[cfg(unix)]
-use crate::mission_control::validate_slack_app_home;
+use crate::contract::{ProviderRouteCandidate, QuestionAnswer};
 use crate::mission_control::{
-    MISSION_CONTROL_NEW_PROJECT_TASK_ACTION_ID, MISSION_CONTROL_NEW_TASK_ACTION_ID,
-    MissionControlCreationField, MissionControlCreationMode, MissionControlCreationPage,
-    MissionControlCreationProgressAction, MissionControlCreationSelection,
-    MissionControlCreationSourceInput, MissionControlCreationTaskPage, MissionControlCreationView,
+    MissionControlCreationField, MissionControlCreationPage, MissionControlCreationTaskPage,
+    MissionControlCreationView, ProviderCreationMode, ProviderCreationProgress,
+    ProviderCreationSelection, ProviderCreationSource,
 };
 use crate::slack::{
     MISSION_CONTROL_ANSWER_ACTION_ID, MISSION_CONTROL_ENVIRONMENT_ACTION_ID,
     MISSION_CONTROL_INTERRUPT_ACTION_ID, MISSION_CONTROL_LIFECYCLE_ACTION_ID,
     MISSION_CONTROL_MORE_ACTION_ID, MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK,
     MISSION_CONTROL_MORE_MODELS, MISSION_CONTROL_NAVIGATION_ACTION_ID,
+    MISSION_CONTROL_NEW_PROJECT_TASK_ACTION_ID, MISSION_CONTROL_NEW_TASK_ACTION_ID,
     MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID, MISSION_CONTROL_REVIEW_ACTION_ID,
     MISSION_CONTROL_STATUS_ACTION_ID, MISSION_CONTROL_STEER_ACTION_ID,
 };
+#[cfg(unix)]
+use crate::slack_render::validate_slack_app_home;
 use crate::{
     APP_TOKEN_SCOPES, AcquiredAttachment, ActionKind, ActionSource, ApprovalDecision,
     AttachmentAcquisition, AttachmentDestination, BOT_TOKEN_SCOPES, BoundedText,
@@ -38,7 +39,7 @@ use crate::{
     OutboundPresentation, ProviderAttachmentIntent, ProviderAttachmentMetadata,
     ProviderConversation, ProviderHistoryItem, ProviderInboundEnvelope,
     ProviderInteractiveQuestion, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
-    ProviderReconciliation, ProviderWatermark, RadioBinding, RadioError, RadioErrorCode, RadioId,
+    ProviderReconciliation, ProviderRoute, ProviderWatermark, RadioError, RadioErrorCode, RadioId,
     RadioTimestamp, RemotePrincipal, ResultArtifactSource, SlackEventKind, escape_slack_text,
     parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_hub_resume,
     parse_slack_message, validate_slack_scopes,
@@ -78,7 +79,6 @@ const MAX_SLACK_OPTION_VALUE_CHARACTERS: usize = 150;
 const MAX_SLACK_MODAL_METADATA_CHARACTERS: usize = 3_000;
 const MAX_SLACK_MODAL_LABEL_CHARACTERS: usize = 2_000;
 const MAX_SLACK_OPTION_TEXT_CHARACTERS: usize = 75;
-#[cfg(any(unix, test))]
 const MAX_SLACK_STATIC_SELECT_OPTIONS: usize = 100;
 const SETTINGS_MODAL_CALLBACK_ID: &str = "spacesuit_radio_settings";
 const SETTINGS_MODEL_ACTION_ID: &str = "spacesuit_radio_settings_model";
@@ -139,41 +139,34 @@ pub(crate) struct SlackNewTaskViewRef {
     pub input_blocks: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SlackNewTaskOpenContext {
-    Global,
-    Project,
-    Environment,
-}
-
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) enum SlackNewTaskAction {
     Open {
-        context: SlackNewTaskOpenContext,
+        context: ProviderCreationContext,
         trigger_id: Zeroizing<String>,
     },
     Change {
         view: SlackNewTaskViewRef,
-        selection: MissionControlCreationSelection,
+        selection: ProviderCreationSelection,
     },
     Refresh {
         view: SlackNewTaskViewRef,
-        selection: MissionControlCreationSelection,
+        selection: ProviderCreationSelection,
     },
     Page {
         view: SlackNewTaskViewRef,
-        selection: MissionControlCreationSelection,
+        selection: ProviderCreationSelection,
         page_correlation: RadioId,
     },
     Submit {
         view: SlackNewTaskViewRef,
-        selection: MissionControlCreationSelection,
+        selection: ProviderCreationSelection,
     },
     Close {
         view_id: RadioId,
     },
     Progress {
-        action: MissionControlCreationProgressAction,
+        action: ProviderCreationProgress,
         conversation_id: RadioId,
         provider_thread_id: RadioId,
         request_id: RadioId,
@@ -280,37 +273,10 @@ impl fmt::Debug for SlackSettingsRequest {
 }
 
 #[cfg(any(unix, test))]
-pub(crate) struct SettingsChoice {
-    pub label: String,
-    pub value: RadioId,
-    pub selected: bool,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-#[cfg(any(unix, test))]
-pub(crate) enum SettingsViewState {
-    Loading,
-    Ready,
-    Pending,
-    Unavailable,
-}
-
-#[cfg(any(unix, test))]
-pub(crate) struct SettingsView<'a> {
-    pub current_model: Option<&'a str>,
-    pub current_effort: Option<&'a str>,
-    pub model_choices: &'a [SettingsChoice],
-    pub effort_choices: &'a [SettingsChoice],
-    pub page_count: u8,
-    pub state: SettingsViewState,
-    pub notice: Option<&'a str>,
-}
-
-#[cfg(any(unix, test))]
 impl SlackSettingsRequest {
     pub(crate) fn selection_envelope(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         resolved_action: InboundAction,
         received_at: RadioTimestamp,
     ) -> Result<ProviderInboundEnvelope, RadioError> {
@@ -586,6 +552,8 @@ pub struct SlackTransport {
     agent: ureq::Agent,
     file_agent: ureq::Agent,
     credentials: SlackCredentials,
+    #[cfg(test)]
+    test_api_root: Option<String>,
 }
 
 pub struct SlackConnection {
@@ -593,6 +561,7 @@ pub struct SlackConnection {
     socket: SlackSocket,
     identity: SlackAuthIdentity,
     application_id: Option<RadioId>,
+    accepted_capabilities: Option<crate::AcceptedProviderCapabilities>,
 }
 
 struct SlackApiResponse {
@@ -607,28 +576,6 @@ pub enum SlackReceive {
     PermanentlyRejected(RadioId),
     Idle,
     Disconnect,
-}
-
-/// Provider-neutral routing facts extracted from one authenticated provider
-/// delivery. The Socket Mode envelope and raw payload deliberately remain in
-/// the Slack adapter and are not part of this identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderRouteCandidate {
-    pub provider: crate::ProviderIdentity,
-    pub owner_user_id: RadioId,
-    pub conversation_id: RadioId,
-    pub provider_thread_id: RadioId,
-    pub is_new_root: bool,
-}
-
-impl ProviderRouteCandidate {
-    #[must_use]
-    pub fn matches(&self, binding: &RadioBinding) -> bool {
-        self.provider == binding.provider
-            && self.owner_user_id == binding.owner_user_id
-            && self.conversation_id == binding.conversation_id
-            && self.provider_thread_id == binding.provider_thread_id
-    }
 }
 
 /// One transient Slack delivery paired with only the bounded facts needed to
@@ -699,42 +646,6 @@ pub struct SlackMissionControlAgentControl {
     pub route_correlation: Option<RadioId>,
     pub action: SlackMissionControlAgentAction,
     pub content_digest: Digest,
-}
-
-/// One App Home environment-lifecycle selection after Socket Mode
-/// authentication and before the Hub resolves its opaque correlation to an
-/// exact current local-launch registration.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SlackMissionControlLifecycleControl {
-    pub delivery_id: RadioId,
-    pub job_id: RadioId,
-    pub provider: crate::ProviderIdentity,
-    pub owner_user_id: RadioId,
-    pub route_correlation: RadioId,
-    pub action: HubLifecycleAction,
-    pub content_digest: Digest,
-}
-
-/// One App Home navigation action after Socket Mode authentication and before
-/// the Hub resolves its opaque correlation against the exact current view.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SlackMissionControlNavigation {
-    pub delivery_id: RadioId,
-    pub request_id: RadioId,
-    pub provider: crate::ProviderIdentity,
-    pub owner_user_id: RadioId,
-    pub route_correlation: RadioId,
-    pub content_digest: Digest,
-}
-
-/// One native App Home notification selection after Socket Mode identity
-/// validation. Only the Hub resolves the opaque project and policy authority.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SlackMissionControlNotificationPolicy {
-    pub delivery_id: RadioId,
-    pub provider: crate::ProviderIdentity,
-    pub owner_user_id: RadioId,
-    pub route_correlation: RadioId,
 }
 
 struct AuthenticatedAppHomeAction<'a> {
@@ -809,51 +720,10 @@ impl SlackMissionControlAgentAction {
             _ => None,
         }
     }
-
-    #[cfg(unix)]
-    pub(crate) fn steer_interaction_correlation_ref(&self) -> Option<&OpaqueRef> {
-        match self {
-            Self::OpenSteer {
-                interaction_correlation_ref,
-                ..
-            }
-            | Self::Dispatch(InboundAction::Steer {
-                interaction_correlation_ref: Some(interaction_correlation_ref),
-                ..
-            }) => Some(interaction_correlation_ref),
-            _ => None,
-        }
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn interrupt_interaction_correlation_ref(&self) -> Option<&OpaqueRef> {
-        match self {
-            Self::Dispatch(InboundAction::Interrupt {
-                interaction_correlation_ref: Some(interaction_correlation_ref),
-            }) => Some(interaction_correlation_ref),
-            _ => None,
-        }
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn is_active_turn_control(&self) -> bool {
-        matches!(
-            self,
-            Self::OpenSteer { .. }
-                | Self::OpenQuestion { .. }
-                | Self::OpenApproval { .. }
-                | Self::Dispatch(
-                    InboundAction::Steer { .. }
-                        | InboundAction::Interrupt { .. }
-                        | InboundAction::RequestUserInputResponse { .. }
-                        | InboundAction::InnerApprovalResponse { .. }
-                )
-        )
-    }
 }
 
 impl SlackMissionControlAgentControl {
-    fn validate_binding(&self, binding: &RadioBinding) -> Result<(), RadioError> {
+    fn validate_binding(&self, binding: &ProviderRoute) -> Result<(), RadioError> {
         if self.provider != binding.provider || self.owner_user_id != binding.owner_user_id {
             return Err(interaction_error(
                 "Slack Mission Control action does not match its authorized route",
@@ -864,7 +734,7 @@ impl SlackMissionControlAgentControl {
 
     pub fn normalize(
         self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         received_at: RadioTimestamp,
     ) -> Result<ProviderInboundEnvelope, RadioError> {
         self.validate_binding(binding)?;
@@ -885,7 +755,7 @@ impl SlackMissionControlAgentControl {
             ));
         }
         let correlation_id = stable_slack_id("correlation", &[self.job_id.as_str()])?;
-        ProviderInboundEnvelope::new(
+        ProviderInboundEnvelope::new_correlated(
             self.job_id,
             self.delivery_id,
             self.message_id,
@@ -898,9 +768,12 @@ impl SlackMissionControlAgentControl {
                 binding.conversation_id.clone(),
                 binding.provider_thread_id.clone(),
             ),
-            ActionSource::ControllerAuthoredInteraction,
+            ActionSource::HubAuthoredInteraction,
             action,
             self.content_digest,
+            self.route_correlation
+                .map(|value| OpaqueRef::new(value.as_str()))
+                .transpose()?,
         )
     }
 }
@@ -926,25 +799,16 @@ impl SlackRoutableDelivery {
 
 pub enum SlackRouteReceive {
     Delivery(SlackRoutableDelivery),
-    AppHomeOpened(SlackAppHomeOpened),
+    AppHomeOpened(ProviderHomeOpened),
     NewTask(SlackNewTaskRequest),
-    MissionControlLifecycleControl(SlackMissionControlLifecycleControl),
-    MissionControlNavigation(SlackMissionControlNavigation),
-    MissionControlNotificationPolicy(SlackMissionControlNotificationPolicy),
+    MissionControlLifecycleControl(ProviderLifecycleControl),
+    MissionControlNavigation(ProviderNavigationRequest),
+    MissionControlNotificationPolicy(ProviderNotificationRequest),
     MissionControlAgentControl(SlackMissionControlAgentControl),
     Settings(SlackSettingsRequest),
     PermanentlyRejected(RadioId),
     Idle,
     Disconnect,
-}
-
-/// Authenticated, route-neutral request to refresh the installation owner's
-/// Slack App Home. It intentionally contains no project or thread selector.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SlackAppHomeOpened {
-    pub delivery_id: RadioId,
-    pub provider: crate::ProviderIdentity,
-    pub owner_user_id: RadioId,
 }
 
 impl SlackTransport {
@@ -963,6 +827,8 @@ impl SlackTransport {
                 .build()
                 .into(),
             credentials,
+            #[cfg(test)]
+            test_api_root: None,
         }
     }
 
@@ -995,12 +861,14 @@ impl SlackTransport {
             bot_user_id: json_id(&bot.value, "/user_id")?,
             bot_id: json_id(&bot.value, "/bot_id")?,
         };
-        let socket = socket_from_open_response(&app.value)?;
+        let mut socket = socket_from_open_response(&app.value)?;
+        let application_id = authenticate_socket_application(&mut socket)?;
         Ok(SlackConnection {
             transport: self,
             socket,
             identity,
-            application_id: None,
+            application_id: Some(application_id),
+            accepted_capabilities: None,
         })
     }
 
@@ -1038,7 +906,7 @@ impl SlackTransport {
         &self,
         trigger_id: &str,
         correlation: &OpaqueRef,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
     ) -> Result<(), RadioError> {
         self.call_bot(
             "views.open",
@@ -1070,7 +938,7 @@ impl SlackTransport {
         trigger_id: &str,
         correlation: &OpaqueRef,
         questions: &[ProviderInteractiveQuestion],
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
     ) -> Result<(), RadioError> {
         self.call_bot(
             "views.open",
@@ -1091,7 +959,7 @@ impl SlackTransport {
         trigger_id: &str,
         correlation: &OpaqueRef,
         text: &BoundedText,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
     ) -> Result<(), RadioError> {
         self.call_bot(
             "views.open",
@@ -1541,13 +1409,39 @@ impl SlackTransport {
     ) -> Result<SlackApiResponse, RadioError> {
         let authorization = Zeroizing::new(format!("Bearer {token}"));
         let url = format!("{SLACK_API_ROOT}/{method}");
-        let mut response = self
-            .agent
-            .post(&url)
-            .header("Authorization", authorization.as_str())
-            .header("Content-Type", "application/json; charset=utf-8")
-            .send_json(body)
-            .map_err(map_http_error)?;
+        #[cfg(test)]
+        let url = self
+            .test_api_root
+            .as_ref()
+            .map_or(url, |root| format!("{root}/{method}"));
+        let mut response = if matches!(
+            method,
+            "conversations.info" | "conversations.list" | "conversations.members"
+        ) {
+            let fields = body
+                .as_object()
+                .ok_or_else(|| malformed_provider("Slack query request is not an object"))?;
+            let mut request = self
+                .agent
+                .get(&url)
+                .header("Authorization", authorization.as_str());
+            for (name, value) in fields {
+                let value = match value {
+                    Value::String(value) => value.clone(),
+                    Value::Bool(_) | Value::Number(_) => value.to_string(),
+                    _ => return Err(malformed_provider("Slack query parameter is not a scalar")),
+                };
+                request = request.query(name, value);
+            }
+            request.call()
+        } else {
+            self.agent
+                .post(&url)
+                .header("Authorization", authorization.as_str())
+                .header("Content-Type", "application/json; charset=utf-8")
+                .send_json(body)
+        }
+        .map_err(map_http_error)?;
         validate_http_status(&response)?;
         let retry_after_seconds = retry_after_seconds(&response)?;
         let granted_scopes = response
@@ -1621,7 +1515,7 @@ fn validate_slack_attachment_payload(
 #[cfg(test)]
 fn normalize_history_messages(
     messages: Vec<Value>,
-    binding: &RadioBinding,
+    binding: &ProviderRoute,
     bot_user_id: &RadioId,
     anchor: &RadioId,
     include_anchor: bool,
@@ -1640,7 +1534,7 @@ fn normalize_history_messages(
 
 fn normalize_history_messages_after(
     messages: Vec<Value>,
-    binding: &RadioBinding,
+    binding: &ProviderRoute,
     bot_user_id: &RadioId,
     anchor: &RadioId,
     include_anchor: bool,
@@ -2217,12 +2111,369 @@ fn socket_from_open_response(value: &Value) -> Result<SlackSocket, RadioError> {
     Ok(SlackSocket { socket })
 }
 
+// Scope probes and the authenticated Socket Mode hello must both complete
+// before a profile can enter a route. A configured app ID is not an observation.
+fn authenticate_socket_application(socket: &mut SlackSocket) -> Result<RadioId, RadioError> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        match socket.read()? {
+            SlackSocketFrame::Hello { application_id } => return Ok(application_id),
+            SlackSocketFrame::Idle => {}
+            SlackSocketFrame::Disconnect => break,
+            SlackSocketFrame::Delivery(_) => {
+                return Err(provider_error(
+                    RadioErrorCode::Identity,
+                    false,
+                    "Slack delivered data before authenticating its application",
+                ));
+            }
+        }
+    }
+    Err(provider_error(
+        RadioErrorCode::ProviderUnavailable,
+        true,
+        "Slack application probe did not complete",
+    ))
+}
+
 impl SlackConnection {
+    #[cfg(unix)]
+    pub(crate) fn observed_provider_identity(&self) -> Result<crate::ProviderIdentity, RadioError> {
+        let app = self
+            .application_id
+            .as_ref()
+            .ok_or_else(|| malformed_provider("Slack application identity is missing"))?;
+        Ok(crate::ProviderIdentity::slack(
+            stable_slack_id(
+                "installation",
+                &[self.identity.team_id.as_str(), app.as_str()],
+            )?,
+            self.identity.team_id.clone(),
+            app.clone(),
+        ))
+    }
+
+    #[cfg(unix)]
+    fn project_channel_call(
+        &self,
+        method: &'static str,
+        body: &Value,
+        accepted_errors: &[&str],
+    ) -> Result<Value, RadioError> {
+        let response =
+            self.transport
+                .call_raw(method, &self.transport.credentials.bot_token, body)?;
+        if response
+            .value
+            .get("error")
+            .and_then(Value::as_str)
+            .is_some_and(|error| accepted_errors.contains(&error))
+        {
+            return Ok(response.value);
+        }
+        validate_api_response(method, response.value, response.retry_after_seconds)
+    }
+
+    /// Reconcile a deterministic, private, app-created channel after an
+    /// interrupted create. A visible foreign name collision never grants access.
+    #[cfg(unix)]
+    pub(crate) fn ensure_project_channel(
+        &self,
+        project: &RadioId,
+        retained: Option<&RadioId>,
+    ) -> Result<RadioId, RadioError> {
+        if let Some(channel) = retained {
+            let response = self.project_channel_call(
+                "conversations.info",
+                &json!({"channel": channel}),
+                &["channel_not_found", "not_in_channel"],
+            )?;
+            if let Some(value) = response.get("channel") {
+                self.validate_project_channel(value, Some(channel))?;
+                if value.get("is_member").and_then(Value::as_bool) != Some(false)
+                    && self.restore_project_channel(channel, value)?
+                {
+                    return Ok(channel.clone());
+                }
+            }
+        }
+        let provider = self.observed_provider_identity()?;
+        for collision in 0..8 {
+            let name = managed_project_channel_name(
+                &provider.installation_id,
+                project,
+                retained,
+                collision,
+            );
+            let mut cursor = String::new();
+            let mut found = None;
+            let mut complete = false;
+            for _ in 0..100 {
+                let response = self.project_channel_call("conversations.list", &json!({"types": "private_channel", "exclude_archived": false, "limit": 200, "cursor": cursor}), &[])?;
+                let channels = response
+                    .get("channels")
+                    .and_then(Value::as_array)
+                    .filter(|channels| channels.len() <= 200)
+                    .ok_or_else(|| malformed_provider("Slack channel list is invalid"))?;
+                found = channels
+                    .iter()
+                    .find(|channel| channel.get("name").and_then(Value::as_str) == Some(&name))
+                    .cloned();
+                cursor = response
+                    .pointer("/response_metadata/next_cursor")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                if cursor.len() > 2048 {
+                    return Err(malformed_provider("Slack channel cursor exceeds its bound"));
+                }
+                if found.is_some() || cursor.is_empty() {
+                    complete = true;
+                    break;
+                }
+            }
+            if !complete {
+                return Err(provider_error(
+                    RadioErrorCode::QueueFull,
+                    false,
+                    "Slack channel discovery exceeds its bound",
+                ));
+            }
+            if let Some(value) = found {
+                if value.get("creator").and_then(Value::as_str)
+                    != Some(self.identity.bot_user_id.as_str())
+                    || self.validate_project_channel(&value, None).is_err()
+                {
+                    continue;
+                }
+                let id = json_id(&value, "/id")?;
+                if self.restore_project_channel(&id, &value)? {
+                    return Ok(id);
+                }
+                continue;
+            }
+            let response = self.project_channel_call(
+                "conversations.create",
+                &json!({"name": name, "is_private": true}),
+                &["name_taken"],
+            )?;
+            if response.get("error").and_then(Value::as_str) == Some("name_taken") {
+                // The previous create may have succeeded before its reply was
+                // lost. Retry discovery of this identity, never create another.
+                return Err(provider_error(
+                    RadioErrorCode::ProviderUnavailable,
+                    true,
+                    "Slack project channel creation is awaiting reconciliation",
+                ));
+            }
+            let value = response
+                .get("channel")
+                .ok_or_else(|| malformed_provider("Slack created channel is missing"))?;
+            self.validate_project_channel(value, None)?;
+            if value.get("name").and_then(Value::as_str) != Some(&name)
+                || value.get("creator").and_then(Value::as_str)
+                    != Some(self.identity.bot_user_id.as_str())
+            {
+                return Err(provider_error(
+                    RadioErrorCode::Identity,
+                    false,
+                    "Slack created a different project channel",
+                ));
+            }
+            return json_id(value, "/id");
+        }
+        Err(provider_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Slack project channel names are occupied",
+        ))
+    }
+
+    #[cfg(unix)]
+    fn validate_project_channel(
+        &self,
+        value: &Value,
+        expected: Option<&RadioId>,
+    ) -> Result<(), RadioError> {
+        let id = json_id(value, "/id")?;
+        if expected.is_some_and(|expected| expected != &id)
+            || value.get("is_private").and_then(Value::as_bool) != Some(true)
+            || [
+                "is_shared",
+                "is_ext_shared",
+                "is_org_shared",
+                "is_pending_ext_shared",
+            ]
+            .iter()
+            .any(|field| value.get(field).and_then(Value::as_bool) == Some(true))
+            || value
+                .get("pending_connected_team_ids")
+                .and_then(Value::as_array)
+                .is_some_and(|teams| !teams.is_empty())
+            || value
+                .get("pending_shared")
+                .and_then(Value::as_array)
+                .is_some_and(|teams| !teams.is_empty())
+            || value
+                .get("shared_team_ids")
+                .and_then(Value::as_array)
+                .is_some_and(|teams| {
+                    teams
+                        .iter()
+                        .any(|team| team.as_str() != Some(self.identity.team_id.as_str()))
+                })
+        {
+            return Err(provider_error(
+                RadioErrorCode::Authority,
+                false,
+                "Slack project channel is not private to this workspace",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn restore_project_channel(
+        &self,
+        channel: &RadioId,
+        value: &Value,
+    ) -> Result<bool, RadioError> {
+        if value.get("is_archived").and_then(Value::as_bool) == Some(true) {
+            // Slack currently rejects bot-token unarchive despite listing its
+            // scopes. An unavailable archive uses deterministic replacement;
+            // it must never require another token or an owner's intervention.
+            let response = self.project_channel_call(
+                "conversations.unarchive",
+                &json!({"channel": channel}),
+                &[
+                    "not_archived",
+                    "not_allowed_token_type",
+                    "method_not_supported_for_channel_type",
+                    "no_permission",
+                    "channel_not_found",
+                    "not_in_channel",
+                ],
+            )?;
+            return Ok(response.get("ok").and_then(Value::as_bool) == Some(true)
+                || response.get("error").and_then(Value::as_str) == Some("not_archived"));
+        }
+        Ok(true)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn ensure_project_owner(
+        &self,
+        channel: &RadioId,
+        owner: &RadioId,
+    ) -> Result<(), RadioError> {
+        if owner == &self.identity.bot_user_id {
+            return Err(provider_error(
+                RadioErrorCode::Authority,
+                false,
+                "Slack owner must be the configured human identity",
+            ));
+        }
+        self.project_channel_call(
+            "conversations.invite",
+            &json!({"channel": channel, "users": owner}),
+            &["already_in_channel"],
+        )?;
+        let response =
+            self.project_channel_call("conversations.info", &json!({"channel": channel}), &[])?;
+        let value = response
+            .get("channel")
+            .ok_or_else(|| malformed_provider("Slack project channel is missing"))?;
+        self.validate_project_channel(value, Some(channel))?;
+        if value.get("is_archived").and_then(Value::as_bool) == Some(true) {
+            return Err(provider_error(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                "Slack project channel was archived during setup",
+            ));
+        }
+        let mut cursor = String::new();
+        let mut owner_present = false;
+        let mut bot_present = false;
+        for _ in 0..100 {
+            let response = self.project_channel_call(
+                "conversations.members",
+                &json!({"channel": channel, "limit": 200, "cursor": cursor}),
+                &[],
+            )?;
+            let members = response
+                .get("members")
+                .and_then(Value::as_array)
+                .filter(|members| members.len() <= 200)
+                .ok_or_else(|| malformed_provider("Slack project members are invalid"))?;
+            owner_present |= members.iter().any(|id| id.as_str() == Some(owner.as_str()));
+            bot_present |= members
+                .iter()
+                .any(|id| id.as_str() == Some(self.identity.bot_user_id.as_str()));
+            if owner_present && bot_present {
+                return Ok(());
+            }
+            cursor = response
+                .pointer("/response_metadata/next_cursor")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if cursor.len() > 2048 {
+                return Err(malformed_provider("Slack member cursor exceeds its bound"));
+            }
+            if cursor.is_empty() {
+                break;
+            }
+        }
+        Err(provider_error(
+            RadioErrorCode::ProviderUnavailable,
+            true,
+            "Slack project membership is awaiting verification",
+        ))
+    }
+
+    pub fn accepted_capabilities(
+        &mut self,
+        provider: &crate::ProviderIdentity,
+    ) -> Result<crate::AcceptedProviderCapabilities, RadioError> {
+        if provider.provider_kind.as_str() != "slack"
+            || provider.tenant_id != self.identity.team_id
+            || provider.installation_id
+                != stable_slack_id(
+                    "installation",
+                    &[
+                        provider.tenant_id.as_str(),
+                        provider.application_id.as_str(),
+                    ],
+                )?
+            || self.application_id.as_ref() != Some(&provider.application_id)
+        {
+            return Err(provider_error(
+                RadioErrorCode::ProviderUnauthorized,
+                false,
+                "provider probe does not match its registered identity",
+            ));
+        }
+        if let Some(accepted) = &self.accepted_capabilities {
+            if &accepted.provider != provider {
+                return Err(provider_error(
+                    RadioErrorCode::ProviderUnauthorized,
+                    false,
+                    "provider capability identity changed",
+                ));
+            }
+            return Ok(accepted.clone());
+        }
+        let accepted = crate::AcceptedProviderCapabilities::slack(provider.clone());
+        self.accepted_capabilities = Some(accepted.clone());
+        Ok(accepted)
+    }
+
     #[cfg(all(test, unix))]
     pub(crate) fn local_test_connection(
         socket: TcpStream,
         http_proxy: std::net::SocketAddr,
         identity: SlackAuthIdentity,
+        application_id: RadioId,
     ) -> Self {
         // Keep the real decoder and HTTP transport, but prevent this fixture
         // from reaching Slack: the loopback proxy never forwards requests.
@@ -2239,6 +2490,7 @@ impl SlackConnection {
             .unwrap();
         Self {
             transport: SlackTransport {
+                test_api_root: None,
                 agent: agent.clone(),
                 file_agent: agent,
                 credentials: SlackCredentials::new(
@@ -2255,7 +2507,8 @@ impl SlackConnection {
                 ),
             },
             identity,
-            application_id: None,
+            application_id: Some(application_id),
+            accepted_capabilities: None,
         }
     }
 
@@ -2276,8 +2529,16 @@ impl SlackConnection {
                 "Slack credentials changed identity during reconnect",
             ));
         }
-        self.socket = self.transport.connect_socket()?;
-        self.application_id = None;
+        let mut socket = self.transport.connect_socket()?;
+        let application_id = authenticate_socket_application(&mut socket)?;
+        if self.application_id.as_ref() != Some(&application_id) {
+            return Err(provider_error(
+                RadioErrorCode::Identity,
+                false,
+                "Slack application changed identity during reconnect",
+            ));
+        }
+        self.socket = socket;
         Ok(())
     }
 
@@ -2285,7 +2546,7 @@ impl SlackConnection {
     /// only in this call; only the final message watermark can become durable.
     pub fn reconcile(
         &mut self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         received_at: RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
@@ -2294,7 +2555,7 @@ impl SlackConnection {
 
     pub(crate) fn reconcile_with_input_after(
         &mut self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         received_at: RadioTimestamp,
         input_after: Option<&RadioTimestamp>,
@@ -2568,7 +2829,7 @@ impl SlackConnection {
     pub fn normalize_routable(
         &mut self,
         routed: SlackRoutableDelivery,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         received_at: RadioTimestamp,
     ) -> Result<Option<SlackReceive>, RadioError> {
         if !routed.candidate.matches(binding) {
@@ -2849,7 +3110,7 @@ impl SlackConnection {
     #[cfg(unix)]
     pub(crate) fn post_remote_pair_notice(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         text: &str,
     ) -> Result<(), RadioError> {
         // Ephemeral delivery is deliberately single-attempt: neither codes nor
@@ -2865,7 +3126,7 @@ impl SlackConnection {
     #[cfg(unix)]
     pub(crate) fn publish_app_home(
         &mut self,
-        opened: &SlackAppHomeOpened,
+        opened: &ProviderHomeOpened,
         view: &Value,
     ) -> Result<(), RadioError> {
         let application_id = self.application_id.as_ref().ok_or_else(|| {
@@ -2915,7 +3176,7 @@ impl SlackConnection {
     #[cfg(unix)]
     pub(crate) fn reject_app_home(
         &mut self,
-        opened: &SlackAppHomeOpened,
+        opened: &ProviderHomeOpened,
     ) -> Result<(), RadioError> {
         self.socket.acknowledge(&opened.delivery_id)
     }
@@ -2943,7 +3204,7 @@ impl SlackConnection {
     pub(crate) fn open_mission_control_question(
         &mut self,
         request: &SlackMissionControlAgentControl,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         questions: &[ProviderInteractiveQuestion],
     ) -> Result<(), RadioError> {
         let SlackMissionControlAgentAction::OpenQuestion {
@@ -2969,7 +3230,7 @@ impl SlackConnection {
     pub(crate) fn open_mission_control_approval(
         &mut self,
         request: &SlackMissionControlAgentControl,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         text: &BoundedText,
     ) -> Result<(), RadioError> {
         let SlackMissionControlAgentAction::OpenApproval {
@@ -2995,7 +3256,7 @@ impl SlackConnection {
     pub(crate) fn open_mission_control_pending_unavailable(
         &mut self,
         request: &SlackMissionControlAgentControl,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
     ) -> Result<(), RadioError> {
         let trigger_id = match &request.action {
             SlackMissionControlAgentAction::OpenQuestion { trigger_id, .. }
@@ -3377,7 +3638,7 @@ impl SlackSocketDelivery {
         &self,
         identity: &SlackAuthIdentity,
         application_id: &RadioId,
-    ) -> Result<Option<SlackAppHomeOpened>, RadioError> {
+    ) -> Result<Option<ProviderHomeOpened>, RadioError> {
         if self.kind != SlackSocketPayloadKind::EventsApi
             || self.payload.pointer("/event/type").and_then(Value::as_str)
                 != Some("app_home_opened")
@@ -3399,7 +3660,7 @@ impl SlackSocketDelivery {
             ));
         }
         let owner_user_id = json_id(&self.payload, "/event/user")?;
-        Ok(Some(SlackAppHomeOpened {
+        Ok(Some(ProviderHomeOpened {
             delivery_id: self.delivery_id.clone(),
             provider: crate::ProviderIdentity::slack(
                 stable_slack_id("installation", &[team_id.as_str(), application_id.as_str()])?,
@@ -3500,7 +3761,7 @@ impl SlackSocketDelivery {
         &self,
         identity: &SlackAuthIdentity,
         application_id: &RadioId,
-    ) -> Result<Option<SlackMissionControlNavigation>, RadioError> {
+    ) -> Result<Option<ProviderNavigationRequest>, RadioError> {
         let Some(authenticated) = self.authenticated_app_home_action(
             identity,
             application_id,
@@ -3553,7 +3814,7 @@ impl SlackSocketDelivery {
                 action_timestamp.as_str(),
             ],
         )?;
-        Ok(Some(SlackMissionControlNavigation {
+        Ok(Some(ProviderNavigationRequest {
             delivery_id: self.delivery_id.clone(),
             request_id,
             provider,
@@ -3567,7 +3828,7 @@ impl SlackSocketDelivery {
         &self,
         identity: &SlackAuthIdentity,
         application_id: &RadioId,
-    ) -> Result<Option<SlackMissionControlNotificationPolicy>, RadioError> {
+    ) -> Result<Option<ProviderNotificationRequest>, RadioError> {
         let Some(AuthenticatedAppHomeAction {
             action,
             provider,
@@ -3598,7 +3859,7 @@ impl SlackSocketDelivery {
         let route_correlation = RadioId::new(selected.to_owned()).map_err(|_| {
             malformed_provider("Slack Mission Control notification correlation is malformed")
         })?;
-        Ok(Some(SlackMissionControlNotificationPolicy {
+        Ok(Some(ProviderNotificationRequest {
             delivery_id: self.delivery_id.clone(),
             provider,
             owner_user_id,
@@ -4003,7 +4264,7 @@ impl SlackSocketDelivery {
         &self,
         identity: &SlackAuthIdentity,
         application_id: &RadioId,
-    ) -> Result<Option<SlackMissionControlLifecycleControl>, RadioError> {
+    ) -> Result<Option<ProviderLifecycleControl>, RadioError> {
         let Some(authenticated) = self.authenticated_app_home_action(
             identity,
             application_id,
@@ -4066,7 +4327,7 @@ impl SlackSocketDelivery {
                 action_timestamp.as_str(),
             ],
         )?;
-        Ok(Some(SlackMissionControlLifecycleControl {
+        Ok(Some(ProviderLifecycleControl {
             delivery_id: self.delivery_id.clone(),
             job_id,
             provider,
@@ -4093,12 +4354,12 @@ impl SlackSocketDelivery {
             .pointer("/actions/0/action_id")
             .and_then(Value::as_str);
         let context = match action_id {
-            Some(MISSION_CONTROL_NEW_TASK_ACTION_ID) => Some(SlackNewTaskOpenContext::Global),
+            Some(MISSION_CONTROL_NEW_TASK_ACTION_ID) => Some(ProviderCreationContext::Global),
             Some(MISSION_CONTROL_NEW_PROJECT_TASK_ACTION_ID) => {
-                Some(SlackNewTaskOpenContext::Project)
+                Some(ProviderCreationContext::Project)
             }
             Some(MISSION_CONTROL_ENVIRONMENT_ACTION_ID) => {
-                Some(SlackNewTaskOpenContext::Environment)
+                Some(ProviderCreationContext::Environment)
             }
             _ => None,
         };
@@ -4111,7 +4372,7 @@ impl SlackSocketDelivery {
             else {
                 return Ok(None);
             };
-            let environment = context == SlackNewTaskOpenContext::Environment;
+            let environment = context == ProviderCreationContext::Environment;
             if json_id(&self.payload, "/container/view_id")? != json_id(&self.payload, "/view/id")?
                 || authenticated.action.get("type").and_then(Value::as_str)
                     != Some(if environment {
@@ -4124,7 +4385,7 @@ impl SlackSocketDelivery {
             {
                 return Err(interaction_error("Slack New task launcher is malformed"));
             }
-            let value = if context == SlackNewTaskOpenContext::Environment {
+            let value = if context == ProviderCreationContext::Environment {
                 authenticated.action.pointer("/selected_option/value")
             } else {
                 authenticated.action.get("value")
@@ -4313,8 +4574,8 @@ impl SlackSocketDelivery {
             .pointer("/actions/0/action_id")
             .and_then(Value::as_str)
         {
-            Some(CREATION_RETRY_ACTION_ID) => MissionControlCreationProgressAction::Retry,
-            Some(CREATION_CANCEL_ACTION_ID) => MissionControlCreationProgressAction::Cancel,
+            Some(CREATION_RETRY_ACTION_ID) => ProviderCreationProgress::Retry,
+            Some(CREATION_CANCEL_ACTION_ID) => ProviderCreationProgress::Cancel,
             _ => return Ok(None),
         };
         let team_id = json_id(&self.payload, "/team/id")?;
@@ -4658,7 +4919,7 @@ impl SlackSocketDelivery {
 
     pub fn normalize_attachment_intent(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         bot_user_id: &RadioId,
         received_at: RadioTimestamp,
     ) -> Result<ProviderAttachmentIntent, RadioError> {
@@ -4920,7 +5181,7 @@ impl SlackSocketDelivery {
 
     pub fn normalize_message(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         bot_user_id: &RadioId,
         received_at: RadioTimestamp,
     ) -> Result<ProviderInboundEnvelope, RadioError> {
@@ -5094,7 +5355,7 @@ impl SlackSocketDelivery {
 
     fn steer_modal_request(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
     ) -> Result<(Zeroizing<String>, OpaqueRef), RadioError> {
         if self.interactive_kind()? != SlackInteractiveKind::SteerLauncher {
             return Err(interaction_error("Slack action is not the steer launcher"));
@@ -5114,7 +5375,7 @@ impl SlackSocketDelivery {
 
     fn question_modal_request(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
     ) -> Result<
         (
             Zeroizing<String>,
@@ -5157,7 +5418,10 @@ impl SlackSocketDelivery {
         ))
     }
 
-    fn validate_block_action_binding(&self, binding: &RadioBinding) -> Result<RadioId, RadioError> {
+    fn validate_block_action_binding(
+        &self,
+        binding: &ProviderRoute,
+    ) -> Result<RadioId, RadioError> {
         let api_app_id = json_id(&self.payload, "/api_app_id")?;
         let team_id = json_id(&self.payload, "/team/id")?;
         let user_id = json_id(&self.payload, "/user/id")?;
@@ -5193,7 +5457,7 @@ impl SlackSocketDelivery {
     /// objects remain private to this adapter.
     pub fn normalize_interaction(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         received_at: RadioTimestamp,
     ) -> Result<ProviderInboundEnvelope, RadioError> {
         match self.interactive_kind()? {
@@ -5319,7 +5583,7 @@ impl SlackSocketDelivery {
                 binding.conversation_id.clone(),
                 binding.provider_thread_id.clone(),
             ),
-            ActionSource::ControllerAuthoredInteraction,
+            ActionSource::HubAuthoredInteraction,
             normalized_action,
             content_digest,
         )
@@ -5327,7 +5591,7 @@ impl SlackSocketDelivery {
 
     fn normalize_steer_submission(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         received_at: RadioTimestamp,
     ) -> Result<ProviderInboundEnvelope, RadioError> {
         if self.interactive_kind()? != SlackInteractiveKind::SteerSubmission {
@@ -5390,7 +5654,7 @@ impl SlackSocketDelivery {
                 binding.conversation_id.clone(),
                 binding.provider_thread_id.clone(),
             ),
-            ActionSource::ControllerAuthoredInteraction,
+            ActionSource::HubAuthoredInteraction,
             InboundAction::interactive_steer(text, interaction_correlation_ref),
             content_digest,
         )
@@ -5398,7 +5662,7 @@ impl SlackSocketDelivery {
 
     fn normalize_question_submission(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         received_at: RadioTimestamp,
     ) -> Result<ProviderInboundEnvelope, RadioError> {
         if self.interactive_kind()? != SlackInteractiveKind::QuestionSubmission {
@@ -5456,7 +5720,7 @@ impl SlackSocketDelivery {
                 binding.conversation_id.clone(),
                 binding.provider_thread_id.clone(),
             ),
-            ActionSource::ControllerAuthoredInteraction,
+            ActionSource::HubAuthoredInteraction,
             InboundAction::RequestUserInputResponse {
                 interaction_correlation_ref,
                 answers,
@@ -5467,7 +5731,7 @@ impl SlackSocketDelivery {
 
     fn normalize_approval_submission(
         &self,
-        binding: &RadioBinding,
+        binding: &ProviderRoute,
         received_at: RadioTimestamp,
     ) -> Result<ProviderInboundEnvelope, RadioError> {
         if self.interactive_kind()? != SlackInteractiveKind::ApprovalSubmission {
@@ -5540,7 +5804,7 @@ impl SlackSocketDelivery {
                 binding.conversation_id.clone(),
                 binding.provider_thread_id.clone(),
             ),
-            ActionSource::ControllerAuthoredInteraction,
+            ActionSource::HubAuthoredInteraction,
             InboundAction::InnerApprovalResponse {
                 interaction_correlation_ref,
                 decision,
@@ -5591,7 +5855,7 @@ fn parse_socket_frame(text: &str) -> Result<SlackSocketFrame, RadioError> {
 }
 
 #[cfg(any(unix, test))]
-fn remote_pair_notice(binding: &RadioBinding, text: &str) -> Value {
+fn remote_pair_notice(binding: &ProviderRoute, text: &str) -> Value {
     json!({
         "channel": binding.conversation_id,
         "thread_ts": binding.provider_thread_id,
@@ -5613,7 +5877,7 @@ pub(crate) fn normalize_test_socket_message(
     text: &str,
     identity: &SlackAuthIdentity,
     application_id: &RadioId,
-    binding: &RadioBinding,
+    binding: &ProviderRoute,
     received_at: RadioTimestamp,
 ) -> Result<ProviderInboundEnvelope, RadioError> {
     let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(text)? else {
@@ -6148,7 +6412,7 @@ fn new_task_field(
 fn new_task_selection(
     value: &Value,
     submission: bool,
-) -> Result<MissionControlCreationSelection, RadioError> {
+) -> Result<ProviderCreationSelection, RadioError> {
     let values = value
         .pointer("/view/state/values")
         .and_then(Value::as_object)
@@ -6198,8 +6462,8 @@ fn new_task_selection(
             .transpose()
     };
     let mode = match selected(NEW_TASK_MODE_BLOCK_ID, NEW_TASK_MODE_ACTION_ID)? {
-        Some("fresh") => MissionControlCreationMode::Fresh,
-        Some("reuse") => MissionControlCreationMode::Reuse,
+        Some("fresh") => ProviderCreationMode::Fresh,
+        Some("reuse") => ProviderCreationMode::Reuse,
         _ => {
             return Err(interaction_error(
                 "Slack New task environment mode is malformed",
@@ -6223,17 +6487,17 @@ fn new_task_selection(
             )),
         }
     };
-    let source = if mode == MissionControlCreationMode::Reuse {
-        MissionControlCreationSourceInput::Configured
+    let source = if mode == ProviderCreationMode::Reuse {
+        ProviderCreationSource::Configured
     } else {
         match selected(NEW_TASK_SOURCE_BLOCK_ID, NEW_TASK_SOURCE_ACTION_ID)? {
-            None | Some("configured") => MissionControlCreationSourceInput::Configured,
-            Some("branch") => MissionControlCreationSourceInput::Branch(text(
+            None | Some("configured") => ProviderCreationSource::Configured,
+            Some("branch") => ProviderCreationSource::Branch(text(
                 NEW_TASK_BRANCH_BLOCK_ID,
                 NEW_TASK_BRANCH_ACTION_ID,
                 256,
             )?),
-            Some("pull-request") => MissionControlCreationSourceInput::PullRequest(text(
+            Some("pull-request") => ProviderCreationSource::PullRequest(text(
                 NEW_TASK_PR_BLOCK_ID,
                 NEW_TASK_PR_ACTION_ID,
                 20,
@@ -6242,18 +6506,17 @@ fn new_task_selection(
         }
     };
     if submission
-        && ((mode == MissionControlCreationMode::Reuse
-            && fields.contains_key(NEW_TASK_SOURCE_BLOCK_ID))
+        && ((mode == ProviderCreationMode::Reuse && fields.contains_key(NEW_TASK_SOURCE_BLOCK_ID))
             || (fields.contains_key(NEW_TASK_BRANCH_BLOCK_ID)
-                && !matches!(source, MissionControlCreationSourceInput::Branch(_)))
+                && !matches!(source, ProviderCreationSource::Branch(_)))
             || (fields.contains_key(NEW_TASK_PR_BLOCK_ID)
-                && !matches!(source, MissionControlCreationSourceInput::PullRequest(_))))
+                && !matches!(source, ProviderCreationSource::PullRequest(_))))
     {
         return Err(interaction_error(
             "Slack New task contains a source outside its selected mode",
         ));
     }
-    Ok(MissionControlCreationSelection {
+    Ok(ProviderCreationSelection {
         project: correlation(NEW_TASK_PROJECT_BLOCK_ID, NEW_TASK_PROJECT_ACTION_ID)?,
         mode,
         target: correlation(NEW_TASK_TARGET_BLOCK_ID, NEW_TASK_TARGET_ACTION_ID)?,
@@ -6268,6 +6531,20 @@ fn new_task_text(value: &str) -> Value {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn render_slack_creation_progress(
+    text: &str,
+    retry: Option<&RadioId>,
+    cancel: Option<&RadioId>,
+) -> Result<Value, RadioError> {
+    crate::slack_render::render_provider_view(
+        crate::provider_requests::ProviderViewPresentation::CreationProgress {
+            text,
+            retry,
+            cancel,
+        },
+    )
+}
+
+pub(crate) fn render_slack_creation_progress_native(
     text: &str,
     retry: Option<&RadioId>,
     cancel: Option<&RadioId>,
@@ -6328,7 +6605,7 @@ fn push_new_task_page(
     blocks: &mut Vec<Value>,
     page: &MissionControlCreationPage<'_>,
     project: bool,
-    mode: MissionControlCreationMode,
+    mode: ProviderCreationMode,
 ) -> Result<(), RadioError> {
     if page.choices.len() > 100
         || page.label.chars().count() > 150
@@ -6372,7 +6649,7 @@ fn push_new_task_page(
         (
             NEW_TASK_TARGET_BLOCK_ID,
             NEW_TASK_TARGET_ACTION_ID,
-            if mode == MissionControlCreationMode::Fresh {
+            if mode == ProviderCreationMode::Fresh {
                 "Registered host and template"
             } else {
                 "Existing environment"
@@ -6490,7 +6767,19 @@ pub(crate) fn render_slack_new_task_view(
     launcher_correlation: &RadioId,
     view: &MissionControlCreationView<'_>,
 ) -> Result<Value, RadioError> {
-    let fresh = view.selection.mode == MissionControlCreationMode::Fresh;
+    crate::slack_render::render_provider_view(
+        crate::provider_requests::ProviderViewPresentation::NewTask {
+            correlation: launcher_correlation,
+            view,
+        },
+    )
+}
+
+pub(crate) fn render_slack_new_task_view_native(
+    launcher_correlation: &RadioId,
+    view: &MissionControlCreationView<'_>,
+) -> Result<Value, RadioError> {
+    let fresh = view.selection.mode == ProviderCreationMode::Fresh;
     if view.notice.is_some_and(|text| text.chars().count() > 1_000)
         || view
             .configured_source
@@ -6520,15 +6809,15 @@ pub(crate) fn render_slack_new_task_view(
             json!({"text": new_task_text("Pull request"), "value": "pull-request"}),
         ];
         let selected = match &view.selection.source {
-            MissionControlCreationSourceInput::Configured => 0,
-            MissionControlCreationSourceInput::Branch(_) => 1,
-            MissionControlCreationSourceInput::PullRequest(_) => 2,
+            ProviderCreationSource::Configured => 0,
+            ProviderCreationSource::Branch(_) => 1,
+            ProviderCreationSource::PullRequest(_) => 2,
         };
         blocks.push(json!({"type": "input", "block_id": NEW_TASK_SOURCE_BLOCK_ID, "dispatch_action": true,
             "label": new_task_text("Start from"), "element": {"type": "static_select", "action_id": NEW_TASK_SOURCE_ACTION_ID,
             "options": options, "initial_option": options[selected]}}));
         match &view.selection.source {
-            MissionControlCreationSourceInput::Configured => {
+            ProviderCreationSource::Configured => {
                 let text = if view.selection.target.is_some() {
                     format!(
                         "Last registered source: {}. Launch reads the current spacesuit.yaml.",
@@ -6539,12 +6828,8 @@ pub(crate) fn render_slack_new_task_view(
                 };
                 blocks.push(json!({"type": "context", "elements": [new_task_text(&text)]}));
             }
-            MissionControlCreationSourceInput::Branch(value)
-            | MissionControlCreationSourceInput::PullRequest(value) => {
-                let branch = matches!(
-                    view.selection.source,
-                    MissionControlCreationSourceInput::Branch(_)
-                );
+            ProviderCreationSource::Branch(value) | ProviderCreationSource::PullRequest(value) => {
+                let branch = matches!(view.selection.source, ProviderCreationSource::Branch(_));
                 let (block_id, action_id, label, maximum) = if branch {
                     (
                         NEW_TASK_BRANCH_BLOCK_ID,
@@ -6569,7 +6854,7 @@ pub(crate) fn render_slack_new_task_view(
         }
         blocks.push(json!({"type": "context", "elements": [new_task_text("Clones the selected source into an independent workspace with fresh Codex history.")]}));
     } else {
-        if view.selection.source != MissionControlCreationSourceInput::Configured {
+        if view.selection.source != ProviderCreationSource::Configured {
             return Err(interaction_error(
                 "Slack Reuse cannot override the environment source",
             ));
@@ -6642,6 +6927,19 @@ fn settings_updated_hash(
 
 #[cfg(any(unix, test))]
 fn render_settings_view(
+    metadata: &SlackSettingsMetadata,
+    view: &SettingsView<'_>,
+) -> Result<Value, RadioError> {
+    crate::slack_render::render_provider_view(
+        crate::provider_requests::ProviderViewPresentation::Settings {
+            correlation: &metadata.route_correlation,
+            page: metadata.page,
+            view,
+        },
+    )
+}
+
+pub(crate) fn render_settings_view_native(
     metadata: &SlackSettingsMetadata,
     view: &SettingsView<'_>,
 ) -> Result<Value, RadioError> {
@@ -7700,6 +7998,166 @@ fn stable_slack_id(namespace: &str, components: &[&str]) -> Result<RadioId, Radi
     RadioId::new(format!("{namespace}:{}", &digest.as_str()[7..]))
 }
 
+#[cfg(unix)]
+fn managed_project_channel_name(
+    installation: &RadioId,
+    project: &RadioId,
+    unavailable: Option<&RadioId>,
+    collision: u8,
+) -> String {
+    let slug: String = project
+        .as_str()
+        .chars()
+        .take(40)
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let digest = Digest::of_bytes(
+        format!(
+            "spacesuit.project-channel/v1\0{}\0{}\0{}\0{collision}",
+            installation.as_str(),
+            project.as_str(),
+            unavailable.map_or("", RadioId::as_str)
+        )
+        .as_bytes(),
+    );
+    format!("spacesuit-{slug}-{}", &digest.as_str()[7..31])
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn project_setup_test_connection(
+    responses: Vec<(&'static str, Value)>,
+) -> (SlackConnection, std::thread::JoinHandle<Vec<Value>>) {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{TcpListener, TcpStream},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+    let (peer, _) = socket.accept().unwrap();
+    let server = std::thread::spawn(move || {
+        let _peer = peer;
+        listener.set_nonblocking(true).unwrap();
+        let mut requests = Vec::new();
+        for (method, response) in responses {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(2))
+                    }
+                    Err(error) => panic!("expected Slack method {method}: {error}"),
+                }
+            };
+            // Accepted sockets inherit nonblocking mode on BSD platforms.
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let query_method = matches!(
+                method,
+                "conversations.info" | "conversations.list" | "conversations.members"
+            );
+            let mut request_line = line.split_whitespace();
+            assert_eq!(
+                request_line.next(),
+                Some(if query_method { "GET" } else { "POST" })
+            );
+            let target = request_line.next().unwrap().to_owned();
+            let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+            assert_eq!(path, format!("/{method}"));
+            let mut length = 0;
+            let mut chunked = false;
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                let line = line.to_ascii_lowercase();
+                if let Some(value) = line.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                chunked |= line.trim() == "transfer-encoding: chunked";
+            }
+            let mut body = Vec::new();
+            if chunked {
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    let size = usize::from_str_radix(line.trim(), 16).unwrap();
+                    if size == 0 {
+                        break;
+                    }
+                    let start = body.len();
+                    body.resize(start + size, 0);
+                    reader.read_exact(&mut body[start..]).unwrap();
+                    let mut newline = [0; 2];
+                    reader.read_exact(&mut newline).unwrap();
+                }
+            } else {
+                body.resize(length, 0);
+                reader.read_exact(&mut body).unwrap();
+            }
+            if query_method {
+                assert!(body.is_empty());
+                // Keep wire encoding visible so cursor assertions catch escaping errors.
+                let fields: serde_json::Map<String, Value> = query
+                    .split('&')
+                    .map(|field| {
+                        let (name, value) = field.split_once('=').unwrap();
+                        (name.to_owned(), json!(value))
+                    })
+                    .collect();
+                requests.push(Value::Object(fields));
+            } else {
+                assert!(query.is_empty());
+                requests.push(serde_json::from_slice(&body).unwrap());
+            }
+            if response.is_null() {
+                continue;
+            } // Effect happened; reply was lost.
+            let body = serde_json::to_vec(&response).unwrap();
+            write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nx-oauth-scopes: {}\r\nRetry-After: 7\r\nConnection: close\r\n\r\n", body.len(), BOT_TOKEN_SCOPES.join(",")).unwrap();
+            reader.get_mut().write_all(&body).unwrap();
+        }
+        requests
+    });
+    let identity = SlackAuthIdentity {
+        team_id: RadioId::new("T123").unwrap(),
+        bot_user_id: RadioId::new("UBOT").unwrap(),
+        bot_id: RadioId::new("BBOT").unwrap(),
+    };
+    let mut connection = SlackConnection::local_test_connection(
+        client,
+        address,
+        identity,
+        RadioId::new("A123").unwrap(),
+    );
+    connection.transport.agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(2)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    connection.transport.test_api_root = Some(format!("http://{address}"));
+    (connection, server)
+}
+
 fn deterministic_client_message_id(presentation_id: &RadioId, chunk_index: usize) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"spacesuit.slack-client-message/v1");
@@ -8124,10 +8582,225 @@ fn provider_error(code: RadioErrorCode, retryable: bool, message: &'static str) 
     RadioError::new(code, retryable, message)
 }
 
+#[cfg(unix)]
+impl SlackSettingsRequest {
+    pub(crate) fn owner_request(&self) -> Result<ProviderInteractionRequest, RadioError> {
+        let operation = match &self.action {
+            SlackSettingsAction::Open { .. } => ProviderSettingsOperation::Open,
+            SlackSettingsAction::Select {
+                action_kind,
+                choice,
+                ..
+            } => ProviderSettingsOperation::Select {
+                setting: match action_kind {
+                    ActionKind::SetModel => ProviderSetting::Model,
+                    ActionKind::SetEffort => ProviderSetting::Effort,
+                    _ => return Err(interaction_error("Unknown setting")),
+                },
+                choice: OpaqueRef::new(choice.as_str())?,
+            },
+            SlackSettingsAction::Page { page, .. } => {
+                ProviderSettingsOperation::Page { page: *page }
+            }
+            SlackSettingsAction::Refresh { .. } => ProviderSettingsOperation::Refresh,
+            SlackSettingsAction::Close { .. } => ProviderSettingsOperation::Close,
+        };
+        ProviderInteractionRequest::new(
+            self.delivery_id.clone(),
+            RemotePrincipal::owner(self.provider.clone(), self.owner_user_id.clone()),
+            ProviderInteractionIntent::Settings {
+                interaction_correlation_ref: OpaqueRef::new(
+                    self.metadata.route_correlation.as_str(),
+                )?,
+                operation,
+            },
+        )
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn creation_job_identity(
+    provider: &crate::ProviderIdentity,
+    owner: &RadioId,
+    native_view_id: &RadioId,
+) -> Result<RadioId, RadioError> {
+    let digest = Digest::of_json(&json!({"kind": "spacesuit-new-task/v1", "provider": crate::storage_compat::creation_provider_identity(provider)?, "owner": owner, "nativeSubmission": native_view_id}))
+        .map_err(|_| provider_error(RadioErrorCode::Integrity, false, "creation identity cannot be canonicalized"))?;
+    RadioId::new(format!("creation-{}", &digest.as_str()[7..]))
+}
+
+#[cfg(unix)]
+impl SlackNewTaskRequest {
+    pub(crate) fn owner_request(&self) -> Result<ProviderInteractionRequest, RadioError> {
+        let correlation = OpaqueRef::new(self.launcher_correlation.as_str())?;
+        let intent = if let SlackNewTaskAction::Progress { action, .. } = &self.action {
+            ProviderInteractionIntent::CreationProgress {
+                interaction_correlation_ref: correlation,
+                operation: *action,
+            }
+        } else {
+            let operation = match &self.action {
+                SlackNewTaskAction::Open { context, .. } => {
+                    ProviderCreationOperation::Open { context: *context }
+                }
+                SlackNewTaskAction::Change { selection, .. } => ProviderCreationOperation::Change {
+                    selection: selection.clone(),
+                },
+                SlackNewTaskAction::Refresh { selection, .. } => {
+                    ProviderCreationOperation::Refresh {
+                        selection: selection.clone(),
+                    }
+                }
+                SlackNewTaskAction::Page {
+                    selection,
+                    page_correlation,
+                    ..
+                } => ProviderCreationOperation::Page {
+                    selection: selection.clone(),
+                    page_correlation: OpaqueRef::new(page_correlation.as_str())?,
+                },
+                SlackNewTaskAction::Submit { selection, .. } => ProviderCreationOperation::Submit {
+                    selection: selection.clone(),
+                },
+                SlackNewTaskAction::Close { .. } => ProviderCreationOperation::Close,
+                SlackNewTaskAction::Progress { .. } => unreachable!(),
+            };
+            ProviderInteractionIntent::NewTask {
+                interaction_correlation_ref: correlation,
+                operation,
+            }
+        };
+        let request_id = match &self.action {
+            SlackNewTaskAction::Submit { view, .. } => {
+                creation_job_identity(&self.provider, &self.owner_user_id, &view.view_id)?
+            }
+            _ => self.delivery_id.clone(),
+        };
+        ProviderInteractionRequest::new(
+            request_id,
+            RemotePrincipal::owner(self.provider.clone(), self.owner_user_id.clone()),
+            intent,
+        )
+    }
+}
+
+#[cfg(unix)]
+impl SlackRouteReceive {
+    pub(crate) fn owner_request(&self) -> Result<Option<ProviderInteractionRequest>, RadioError> {
+        let (request_id, provider, owner, intent) = match self {
+            Self::Settings(request) => return request.owner_request().map(Some),
+            Self::NewTask(request) => return request.owner_request().map(Some),
+            Self::AppHomeOpened(request) => (
+                &request.delivery_id,
+                &request.provider,
+                &request.owner_user_id,
+                ProviderInteractionIntent::Home,
+            ),
+            Self::MissionControlNavigation(request) => (
+                &request.request_id,
+                &request.provider,
+                &request.owner_user_id,
+                ProviderInteractionIntent::Navigation {
+                    interaction_correlation_ref: OpaqueRef::new(
+                        request.route_correlation.as_str(),
+                    )?,
+                },
+            ),
+            Self::MissionControlNotificationPolicy(request) => (
+                &request.delivery_id,
+                &request.provider,
+                &request.owner_user_id,
+                ProviderInteractionIntent::NotificationPolicy {
+                    interaction_correlation_ref: OpaqueRef::new(
+                        request.route_correlation.as_str(),
+                    )?,
+                },
+            ),
+            Self::MissionControlLifecycleControl(request) => {
+                let interaction_correlation_ref =
+                    OpaqueRef::new(request.route_correlation.as_str())?;
+                let intent = match request.action {
+                    HubLifecycleAction::Stop => ProviderInteractionIntent::StopEnvironment {
+                        interaction_correlation_ref,
+                    },
+                    HubLifecycleAction::Restart => ProviderInteractionIntent::RestartEnvironment {
+                        interaction_correlation_ref,
+                    },
+                    HubLifecycleAction::Delete => ProviderInteractionIntent::DeleteEnvironment {
+                        interaction_correlation_ref,
+                    },
+                };
+                (
+                    &request.job_id,
+                    &request.provider,
+                    &request.owner_user_id,
+                    intent,
+                )
+            }
+            _ => return Ok(None),
+        };
+        ProviderInteractionRequest::new(
+            request_id.clone(),
+            RemotePrincipal::owner(provider.clone(), owner.clone()),
+            intent,
+        )
+        .map(Some)
+    }
+
+    pub(crate) fn owner_delivery_id(&self) -> Option<&RadioId> {
+        match self {
+            Self::Settings(request) => Some(&request.delivery_id),
+            Self::NewTask(request) => Some(&request.delivery_id),
+            Self::AppHomeOpened(request) => Some(&request.delivery_id),
+            Self::MissionControlNavigation(request) => Some(&request.delivery_id),
+            Self::MissionControlNotificationPolicy(request) => Some(&request.delivery_id),
+            Self::MissionControlLifecycleControl(request) => Some(&request.delivery_id),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl ProviderAgentControlSource for SlackMissionControlAgentControl {
+    fn provider_control(&self) -> ProviderAgentControl {
+        let action = match &self.action {
+            SlackMissionControlAgentAction::Dispatch(action) => {
+                ProviderAgentAction::Dispatch(action.clone())
+            }
+            SlackMissionControlAgentAction::OpenSteer {
+                interaction_correlation_ref,
+                ..
+            } => ProviderAgentAction::OpenSteer {
+                interaction_correlation_ref: interaction_correlation_ref.clone(),
+            },
+            SlackMissionControlAgentAction::OpenQuestion {
+                interaction_correlation_ref,
+                ..
+            } => ProviderAgentAction::OpenQuestion {
+                interaction_correlation_ref: interaction_correlation_ref.clone(),
+            },
+            SlackMissionControlAgentAction::OpenApproval {
+                interaction_correlation_ref,
+                ..
+            } => ProviderAgentAction::OpenApproval {
+                interaction_correlation_ref: interaction_correlation_ref.clone(),
+            },
+        };
+        ProviderAgentControl {
+            provider: self.provider.clone(),
+            owner_user_id: self.owner_user_id.clone(),
+            route_correlation: self.route_correlation.clone(),
+            action,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
     use spacesuit_core::configuration::Digest;
+    #[cfg(unix)]
+    use std::time::Instant;
 
     #[cfg(unix)]
     use super::{
@@ -8144,11 +8817,10 @@ mod tests {
     use crate::slack::{MISSION_CONTROL_INTERRUPT_ACTION_ID, MISSION_CONTROL_STEER_ACTION_ID};
     use crate::{
         ActionSource, ApprovalDecision, BoundedText, HubLifecycleAction, InboundAction,
-        LocalBindingTarget, NotificationHint, OpaqueRef, OutboundPresentation,
-        ProviderConversation, ProviderHistoryItem, ProviderIdentity, ProviderInteractiveQuestion,
-        ProviderModelOption, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
-        ProviderReconciliation, RadioBinding, RadioErrorCode, RadioFence, RadioId, RadioTimestamp,
-        SlackMissionControlAgentAction,
+        NotificationHint, OpaqueRef, OutboundPresentation, ProviderConversation,
+        ProviderHistoryItem, ProviderIdentity, ProviderInteractiveQuestion, ProviderModelOption,
+        ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderReconciliation,
+        ProviderRoute, RadioErrorCode, RadioId, RadioTimestamp, SlackMissionControlAgentAction,
         slack::{
             MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_LIFECYCLE_ACTION_ID,
             MISSION_CONTROL_NAVIGATION_ACTION_ID, MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID,
@@ -8160,30 +8832,291 @@ mod tests {
         RadioId::new(value).unwrap()
     }
 
-    fn binding() -> RadioBinding {
-        RadioBinding::new(
-            id("binding-1"),
-            ProviderIdentity::slack(
+    fn binding() -> ProviderRoute {
+        ProviderRoute {
+            binding_id: id("binding-1"),
+            provider: ProviderIdentity::slack(
                 super::stable_slack_id("installation", &["T123", "A123"]).unwrap(),
                 id("T123"),
                 id("A123"),
             ),
-            id("U123"),
-            id("C123"),
-            id("1700000000.000001"),
-            LocalBindingTarget {
-                project_id: id("project-1"),
-                environment_id: id("environment-1"),
-                environment_generation: 1,
-                stable_app_server_id: id("app-server-1"),
-                app_server_process_generation: 1,
-                plan_fingerprint: Digest::of_text("plan"),
-                driver_compatibility_key: Digest::of_text("compatibility"),
-            },
+            owner_user_id: id("U123"),
+            conversation_id: id("C123"),
+            provider_thread_id: id("1700000000.000001"),
+        }
+    }
+
+    #[cfg(unix)]
+    fn setup_channel(name: &str) -> Value {
+        json!({"id": "CSETUP", "name": name, "creator": "UBOT", "is_private": true,
+            "is_shared": false, "is_ext_shared": false, "is_archived": false, "is_member": true,
+            "shared_team_ids": ["T123"]})
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_recovers_lost_create_and_verifies_owner_without_another_channel() {
+        let name = "spacesuit-project-1-37ffb4873bc5b08719d368a2";
+        let channel = setup_channel(name);
+        let (connection, server) = super::project_setup_test_connection(vec![
+            ("conversations.list", json!({"ok": true, "channels": []})),
+            ("conversations.create", Value::Null),
+            (
+                "conversations.list",
+                json!({"ok": true, "channels": [channel.clone()]}),
+            ),
+            (
+                "conversations.invite",
+                json!({"ok": false, "error": "already_in_channel"}),
+            ),
+            (
+                "conversations.info",
+                json!({"ok": true, "channel": channel}),
+            ),
+            (
+                "conversations.members",
+                json!({"ok": true, "members": ["UBOT"], "response_metadata": {"next_cursor": "page+/2=="}}),
+            ),
+            (
+                "conversations.members",
+                json!({"ok": true, "members": ["UOWNER"]}),
+            ),
+        ]);
+        assert!(
+            connection
+                .ensure_project_channel(&id("project-1"), None)
+                .unwrap_err()
+                .retryable
+        );
+        let channel = connection
+            .ensure_project_channel(&id("project-1"), None)
+            .unwrap();
+        assert_eq!(channel, id("CSETUP"));
+        connection
+            .ensure_project_owner(&channel, &id("UOWNER"))
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[0],
+            json!({"types": "private_channel", "exclude_archived": "false", "limit": "200", "cursor": ""})
+        );
+        assert_eq!(requests[1], json!({"name": name, "is_private": true}));
+        assert_eq!(requests[3]["users"], "UOWNER");
+        assert_eq!(requests[4], json!({"channel": "CSETUP"}));
+        assert_eq!(
+            requests[6],
+            json!({"channel": "CSETUP", "limit": "200", "cursor": "page%2B%2F2%3D%3D"})
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_recovers_archive_and_rejects_shared_or_foreign_channel_adoption() {
+        let mut archived = setup_channel("retained-project-channel");
+        archived["is_archived"] = json!(true);
+        let (connection, server) = super::project_setup_test_connection(vec![
+            (
+                "conversations.info",
+                json!({"ok": true, "channel": archived}),
+            ),
+            ("conversations.unarchive", json!({"ok": true})),
+        ]);
+        assert_eq!(
+            connection
+                .ensure_project_channel(&id("project-1"), Some(&id("CSETUP")))
+                .unwrap(),
+            id("CSETUP")
+        );
+        assert_eq!(server.join().unwrap()[1]["channel"], "CSETUP");
+
+        let first_name = "spacesuit-project-1-37ffb4873bc5b08719d368a2";
+        let second_name = super::managed_project_channel_name(
+            &binding().provider.installation_id,
+            &id("project-1"),
             None,
-            RadioFence::new(1).unwrap(),
-        )
-        .unwrap()
+            1,
+        );
+        let mut foreign = setup_channel(first_name);
+        foreign["creator"] = json!("UOTHER");
+        let (connection, server) = super::project_setup_test_connection(vec![
+            (
+                "conversations.list",
+                json!({"ok": true, "channels": [foreign]}),
+            ),
+            ("conversations.list", json!({"ok": true, "channels": []})),
+            (
+                "conversations.create",
+                json!({"ok": true, "channel": setup_channel(&second_name)}),
+            ),
+        ]);
+        connection
+            .ensure_project_channel(&id("project-1"), None)
+            .unwrap();
+        assert_eq!(server.join().unwrap()[2]["name"], second_name);
+
+        let mut shared = setup_channel(first_name);
+        shared["is_ext_shared"] = json!(true);
+        let (connection, server) = super::project_setup_test_connection(vec![(
+            "conversations.info",
+            json!({"ok": true, "channel": shared}),
+        )]);
+        assert_eq!(
+            connection
+                .ensure_project_channel(&id("project-1"), Some(&id("CSETUP")))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_replaces_archives_when_slack_rejects_bot_unarchive() {
+        for retained in [None, Some(id("CSETUP"))] {
+            let mut archived = setup_channel("spacesuit-project-1-37ffb4873bc5b08719d368a2");
+            archived["is_archived"] = json!(true);
+            let replacement_name = super::managed_project_channel_name(
+                &binding().provider.installation_id,
+                &id("project-1"),
+                retained.as_ref(),
+                u8::from(retained.is_none()),
+            );
+            let mut replacement = setup_channel(&replacement_name);
+            replacement["id"] = json!("CREPLACEMENT");
+            let initial = if retained.is_some() {
+                (
+                    "conversations.info",
+                    json!({"ok": true, "channel": archived}),
+                )
+            } else {
+                (
+                    "conversations.list",
+                    json!({"ok": true, "channels": [archived]}),
+                )
+            };
+            let (connection, server) = super::project_setup_test_connection(vec![
+                initial,
+                (
+                    "conversations.unarchive",
+                    json!({"ok": false, "error": "not_allowed_token_type"}),
+                ),
+                ("conversations.list", json!({"ok": true, "channels": []})),
+                (
+                    "conversations.create",
+                    json!({"ok": true, "channel": replacement}),
+                ),
+            ]);
+            assert_eq!(
+                connection
+                    .ensure_project_channel(&id("project-1"), retained.as_ref())
+                    .unwrap(),
+                id("CREPLACEMENT")
+            );
+            let requests = server.join().unwrap();
+            assert_eq!(requests[1]["channel"], "CSETUP");
+            assert_eq!(
+                requests[3],
+                json!({"name": replacement_name, "is_private": true})
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_recovers_an_unavailable_channel_and_retains_retry_after() {
+        let replacement_name = super::managed_project_channel_name(
+            &binding().provider.installation_id,
+            &id("project-1"),
+            Some(&id("COLD")),
+            0,
+        );
+        let (connection, server) = super::project_setup_test_connection(vec![
+            (
+                "conversations.info",
+                json!({"ok": false, "error": "channel_not_found"}),
+            ),
+            ("conversations.list", json!({"ok": true, "channels": []})),
+            (
+                "conversations.create",
+                json!({"ok": true, "channel": setup_channel(&replacement_name)}),
+            ),
+            (
+                "conversations.invite",
+                json!({"ok": false, "error": "ratelimited"}),
+            ),
+        ]);
+        let channel = connection
+            .ensure_project_channel(&id("project-1"), Some(&id("COLD")))
+            .unwrap();
+        assert_eq!(channel, id("CSETUP"));
+        let error = connection
+            .ensure_project_owner(&channel, &id("UOWNER"))
+            .unwrap_err();
+        assert!(error.retryable);
+        assert_eq!(error.retry_after_seconds(), Some(7));
+        assert_ne!(
+            replacement_name,
+            "spacesuit-project-1-37ffb4873bc5b08719d368a2"
+        );
+        server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_name_taken_retries_discovery_and_requires_configured_human() {
+        let (connection, server) = super::project_setup_test_connection(vec![
+            ("conversations.list", json!({"ok": true, "channels": []})),
+            (
+                "conversations.create",
+                json!({"ok": false, "error": "name_taken"}),
+            ),
+        ]);
+        assert!(
+            connection
+                .ensure_project_channel(&id("project-1"), None)
+                .unwrap_err()
+                .retryable
+        );
+        assert_eq!(
+            connection
+                .ensure_project_owner(&id("CSETUP"), &id("UBOT"))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        assert_eq!(server.join().unwrap().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capability_profile_requires_observed_application_and_exact_installation() {
+        use std::net::{TcpListener, TcpStream};
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (_server, _) = socket.accept().unwrap();
+        let identity = super::SlackAuthIdentity {
+            team_id: id("T123"),
+            bot_user_id: id("B123"),
+            bot_id: id("BOT123"),
+        };
+        let mut connection = super::SlackConnection::local_test_connection(
+            client,
+            socket.local_addr().unwrap(),
+            identity,
+            id("A123"),
+        );
+        let provider = binding().provider;
+        connection.application_id = None;
+        assert!(connection.accepted_capabilities(&provider).is_err());
+        connection.application_id = Some(id("other-application"));
+        assert!(connection.accepted_capabilities(&provider).is_err());
+        connection.application_id = Some(id("A123"));
+        let accepted = connection.accepted_capabilities(&provider).unwrap();
+        assert_eq!(accepted.provider, provider);
+        let mut crossed = provider;
+        crossed.provider_kind = id("different-provider");
+        assert!(connection.accepted_capabilities(&crossed).is_err());
     }
 
     #[test]
@@ -8721,7 +9654,7 @@ mod tests {
                 "actions": [{
                     "action_id": MISSION_CONTROL_STATUS_ACTION_ID,
                     "action_ts": "1700000004.000005",
-                    "value": "binding-1"
+                    "value": "synthetic-hub-correlation"
                 }]
             }
         })
@@ -8733,7 +9666,10 @@ mod tests {
             .mission_control_agent_control_candidate(&identity, &id("A123"))
             .unwrap()
             .unwrap();
-        assert_eq!(request.route_correlation, Some(id("binding-1")));
+        assert_eq!(
+            request.route_correlation,
+            Some(id("synthetic-hub-correlation"))
+        );
         assert!(matches!(
             request.action,
             SlackMissionControlAgentAction::Dispatch(InboundAction::Status)
@@ -8752,14 +9688,11 @@ mod tests {
                 RadioTimestamp::new("2026-08-30T01:02:03Z").unwrap(),
             )
             .unwrap();
-        assert_eq!(
-            envelope.action_source,
-            ActionSource::ControllerAuthoredInteraction
-        );
+        assert_eq!(envelope.action_source, ActionSource::HubAuthoredInteraction);
         assert!(matches!(envelope.action, InboundAction::Status));
         assert_eq!(envelope.conversation.thread_id, id("1700000000.000001"));
 
-        let crossed = frame.replace("\"binding-1\"", "\"binding-2\"");
+        let crossed = frame.replace("synthetic-hub-correlation", "synthetic-other-correlation");
         let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&crossed).unwrap() else {
             panic!("expected a crossed Mission Control delivery");
         };
@@ -8767,7 +9700,10 @@ mod tests {
             .mission_control_agent_control_candidate(&identity, &id("A123"))
             .unwrap()
             .unwrap();
-        assert_eq!(request.route_correlation, Some(id("binding-2")));
+        assert_eq!(
+            request.route_correlation,
+            Some(id("synthetic-other-correlation"))
+        );
     }
 
     #[cfg(unix)]
@@ -8965,7 +9901,7 @@ mod tests {
         assert!(matches!(
             request.action,
             super::SlackNewTaskAction::Open {
-                context: super::SlackNewTaskOpenContext::Environment,
+                context: super::ProviderCreationContext::Environment,
                 ..
             }
         ));
@@ -9037,11 +9973,11 @@ mod tests {
     }
 
     fn new_task_render_fixture(
-        selection: &crate::mission_control::MissionControlCreationSelection,
+        selection: &crate::mission_control::ProviderCreationSelection,
         choices: &[crate::mission_control::MissionControlCreationChoice],
         can_submit: bool,
     ) -> Result<Value, crate::RadioError> {
-        let shared_tasks = (selection.mode == super::MissionControlCreationMode::Reuse
+        let shared_tasks = (selection.mode == super::ProviderCreationMode::Reuse
             && selection.target.is_some())
         .then_some(super::MissionControlCreationTaskPage {
             tasks: &[],
@@ -9053,7 +9989,7 @@ mod tests {
     }
 
     fn new_task_render_fixture_with_shared(
-        selection: &crate::mission_control::MissionControlCreationSelection,
+        selection: &crate::mission_control::ProviderCreationSelection,
         choices: &[crate::mission_control::MissionControlCreationChoice],
         can_submit: bool,
         shared_tasks: Option<super::MissionControlCreationTaskPage<'_>>,
@@ -9086,13 +10022,13 @@ mod tests {
     #[test]
     fn new_task_reuse_shared_task_page_is_bounded_plain_text_and_preserves_page_tokens() {
         use crate::mission_control::{
-            MissionControlCreationExistingTask, MissionControlCreationMode,
-            MissionControlCreationSelection, MissionControlCreationTaskPage,
+            MissionControlCreationExistingTask, MissionControlCreationTaskPage,
+            ProviderCreationMode, ProviderCreationSelection,
         };
-        let selection = MissionControlCreationSelection {
+        let selection = ProviderCreationSelection {
             project: Some(new_task_token(2)),
             target: Some(new_task_token(3)),
-            mode: MissionControlCreationMode::Reuse,
+            mode: ProviderCreationMode::Reuse,
             ..Default::default()
         };
         let tasks = (0..8)
@@ -9189,16 +10125,16 @@ mod tests {
     #[test]
     fn new_task_shared_task_page_rejects_crossed_mode_and_oversized_rows_before_display() {
         use crate::mission_control::{
-            MissionControlCreationExistingTask, MissionControlCreationMode,
-            MissionControlCreationSelection, MissionControlCreationTaskPage,
+            MissionControlCreationExistingTask, MissionControlCreationTaskPage,
+            ProviderCreationMode, ProviderCreationSelection,
         };
-        let selection = MissionControlCreationSelection {
+        let selection = ProviderCreationSelection {
             project: Some(new_task_token(2)),
             target: Some(new_task_token(3)),
-            mode: MissionControlCreationMode::Reuse,
+            mode: ProviderCreationMode::Reuse,
             ..Default::default()
         };
-        let render = |selection: &MissionControlCreationSelection,
+        let render = |selection: &ProviderCreationSelection,
                       tasks: &[MissionControlCreationExistingTask],
                       label: &str| {
             new_task_render_fixture_with_shared(
@@ -9237,9 +10173,9 @@ mod tests {
         }
         assert!(render(&selection, &[], &"a".repeat(151)).is_err());
         let mut crossed = selection.clone();
-        crossed.mode = MissionControlCreationMode::Fresh;
+        crossed.mode = ProviderCreationMode::Fresh;
         assert!(render(&crossed, &[], "").is_err());
-        crossed.mode = MissionControlCreationMode::Reuse;
+        crossed.mode = ProviderCreationMode::Reuse;
         crossed.target = None;
         assert!(render(&crossed, &[], "").is_err());
         assert!(new_task_render_fixture_with_shared(&selection, &[], true, None).is_err());
@@ -9262,10 +10198,10 @@ mod tests {
     #[test]
     fn new_task_native_modal_defaults_to_blank_fresh_and_preserves_typed_source_choices() {
         use crate::mission_control::{
-            MissionControlCreationChoice, MissionControlCreationMode,
-            MissionControlCreationSelection, MissionControlCreationSourceInput,
+            MissionControlCreationChoice, ProviderCreationMode, ProviderCreationSelection,
+            ProviderCreationSource,
         };
-        let mut selection = MissionControlCreationSelection {
+        let mut selection = ProviderCreationSelection {
             project: Some(new_task_token(2)),
             target: Some(new_task_token(3)),
             ..Default::default()
@@ -9311,12 +10247,12 @@ mod tests {
         );
         for (source, block_id, bound) in [
             (
-                MissionControlCreationSourceInput::Branch("feature/source".to_owned()),
+                ProviderCreationSource::Branch("feature/source".to_owned()),
                 "new_task_branch",
                 256,
             ),
             (
-                MissionControlCreationSourceInput::PullRequest("42".to_owned()),
+                ProviderCreationSource::PullRequest("42".to_owned()),
                 "new_task_pr",
                 20,
             ),
@@ -9333,8 +10269,8 @@ mod tests {
             assert_eq!(input["element"]["max_length"], bound);
             assert!(input["element"]["multiline"].is_null());
         }
-        selection.mode = MissionControlCreationMode::Reuse;
-        selection.source = MissionControlCreationSourceInput::Configured;
+        selection.mode = ProviderCreationMode::Reuse;
+        selection.source = ProviderCreationSource::Configured;
         let rendered = new_task_render_fixture(&selection, &choices, true).unwrap();
         assert!(
             rendered
@@ -9356,10 +10292,8 @@ mod tests {
 
     #[test]
     fn new_task_native_pages_enforce_option_bounds_and_change_input_identity() {
-        use crate::mission_control::{
-            MissionControlCreationChoice, MissionControlCreationSelection,
-        };
-        let selection = MissionControlCreationSelection::default();
+        use crate::mission_control::{MissionControlCreationChoice, ProviderCreationSelection};
+        let selection = ProviderCreationSelection::default();
         let mut choices = (0..100)
             .map(|index| MissionControlCreationChoice {
                 label: format!("Environment {index}"),
@@ -9398,9 +10332,7 @@ mod tests {
 
     #[test]
     fn new_task_submission_keeps_native_view_identity_across_delivery_and_selection_changes() {
-        use crate::mission_control::{
-            MissionControlCreationMode, MissionControlCreationSourceInput,
-        };
+        use crate::mission_control::{ProviderCreationMode, ProviderCreationSource};
         let mut frame = new_task_submission_frame();
         let first = parse_new_task_frame(&frame).unwrap();
         frame["envelope_id"] = json!("creation-redelivery-2");
@@ -9419,10 +10351,10 @@ mod tests {
         };
         assert_eq!(view.view_id, id("VCREATE"));
         assert_eq!(view.input_blocks.len(), 5);
-        assert_eq!(selection.mode, MissionControlCreationMode::Fresh);
+        assert_eq!(selection.mode, ProviderCreationMode::Fresh);
         assert_eq!(
             selection.source,
-            MissionControlCreationSourceInput::Branch("feature/source".to_owned())
+            ProviderCreationSource::Branch("feature/source".to_owned())
         );
         assert!(!format!("{first:?}").contains("mcc."));
     }
@@ -9549,7 +10481,7 @@ mod tests {
 
     #[test]
     fn new_task_progress_controls_bind_to_the_app_authored_root_and_native_action_event() {
-        use crate::mission_control::MissionControlCreationProgressAction;
+        use crate::mission_control::ProviderCreationProgress;
         let mut frame = json!({"type": "interactive", "envelope_id": "progress-1", "payload": {
             "type": "block_actions", "api_app_id": "A123", "team": {"id": "T123"}, "user": {"id": "U123"},
             "container": {"type": "message", "channel_id": "C123", "message_ts": "1700000000.000001", "is_ephemeral": false},
@@ -9566,7 +10498,7 @@ mod tests {
         else {
             panic!("expected progress control")
         };
-        assert_eq!(action, MissionControlCreationProgressAction::Retry);
+        assert_eq!(action, ProviderCreationProgress::Retry);
         assert_eq!(provider_thread_id, id("1700000000.000001"));
         frame["envelope_id"] = json!("progress-redelivery");
         frame["payload"]["actions"][0]["action_id"] = json!("spacesuit_radio_creation_cancel");
@@ -9663,7 +10595,7 @@ mod tests {
         use std::net::{TcpListener, TcpStream};
         use std::sync::mpsc;
         use std::thread;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
 
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
         let proxy_address = proxy.local_addr().unwrap();
@@ -9694,6 +10626,7 @@ mod tests {
                 bot_user_id: id("B123"),
                 bot_id: id("BOT123"),
             },
+            id("A123"),
         );
         connection.transport.agent = ureq::Agent::config_builder()
             .proxy(Some(
@@ -9884,7 +10817,7 @@ mod tests {
 
     fn notification_policy_candidate(
         frame: &serde_json::Value,
-    ) -> Result<Option<super::SlackMissionControlNotificationPolicy>, crate::RadioError> {
+    ) -> Result<Option<super::ProviderNotificationRequest>, crate::RadioError> {
         let identity = super::SlackAuthIdentity {
             team_id: id("T123"),
             bot_user_id: id("B123"),
@@ -11173,7 +12106,7 @@ mod tests {
         );
         assert_eq!(
             first_envelope.action_source,
-            ActionSource::ControllerAuthoredInteraction
+            ActionSource::HubAuthoredInteraction
         );
         let mut changed = original;
         changed["payload"]["actions"][0]["selected_option"]["value"] =
@@ -12025,7 +12958,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 normalized.action_source,
-                ActionSource::ControllerAuthoredInteraction
+                ActionSource::HubAuthoredInteraction
             );
             assert!(
                 matches!(normalized.action, InboundAction::InnerApprovalResponse { interaction_correlation_ref, decision } if interaction_correlation_ref == correlation && decision == expected)
@@ -12172,6 +13105,7 @@ mod tests {
                 socket,
                 proxy_address,
                 identity.clone(),
+                id("A123"),
             );
             if action_id == super::MISSION_CONTROL_MORE_ACTION_ID {
                 let mut frame = notification_policy_frame(&format!(
@@ -12458,7 +13392,7 @@ mod tests {
     #[test]
     fn provider_scope_metadata_requires_exact_well_formed_set_equality() {
         let scopes = parse_scope_header(
-            "groups:history,app_mentions:read,chat:write,files:read,files:write",
+            "groups:history,groups:read,groups:write,app_mentions:read,chat:write,files:read,files:write",
         )
         .unwrap();
         ensure_scope_equality(&scopes, &crate::BOT_TOKEN_SCOPES).unwrap();
