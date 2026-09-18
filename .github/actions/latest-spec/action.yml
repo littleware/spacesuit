@@ -23,6 +23,7 @@ runs:
         import os
         from pathlib import Path, PurePosixPath
         import shutil
+        import stat
         import subprocess
         import tarfile
 
@@ -45,8 +46,16 @@ runs:
                     raise RuntimeError("Specification path escaped its canonical directory")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.extractfile(member).read())
-        # The resolved task-owned checkout is contained directly in the workspace.
-        shutil.rmtree(source)
+        def remove_readonly(function, path, exception):
+            target = Path(path)
+            if not isinstance(exception[1], PermissionError) or not target.resolve().is_relative_to(source):
+                raise exception[1]
+            target.chmod(target.stat().st_mode | stat.S_IWUSR)
+            function(path)
+
+        # Git pack files are read-only on Windows. Retry only permission failures
+        # inside the resolved task-owned checkout.
+        shutil.rmtree(source, onerror=remove_readonly)
         print(f"Using latest example/specifications main: {revision}")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write(f"Specification: `example/specifications@main` (`{revision}`).\n")
