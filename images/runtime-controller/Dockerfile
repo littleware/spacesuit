@@ -7,11 +7,14 @@ COPY schemas ./schemas
 COPY images/system ./images/system
 RUN cargo build --locked --release --package spacesuit-provider-docker --bin spacesuit-runtime-controller
 
-FROM docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b AS docker-cli
+FROM docker.io/library/docker:29.8.1-cli@sha256:018edbc908e08fcc9dbf029c812c34251e9b4719e6f71ca0e5eae2a987d014ca AS docker-cli
 
 FROM debian:13-slim
 
-RUN install -d -m 0700 /var/lib/spacesuit/runtime-controller
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0700 /var/lib/spacesuit/runtime-controller
 
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=build /src/target/release/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller

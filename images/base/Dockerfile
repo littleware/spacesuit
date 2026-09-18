@@ -37,6 +37,7 @@ LABEL io.github.littleware.spacesuit.contract="1"
 RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
     && export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
+    && apt-get upgrade --yes \
     && apt-get install --yes --no-install-recommends \
         bash \
         ca-certificates \
@@ -65,6 +66,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         unzip \
         xz-utils \
         zip \
+    && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 developer \
     && useradd --uid 1000 --gid developer --create-home --shell /bin/bash developer \
