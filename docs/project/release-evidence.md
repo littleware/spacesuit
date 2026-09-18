@@ -34,6 +34,34 @@ checks may catch build and packaging defects, but they do not substitute for
 the planned Apple Silicon and Intel host/runtime journeys. No physical macOS
 qualification is claimed here.
 
+## Candidate automation
+
+The candidate workflow resolves one source revision and one official Codex
+release, then builds the base, Radio Hub, and Runtime Controller for Linux
+AMD64 and ARM64 on native architecture runners. Each architecture uses its
+own candidate tag; publication combines their immutable inputs into the
+multi-architecture candidate. Published candidates use a unique
+source/run/attempt tag.
+Version-tag triggers also create candidates; this workflow cannot move
+`latest`, major, minor, or final version aliases.
+
+Use **Re-run all jobs** when retrying a candidate, so both architecture builds
+belong to the new attempt. Assembly fails if either input is unavailable.
+
+When candidate publication is enabled, each of the six immutable platform
+images is scanned for OS/library vulnerabilities and secrets. Unfixed
+high/critical findings fail the checks. A build-only run does not perform
+registry scans and is not a qualification result. Windows archives produced
+by this workflow remain explicitly unsigned prechecks.
+
+Final publication requires the exact qualified artifacts, signatures and Mac
+notarization, complete dependency/license inventories, physical platform and
+mobile checks, Mission Control/G10 acceptance, installation/upgrade/rollback/
+uninstall results, and sustained-use evidence. The current contract requires
+ten Mac daily-use days, five substantive Windows workflows, and 100 active
+agent-hours across the declared real-project corpus. Candidate automation
+alone cannot satisfy those requirements or accept G9.
+
 ## Release rule
 
 A release claim must identify the host, architecture, runtime, selected image,
