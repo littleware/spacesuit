@@ -616,5 +616,7 @@ remain explicit. Do not add speculative product retries or treat a later
 uncontended success as identification of this failure's owner.
 The subsequent instrumented run passed on the unchanged product candidate,
 including Controller installation and both launches. The original lock holder
-remains unidentified, so the contention investigation remains open and the PR
-stays draft; no product correction for it has been claimed.
+remains unidentified; [issue #93](https://github.com/littleware/spacesuit/issues/93)
+keeps that investigation open without claiming a product correction. The
+[merge-readiness review](handoff.md#merge-readiness-review-2026-09-18) records
+the satisfied PR checks and the remaining release qualification separately.

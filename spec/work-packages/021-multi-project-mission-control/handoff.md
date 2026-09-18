@@ -32,9 +32,11 @@ The latest 2026-09-18 native Windows run passed Controller installation and
 first/repeated launch with environment, Radio and remote lifecycle Ready.
 Both matched candidate services are healthy; the repeated launch reused the
 same environment and app-server identities/generations. The earlier native
-installation-lock holder remains unidentified, and the PR stays draft pending
-that investigation. Broader physical-platform qualification, disruptive native
-fault tests and aggregate G8R/G10/G9 acceptance remain separate.
+installation-lock holder remains unidentified and is tracked separately in
+[issue #93](https://github.com/littleware/spacesuit/issues/93). The implementation
+and required native launch check are ready for merge. Broader physical-platform
+qualification, disruptive native fault tests and aggregate G8R/G10/G9 acceptance
+remain separate.
 
 ## Container continuation
 
@@ -604,7 +606,25 @@ This passes T013's native first/repeated-launch cell. It does not identify the
 historical competing Windows process: this run needed no failure observation,
 and no product lock change was made. The bounded query can observe only current
 file users, so neither this success nor the earlier empty query establishes
-that the original contention has been corrected. Keep that investigation open
-and PR #86 draft/unmerged; no additional idle diagnostic or blind repeat run
-can supply the missing historical evidence. Broader release qualification and
-the isolated native held-lock diagnostic fixture remain unproved.
+that the original contention has been corrected. No additional idle diagnostic
+or blind repeat run can supply the missing historical evidence. Broader release
+qualification and the isolated native held-lock diagnostic fixture remain
+unproved.
+
+### Merge-readiness review (2026-09-18)
+
+The implementation checks and required Windows first/repeated-launch check
+have passed, and current `origin/main` remains the included `47c1137` baseline.
+Source comparison confirms that the Radio installation-lock wrapper and the
+complete `OperationsStore` implementation match that baseline. The lock
+mechanism therefore predates this PR; the cause of the particular overlap
+remains unknown and could still involve changed behavior.
+
+The earlier draft hold required identification of a historical process that
+the available observations did not capture. That investigation remains open
+in [issue #93](https://github.com/littleware/spacesuit/issues/93), with a bounded
+reproduction, evidence and correction plan; it is not an additional failed
+native-launch check. PR #86 is ready for merge on its passed implementation
+and native acceptance, without claiming that the contention is fixed or
+accepting the broader release gates. The global native CLI upgrade remains
+separate from the isolated candidate verification.
