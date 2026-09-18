@@ -100,7 +100,9 @@ RUN set -eux; \
     curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
         --output /tmp/codex-package.tar.gz "$package_url"; \
     echo "${package_digest#sha256:}  /tmp/codex-package.tar.gz" | sha256sum --check --strict; \
-    test "$(tar --list --gzip --file /tmp/codex-package.tar.gz)" = "$(printf '%s\n' \
+    package_members="$(tar --list --gzip --file /tmp/codex-package.tar.gz)"; \
+    package_members="$(printf '%s\n' "$package_members" | LC_ALL=C sort)"; \
+    core_members="$(printf '%s\n' \
         'bin/' \
         'bin/codex' \
         'bin/codex-code-mode-host' \
@@ -111,7 +113,55 @@ RUN set -eux; \
         'codex-resources/bwrap' \
         'codex-resources/zsh/' \
         'codex-resources/zsh/bin/' \
-        'codex-resources/zsh/bin/zsh')"; \
+        'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)"; \
+    voice_members="$(printf '%s\n' \
+        'codex-resources/voice/' \
+        'codex-resources/voice/NOTICE.md' \
+        'codex-resources/voice/bin/' \
+        'codex-resources/voice/bin/codex-voice-host' \
+        'codex-resources/voice/lib/' \
+        'codex-resources/voice/lib/gstreamer-1.0/' \
+        'codex-resources/voice/lib/gstreamer-1.0/libgstapp.so' \
+        'codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so' \
+        'codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so' \
+        'codex-resources/voice/lib/gstreamer-1.0/libgstcoreelements.so' \
+        'codex-resources/voice/lib/gstreamer-1.0/libgstopus.so' \
+        'codex-resources/voice/lib/gstreamer-1.0/libgstrtp.so' \
+        'codex-resources/voice/lib/gstreamer-1.0/libgstrtpmanager.so' \
+        'codex-resources/voice/lib/libffi.so.8' \
+        'codex-resources/voice/lib/libgio-2.0.so.0' \
+        'codex-resources/voice/lib/libglib-2.0.so.0' \
+        'codex-resources/voice/lib/libgmodule-2.0.so.0' \
+        'codex-resources/voice/lib/libgobject-2.0.so.0' \
+        'codex-resources/voice/lib/libgstallocators-1.0.so.0' \
+        'codex-resources/voice/lib/libgstapp-1.0.so.0' \
+        'codex-resources/voice/lib/libgstaudio-1.0.so.0' \
+        'codex-resources/voice/lib/libgstbase-1.0.so.0' \
+        'codex-resources/voice/lib/libgstnet-1.0.so.0' \
+        'codex-resources/voice/lib/libgstpbutils-1.0.so.0' \
+        'codex-resources/voice/lib/libgstreamer-1.0.so.0' \
+        'codex-resources/voice/lib/libgstrtp-1.0.so.0' \
+        'codex-resources/voice/lib/libgsttag-1.0.so.0' \
+        'codex-resources/voice/lib/libgstvideo-1.0.so.0' \
+        'codex-resources/voice/lib/libintl.so.8' \
+        'codex-resources/voice/lib/libopus.so.0' \
+        'codex-resources/voice/lib/libpcre2-8.so.0' \
+        'codex-resources/voice/lib/libz.so.1' \
+        'codex-resources/voice/licenses/' \
+        'codex-resources/voice/licenses/LGPL-2.1.txt' \
+        'codex-resources/voice/licenses/Opus.txt' \
+        'codex-resources/voice/licenses/PCRE2.md' \
+        'codex-resources/voice/licenses/libffi.txt' \
+        'codex-resources/voice/licenses/proxy-libintl.txt' \
+        'codex-resources/voice/licenses/sljit.txt' \
+        'codex-resources/voice/licenses/zlib.txt' \
+        'codex-resources/voice/manifest.json' \
+        'codex-resources/voice/runtime.json' \
+        'codex-resources/voice/sources.json')"; \
+    test "$package_members" = "$core_members" \
+        || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"; \
+    package_listing="$(tar --list --verbose --gzip --file /tmp/codex-package.tar.gz)"; \
+    test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"; \
     install -d -o root -g root -m 0555 /opt/spacesuit/codex-package-image; \
     tar --extract --gzip --file /tmp/codex-package.tar.gz \
         --directory /opt/spacesuit/codex-package-image \
@@ -142,6 +192,9 @@ RUN set -eux; \
         /opt/spacesuit/codex-package-image/codex-path/rg \
         /opt/spacesuit/codex-package-image/codex-resources/bwrap \
         /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; \
+    if test -f /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; then \
+        chmod 0555 /opt/spacesuit/codex-package-image/codex-resources/voice/bin/codex-voice-host; \
+    fi; \
     chmod 0444 \
         /opt/spacesuit/codex-package-image/.spacesuit-runtime.json \
         /opt/spacesuit/image-contract.json; \
