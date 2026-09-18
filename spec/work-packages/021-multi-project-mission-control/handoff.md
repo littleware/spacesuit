@@ -560,6 +560,16 @@ PowerShell 5.1 or PowerShell 7 also exercises that isolated native fixture;
 that native diagnostic test has not yet run. These tooling checks do not prove
 the owner's native launch or identify their competing operation.
 
+The owner's first diagnostic at 03:59 UTC found the lock available, so it was
+not permanently held. The separate file-user query failed during compilation:
+Windows PowerShell's .NET Framework contains both the obsolete InteropServices
+`FILETIME` and the ComTypes `FILETIME`. Compiling the query against the actual
+host Framework assemblies reproduced CS0104; an explicit ComTypes alias then
+compiled successfully against those same assemblies, and the nine PowerShell
+scenarios still passed. Query errors now retain their error identifier/type
+and any native Win32 code instead of an ambiguous truncated HRESULT. This
+corrects diagnostic tooling only and does not identify the historical holder.
+
 Next: obtain the Windows lock observation, identify/reproduce the competing
 native operation, then make only the correction supported by that evidence.
 Do not rerun the complete build/installation merely to see whether contention
