@@ -570,8 +570,18 @@ scenarios still passed. Query errors now retain their error identifier/type
 and any native Win32 code instead of an ambiguous truncated HRESULT. This
 corrects diagnostic tooling only and does not identify the historical holder.
 
-Next: obtain the Windows lock observation, identify/reproduce the competing
-native operation, then make only the correction supported by that evidence.
-Do not rerun the complete build/installation merely to see whether contention
-has disappeared, and do not mark PR #86 ready or merge it on the existing
-automated results.
+At 15:33 UTC the corrected diagnostic completed on the owner's Windows host:
+the lock was available, `fileUsersObserved` was true and `openProcesses` was
+empty. This proves the current query executes; it does not identify the
+historical holder or exercise the held-lock fixture. The verifier now
+initializes that query before any external command, so a failure observation
+does not first wait for C# compilation. A focused additional scenario proves
+initialization failure stops in preflight without any external effects.
+
+Next: run the instrumented verifier once to exercise Controller installation
+and first/repeated launch with its immediate post-failure lock observation.
+The existing source build cache and completed backups are reused. The query
+can identify only processes still present when sampled; a later successful
+run alone cannot establish the cause of the original contention. Make only
+the product correction supported by the resulting evidence, and do not mark
+PR #86 ready or merge it on the existing automated results.
