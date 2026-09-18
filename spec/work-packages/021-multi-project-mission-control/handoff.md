@@ -628,3 +628,8 @@ native-launch check. PR #86 is ready for merge on its passed implementation
 and native acceptance, without claiming that the contention is fixed or
 accepting the broader release gates. The global native CLI upgrade remains
 separate from the isolated candidate verification.
+
+This repository uses squash merges and deletes merged branches. The verifier
+fetches the retained `refs/pull/86/head` reference so that branch deletion does
+not break source acquisition; its exact product revision and image pins remain
+unchanged. The real Git fetch and the ten existing PowerShell scenarios pass.
