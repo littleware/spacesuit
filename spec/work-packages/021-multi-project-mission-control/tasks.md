@@ -428,6 +428,14 @@ Fresh has its own bounded preparation and settlement below.
 - Definition of done:
   - Every required journey is directly evidenced and no claim exceeds its proof.
 
+The 2026-09-18 release prequalification correction keeps lifecycle admission
+helpers compiled for Unix production and for unit tests on every host. Their
+production caller is Unix-only; Windows must pass the existing strict Clippy
+command without broad warning suppression. This changes one existing Rust
+source file and adds no runtime behavior, interface, state, dependency, process
+or test harness. Run the existing lifecycle admission tests on Windows and
+Linux, then the package's workspace, formatting and strict Clippy checks.
+
 ### T008 - Direct Codex Remote pairing and retained phone access
 - Depends on: [T007]
 - Impacts:
