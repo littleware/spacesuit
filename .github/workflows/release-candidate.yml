@@ -1,4 +1,4 @@
-name: Release and candidate qualification
+name: Candidate build and prequalification
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
         required: false
         default: ""
       publish_image:
-        description: Publish the candidate images and build the unsigned Windows package precheck
+        description: Publish unique candidate images for scanning and build the unsigned Windows package precheck
         required: true
         type: boolean
         default: false
@@ -37,6 +37,7 @@ jobs:
       revision: ${{ steps.identity.outputs.revision }}
       short_revision: ${{ steps.identity.outputs.short_revision }}
       version: ${{ steps.identity.outputs.version }}
+      codex_release: ${{ steps.codex.outputs.release }}
     steps:
       - name: Check out the requested revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -61,6 +62,22 @@ jobs:
           echo "short_revision=$short_revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve one official Codex release for both architectures
+        id: codex
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_CODEX_RELEASE: ${{ inputs.codex_release || 'latest' }}
+          SOURCE_REVISION: ${{ steps.identity.outputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUESTED_CODEX_RELEASE" == latest || "$REQUESTED_CODEX_RELEASE" =~ ^tags/rust-v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
+          tag="$(gh api "repos/openai/codex/releases/$REQUESTED_CODEX_RELEASE" --jq '.tag_name')"
+          [[ "$tag" =~ ^rust-v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
+          [[ "$REQUESTED_CODEX_RELEASE" == latest || "$REQUESTED_CODEX_RELEASE" == "tags/$tag" ]]
+          echo "release=tags/$tag" >> "$GITHUB_OUTPUT"
+          printf 'Source: `%s`\n\nCodex release: `%s`\n' "$SOURCE_REVISION" "$tag" >> "$GITHUB_STEP_SUMMARY"
+
   windows-checks:
     name: Hosted Windows checks (not native Windows 10 qualification)
     needs: source
@@ -78,31 +95,36 @@ jobs:
         with:
           ssh-key: ${{ secrets.SPACESUIT_SPEC_READ_KEY }}
 
-      - name: Select the pinned Rust toolchain
+      - name: Select the repository Rust toolchain
         shell: pwsh
         run: |
-          rustup toolchain install 1.94.0 --profile minimal --no-self-update
-          rustup default 1.94.0
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustc --version --verbose
 
       - name: Run the bounded Rust checks
         shell: pwsh
         run: |
           cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --workspace --all-features
+          exit $LASTEXITCODE
 
   image:
-    name: Build and qualify the multi-architecture product images
+    name: Build and scan the multi-architecture candidate images
     needs: source
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
     outputs:
       image_digest: ${{ steps.build.outputs.digest }}
       image_reference: ${{ steps.identity.outputs.reference }}
+      radio_hub_digest: ${{ steps.radio-hub-build.outputs.digest }}
+      runtime_controller_digest: ${{ steps.runtime-controller-build.outputs.digest }}
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -110,11 +132,10 @@ jobs:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
 
-      - name: Derive ordinary image tags
+      - name: Derive unique candidate tags
         id: identity
         shell: bash
         env:
-          VERSION: ${{ needs.source.outputs.version }}
           SHORT_REVISION: ${{ needs.source.outputs.short_revision }}
         run: |
           set -euo pipefail
@@ -122,42 +143,14 @@ jobs:
           reference="ghcr.io/${owner}/spacesuit"
           radio_hub_reference="ghcr.io/${owner}/spacesuit-radio-hub"
           runtime_controller_reference="ghcr.io/${owner}/spacesuit-runtime-controller"
+          candidate="candidate-$SHORT_REVISION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "reference=$reference" >> "$GITHUB_OUTPUT"
           echo "radio_hub_reference=$radio_hub_reference" >> "$GITHUB_OUTPUT"
           echo "runtime_controller_reference=$runtime_controller_reference" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            major="${VERSION%%.*}"
-            remainder="${VERSION#*.}"
-            minor="${remainder%%.*}"
-            {
-              echo "tags<<EOF"
-              echo "$reference:$VERSION"
-              echo "$reference:$major.$minor"
-              echo "$reference:$major"
-              echo "$reference:latest"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-            {
-              echo "radio_hub_tags<<EOF"
-              echo "$radio_hub_reference:$VERSION"
-              echo "$radio_hub_reference:$major.$minor"
-              echo "$radio_hub_reference:$major"
-              echo "$radio_hub_reference:latest"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-            {
-              echo "runtime_controller_tags<<EOF"
-              echo "$runtime_controller_reference:$VERSION"
-              echo "$runtime_controller_reference:$major.$minor"
-              echo "$runtime_controller_reference:$major"
-              echo "$runtime_controller_reference:latest"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "tags=$reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
-            echo "radio_hub_tags=$radio_hub_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
-            echo "runtime_controller_tags=$runtime_controller_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
-          fi
+          echo "tags=$reference:$candidate" >> "$GITHUB_OUTPUT"
+          echo "radio_hub_tags=$radio_hub_reference:$candidate" >> "$GITHUB_OUTPUT"
+          echo "runtime_controller_tags=$runtime_controller_reference:$candidate" >> "$GITHUB_OUTPUT"
+          printf 'Candidate tag: `%s`\n\nThis workflow does not publish final release aliases or accept a release gate.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
@@ -185,8 +178,9 @@ jobs:
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
           sbom: true
           tags: ${{ steps.identity.outputs.tags }}
+          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
           build-args: |
-            CODEX_RELEASE=${{ inputs.codex_release || 'latest' }}
+            CODEX_RELEASE=${{ needs.source.outputs.codex_release }}
 
       - name: Build the containerized Radio Hub image
         id: radio-hub-build
@@ -200,6 +194,7 @@ jobs:
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
           sbom: true
           tags: ${{ steps.identity.outputs.radio_hub_tags }}
+          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Build the containerized Runtime Controller image
         id: runtime-controller-build
@@ -213,42 +208,120 @@ jobs:
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
           sbom: true
           tags: ${{ steps.identity.outputs.runtime_controller_tags }}
+          labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
-      - name: Resolve published platform digests
+      - name: Resolve every published candidate platform digest
         id: platforms
         if: ${{ github.event_name == 'push' || inputs.publish_image }}
         shell: bash
         env:
-          IMAGE_REFERENCE: ${{ steps.identity.outputs.reference }}
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          BASE_REFERENCE: ${{ steps.identity.outputs.reference }}
+          BASE_DIGEST: ${{ steps.build.outputs.digest }}
+          RADIO_HUB_REFERENCE: ${{ steps.identity.outputs.radio_hub_reference }}
+          RADIO_HUB_DIGEST: ${{ steps.radio-hub-build.outputs.digest }}
+          RUNTIME_CONTROLLER_REFERENCE: ${{ steps.identity.outputs.runtime_controller_reference }}
+          RUNTIME_CONTROLLER_DIGEST: ${{ steps.runtime-controller-build.outputs.digest }}
         run: |
           set -euo pipefail
-          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          manifest="$(docker buildx imagetools inspect --raw "$IMAGE_REFERENCE@$IMAGE_DIGEST")"
-          amd64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<<"$manifest")"
-          arm64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<<"$manifest")"
-          echo "amd64=$amd64" >> "$GITHUB_OUTPUT"
-          echo "arm64=$arm64" >> "$GITHUB_OUTPUT"
+          for component in base radio_hub runtime_controller; do
+            prefix="${component^^}"
+            reference_key="${prefix}_REFERENCE"
+            digest_key="${prefix}_DIGEST"
+            reference="${!reference_key}"
+            digest="${!digest_key}"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            manifest="$(docker buildx imagetools inspect --raw "$reference@$digest")"
+            printf '\nImage: `%s@%s`\n' "$reference" "$digest" >> "$GITHUB_STEP_SUMMARY"
+            for architecture in amd64 arm64; do
+              platform_digest="$(jq -er --arg architecture "$architecture" \
+                '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $architecture)] | if length == 1 then .[0].digest else error("expected exactly one platform manifest") end' <<<"$manifest")"
+              [[ "$platform_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+              echo "${component}_${architecture}=$platform_digest" >> "$GITHUB_OUTPUT"
+              printf -- '- linux/%s: `%s`\n' "$architecture" "$platform_digest" >> "$GITHUB_STEP_SUMMARY"
+            done
+          done
 
-      - name: Scan the Linux amd64 image
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+      - name: Scan the base Linux amd64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
         with:
-          image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.amd64 }}
+          image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.base_amd64 }}
           format: table
           exit-code: "1"
-          ignore-unfixed: true
+          ignore-unfixed: false
+          scanners: vuln,secret
           vuln-type: os,library
           severity: HIGH,CRITICAL
 
-      - name: Scan the Linux arm64 image
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+      - name: Scan the base Linux arm64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
         with:
-          image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.arm64 }}
+          image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.base_arm64 }}
           format: table
           exit-code: "1"
-          ignore-unfixed: true
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the Radio Hub Linux amd64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.radio_hub_reference }}@${{ steps.platforms.outputs.radio_hub_amd64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the Radio Hub Linux arm64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.radio_hub_reference }}@${{ steps.platforms.outputs.radio_hub_arm64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the Runtime Controller Linux amd64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.runtime_controller_reference }}@${{ steps.platforms.outputs.runtime_controller_amd64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the Runtime Controller Linux arm64 candidate
+        if: ${{ !cancelled() && steps.platforms.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.runtime_controller_reference }}@${{ steps.platforms.outputs.runtime_controller_arm64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
           vuln-type: os,library
           severity: HIGH,CRITICAL
 
@@ -268,11 +341,11 @@ jobs:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
 
-      - name: Select the pinned Rust toolchain
+      - name: Select the repository Rust toolchain
         shell: pwsh
         run: |
-          rustup toolchain install 1.94.0 --profile minimal --no-self-update
-          rustup default 1.94.0
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustc --version --verbose
 
       - name: Build the Windows package
