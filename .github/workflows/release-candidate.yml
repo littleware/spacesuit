@@ -169,10 +169,11 @@ jobs:
           context: .
           file: images/base/Dockerfile
           platforms: linux/${{ matrix.architecture }}
-          provenance: mode=max
+          load: ${{ github.event_name != 'push' && !inputs.publish_image }}
+          provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
+          sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
           build-args: |
@@ -185,10 +186,11 @@ jobs:
           context: .
           file: images/radio-hub/Dockerfile
           platforms: linux/${{ matrix.architecture }}
-          provenance: mode=max
+          load: ${{ github.event_name != 'push' && !inputs.publish_image }}
+          provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
+          sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.radio_hub_tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
@@ -199,15 +201,15 @@ jobs:
           context: .
           file: images/runtime-controller/Dockerfile
           platforms: linux/${{ matrix.architecture }}
-          provenance: mode=max
+          load: ${{ github.event_name != 'push' && !inputs.publish_image }}
+          provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
+          sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.runtime_controller_tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Verify native candidate executables and fresh SSH identity
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
         shell: bash
         env:
           BASE_IMAGE: ${{ steps.identity.outputs.tags }}
@@ -218,6 +220,12 @@ jobs:
           docker run --rm --network none "$HUB_IMAGE" --help
           docker run --rm --network none "$CONTROLLER_IMAGE" --help
           docker run --rm --network none --entrypoint /usr/local/bin/docker "$CONTROLLER_IMAGE" --version
+          docker run --rm --read-only --network none \
+            --tmpfs /tmp:uid=10001,gid=10001,mode=0700 \
+            --entrypoint /bin/sh "$HUB_IMAGE" -ec '
+              ssh-keygen -q -t ed25519 -N "" -f /tmp/qualification-key
+              ssh-keygen -y -P "" -f /tmp/qualification-key > /dev/null
+            '
           docker run --rm --interactive --read-only --network none \
             --tmpfs /tmp:mode=1777 \
             --tmpfs /home/developer/.ssh:uid=1000,gid=1000,mode=0700 \
@@ -244,7 +252,9 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           ready=0
           for attempt in 1 2 3 4 5; do
-            if ssh -F /dev/null -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none \
+            if ssh-keyscan -T 2 -t ed25519 -p 2222 127.0.0.1 > observed_keys 2>/dev/null \
+              && test "$(awk '$1 !~ /^#/ {print $2 " " $3}' observed_keys)" = "$(cut -d ' ' -f 1,2 host.pub)" \
+              && ssh -F /dev/null -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none \
               -oStrictHostKeyChecking=yes -oUserKnownHostsFile="$PWD/known_hosts" \
               -oConnectTimeout=2 -i client -p 2222 developer@127.0.0.1 \
               'test "$(id -u)" = 1000 && codex --version && getent passwd developer'; then
@@ -255,6 +265,51 @@ jobs:
           done
           test "$ready" = 1
           SSH
+
+      - name: Scan the local development image
+        if: ${{ !cancelled() && github.event_name != 'push' && !inputs.publish_image && steps.build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.tags }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the local Radio Hub image
+        if: ${{ !cancelled() && github.event_name != 'push' && !inputs.publish_image && steps.radio-hub-build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.radio_hub_tags }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the local Runtime Controller image
+        if: ${{ !cancelled() && github.event_name != 'push' && !inputs.publish_image && steps.runtime-controller-build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+          TRIVY_IGNORE_UNFIXED: "false"
+        with:
+          image-ref: ${{ steps.identity.outputs.runtime_controller_tags }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
 
   image:
     name: Assemble and scan every candidate platform
