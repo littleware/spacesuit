@@ -194,7 +194,7 @@ base-image build failure; neither full specification tooling nor release accepta
   1. Preserve and inventory latest private main and all local amendments.
   2. Restore every authored artifact and tool at its canonical path, updating the current storage policy only.
   3. Remove private CI acquisition and verify existing tests in clean product checkouts.
-  4. Validate the restored tree and reviewed guide-only integrity-root update without changing validator policy.
+  4. Validate the restored tree and reviewed guide and ownership-rule integrity-root update without changing validator policy.
   5. Merge the product PR, verify artifact preservation, and retire the temporary private repository and its CI credential.
 - Definition of done:
   - All authored specs and tools are tracked in the product repository; generated and credential-bearing files remain untracked.
