@@ -436,6 +436,12 @@ source file and adds no runtime behavior, interface, state, dependency, process
 or test harness. Run the existing lifecycle admission tests on Windows and
 Linux, then the package's workspace, formatting and strict Clippy checks.
 
+The [Slack text-file qualification](../../reports/work-packages/WP-021/result.md#slack-text-file-qualification-2026-09-18)
+records the file-mode normalization correction and successful live acquisition.
+End-to-end attachment dispatch remains blocked by repeated staging of an
+already-published environment file. Its contract/version decision and recovery
+qualification remain outstanding; this result does not complete T007.
+
 ### T008 - Direct Codex Remote pairing and retained phone access
 - Depends on: [T007]
 - Impacts:
