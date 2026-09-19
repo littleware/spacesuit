@@ -5,8 +5,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY schemas ./schemas
 COPY images/system ./images/system
-RUN cargo build --locked --release --package spacesuit-provider-docker --bin spacesuit-runtime-controller \
-    && install -d -m 0700 /state
+RUN cargo build --locked --release --package spacesuit-provider-docker --bin spacesuit-runtime-controller
+RUN install -d -m 0700 /state
 
 FROM docker.io/library/docker:29.8.1-cli@sha256:018edbc908e08fcc9dbf029c812c34251e9b4719e6f71ca0e5eae2a987d014ca AS docker-cli
 
