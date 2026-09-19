@@ -169,6 +169,7 @@ jobs:
           context: .
           file: images/base/Dockerfile
           platforms: linux/${{ matrix.architecture }}
+          load: ${{ github.event_name != 'push' && !inputs.publish_image }}
           provenance: mode=max
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
@@ -185,6 +186,7 @@ jobs:
           context: .
           file: images/radio-hub/Dockerfile
           platforms: linux/${{ matrix.architecture }}
+          load: ${{ github.event_name != 'push' && !inputs.publish_image }}
           provenance: mode=max
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
@@ -199,6 +201,7 @@ jobs:
           context: .
           file: images/runtime-controller/Dockerfile
           platforms: linux/${{ matrix.architecture }}
+          load: ${{ github.event_name != 'push' && !inputs.publish_image }}
           provenance: mode=max
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
@@ -207,7 +210,6 @@ jobs:
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
       - name: Verify native candidate executables and fresh SSH identity
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
         shell: bash
         env:
           BASE_IMAGE: ${{ steps.identity.outputs.tags }}
