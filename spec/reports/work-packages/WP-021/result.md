@@ -1703,3 +1703,49 @@ the verified build source exactly. The tracked worktree remains clean, the
 canonical amendment and evidence remain local/ignored, and the verified
 task-owned Linux test container was stopped and removed with its host source
 bind retained. No manual step remains for this native recovery fix.
+
+## Slack text-file qualification (2026-09-18)
+
+Result: the Slack file-mode correction passes its automated checks and live
+acquisition, but end-to-end inbound attachment acceptance still fails at
+repeated environment staging. G8R, G10 and G9 remain open.
+
+Slack reports ordinary uploaded text files and native text snippets with
+`mode: snippet`. The adapter previously admitted only `hosted`, rejecting
+these files before durable acquisition. Implementation
+`8a9edbf098642cc12ba465568a831082ce48dc15` admits both modes while preserving
+owner/route, external-file, MIME, download-origin, size and content checks.
+No interface, authority, dependency or persistent state changes in this fix.
+
+- The expanded normalization regression failed before the correction with
+  `ProviderAttachment`, then passed for both supported file modes. It also
+  rejects external/post/unknown/missing modes, external files, executable MIME
+  and unapproved download hosts. The history regression now covers a snippet.
+- `cargo test --locked --package spacesuit-radio --lib slack_transport::tests`:
+  70 passed. `cargo fmt --all -- --check` and strict workspace Clippy passed.
+- `cargo test --locked --workspace --all-features --quiet`: 974 passed, zero
+  failed, 16 explicitly ignored external-runtime cases.
+- `docker --context desktop-linux buildx build --load --platform linux/amd64
+  --provenance=false --file images/radio-hub/Dockerfile --tag
+  spacesuit-radio-hub:wp021-slack-attachments-amd64 --label
+  org.opencontainers.image.revision=8a9edbf098642cc12ba465568a831082ce48dc15 .`
+  passed. The resulting local Hub manifest is
+  `sha256:d3889238f10a1daecb58276f044fd9aba62153b632f5f68595515ed22ff6f34f`.
+  Trivy 0.70.0 reported zero high/critical vulnerabilities and zero secrets.
+- `spacesuit radio ensure --image spacesuit-radio-hub@sha256:d3889238f10a1daecb58276f044fd9aba62153b632f5f68595515ed22ff6f34f`
+  passed with the merged-main Windows CLI. Hub status was ready; every prior
+  project network membership and other running container was preserved.
+- A new synthetic 64-byte text snippet submitted through Slack Web was
+  downloaded, verified and staged in the exact qualification environment.
+  An independent private oracle confirmed exact content. The job stayed
+  queued with one attachment and no driver command, and no final reply arrived.
+
+Acquisition stages the file once, and queued dispatch calls `ensure_attachments`
+to stage it again. The environment's existing `OwnedFileStore` rejects an
+already-existing destination, including identical bytes; its collision test
+explicitly asserts that behavior. The second staging therefore cannot complete
+under the current endpoint behavior. A Hub restart also loses its in-memory
+attachment mapping, so merely skipping a known mapping does not establish
+recovery. The owner has been asked about verified restaging and the major
+version/migration required by the current session contract's versioning policy.
+No session semantics or version have been changed pending that direction.
