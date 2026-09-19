@@ -1,0 +1,512 @@
+---
+type: feature-spec
+feature_id: '017'
+title: Release qualification
+status: review
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-18'
+modules_touched:
+- platform
+- configuration-policy
+- host-control
+- workspace
+- projections
+- codex
+- environment
+- network-control
+- backend-docker
+- kubernetes-targets
+- radio
+interfaces_touched:
+- IFC-BACKEND-DOCKER-PROVIDER-001
+- IFC-CODEX-SESSION-001
+- IFC-CONFIGURATION-POLICY-PLAN-001
+- IFC-ENVIRONMENT-DEFINITION-001
+- IFC-ENVIRONMENT-RADIO-SESSION-001
+- IFC-HOST-CONTROL-OPERATIONS-001
+- IFC-HOST-CONTROL-RUNTIME-002
+- IFC-KUBERNETES-TARGETS-ACCESS-001
+- IFC-NETWORK-CONTROL-ENFORCEMENT-001
+- IFC-PLATFORM-PUBLIC-CONTENT-001
+- IFC-PROJECTIONS-MATERIALIZATION-001
+- IFC-RADIO-AGENT-DRIVER-001
+- IFC-RADIO-PROVIDER-001
+- IFC-WORKSPACE-MANAGED-STATE-001
+requirements_impacted:
+- FR-BACKEND-DOCKER-001-REALIZE
+- FR-BACKEND-DOCKER-002-ENGINE
+- FR-BACKEND-DOCKER-004-PLATFORM
+- FR-CODEX-001-PAIR
+- FR-CODEX-002-REMOTE
+- FR-CODEX-003-INTERACTIVE
+- FR-CODEX-004-HEADLESS
+- FR-CODEX-005-TRANSPORT
+- FR-CODEX-006-CONTROL
+- FR-CONFIGURATION-POLICY-001-CONFIG
+- FR-CONFIGURATION-POLICY-002-PLAN
+- FR-CONFIGURATION-POLICY-003-CAPABILITY
+- FR-CONFIGURATION-POLICY-004-TARGETS
+- FR-CONFIGURATION-POLICY-005-CHANGE
+- FR-CONFIGURATION-POLICY-006-AUTHORITY
+- FR-CONFIGURATION-POLICY-007-RADIO
+- FR-ENVIRONMENT-001-IMAGES
+- FR-ENVIRONMENT-002-TOOLS
+- FR-ENVIRONMENT-003-RUNTIME
+- FR-ENVIRONMENT-004-BUILD
+- FR-ENVIRONMENT-005-RADIO-SESSION
+- FR-HOST-CONTROL-001-COMMAND
+- FR-HOST-CONTROL-002-LIFECYCLE
+- FR-HOST-CONTROL-003-OWNERSHIP
+- FR-HOST-CONTROL-004-DURABILITY
+- FR-HOST-CONTROL-005-CONCURRENCY
+- FR-HOST-CONTROL-006-OPERATIONS
+- FR-HOST-CONTROL-008-RADIO
+- FR-HOST-CONTROL-009-RUNTIME-CONTROLLER
+- FR-KUBERNETES-TARGETS-001-PREFLIGHT
+- FR-KUBERNETES-TARGETS-002-BOUNDARY
+- FR-KUBERNETES-TARGETS-003-POLICY
+- FR-KUBERNETES-TARGETS-004-CLEANUP
+- FR-NETWORK-CONTROL-001-PROGRAM
+- FR-NETWORK-CONTROL-002-EGRESS
+- FR-NETWORK-CONTROL-003-INGRESS
+- FR-NETWORK-CONTROL-004-HEALTH
+- FR-PLATFORM-001-SCOPE
+- FR-PLATFORM-002-PLATFORM
+- FR-PLATFORM-003-RELEASE
+- FR-PROJECTIONS-001-INPUTS
+- FR-PROJECTIONS-002-CONTEXT
+- FR-PROJECTIONS-003-KUBECONFIG
+- FR-PROJECTIONS-004-SECRETS
+- FR-PROJECTIONS-005-REFRESH
+- FR-PROJECTIONS-006-RADIO
+- FR-RADIO-001-BINDING
+- FR-RADIO-002-SLACK-SOCKET
+- FR-RADIO-003-AUTHORITY
+- FR-RADIO-004-AGENT-DRIVER
+- FR-RADIO-005-ATTACHMENTS
+- FR-RADIO-006-DELIVERY
+- FR-RADIO-007-LIFECYCLE
+- FR-RADIO-008-MISSION-CONTROL
+- FR-RADIO-009-CONCURRENT-AGENTS
+- FR-RADIO-010-CATALOG-CONTROLS
+- FR-RADIO-011-NOTIFICATIONS
+- FR-WORKSPACE-001-ACQUIRE
+- FR-WORKSPACE-002-REFS
+- FR-WORKSPACE-003-DURABILITY
+- FR-WORKSPACE-004-BOUNDARY
+- HLR-PLATFORM-001
+- HLR-PLATFORM-002
+- HLR-PLATFORM-003
+- HLR-PLATFORM-004
+- HLR-PLATFORM-005
+- HLR-PLATFORM-006
+- HLR-PLATFORM-007
+- HLR-PLATFORM-008
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-OPS-002
+- NFR-PLATFORM-OPS-003
+- NFR-PLATFORM-PERF-001
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-PRIV-001
+- NFR-PLATFORM-PRIV-002
+- NFR-PLATFORM-REL-001
+- NFR-PLATFORM-REL-002
+- NFR-PLATFORM-REL-003
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+- NFR-PLATFORM-SEC-003
+use_cases_impacted: [UC-AUTHORITY-001, UC-CONCURRENCY-001, UC-HEADLESS-001, UC-INSTALL-001, UC-KUBERNETES-001, UC-MISSION-CONTROL-001, UC-OPEN-001, UC-RADIO-001, UC-RECOVERY-001]
+requires_arb_review: true
+security_sensitive: true
+---
+
+# Feature specification: Release qualification
+
+## Context and problem statement
+
+WP-017 delivers this outcome: Qualify and publish v1 only when every requirement, platform cell, security claim, operation, public statement, and supply-chain artifact has repeatable accepted evidence.
+
+It may start bounded Windows and platform-independent prequalification only
+after every hard work-package dependency and entry gate listed below is
+complete or accepted. G2, G8R, and G10 remain mandatory finalization dependencies of
+G9: their owner-deferred macOS cells block a G9/v1 verdict, but do not block
+work that can be proven independently on Windows. A failed or unavailable
+criterion never authorizes reduced scope, silent fallback, or a weaker
+realization.
+
+## Goals and non-goals
+
+### Goals
+
+- Qualify and publish v1 only when every requirement, platform cell, security claim, operation, public statement, and supply-chain artifact has repeatable accepted evidence.
+- Deliver only through the frozen module specifications and interfaces listed in this package.
+- Produce automated, real-platform, secret-free evidence for the exact package cells and gate contributions named below.
+
+### Non-goals
+
+- Adding features during release-candidate freeze.
+- Waiving or quarantining a required cell or test, a negative test,
+  high/critical security finding, or broken public claim.
+- Making an optional backend evaluation a v1 dependency or substitute.
+
+## Stakeholders and actors
+
+- Product owner and gate approver: `@emyhrer`
+- Package implementer and reviewers
+- Developers using native macOS and Windows hosts
+- Official native Codex client and environment app-server/runtime where applicable
+- Native Rust app-server client, Slack Socket Mode/Web API, and
+  official Slack native clients where Radio evidence applies
+- Selected Docker provider and kubeconfig projection where applicable
+
+## User journeys and scenarios (source of truth for E2E behavior)
+
+### Scenario 1: Release qualification succeeds
+
+```gherkin
+Given WP-002 through WP-016 are complete and WP-019 is complete and WP-020 is
+complete and WP-021 is implementation-complete and G1R G2 through G8 G8R and G10 are accepted
+When all required predecessor reports and the full release, security, failure,
+performance, documentation, packaging, supply-chain, and dogfood matrices pass
+across two distinct substantive real projects including one large repository
+and a separate large multi-service Kubernetes project plus concurrent revisions
+with no claim beyond evidence
+Then the package records a successful outcome without broadening any frozen contract
+And every declared test and required package cell produces reviewable evidence
+```
+
+### Scenario 1a: Windows-first prequalification proceeds without a release claim
+
+```gherkin
+Given every WP-017 hard dependency is implementation-complete and G1R G3 G4 G5 G6 G7 and G8 are accepted
+And the owner has deferred the remaining G2 and G8R native-macOS cells
+When Windows and platform-independent release checks run
+Then their exact results are retained as WP-017 prequalification evidence
+And G2 G8R G10 G9 and v1 remain unaccepted until every deferred required cell passes
+```
+
+### Scenario 2: Required behavior fails or is unverifiable
+
+```gherkin
+Given the package is collecting evidence for G9
+When any required result is failed, skipped, stale, unverifiable, insecure, incompatible, inaccessible, unlicensed, undocumented, or inconsistent with public claims
+Then the package records a failed or blocked contribution without weakening the resolved plan
+And no dependent package or contributed gate is unlocked
+```
+
+## Requirements (mandatory)
+
+### Functional and quality requirements
+
+- `FR-BACKEND-DOCKER-001-REALIZE`
+- `FR-BACKEND-DOCKER-002-ENGINE`
+- `FR-BACKEND-DOCKER-004-PLATFORM`
+- `FR-KUBERNETES-TARGETS-001-PREFLIGHT`
+- `FR-KUBERNETES-TARGETS-002-BOUNDARY`
+- `FR-KUBERNETES-TARGETS-003-POLICY`
+- `FR-KUBERNETES-TARGETS-004-CLEANUP`
+- `FR-CODEX-001-PAIR`
+- `FR-CODEX-002-REMOTE`
+- `FR-CODEX-003-INTERACTIVE`
+- `FR-CODEX-004-HEADLESS`
+- `FR-CODEX-005-TRANSPORT`
+- `FR-CODEX-006-CONTROL`
+- `FR-CONFIGURATION-POLICY-001-CONFIG`
+- `FR-CONFIGURATION-POLICY-002-PLAN`
+- `FR-CONFIGURATION-POLICY-003-CAPABILITY`
+- `FR-CONFIGURATION-POLICY-004-TARGETS`
+- `FR-CONFIGURATION-POLICY-005-CHANGE`
+- `FR-CONFIGURATION-POLICY-006-AUTHORITY`
+- `FR-CONFIGURATION-POLICY-007-RADIO`
+- `FR-ENVIRONMENT-001-IMAGES`
+- `FR-ENVIRONMENT-002-TOOLS`
+- `FR-ENVIRONMENT-003-RUNTIME`
+- `FR-ENVIRONMENT-004-BUILD`
+- `FR-HOST-CONTROL-001-COMMAND`
+- `FR-HOST-CONTROL-002-LIFECYCLE`
+- `FR-HOST-CONTROL-003-OWNERSHIP`
+- `FR-HOST-CONTROL-004-DURABILITY`
+- `FR-HOST-CONTROL-005-CONCURRENCY`
+- `FR-HOST-CONTROL-006-OPERATIONS`
+- `FR-NETWORK-CONTROL-001-PROGRAM`
+- `FR-NETWORK-CONTROL-002-EGRESS`
+- `FR-NETWORK-CONTROL-003-INGRESS`
+- `FR-NETWORK-CONTROL-004-HEALTH`
+- `FR-PLATFORM-001-SCOPE`
+- `FR-PLATFORM-002-PLATFORM`
+- `FR-PLATFORM-003-RELEASE`
+- `FR-RADIO-001-BINDING`
+- `FR-RADIO-002-SLACK-SOCKET`
+- `FR-RADIO-003-AUTHORITY`
+- `FR-RADIO-004-AGENT-DRIVER`
+- `FR-RADIO-005-ATTACHMENTS`
+- `FR-RADIO-006-DELIVERY`
+- `FR-RADIO-007-LIFECYCLE`
+- `FR-PROJECTIONS-001-INPUTS`
+- `FR-PROJECTIONS-002-CONTEXT`
+- `FR-PROJECTIONS-003-KUBECONFIG`
+- `FR-PROJECTIONS-004-SECRETS`
+- `FR-PROJECTIONS-005-REFRESH`
+- `FR-WORKSPACE-001-ACQUIRE`
+- `FR-WORKSPACE-002-REFS`
+- `FR-WORKSPACE-003-DURABILITY`
+- `FR-WORKSPACE-004-BOUNDARY`
+- `HLR-PLATFORM-001`
+- `HLR-PLATFORM-002`
+- `HLR-PLATFORM-003`
+- `HLR-PLATFORM-004`
+- `HLR-PLATFORM-005`
+- `HLR-PLATFORM-006`
+- `HLR-PLATFORM-007`
+- `NFR-PLATFORM-OPS-001`
+- `NFR-PLATFORM-OPS-002`
+- `NFR-PLATFORM-OPS-003`
+- `NFR-PLATFORM-PERF-001`
+- `NFR-PLATFORM-PERF-002`
+- `NFR-PLATFORM-PRIV-001`
+- `NFR-PLATFORM-PRIV-002`
+- `NFR-PLATFORM-REL-001`
+- `NFR-PLATFORM-REL-002`
+- `NFR-PLATFORM-REL-003`
+- `NFR-PLATFORM-SEC-001`
+- `NFR-PLATFORM-SEC-002`
+- `NFR-PLATFORM-SEC-003`
+
+### Data requirements
+
+- Exclusively owned implementation, documentation, and evidence surfaces:
+  release/**, .github/workflows/release-candidate.yml, README.md,
+  docs/assets/PROVENANCE.md, docs/assets/visual-brief.md,
+  docs/concepts/how-it-works.md, docs/project/contributing.md,
+  docs/project/release-evidence.md, docs/reference/platform-matrix.md,
+  docs/security/limitations.md, docs/security/model.md,
+  docs/security/reporting.md, spec/reports/work-packages/WP-017/**, and
+  spec/reports/gates/G9/**.
+- This package may make only the bounded additive Rust integration edits defined in the work-package registry when required by its owned implementation; it cannot refactor or change behavior owned by WP-002 or WP-003.
+- State and evidence use versioned typed contracts; secret values and user content never enter test reports.
+- Retention follows the applicable durability, log, diagnostic, and release-evidence contracts.
+- Canonical requirements, interfaces, specifications, and ADRs are read-only inputs unless a separately reviewed planning change names the exact mutation.
+
+### Error handling requirements
+
+- A missing hard dependency or entry-gate report yields `blocked`; a failed, skipped, or unverifiable criterion blocks this package contribution to G9.
+- A quarantine on any required result is a failure. A non-required diagnostic
+  quarantine is accepted only with owner, issue, reason, affected trace set,
+  creation date, expiry within 30 days, and release disposition.
+- Unsupported provider behavior is diagnosed before credential-bearing work and is never approximated.
+- Partial mutations are reconciled through exact ownership and journal receipts.
+
+## Dependencies and constraints
+
+### Hard work-package dependencies
+
+- `WP-002`
+- `WP-003`
+- `WP-004`
+- `WP-005`
+- `WP-006`
+- `WP-007`
+- `WP-008`
+- `WP-009`
+- `WP-010`
+- `WP-011`
+- `WP-012`
+- `WP-013`
+- `WP-014`
+- `WP-015`
+- `WP-016`
+- `WP-019`
+- `WP-020`
+- `WP-021`
+
+### Entry gates
+
+- `G3` must be accepted before this package starts.
+- `G4` must be accepted before this package starts.
+- `G5` must be accepted before this package starts.
+- `G6` must be accepted before this package starts.
+- `G7` must be accepted before this package starts.
+- `G8` must be accepted before this package starts.
+- `G1R` must be accepted before this package starts.
+
+### Finalization gates
+
+- `G2` must be accepted before this package can submit or imply a `G9` verdict.
+- `G8R` must be accepted before this package can submit or imply a `G9` verdict.
+- `G10` must be accepted before this package can submit or imply a `G9` verdict.
+- Deferral authorizes only independently provable Windows and
+  platform-independent prequalification; it does not waive, replace, infer,
+  or weaken any finalization gate.
+
+### Gate contributions
+
+- `G9` consumes this package evidence; `G9` is not an entry prerequisite for this package.
+
+### Required cells and evidence scope
+
+- Run independently provable Windows and platform-independent cells while the
+  owner-deferred macOS cells remain pending; retain exact failures and skips
+  and make no aggregate release claim.
+- Replay every required matrix cell on real hosts and targets, freeze exact version windows and reference hardware, and bind all evidence to signed immutable release artifacts.
+- Replay the required Slack-first Radio corpus on every declared macOS and
+  native-Windows cell, including native Rust app-server operations, principal denials,
+  token nonprojection, deduplication, recovery, rate limits, attachments,
+  notifications, and provider outage.
+- Validate `IFC-PLATFORM-PUBLIC-CONTENT-001`, publish the final README without a
+  maturity note or legend, execute every runnable example, and reconcile all
+  page, claim, and asset records with accepted evidence.
+- Complete at least ten macOS daily-use days, five substantive native-Windows
+  workflows, and 100 aggregate active agent session-hours on the fixed release
+  candidate. Idle and synthetic-only time does not count.
+- Run credential-bearing live Codex, Slack, and external-provider checks only
+  on protected scheduled or release-candidate infrastructure; retain redacted
+  metadata rather than user content.
+- A later provider package replays shared suites on its own origins; an earlier package never claims evidence for a provider that does not yet exist.
+- One branch, worktree, issue, and pull request are used for this package.
+
+## 2026-09-18 candidate pipeline correction
+
+The owner directed continued release qualification, including the known
+pipeline gaps and WP-021/Mission Control acceptance. WP-022 remains outside
+the first-release dependency graph. Physical Mac qualification and signing
+access remain owner-deferred finalization inputs.
+
+The package is in review for that explicit prequalification scope. This
+lifecycle transition does not accept G2, G8R, G10, or G9, establish completed
+release evidence, or authorize final publication.
+
+The existing release-candidate workflow must publish only run-specific
+candidate tags, including for version-tag triggers. It must never assign
+`latest`, major, minor, or final version aliases or imply G9 acceptance.
+Resolve the selected official Codex release once before building so both
+architectures use the same release; fetch the latest private specification
+main for each validation run without a specification revision pin.
+
+Inspect immutable platform manifests and run vulnerability checks on the base,
+Radio Hub, and Runtime Controller for both Linux AMD64 and ARM64. Unknown or
+missing platform digests and every unresolved high/critical finding, including
+those without a fix, fail. The unsigned Windows package remains explicitly a
+precheck. Final signatures, notarization, inventories, native journeys,
+rollback/uninstall, sustained use, and accepted G2/G8R/G10/G9 evidence must all
+precede final publication of the exact qualified artifacts.
+
+This correction changes the existing workflow and its release-evidence guide,
+with concise private results. It adds no product code, service, store,
+dependency, or custom qualification/evidence framework.
+
+## Open questions
+
+- None. A newly discovered choice that changes scope, security, platform support, interfaces, ownership, or acceptance behavior requires a planning change before implementation continues.
+
+## Acceptance evidence
+
+### Direct TESTCASE automation obligations
+
+- None. This package aggregates already automated evidence without taking over another package test obligation.
+
+### Reused TESTCASE evidence
+
+- WP-021 Mission Control acceptance and security are required: replay
+  `TC-ACC-RADIO-003` and `TC-SEC-RADIO-004` through their existing product
+  targets, including mobile navigation, approvals, attachments, multiple
+  projects, active-work client handoff, and interrupted lifecycle recovery.
+  Keep unavailable physical-mobile results visibly pending.
+
+- `TC-ACC-BACKEND-DOCKER-001` is owned by `WP-011`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-KUBERNETES-TARGETS-001` is owned by `WP-012`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-CODEX-001` is owned by `WP-001`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-CODEX-003` is automated by `WP-006`. This package replays its
+  project-local shim isolation evidence without modifying the TESTCASE,
+  automation source, or predecessor report.
+- `TC-ACC-CODEX-002` is owned by `WP-019`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-CONFIGURATION-POLICY-001` is owned by `WP-002`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-ENVIRONMENT-001` is owned by `WP-004`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-HOST-CONTROL-001` is composite. WP-017 reruns the normal product
+  targets of every contributing predecessor and composes their accepted
+  slices without modifying predecessor artifacts.
+- `TC-ACC-NETWORK-CONTROL-001` is owned by `WP-010`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-PLATFORM-001` is owned by `WP-014`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-PLATFORM-002` is owned by `WP-014`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-PROJECTIONS-001` is owned by `WP-008`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-WORKSPACE-001` is owned by `WP-005`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-BACKEND-DOCKER-001` is owned by `WP-011`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-KUBERNETES-TARGETS-001` is owned by `WP-012`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-CODEX-001` is owned by `WP-001`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-CONFIGURATION-POLICY-001` is owned by `WP-002`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-ENVIRONMENT-001` is owned by `WP-004`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-HOST-CONTROL-001` is composite. WP-017 reruns the normal product
+  targets of every contributing predecessor and composes their accepted
+  slices without modifying predecessor artifacts.
+- `TC-CON-NETWORK-CONTROL-001` is owned by `WP-010`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-PLATFORM-001` is owned by `WP-002`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-RADIO-001` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-ACC-RADIO-002` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-RADIO-001` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-RADIO-002` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-INT-RADIO-001` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-RADIO-001` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-RADIO-002` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-RADIO-003` is owned by `WP-020`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-PROJECTIONS-001` is owned by `WP-008`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-CON-WORKSPACE-001` is owned by `WP-005`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-PERF-PLATFORM-001` has an initial G1 feasibility slice from `WP-001`
+  and production/platform slices from their declared owning packages. This
+  package accumulates the immutable results, proves every unchanged testcase
+  step is covered, and finalizes canonical linkage without modifying a
+  predecessor report.
+- `TC-PERF-PLATFORM-002` is composite and has no WP-003 result. WP-017 reruns
+  the normal product targets of its contributing later packages and composes
+  their accepted slices without modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-001` is owned by `WP-002`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-002` has an initial G1 transport non-disclosure slice from
+  `WP-001` and credential lifecycle, projection, platform, and release slices
+  from their declared owning packages. This package accumulates the immutable
+  results and finalizes canonical linkage without modifying predecessor
+  reports.
+- `TC-SEC-PLATFORM-003` is owned by `WP-010`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-004` is owned by `WP-006`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-005` is composite. WP-017 reruns the normal product targets
+  of every contributing predecessor and composes their accepted slices without
+  modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-006` is owned by `WP-005`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-007` is owned by `WP-007`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-008` is owned by `WP-009`. WP-017 reruns its normal product test target for release qualification without modifying predecessor artifacts.
+- `TC-SEC-PLATFORM-009` has an initial pinned-Codex feasibility slice from
+  `WP-001` and image, distribution, supply-chain, and release slices from their
+  declared owning packages. This package accumulates the immutable results and
+  finalizes canonical linkage without modifying predecessor reports.
+
+### Acceptance commands
+
+All commands use only repository files created by this package or inherited from completed hard dependencies.
+
+```text
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
+Record one concise secret-free Markdown result from the commands above. Gate owners may summarize completed prerequisite results; no raw-result corpus or generated report hierarchy is required.
+
+## Spec delta
+
+## ADDED
+
+- WP-017 owned implementation, fixtures, package-local automation, package report, owned documentation synchronization, and declared gate contributions for the requirement and interface IDs above.
+- Release aggregation and validation for `SPEC-PLATFORM-002-DOCUMENTATION` and
+  `IFC-PLATFORM-PUBLIC-CONTENT-001`.
+
+## MODIFIED
+
+- WP-017 and its registry now name the already-required WP-021/G10 release
+  dependency and current candidate-only pipeline correction. No product
+  requirement or interface shape changes.
+
+- WP-017 is the sole canonical TESTCASE-linkage synchronization owner. It verifies frozen package reports, then finalizes each canonical `automated_by` and evidence link without taking over another package's automation source or report.
+- WP-017 adds no parallel package-local TESTCASE automation; it consumes the frozen direct and replay results produced by predecessor packages and writes only its release report plus canonical linkage updates.
+- No requirement, interface, detailed specification, or ADR behavior changes are authorized by this implementation package.
+
+## REMOVED
+
+- None. Any removal requires an owner-ratified scope and trace amendment.

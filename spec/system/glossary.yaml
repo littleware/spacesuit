@@ -1,0 +1,217 @@
+version: "0.3.2"
+status: "active"
+last_updated: "2026-08-29"
+
+terms:
+  path_metadata_compatibility_shim:
+    definition: >-
+      A bounded native Rust transport-boundary component that forwards Codex
+      traffic unchanged except for source/schema-qualified absolute-path
+      metadata selected by locally known and negotiated platforms, observed
+      path syntax, and an explicit bidirectional root map. Versions are
+      diagnostic evidence, not its activation gate; it never scans non-path
+      content or retains frames or values.
+  spacesuit:
+    definition: >-
+      A local-first development environment for the official Codex command-line
+      experience, with outside access controlled by its owner.
+  project:
+    definition: >-
+      The stable development identity that groups source configuration and
+      independently named environments.
+  environment:
+    definition: >-
+      A named, owned, restartable development boundary containing a workspace,
+      one pinned official Codex app-server, tools, services, state, and
+      effective policy.
+  session:
+    definition: >-
+      One interactive or headless Codex execution attached to an environment.
+  session_selector:
+    definition: >-
+      The optional user-facing `--session` name selecting one independent
+      project environment. It is not a Codex thread, transcript, or Radio
+      transport session; omission selects the unnamed default environment.
+  capability:
+    definition: >-
+      A typed grant such as a mount, route, secret, port, device, engine, or
+      privilege that contributes to the effective boundary.
+  capability_tree:
+    definition: >-
+      The hierarchical configuration structure that groups grants by resource
+      and trust boundary so a parent can disable its complete subtree.
+  requested_plan:
+    definition: >-
+      The typed, validated statement of the capabilities requested by the
+      owner-authored configuration before backend enforcement is evaluated,
+      including configured settings suppressed by a disabled ancestor.
+  resolved_plan:
+    definition: >-
+      The redacted, backend-specific compilation of the requested capability
+      tree, keeping configured state, effective grants, ancestor suppression,
+      denials, enforcement facts, and reasons a request cannot be honored
+      distinct.
+  host_integration:
+    definition: >-
+      Any explicit capability that exposes a host resource to the environment,
+      including filesystem content, a container engine, a route, a device, a
+      port, or a credential.
+  live_host_view:
+    definition: >-
+      A read-only environment path backed by an explicitly selected host file
+      or directory, so permitted host-side changes remain visible without
+      copying the content again.
+  copied_input:
+    definition: >-
+      A point-in-time materialization of an explicitly selected host file or
+      directory into managed environment state; it is not a live view of the
+      host source.
+  dormant_subtree:
+    definition: >-
+      Structurally valid descendant configuration suppressed by a disabled
+      ancestor; it performs no material resolution and contributes no effective
+      grant until the ancestor is deliberately re-enabled.
+  configuration_descendant:
+    definition: >-
+      A child node within one environment's capability tree; it is not another
+      Spacesuit-managed environment.
+  recursive_environment_management:
+    definition: >-
+      An active Spacesuit environment using Spacesuit to create or manage
+      another Spacesuit environment, a capability deferred beyond v1.
+  subordinate_workload:
+    definition: >-
+      A process, tool, build, service, private-engine container, or registry
+      client operating as part of one local environment rather than as a recursively
+      managed Spacesuit environment.
+  backend_candidate:
+    definition: >-
+      A backend being considered or evaluated that is neither supported nor
+      committed to a release and cannot satisfy a required backend obligation.
+  adoption_evaluation:
+    definition: >-
+      Optional evidence-gathering work that produces an adopt, reject, or defer
+      recommendation but grants no production implementation authority.
+  supported_backend:
+    definition: >-
+      A backend accepted by an evidence-backed architecture decision for named
+      platform and capability cells and governed by the applicable conformance
+      and release suites.
+  durable_scope:
+    definition: >-
+      An independently named category of product-owned state whose persistence,
+      reset, export, removal, and recovery behavior is configured and reported
+      separately from compute and from every other state category.
+  governed_workload_origin:
+    definition: >-
+      A runtime, service, build, private-engine container, registry client, or
+      owned external-target probe for which the resolved plan claims that
+      Spacesuit enforces a denial.
+  enforcement_health:
+    definition: >-
+      The observed state showing that an outer control is present, reachable,
+      configured for the current plan, and still passes its required active
+      verification probes.
+  mission_control:
+    definition: >-
+      The owner-facing Spacesuit operating experience in which the owner
+      defines the mission and authority boundary, observes work, and directs,
+      steers, interrupts, or stops the agent through the applicable local or
+      Radio surface. Mission Control is a product concept, not a runtime
+      component, protocol, security principal, hosted service, or synonym for
+      Radio.
+  radio:
+    definition: >-
+      The optional provider-neutral Spacesuit remote communication and control
+      capability served by one installation-scoped Radio Hub. It attaches
+      provider conversations to exact Codex threads across registered projects
+      and environments without making the provider authoritative for thread
+      history.
+  radio_hub:
+    definition: >-
+      The installation-scoped unprivileged Rust workload that owns provider
+      credentials and connections, provider-neutral routes and ACLs, bounded
+      delivery state, notifications, Mission Control, and per-thread writer
+      fences. It has no engine socket, runtime-management credential, project
+      workspace mount, or arbitrary host-operation authority.
+  provider_attachment:
+    definition: >-
+      The immutable association between one provider installation/channel/root
+      conversation and one exact project, environment generation, app-server,
+      and opaque Codex thread reference. A provider attachment is routing state,
+      not authoritative thread storage.
+  environment_radio_session:
+    definition: >-
+      The private authenticated per-environment endpoint that binds stable
+      project, environment, app-server, and generation identity and exposes only
+      bounded official app-server frames and owned attachment/result operations.
+      It is not a shell, provider relay, lifecycle API, or second app-server.
+  runtime_controller:
+    definition: >-
+      The optional privileged Spacesuit service deployed only after local owner
+      enablement to observe or retain-stop exact environments registered by
+      local spacesuit launch and restart them only when they use default-allow
+      networking. It holds runtime authority but no
+      provider credential, provider content, project mount, remote environment
+      creation, arbitrary runtime request, or remote purge operation.
+  radio_app_server_client:
+    definition: >-
+      The native Rust client in the Radio Hub that consumes the version-generated
+      documented Codex driver contract through the authenticated environment
+      Radio session. The official app-server and agent tools remain in the
+      selected environment.
+  radio_principal:
+    definition: >-
+      The exact immutable provider installation, tenant, application, channel,
+      conversation, owner-user, and attachment identity tuple authorized for a
+      Radio route; display names, email, and content are not identity evidence.
+  radio_lease:
+    definition: >-
+      The Hub-local fenced single-writer lease for one Codex thread. It
+      serializes Radio commands, events, and interactions within one
+      authoritative installation store and never treats first-response-wins as
+      authorization. It does not represent or control official-client
+      connections.
+  connect_at_any_time:
+    definition: >-
+      Cross-client behavior in which CLI, Desktop, Remote, or Radio may connect
+      to one authoritative app-server and exact Codex thread without first
+      disconnecting another client. Upstream may keep both connections or
+      cleanly displace an earlier one; a displaced client can reconnect and
+      continue the exact thread without transcript copying or replay.
+  radio_spool:
+    definition: >-
+      Private, bounded, encrypted, content-bearing Hub state used only for
+      reliable Radio ingress and egress delivery; it is user content rather
+      than a log, diagnostic, Runtime Controller journal, or evidence record.
+  provider_notification:
+    definition: >-
+      A notification presented by an upstream Slack client according to Slack
+      and user settings; it is not a Spacesuit push-delivery guarantee.
+  spacesuit_managed_agent:
+    definition: >-
+      A top-level Codex thread attached to one exact registered project,
+      environment, workspace, app-server, generation, and Radio writer fence. A new
+      isolated agent additionally owns a separate environment and is launched
+      through local runtime control or the optional Runtime Controller. An
+      upstream Codex subagent does not become one implicitly.
+  agent_message:
+    definition: >-
+      A WP-022 bounded ordinary-text communication in one authorized Radio Hub
+      direct or group room, sourced from an exact current agent route or the
+      exact human route owner in its private owner-visible provider mirror and
+      delivered only to recipients derived from current room membership. It
+      carries no task, role, vote, review, workflow, lifecycle, authority,
+      storage, recovery, or migration semantics.
+
+status_values:
+  - value: "draft"
+    description: "Work in progress; explicit ambiguity is permitted."
+  - value: "review"
+    description: "Unambiguous for its intended scope and ready for review."
+  - value: "active"
+    description: "Approved and current; downstream work must conform."
+  - value: "deprecated"
+    description: "No longer current; retained for traceability."
+  - value: "superseded"
+    description: "Replaced by a linked artifact; retained for traceability."

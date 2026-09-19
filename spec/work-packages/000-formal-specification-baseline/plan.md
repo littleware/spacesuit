@@ -1,0 +1,330 @@
+---
+type: feature-plan
+feature_id: '000'
+title: Spacesuit formal specification baseline
+status: active
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-18'
+spec_ref: spec/work-packages/000-formal-specification-baseline/spec.md
+requirements_impacted:
+- FR-BACKEND-DOCKER-001-REALIZE
+- FR-BACKEND-DOCKER-002-ENGINE
+- FR-BACKEND-DOCKER-004-PLATFORM
+- FR-CODEX-001-PAIR
+- FR-CODEX-002-REMOTE
+- FR-CODEX-003-INTERACTIVE
+- FR-CODEX-004-HEADLESS
+- FR-CODEX-005-TRANSPORT
+- FR-CODEX-006-CONTROL
+- FR-CONFIGURATION-POLICY-001-CONFIG
+- FR-CONFIGURATION-POLICY-002-PLAN
+- FR-CONFIGURATION-POLICY-003-CAPABILITY
+- FR-CONFIGURATION-POLICY-004-TARGETS
+- FR-CONFIGURATION-POLICY-005-CHANGE
+- FR-CONFIGURATION-POLICY-006-AUTHORITY
+- FR-CONFIGURATION-POLICY-007-RADIO
+- FR-ENVIRONMENT-001-IMAGES
+- FR-ENVIRONMENT-002-TOOLS
+- FR-ENVIRONMENT-003-RUNTIME
+- FR-ENVIRONMENT-004-BUILD
+- FR-HOST-CONTROL-001-COMMAND
+- FR-HOST-CONTROL-002-LIFECYCLE
+- FR-HOST-CONTROL-003-OWNERSHIP
+- FR-HOST-CONTROL-004-DURABILITY
+- FR-HOST-CONTROL-005-CONCURRENCY
+- FR-HOST-CONTROL-006-OPERATIONS
+- FR-HOST-CONTROL-007-POOLS
+- FR-HOST-CONTROL-008-RADIO
+- FR-KUBERNETES-TARGETS-001-PREFLIGHT
+- FR-KUBERNETES-TARGETS-002-BOUNDARY
+- FR-KUBERNETES-TARGETS-003-POLICY
+- FR-KUBERNETES-TARGETS-004-CLEANUP
+- FR-NETWORK-CONTROL-001-PROGRAM
+- FR-NETWORK-CONTROL-002-EGRESS
+- FR-NETWORK-CONTROL-003-INGRESS
+- FR-NETWORK-CONTROL-004-HEALTH
+- FR-PLATFORM-001-SCOPE
+- FR-PLATFORM-002-PLATFORM
+- FR-PLATFORM-003-RELEASE
+- FR-PROJECTIONS-001-INPUTS
+- FR-PROJECTIONS-002-CONTEXT
+- FR-PROJECTIONS-003-KUBECONFIG
+- FR-PROJECTIONS-004-SECRETS
+- FR-PROJECTIONS-005-REFRESH
+- FR-PROJECTIONS-006-RADIO
+- FR-RADIO-001-BINDING
+- FR-RADIO-002-SLACK-SOCKET
+- FR-RADIO-003-AUTHORITY
+- FR-RADIO-004-AGENT-DRIVER
+- FR-RADIO-005-ATTACHMENTS
+- FR-RADIO-006-DELIVERY
+- FR-RADIO-007-LIFECYCLE
+- FR-WORKSPACE-001-ACQUIRE
+- FR-WORKSPACE-002-REFS
+- FR-WORKSPACE-003-DURABILITY
+- FR-WORKSPACE-004-BOUNDARY
+- HLR-PLATFORM-001
+- HLR-PLATFORM-002
+- HLR-PLATFORM-003
+- HLR-PLATFORM-004
+- HLR-PLATFORM-005
+- HLR-PLATFORM-006
+- HLR-PLATFORM-007
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-OPS-002
+- NFR-PLATFORM-OPS-003
+- NFR-PLATFORM-PERF-001
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-PRIV-001
+- NFR-PLATFORM-PRIV-002
+- NFR-PLATFORM-REL-001
+- NFR-PLATFORM-REL-002
+- NFR-PLATFORM-REL-003
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+- NFR-PLATFORM-SEC-003
+interfaces_touched:
+- IFC-BACKEND-DOCKER-PROVIDER-001
+- IFC-CODEX-SESSION-001
+- IFC-CONFIGURATION-POLICY-PLAN-001
+- IFC-ENVIRONMENT-DEFINITION-001
+- IFC-HOST-CONTROL-OPERATIONS-001
+- IFC-KUBERNETES-TARGETS-ACCESS-001
+- IFC-NETWORK-CONTROL-ENFORCEMENT-001
+- IFC-PLATFORM-PUBLIC-CONTENT-001
+- IFC-PROJECTIONS-MATERIALIZATION-001
+- IFC-RADIO-AGENT-DRIVER-001
+- IFC-RADIO-PROVIDER-001
+- IFC-WORKSPACE-MANAGED-STATE-001
+risk_level: high
+rollout_strategy: big-bang
+---
+
+# Implementation plan: Spacesuit formal specification baseline
+
+## Owner-directed storage amendment (2026-09-18)
+
+The owner explicitly reversed the temporary private-repository decision.
+Track the complete authored `spec/` tree and existing separate authoring tools
+in the Spacesuit product repository. Validate the canonical files from the
+same checkout as the implementation, with no separate specification fetch or
+revision pin. ADR-001 and `spec/README.md` define the current storage policy.
+Earlier local-only, undecided-storage, and private-migration sections below
+record their historical phases and do not govern the restored tracked tree.
+
+
+## Summary of approach
+
+### Restore tracked canonical inputs (current storage amendment)
+
+Import the latest merged private repository's 700 canonical and tooling files
+at their existing paths, verify every imported byte, and retain a verified
+local Git bundle before retiring the temporary repository. This is about
+4.9 MB of existing content, with bounded authored edits to this package,
+ADR-001, the storage and agent guides, ignore/line-ending rules, and existing
+CI acquisition steps. It adds no product code, dependency, process, or store.
+
+Remove the private-fetch action and its calls from the existing Windows and
+Mac workflows; their Rust tests consume the now-tracked schema directly.
+Preserve the existing validators and policy. Reproduce the previous integrity
+root before accepting the reviewed guide-only digest change. Use a clean
+checkout to prove no ignored local spec or private credential is needed.
+Merge through a product PR before deleting the temporary private repository
+and its obsolete Actions secret. Keep history rewriting out of this change.
+
+Run canonical schema, trace, coverage, interface, semantics, and applicable
+package checks; run the trusted configured validation and the existing hosted
+contract suites. Distinguish inherited whole-tree findings from this storage
+change. Verify that every source artifact is present or intentionally amended
+before retirement; retain no second active canonical repository.
+
+Use bounded owner clarification sessions to capture the complete product
+contract as atomic, measurable artifacts. Start system-only, then ratify module and data
+ownership boundaries, version shared interfaces, derive detailed requirements
+and test intent, decompose work packages, and run the complete G0 audit.
+
+The private authoring toolchain and canonical `spec/` tree remain local and
+ignored while repository placement is undecided. The pinned validators read
+`spec/` directly; disposable generated reports never become another authored
+tree.
+
+## Architecture and design
+
+### System-level impacts
+
+- Create the first complete local system of record for Spacesuit without
+  deciding its eventual repository home.
+- Record hard-to-reverse product, security, interface, and platform decisions
+  as ADRs.
+- Record optional backend candidates and their adoption gates without adding
+  them to the v1 commitment or required release graph.
+- Define module ownership, trust boundaries, lifecycle state machines, and
+  shared contracts before implementation packages run in parallel.
+- Exclusively publish the WP-000 validation summary under
+  `spec/reports/work-packages/WP-000/**` and the G0 aggregate verdict
+  under `spec/reports/gates/G0/**`; raw external/local authoring logs
+  remain outside the clean checkout.
+
+### Module-level impacts
+
+- `platform` remains the cross-cutting system scope and owns no runtime data.
+- Eleven modules separate cross-cutting platform ownership, grant
+  authority, host lifecycle control, managed workspaces, projections and
+  secrets, Codex integration, environment definition, network control, Docker
+  realization, kubeconfig projection and agent-driven Kubernetes development, and Radio.
+- ARC-SYS-0001 records their data ownership and integration rules. Twelve
+  shared interface contracts across eleven provider-owned interface roots
+  define their typed boundaries. G0 fixes their versioned design while each
+  contract remains draft until its owning implementation package supplies the
+  evidence needed for a lifecycle transition.
+
+## Interface and contract changes
+
+No product interface is implemented yet. WP-000 defines twelve versioned
+interface contracts for the resolved configuration plan, host operations, managed
+workspace state, projections, Codex sessions and the native Rust Radio
+app-server client, environment
+definitions, network enforcement, Docker provider realization, Kubernetes
+target access, public content, and the Radio provider boundary. Those contracts
+carry the CLI, state, policy, secret, engine, registry, and machine-output data
+needed by their consumers without making an implementation claim.
+
+WP-000 creates no candidate-specific product interface. A later optional
+evaluation must consume the same backend-neutral contracts, report every
+unsupported capability, and remain disposable until a separate adoption ADR
+authorizes production work.
+
+## Data model and migrations
+
+- Schema changes: none; this is a greenfield specification baseline.
+- Migration: none; compatibility with another product is out of scope.
+- Stable artifact IDs and aliases preserve specification history after G0.
+
+## Testing strategy
+
+- Acceptance intent covers primary, alternate, failure, recovery, destructive,
+  and unsupported journeys.
+- Contract intent covers every shared interface invariant.
+- Integration and unit intent cover state transitions, errors, cleanup,
+  concurrency, redaction, and deterministic hooks.
+- Security intent proves denied behavior fails under each applicable boundary.
+- Performance and platform intent define numeric budgets and evidence cells.
+
+## Observability and operations
+
+- Validation and gate reports use structured, secret-free evidence.
+- Environments persist by default under explicit durability scopes, and loss
+  of verifiable outer enforcement triggers ADR-013 quiescence and recovery
+  verification without sacrificing durable state.
+- Controller logs exclude prompt/model payloads and file contents, rotate at
+  16 MiB, retain closed segments for at most 7 days, and remain within 256 MiB
+  per environment and 2 GiB globally. Diagnostic bundles require manifest
+  preview and explicit consent and are never uploaded automatically.
+- Later packages may refine component metrics, traces, and alert catalogs but
+  cannot weaken these accepted retention, redaction, or fail-closed defaults.
+
+## Phasing and rollout
+
+- Phase 0: local tool pin, neutral ignored `spec/` layout, and clarification
+  log.
+- Phase 1: charter, scope, trust, platform, and G1 decisions.
+- Phase 2: state, capability, backend, public-contract, and evidence decisions.
+- Phase 3: canonical artifacts, interfaces, tests, and work packages.
+- Phase 4: final-product README without a maturity note, original visuals,
+  versioned public-content manifest, and owned documentation hierarchy.
+- Phase 5: validation, audits, G0 report, and owner acceptance.
+
+After G0, the official remote and Radio feasibility packages are eligible to
+begin. After G1, required core implementation follows its accepted dependency
+graph; production Radio additionally waits for G1R. The optional VM-backed
+evaluation remains a separate, non-release-blocking branch that starts only
+with an explicit owner activation.
+
+## Risks and mitigations
+
+- Risk: a broad v1 creates an unexecutable dependency graph.
+  Mitigation: explicit gates, agent-sized packages, and contract-first ordering.
+- Risk: security language exceeds enforceable platform behavior.
+  Mitigation: trust assumptions, support matrices, negative probes, and
+  fail-closed requirements.
+- Risk: local-only tooling and canonical artifacts drift or become unreproducible.
+  Mitigation: pinned provenance, direct-root validation, deterministic
+  generation, and evidence recorded at G0.
+- Risk: public documentation overstates verified behavior.
+  Mitigation: internal claim-to-evidence bindings and automated documentation
+  tests without adding a public project-maturity note or maturity legend.
+- Risk: an interesting backend candidate expands v1 or becomes an implicit
+  dependency before conformance evidence exists.
+  Mitigation: keep the package draft, outside the release graph, and require a
+  separate owner activation and evidence-backed adoption ADR.
+- Risk: proprietary runtime terms, account requirements, telemetry, resource
+  cost, or unsupported capabilities conflict with product guarantees.
+  Mitigation: make those items explicit adoption gates and reject rather than
+  approximate any unsupported plan.
+
+## Checklist
+
+- [x] Owner clarifications are resolved for every implementation-blocking choice.
+- [x] Shared interfaces are versioned before parallel implementation.
+- [x] Every active artifact has complete trace and verification coverage.
+- [x] Security and architecture review requirements are satisfied.
+- [x] README, documentation, and original assets match ratified claims.
+- [x] Full, focused, generated-trace, and repository audits pass.
+
+## Private repository migration
+
+Recover the merged product files and archived supporting specification, merge
+local amendments, and preserve the unmerged WP-022 draft on a separate branch.
+Keep the original local backups until reconciliation is verified. Import the
+existing 211 tool/policy files unchanged; exclude generated output and the
+superseded transport archive. Record the owner decision in the storage guide,
+ADR-001, and this package. Update the product agent guide and ignore rule for
+`/spec/`; remove product tracking without deleting the local working copy.
+
+The change adds one private repository and no product code, service, runtime
+store, dependency, collaborator, or credential. Validate the reconciled
+canonical set, check code links against the current product checkout, and
+verify import inventories. Product history rewriting remains a separate paused
+operation. Existing tools' product-diff checks must not be misreported as
+passing a cross-repository storage migration they do not yet support.
+
+### Hosted contract-test dependency discovered during migration
+
+Radio's existing Rust contract-test helper includes the canonical provider
+schema at compile time. Removing product spec tracking without supplying the
+private spec to the Windows and Mac test jobs would break those jobs. Product
+PR 95 was held until the fetch action passed on Windows and both Mac runners.
+
+The merged change adds one small composite GitHub action and calls it from
+the existing Windows and Mac Rust test jobs. It checks out specification `main`,
+materializes only `spec/`, records the fetched revision, and removes its own
+temporary checkout. It changes no runtime source or contract tests and never
+uses a stale fallback. The native Windows extraction smoke preserved all 486
+canonical Git blobs and removed the temporary checkout successfully.
+
+Activation requires one read-only deploy key scoped to `example/specifications`,
+stored only as `SPACESUIT_SPEC_READ_KEY` in product Actions secrets. No collaborator
+or write permission is needed. The owner authorized this access on 2026-09-18;
+the scoped key and secret are provisioned, and the actual key successfully read
+the current private main ref. This narrow connection supports existing Rust
+contract checks; it does not claim a hosted full specification tooling policy gate. Both
+repositories require PRs and permit only squash merges.
+
+### Interface-history correction
+
+Correct the existing interface validator and its regression tests. When the
+entire canonical root is ignored and absent from product HEAD, report that
+historical compatibility belongs to the private authoring repository and keep
+every structural check. In the authoring repository, an available PR merge-base
+with identical contract content ends the comparison; only an unavailable base
+uses historical fallback. A changed contract must still fail without the
+required version/migration data, even after later metadata-only commits.
+
+The expected executable footprint is one existing validator and its existing
+test file, with no new tool, input parameter, process, dependency, or store.
+Update acquisition documentation and the product integrity anchor only after
+reviewing that exact delta and passing focused regression tests. Run complete
+validation against a product checkout using the latest private main before
+resuming product implementation. Keep inherited unrelated task/delta findings
+visible and preserve every current interface version and contract.

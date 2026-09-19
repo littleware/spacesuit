@@ -1,0 +1,165 @@
+---
+type: feature-spec
+feature_id: '011'
+title: Docker authority private engine and cleanup
+status: draft
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-08-25'
+modules_touched: [backend-docker, environment, workspace, network-control]
+interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-WORKSPACE-MANAGED-STATE-001]
+requirements_impacted:
+- FR-BACKEND-DOCKER-001-REALIZE
+- FR-BACKEND-DOCKER-002-ENGINE
+- FR-BACKEND-DOCKER-004-PLATFORM
+- HLR-PLATFORM-003
+- HLR-PLATFORM-004
+- HLR-PLATFORM-005
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-PRIV-001
+- NFR-PLATFORM-REL-001
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+use_cases_impacted: [UC-OPEN-001, UC-RECOVERY-001]
+requires_arb_review: true
+security_sensitive: true
+---
+
+# Feature specification: Docker authority, private engine, and cleanup
+
+## Outcome
+
+WP-011 extends the existing Docker foundation with the smallest coherent first
+production cut: explicit host-engine `deny` or `raw`, independently optional
+environment-private rootless engine access, exact supported runtime-security
+realization, explicit Windows Docker Desktop NVIDIA assignment, truthful runtime
+discovery, and ownership-proven ordered cleanup.
+
+## Included behavior
+
+- Discover and bind one exact Docker Desktop target, daemon mode, storage
+  driver, and active snapshotter or explicit null.
+- Realize all four host/private authority combinations:
+  - host deny, private deny;
+  - host deny, private allow;
+  - host raw, private deny;
+  - host raw, private allow.
+- Preserve raw selected-backend access as explicit host-administrative expanded
+  authority. Host deny exposes no host-engine endpoint.
+- Realize the supported closed runtime-security fields exactly: privileged,
+  no-new-privileges, capability add/drop, runtime-default or acknowledged
+  unconfined seccomp, runtime-default or host user namespace, selected host
+  namespaces, and the dedicated `SYS_PTRACE` switch.
+- Run one exact environment-private rootless Docker engine with separate
+  state/socket volumes and no published listener.
+- Apply the private engine's declared CPU, memory, process, and container-
+  storage limits to that engine and verify their exact structured Docker
+  inspection values. The storage limit governs the container writable layer;
+  it is not represented as a named-volume quota.
+- Under restricted networking with host-engine denial, install and inspect the
+  outer namespace policy before starting the private engine. Replay the
+  applicable G5 denials from a privileged host-network private-engine
+  workload, and stop both persistent containers when the admission health
+  lease closes.
+- Realize an explicit NVIDIA GPU grant on Windows Docker Desktop when discovery
+  reports the NVIDIA runtime. Preserve all-or-specific device selection and the
+  exact requested functions through Docker argument rendering and structured
+  device-request inspection. Omission or `deny` assigns no GPU.
+- Remove a stopped environment through one bounded provider batch authorized
+  for `compute`, optional `workspace`, and required `engine` when a private
+  engine exists.
+
+## Explicit deferrals
+
+- Mediated host-engine access (`SCOPE-037`).
+
+Those selections are not approximated. Mediated access, non-NVIDIA vendors,
+unavailable GPU runtimes, and unsupported GPU platforms return
+`DKR_CAPABILITY_UNSUPPORTED` before project mutation or credential release.
+Spacesuit-managed registries are outside the base product rather than a
+deferred provider capability. External registry access remains ordinary
+image/network behavior, and a project may define its own registry service.
+
+## Ordered cleanup contract
+
+Cleanup is terminal for the selected compute environment and is bounded to the
+recorded resource set—at most six exact resources. It:
+
+1. requires a destructive authorization ID and a closed scope set;
+2. re-observes the entire recorded set and rejects any ownership or contract
+   mismatch before mutation;
+3. requires the primary and private-engine containers to be stopped;
+4. re-proves immutable ownership immediately before each removal;
+5. removes private-engine container, primary container, network,
+   private-engine socket/state volumes, then the optional workspace volume;
+6. uses no forced container removal and confirms every selected resource is
+   absent; and
+7. returns a deterministic receipt listing the exact removed ownership proofs.
+
+It never enumerates by familiar name, removes images, touches unselected or
+unowned resources, or continues after an uncertain partial mutation.
+
+## Dependencies and gate
+
+- Hard dependencies: `WP-004`, `WP-005`, `WP-009`, and `WP-010`.
+- Entry gate: `G5` accepted.
+- Gate contribution: `G6` for this bounded first-cut behavior.
+- Required reference cell: native Windows 10 x64 with Docker Desktop.
+- Small cloud-mac smoke checks are optional within the owner-approved budget;
+  complete macOS conformance remains owned by `WP-014`/G2 and G9.
+
+## Owned surfaces
+
+- `crates/spacesuit-provider-docker/**`
+- `docs/guides/docker-and-registry.md`
+- One concise `spec/reports/work-packages/WP-011/` result and G6 contribution.
+
+The package adds no standalone Docker command, protocol proxy, SDK, evidence
+runner, generated corpus, persistent sidecar, managed registry, or GPU service.
+
+## Acceptance
+
+- Unit tests prove unsupported mediated/runtime widening and unsupported GPU
+  cells fail before mutation, exact NVIDIA arguments and inspection agree,
+  raw/deny remain distinct, private engine commands are exact, and cleanup is
+  scope-bounded, ordered, and ownership-verified.
+- A hardware-positive Windows Docker Desktop NVIDIA cell executes through the
+  requested GPU before the GPU claim is release-qualified. A reference host
+  without a usable adapter instead proves visible startup failure and exact
+  zero-residue cleanup.
+- Unit and live tests prove the private-engine resource declaration reaches
+  the exact Docker create arguments and structured host configuration.
+- A live native-Windows Docker Desktop test performs create, start, exec,
+  persistence, restart, stop, provider cleanup, and zero-residue inspection.
+- The retained private-engine live test covers engine startup, host denial,
+  stop, ordered engine cleanup, and zero residue when its exact image is
+  available.
+- The retained network-control live test, when supplied the immutable private
+  engine and workload images, covers private-engine startup after enforcement,
+  hostile child-workload denials, restart/re-admission, joint health-loss
+  shutdown, and zero residue.
+- `cargo fmt --all -- --check`
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+- `cargo test --workspace --all-features`
+
+Record only concise secret-free outcomes; raw Docker output and a generated
+evidence hierarchy are unnecessary.
+
+## Spec delta
+
+## ADDED
+
+- Exact deny/raw/private-engine/runtime-security realization, bounded Windows
+  Docker Desktop NVIDIA assignment, restricted private-engine network
+  enforcement, and bounded ordered cleanup.
+
+## MODIFIED
+
+- WP-011 and G6 are narrowed to the accepted first production cut.
+
+## REMOVED
+
+- Spacesuit-managed private registries are removed from the base-product
+  contract. Mediated host-engine implementation remains deferred and cannot be
+  claimed by this package.

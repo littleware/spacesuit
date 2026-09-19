@@ -1,0 +1,18 @@
+gate: G0
+revision: "005"
+date: "2026-08-24"
+verdict: accepted
+authority: product-owner-directed-amendment
+supersedes: "004"
+scope:
+  - complete-usable-project-configuration
+  - real-project-image-build
+  - remote-and-local-managed-workspaces
+  - complete-project-input-auth-config-instruction-and-skill-realization
+  - native-start-and-lifecycle-operations
+  - actual-vscode-dev-containers-entry
+  - native-windows-spacesuit-self-host-development
+reopenedWorkPackages: [WP-002, WP-003, WP-004, WP-005, WP-006, WP-008, WP-016, WP-015]
+withdrawnGates: [G3, G4]
+suspendedPendingReplay: [G5, G6, G7, G8]
+retainedFeasibilityGates: [G1, G1R]

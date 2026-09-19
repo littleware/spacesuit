@@ -1,0 +1,346 @@
+version: "1.0.0"
+status: "active"
+owner: "@emyhrer"
+updated: "2026-08-30"
+
+cell_dispositions:
+  required: >-
+    Real-cell evidence is release-blocking. A skipped, unsupported, emulated,
+    or unverifiable required cell fails its gate.
+  conditional: >-
+    The behavior is selected by configuration. Release evidence proves both an
+    exact supported realization and strict rejection where it is unavailable.
+  optional_evaluation: >-
+    Outside the required gate graph and unable to replace or satisfy a required
+    row.
+  deferred: >-
+    Outside v1. Evidence may inform a later owner-ratified scope and interface
+    change but satisfies no current gate.
+  excluded: "Not a v1 claim."
+
+matrix_rules:
+  - "Native host means the Spacesuit and Codex clients run as native host processes."
+  - "Native Windows evidence may use Docker Desktop's Linux-container backend but not WSL-only client invocation."
+  - "Every required row uses real hardware or a real external target; emulation is diagnostic evidence only."
+  - "Shared component code does not collapse distinct runtime, architecture, host, or target evidence rows."
+  - "A runtime or target limitation is rejected before credential delivery; it is never approximated by a broader capability."
+  - "Slack and its native clients are upstream provider surfaces; Spacesuit verifies integration behavior without claiming ownership of provider internals or client delivery."
+  - "Slack Radio uses Hub-originated outbound TLS through Socket Mode and Web API; no inbound Spacesuit listener, public endpoint, port forward, VPN, or Spacesuit-hosted relay is a required dependency."
+  - "If a documented app-server operation required by G1R is absent, unstable, or unverifiable, G1R fails; the native Rust client is generated against the pinned public schema and cannot become a model gateway, general proxy, raw-frame recorder, or private-protocol fallback."
+  - "Native Windows-to-Linux Codex traffic may cross the bounded path-metadata shim only when locally known and negotiated platforms plus a source/schema-qualified absolute-path value select it; versions are evidence rather than an activation allowlist, and every compatible or non-path value remains unchanged."
+  - >-
+    Any supported client may connect to the authoritative app-server and exact
+    thread without first disconnecting another client. Spacesuit does not gate
+    connection on client presence. Upstream may keep both connections or
+    cleanly displace an earlier one; a displaced client can reconnect and
+    continue the exact thread.
+  - >-
+    TC-ACC-CODEX-001 is the sole evidence definition for G1. G1 is a bounded
+    five-check feasibility gate, including same-app-server and
+    same-thread proof, not platform-conformance, production security-hardening,
+    reliability, performance, or simultaneous-control evidence. G5 uses
+    LOCAL-WINDOWS10-AMD64-DOCKER-DESKTOP as the implementation reference cell.
+    G9 independently requires every applicable local runtime cell to prove the
+    strict single-persistent-primary-container topology, zero persistent
+    Spacesuit policy sidecars, the complete namespace/helper lifecycle, and
+    full containment. A provider limitation or incomplete observation fails
+    the applicable gate and never permits a weaker release claim.
+
+environment_artifacts:
+  - id: "ENV-LINUX-ARM64"
+    os: "linux"
+    architecture: "arm64"
+    disposition: "required"
+  - id: "ENV-LINUX-AMD64"
+    os: "linux"
+    architecture: "amd64"
+    disposition: "required"
+
+host_distribution_cells:
+  - id: "HOST-MACOS-ARM64"
+    host: { os: "macos", architecture: "arm64", invocation: "native" }
+    disposition: "required"
+  - id: "HOST-MACOS-AMD64"
+    host: { os: "macos", architecture: "amd64", invocation: "native" }
+    disposition: "required"
+  - id: "HOST-WINDOWS10-AMD64"
+    host: { os: "windows-10", architecture: "amd64", invocation: "native" }
+    disposition: "required"
+    forbidden_substitute: "wsl-only"
+
+local_runtime_cells:
+  - id: "LOCAL-MACOS-ARM64-ORBSTACK"
+    host_ref: "HOST-MACOS-ARM64"
+    runtime: "orbstack"
+    environment_artifact_ref: "ENV-LINUX-ARM64"
+    disposition: "required"
+  - id: "LOCAL-MACOS-ARM64-DOCKER-DESKTOP"
+    host_ref: "HOST-MACOS-ARM64"
+    runtime: "docker-desktop-linux"
+    environment_artifact_ref: "ENV-LINUX-ARM64"
+    disposition: "required"
+  - id: "LOCAL-MACOS-AMD64-ORBSTACK"
+    host_ref: "HOST-MACOS-AMD64"
+    runtime: "orbstack"
+    environment_artifact_ref: "ENV-LINUX-AMD64"
+    disposition: "required"
+  - id: "LOCAL-MACOS-AMD64-DOCKER-DESKTOP"
+    host_ref: "HOST-MACOS-AMD64"
+    runtime: "docker-desktop-linux"
+    environment_artifact_ref: "ENV-LINUX-AMD64"
+    disposition: "required"
+  - id: "LOCAL-WINDOWS10-AMD64-DOCKER-DESKTOP"
+    host_ref: "HOST-WINDOWS10-AMD64"
+    runtime: "docker-desktop-linux"
+    environment_artifact_ref: "ENV-LINUX-AMD64"
+    disposition: "required"
+
+external_target_cells:
+  - id: "TARGET-MACOS-ARM64-ORBSTACK-EXTERNAL-K3D"
+    local_runtime_ref: "LOCAL-MACOS-ARM64-ORBSTACK"
+    target: "agent-created-local-k3d"
+    disposition: "optional_evaluation"
+  - id: "TARGET-MACOS-ARM64-ORBSTACK-AKS"
+    local_runtime_ref: "LOCAL-MACOS-ARM64-ORBSTACK"
+    target: "aks-linux-nodes"
+    disposition: "optional_evaluation"
+  - id: "TARGET-MACOS-ARM64-DOCKER-DESKTOP-EXTERNAL-K3D"
+    local_runtime_ref: "LOCAL-MACOS-ARM64-DOCKER-DESKTOP"
+    target: "agent-created-local-k3d"
+    disposition: "optional_evaluation"
+  - id: "TARGET-MACOS-ARM64-DOCKER-DESKTOP-AKS"
+    local_runtime_ref: "LOCAL-MACOS-ARM64-DOCKER-DESKTOP"
+    target: "aks-linux-nodes"
+    disposition: "optional_evaluation"
+  - id: "TARGET-MACOS-AMD64-ORBSTACK-EXTERNAL-K3D"
+    local_runtime_ref: "LOCAL-MACOS-AMD64-ORBSTACK"
+    target: "agent-created-local-k3d"
+    disposition: "optional_evaluation"
+  - id: "TARGET-MACOS-AMD64-ORBSTACK-AKS"
+    local_runtime_ref: "LOCAL-MACOS-AMD64-ORBSTACK"
+    target: "aks-linux-nodes"
+    disposition: "optional_evaluation"
+  - id: "TARGET-MACOS-AMD64-DOCKER-DESKTOP-EXTERNAL-K3D"
+    local_runtime_ref: "LOCAL-MACOS-AMD64-DOCKER-DESKTOP"
+    target: "agent-created-local-k3d"
+    disposition: "optional_evaluation"
+  - id: "TARGET-MACOS-AMD64-DOCKER-DESKTOP-AKS"
+    local_runtime_ref: "LOCAL-MACOS-AMD64-DOCKER-DESKTOP"
+    target: "aks-linux-nodes"
+    disposition: "optional_evaluation"
+  - id: "TARGET-WINDOWS10-AMD64-DOCKER-DESKTOP-EXTERNAL-K3D"
+    local_runtime_ref: "LOCAL-WINDOWS10-AMD64-DOCKER-DESKTOP"
+    target: "agent-created-local-k3d"
+    disposition: "required"
+  - id: "TARGET-WINDOWS10-AMD64-DOCKER-DESKTOP-AKS"
+    local_runtime_ref: "LOCAL-WINDOWS10-AMD64-DOCKER-DESKTOP"
+    target: "aks-linux-nodes"
+    disposition: "optional_evaluation"
+
+g1_feasibility_evidence:
+  testcase: "TC-ACC-CODEX-001"
+  rule: >-
+    TC-ACC-CODEX-001 alone defines the staged feasibility procedure and
+    its concise secret-free evidence. This matrix adds no required platform
+    cells, scenario corpus, generated evidence schema, durability run,
+    performance threshold, or production qualification to G1.
+
+g8r_radio_evidence:
+  local_runtime_cells: "all local_runtime_cells"
+  provider: "slack"
+  transport: "socket-mode-and-web-api"
+  connection_rule: >-
+    The installation-scoped unprivileged Radio Hub uses ordinary DNS and initiates every Slack
+    connection over outbound TLS on TCP 443. No inbound listener, public
+    Spacesuit DNS record or callback URL, VPN, user-hosted endpoint, or
+    Spacesuit cloud service participates.
+  official_driver_rule: >-
+    One exact official app-server runs inside each selected environment. The
+    native Rust Hub client consumes its generated public schema through that
+    environment's private authenticated generation-fenced session and preserves
+    no raw frames. The Hub has no engine endpoint, runtime-management credential,
+    or project mount. Optional official Remote uses its authenticated host-
+    loopback WebSocket to the same app-server and thread, and Desktop uses its
+    upstream SSH/proxy path. No Python or TypeScript SDK participates.
+  required_official_operations:
+    - "start a new agent session"
+    - "resume the exact bound Codex thread after Hub, provider, environment-session, or app-server reconnect"
+    - "deliver a user prompt and receive ordered progress and final answers"
+    - "natively steer an active turn without replacing it with a new protocol abstraction"
+    - "interrupt an active turn"
+    - "transfer supported attachments with explicit size type ownership and expiry"
+    - "connect Radio or an official client to the same app-server and exact thread without a prior-client disconnect or Spacesuit presence gate, accepting upstream coexistence or clean displacement and proving exact-thread reconnect"
+    - "present and answer app-server-native questions and inner approvals through Hub-authored signed Slack controls only when they remain within the frozen outer plan"
+  required_radio_operations:
+    - "post final agent prose including ordinary questions and treat the owner's next ordinary reply as a new resumed turn when no typed server request is pending"
+    - "route a supported typed app-server question or inner approval only to the bound owner, reject model-authored control identifiers, and visibly deny every request that could expand outer configuration capability lifecycle host or destructive authority"
+    - "cancel an exact queued Radio job locally or an exact active Radio job through the accepted upstream interrupt operation"
+  principal_authorization:
+    allow: >-
+      One configured Slack workspace and app installation, one allowlisted
+      owner, and any registered private project/thread attachment whose exact
+      project, environment, environment generation, app-server, Codex thread,
+      and provider identities match one Hub route and one active per-thread
+      Radio-local writer lease.
+    deny: >-
+      Unknown workspace, installation, user, channel, thread, replayed binding,
+      expired Radio lease, stale environment/session generation, cross-route target,
+      and second active Radio writer are rejected before message, attachment,
+      steering, interruption, or cancellation delivery.
+  delivery_and_recovery:
+    - "Stable logical provider message IDs and Spacesuit operation IDs provide deduplication and idempotency across reconnect and replay; delivery-envelope IDs alone never identify work."
+    - "A live Socket envelope is acknowledged from a durable original-message and attachment-intent record within the provider deadline without waiting for file bytes; command identity and dispatch occur only after complete verified normalization, and history items have no Socket acknowledgement."
+    - "Per-thread ordering, bounded out-of-order buffering, explicit terminal outcomes, and per-conversation message watermarks survive Hub restart."
+    - "App-server thread state and the bounded Hub journal survive provider history loss; Slack remains a projection rather than recovery truth."
+    - "Slack rate limits use bounded retry-after handling, jittered backoff, queue limits, expiry, and visible failure without duplicate agent work."
+    - "Provider outage, host sleep or restart, Hub or environment-session reconnect, environment generation advance, network transition, stale watermark, and partial attachment transfer recover only unambiguous durable items without authority expansion; unavailable provider history or an uncertain active turn becomes a visible degraded state and never causes replay or ambiguous dispatch."
+  secret_nonprojection:
+    - "Slack app-level and bot tokens reside only in restrictive files mounted into the Hub and never enter the Runtime Controller, environment session, selected environment, app-server, or project workspace."
+    - "Slack tokens and message or attachment content never appear in command arguments, process environments, project files, images, app-server state outside the authorized turn, logs, diagnostics, metrics, evidence, or support archives."
+  client_validation:
+    required_clients: ["official-slack-ios-on-iphone", "official-slack-ios-on-ipad", "official-slack-macos", "official-slack-windows"]
+    rule: >-
+      Record exact client and provider/API versions and prove prompt, final
+      response with a question, signed typed question and inner-approval
+      controls when supported, reply-as-resume, steer, interrupt, named-job
+      cancel, attachment, notification, and thread continuity journeys. Client
+      notification delivery and Slack service internals remain upstream-owned.
+  verdict_rule: >-
+    Every required operation, principal denial, recovery case, Hub/session
+    placement check, optional-Controller separation, and token nonprojection
+    proof passes on required macOS and native Windows cells. Cross-client access
+    additionally proves that a new client can connect while another is
+    connected without a Spacesuit presence gate, that upstream coexistence or
+    clean displacement is handled, and that a displaced client reconnects to
+    the same authoritative thread. A missing official capability
+    or unverifiable session boundary rejects the applicable G8R result, never
+    authorizes a broader transport or private-protocol fallback.
+
+conditional_release_variants:
+  - capability: "host-container-engine"
+    applies_to: "all local_runtime_cells"
+    required_configurations: ["deny", "mediated", "raw"]
+    rule: >-
+      Omission is invalid. Deny proves every raw or equivalent control path
+      absent, mediated proves a closed native interface and child enrollment
+      before start, and raw reports host-administrative expanded authority
+      without a verified containment claim.
+  - capability: "environment-private-engine"
+    applies_to: "all local_runtime_cells"
+    required_configurations: ["allow", "deny"]
+    rule: "Allow supports private Docker; deny proves the engine unreachable from every governed origin."
+  - capability: "host-inputs"
+    applies_to: "all local_runtime_cells"
+    required_configurations: ["copied-input", "read-only-live-view", "denied"]
+    rule: "Host inputs remain local-environment capabilities; external target access cannot project or emulate them in target resources."
+  - capability: "network-and-publication"
+    applies_to: "all local_runtime_cells and external_target_cells"
+    required_configurations: ["allowed", "denied", "unsupported-rule"]
+    rule: >-
+      Unsupported rules fail before credentials or project execution. Each
+      local strict-deny cell proves one persistent primary environment
+      container, zero persistent control-plane sidecars, a fresh closed
+      admission supervisor, externally installed namespace-scoped kernel
+      enforcement, host-native policy DNS and pass-through gateway, helper
+      removal, no direct hostname route, re-gating after namespace recreation,
+      and fail-closed controller/gateway/resolver loss.
+  - capability: "radio-runtime-controller"
+    applies_to: "all Radio deployment cells"
+    required_configurations: ["hub-only", "hub-with-runtime-controller"]
+    rule: >-
+      Hub-only supports every operation against existing environments without
+      runtime authority. The second configuration deploys the separately
+      enabled Runtime Controller with only observe and retained-stop authority
+      for environments registered by local launch, plus restart authority for
+      default-allow environments; it exposes no
+      remote environment-creation operation, the Hub never receives its engine
+      credential, and the Controller never receives provider secrets.
+
+path_and_lifecycle_evidence:
+  macos:
+    - "spaces, Unicode, long paths, symlinks, executable bits, case-sensitive and case-insensitive filesystems"
+    - "macOS privacy and runtime file-sharing grants, Unix sockets, host gateways, and runtime VM restart"
+    - "initial image attachment, clipboard image, Finder drag-and-drop, declared external file, denied external file, and macOS temporary attachment paths"
+    - "runtime restart, host restart, sleep/wake, network change, detach, reconnect, Slack reconnect, reset, and remove"
+  windows:
+    - "native spacesuit.exe and native Codex invocation from PowerShell, cmd.exe, and Windows Terminal without a WSL user-invocation chain"
+    - "drive letters, multiple drives, spaces, Unicode, long paths, NTFS case behavior, ACLs, read-only paths, junctions, and supported symlinks"
+    - "backslashes, line endings, executable-bit policy, named-pipe discovery, Docker Desktop Linux-engine and WSL2-backend restart"
+    - "initial image attachment, clipboard image, Windows drag-and-drop, declared drive-letter file, denied external file, and exact UNC support or rejection"
+    - "runtime restart, host restart, sleep/wake, network transition, detach, reconnect, Slack reconnect, reset, and remove"
+
+evidence_record_requirements:
+  every_required_result:
+    - "test ID and traced requirement IDs"
+    - "source revision, artifact digests, exact command, start and end timestamps, duration, pass/fail/skip reason, and redaction result"
+    - "host OS edition build architecture hardware and native invocation"
+    - "runtime product version engine API context and backend configuration"
+    - "environment image digest architecture and selected tool versions"
+    - "resolved-plan and public-content-manifest fingerprints"
+  g1_feasibility_result:
+    applies_to: "TC-ACC-CODEX-001 only"
+    requires:
+      - "Only the concise secret-free evidence defined by TC-ACC-CODEX-001; this matrix imposes no additional G1 evidence record."
+  local_containment_result:
+    applies_to: "G5 reference cell and all G9 local_runtime_cells"
+    requires:
+      - "provider network-enforcement capability report, namespace and admission identity, kernel-policy receipt, setup-instance-removal proof, and persistent primary/control-plane container counts"
+      - "hostile-root, alternate-origin, component-fault, allow, denial, and bypass results required by the containment contract"
+  external_target_result:
+    applies_to: "G7 and G9 external_target_cells"
+    requires:
+      - "host runtime k3d Kubernetes API selected context rewritten endpoint and fresh-environment authentication/CRUD outcome"
+      - "agent cleanup outcome proving the exact disposable cluster is absent"
+  radio_result:
+    - "Slack workspace app-installation channel thread user event and operation identifiers omitted or represented only by per-evidence-run HMAC-SHA-256 pseudonyms whose random key is excluded from evidence and destroyed after bundle creation"
+    - "Slack Socket Mode Web API and official native client versions plus official app-server version and generated protocol-schema fingerprint"
+    - "dedup replay watermark retry queue and terminal-outcome facts without raw provider IDs or unkeyed identifier digests"
+    - "persist-to-ack timing and delayed/failing post-ack attachment acquisition outcomes without provider file references or user bytes"
+    - "zero Slack-token or user-content bytes in evidence; authorized prompt and verified attachment bytes cross only the narrow runtime data plane"
+
+version_window_policy:
+  rule: >-
+    Each release publishes a signed compatibility manifest with exact minimum,
+    maximum, and fully tested host OS, local runtime, k3d, Kubernetes API,
+    kubeconfig rewrite, and tool versions. Optional cloud evaluation records
+    exact provider facts but is not release-blocking. Boundary versions and the
+    primary dogfood version are real-cell tested; versions outside the manifest fail
+    preflight.
+  freeze_point: "The release-candidate compatibility manifest freezes before G9 testing begins."
+  image_owned_codex: >-
+    Verified image metadata selects one exact release and the cached native
+    client must match it; updates do not expand the platform manifest silently.
+  radio_provider_window: >-
+    Each release records and tests the exact supported official app-server,
+    generated protocol schema, Slack Socket Mode and Web API behavior, Slack app manifest, and
+    official Slack iOS, macOS, and Windows client versions. Provider change is
+    detected by a protected canary and cannot silently expand the release
+    manifest.
+
+optional_evaluations:
+  - work_package: "WP-018"
+    disposition: "optional_evaluation"
+    prerequisites: ["G0", "G1", "separate-owner-activation"]
+    release_dependency: false
+    may_satisfy_required_cell: false
+    bounded_cells:
+      - "real-macos-arm64"
+      - "real-windows11-amd64-native"
+      - "intel-macos-strict-unsupported-preflight"
+
+excluded_cells:
+  - "native-linux-host"
+  - "windows-containers"
+  - "wsl-only-windows-invocation"
+  - "recursive-spacesuit-managed-environment"
+  - "product-managed-internal-kubernetes-cluster"
+  - "optional-candidate-as-required-backend"
+  - "inbound-public-radio-listener"
+  - "spacesuit-hosted-radio-relay"
+  - "spacesuit-authored-required-messaging-client"
+
+deferred_cells:
+  - "matrix-radio-transport"
+  - "end-to-end-encrypted-spacesuit-radio-client"
+  - "single-owner-one-project-agent-collaboration-wp022"
+  - "multi-owner-cross-project-agent-collaboration"

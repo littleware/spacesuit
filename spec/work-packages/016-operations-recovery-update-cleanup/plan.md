@@ -1,0 +1,470 @@
+---
+type: feature-plan
+feature_id: '016'
+title: Operations recovery and cleanup
+status: active
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-13'
+spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
+requirements_impacted:
+- FR-CODEX-003-INTERACTIVE
+- FR-RADIO-001-BINDING
+- FR-HOST-CONTROL-002-LIFECYCLE
+- FR-HOST-CONTROL-003-OWNERSHIP
+- FR-HOST-CONTROL-004-DURABILITY
+- FR-HOST-CONTROL-006-OPERATIONS
+- FR-HOST-CONTROL-009-RUNTIME-CONTROLLER
+- FR-WORKSPACE-003-DURABILITY
+- HLR-PLATFORM-005
+- HLR-PLATFORM-006
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-OPS-002
+- NFR-PLATFORM-OPS-003
+- NFR-PLATFORM-PERF-001
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-PRIV-001
+- NFR-PLATFORM-REL-001
+- NFR-PLATFORM-REL-002
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-WORKSPACE-MANAGED-STATE-001]
+risk_level: high
+rollout_strategy: staged
+---
+
+# Implementation plan: Operations recovery and cleanup
+
+## Summary of approach
+
+Deliver the smallest coherent production operations slice: `list`, `stop`,
+`sync`, authentication status/refresh, read-only inspection, preview-bound
+cleanup, then recovery and export. Every operation uses the same resolved plan,
+lifecycle, projection, ownership, and receipt paths as creation. Tests exercise
+the production API directly; there is no separate evidence system. Native
+package update and rollback use the existing transactional platform setup,
+not a second host-controller subsystem.
+
+## Architecture and design
+
+### 2026-09-13 runtime interruption recovery
+
+Use `unless-stopped` for the ordinary primary and retain `no` for restricted
+compute and setup helpers. Keep legacy ordinary `no` resources inspectable;
+the existing local ensure operation upgrades only a freshly proven-owned exact
+container through Docker's in-place update and re-inspects it. It must not
+recreate compute to change this mutable policy. Preserve the original container
+IDs and all contained state during the live installation.
+
+The existing Controller service loop visits registered environments with a
+bounded interval and serializes recovery with its current control/admin mutex.
+Freshly inspect the imported realization and app-server. Skip healthy, stopped,
+absent, restricted, or unregistered environments. For missing readiness in
+exact running compute, reuse the existing fenced retained restart transaction
+with a private recovery mode. That mode restores app-server and SSH while
+forbidding Docker stop/start and compute replacement on every replay. Keep the
+operation identity stable across interrupted retries and advance the existing
+environment and app-server generations only once. Existing explicit restart
+continues to perform its normal retained stop/start. Pending foreign, Fresh,
+Delete, or explicit lifecycle operations retain priority and their own intent.
+
+Automatic recovery uses the imported applied configuration and public-key
+identities, never current host YAML or credentials. Report failed readiness
+without claiming a healthy environment. Reuse the registered host key and let
+the existing native SSH ProxyCommand resolve the current published port.
+No new wire variant, persistent catalog, worker process, or service is needed.
+
+Test provider policy creation and exact in-place legacy adoption, healthy reuse,
+stopped/missing/foreign/restricted rejection, uncertain provider effects,
+Controller reopen and repeated recovery, generation fences, and concurrent
+stop. A disposable live environment must retain a workspace sentinel and
+official task identity/history across container interruption, then recover
+without a local SSH connection. Verify authenticated SSH and official
+app-server history after recovery. Exercise manual stop separately. Do not
+restart Docker/WSL or either user container as a test. Record phone UI proof
+separately from server-side Remote readiness. Complete the existing full Rust
+and trusted specification checks, merge the PR, build/install the matching
+native package and Controller image, and restore the two original containers
+through supported retained launch without removal.
+
+### 2026-09-10 Desktop project registration correction
+
+After generating the owned SSH configuration, prove public-key authentication
+and execution through that alias. Use the existing bounded native command
+runner and enforce an overall deadline, strict host-key checking, and a fixed
+non-content response. Only then merge the alias and `/workspace` into
+`$CODEX_HOME/codex-app/config.json` (default native `~/.codex`), schema version 1.
+Serialize updates with a bounded file lock and publish recoverably. Preserve
+all other aliases, folders, options, and existing labels; reject malformed,
+unsupported, unsafe, or oversized files without replacing them. Default and
+named sessions use their already distinct SSH aliases. Repeated registration
+does not create duplicate entries or rewrite unchanged bytes.
+
+Use Desktop's existing `codex://codex-app/apply-config` importer when installed;
+the declaration also remains available for Desktop startup. Missing Desktop
+does not invalidate a usable SSH connection. Opener failure is reported
+concretely without claiming that Desktop imported the declaration. Do not edit
+private app state, move task checkouts, or send task prompts. Cover preservation,
+idempotency, concurrency, unsupported input, and failed authentication beside
+these helpers; prove the installed Desktop actually lists the remote project.
+
+### 2026-09-10 SSH reconnect recovery
+
+Use OpenSSH's existing `ProxyCommand` invocation to enter one private native
+connection helper. Its bounded versioned selector contains only the native
+project root, project identity, environment ID, and session; encode it as URL-safe base64 JSON
+in the existing owned SSH file so paths and names never become shell syntax.
+Quote the trusted native executable for the host OpenSSH implementation and
+escape its percent expansions. Reject malformed, unsupported, mismatched,
+relative-root, or oversized selectors before activation. Configuration lookup
+such as `ssh -G` must remain read-only and must not activate the helper.
+
+Prepare current saved project configuration, verify the selected project, and
+read the exact environment's ownership record under the environment-set lock.
+Use the existing read-only provider inspection to require that this exact
+retained container is still present and running. Missing, mismatched, or stopped
+compute fails without creation or start. Call existing retained launch for
+default-allow; restricted connections use only a current native controller and
+require explicit local launch if admission is unavailable.
+Obtain the ready endpoint from the returned typed registration, require a
+nonzero loopback socket address, and copy stdin/stdout bytes through one TCP
+connection. Close owned transport resources on disconnect. Do not parse,
+rewrite, retain, or log SSH traffic. Pin the SSH host key under the stable alias;
+dynamic port changes do not change that identity. The inner readiness probe
+explicitly disables the connection helper to avoid recursive activation while
+retaining exact alias selection, strict host-key checking, and public-key
+authentication. Authentication refresh preserves the saved selector.
+
+Use only a disposable owned test environment for the restart regression:
+create workspace/history sentinels, restart it through Docker, then execute a
+real command through the unchanged alias and verify current port selection,
+one successor app-server generation, unchanged container identity, and intact
+sentinels. Exercise consecutive and concurrent connections, malformed selectors,
+wrong host keys, EOF, connection failure, a stale configured port, and stopped
+or deleted compute remaining absent or stopped after reconnect. The two
+active user containers must never be stopped or used for restart injection.
+
+### 2026-09-10 client continuity correction
+
+Use the existing environment-scoped Radio connection and complete bounded
+thread catalog for the already supported owner-authorized resume selection.
+Remove the catalog's fixed working-directory restriction; retain pagination,
+archive handling, the catalog bound, and all identity and generation fences.
+Send resume and fork requests without overriding the source task's working
+directory or permissions. Continue a resumed task using the authoritative
+app-server settings; a new task still receives the existing explicit defaults.
+Adjacent driver tests must exercise a task outside the default workspace with
+different effective settings and prove subsequent commands preserve them.
+Use a disposable official native CLI resume to determine whether its existing
+new-task directory argument also overrides an existing task before changing it.
+Document the supported Desktop discovery behavior and any remaining upstream
+projectless grouping limitation without editing private Desktop state.
+
+### 2026-09-10 Remote project registration
+
+Reuse the existing native Remote bootstrap request helper against the exact
+owned running app-server. Scan at most ten pages of 100 projects using the
+source-qualified `project/list` schema. Reject malformed pages, duplicate
+project IDs, cyclic cursors, exhausted bounds, or ambiguous workspace projects
+before creating anything. Reuse exactly one project with sole root `/workspace`
+and preserve its name. Otherwise call `project/create` with the selected label,
+sole root `/workspace`, and a stable environment-derived idempotency key.
+Validate the returned project identity and sole root before readiness.
+Unsupported methods and request failures are visible launch failures.
+
+Borrow the active provider without transferring its network-admission lifetime.
+Run registration before Desktop import, ready output, and pairing. Keep the
+upstream project store authoritative and retain no response frames or new local
+record. Verify pagination, idempotency, preservation, ambiguity, malformed or
+unsupported responses, and bounds beside the helper; repeat real launch and
+query the official project API to prove stable identity and a single root.
+The existing session contract clarification changes neither wire records nor
+Radio placement. No new dependency, transport, service, or task mutation is
+permitted.
+
+### 2026-09-09 authentication activation correction
+
+Use the existing exact environment lock, opaque authentication capture and
+atomic publication, app-server stop/start requests, Radio quiescence and
+Controller retirement, generation reconciliation, and Desktop/Radio
+registration. Extract the existing client activation sequence for reuse.
+The container, network namespace, admission epoch, workspace, and Codex history
+remain in place. No account parsing, token refresh, login, or host writeback is
+introduced.
+
+The existing private native controller performs restricted-network refresh
+under its current admission. Its authenticated private control request carries
+only the selected environment/state and source-version fences, never credential
+bytes. It captures its accepted source again and rejects a changed selection
+before mutation. The response carries the redacted refresh result. Version
+the private controller record for this added action and refuse an older
+controller before dispatch with supported local relaunch guidance. Retarget
+the existing Remote listener to the verified successor process while retaining
+its current provider/admission owner; do not add a listener or heartbeat.
+Close bridge workers tied to the superseded process so idle Remote clients
+also receive a disconnect and can reconnect to the successor.
+
+Auth-source failure performs no lifecycle work. Quiesce before stopping,
+stop before publication, and publish before successor start. Any later failure
+returns failure and preserves the exact retained state for local recovery;
+success requires the successor and every configured connection. Unit fault
+tests cover these boundaries. A real official app-server account query proves
+the selected synthetic A-to-B identity change, and a native owner-session
+refresh checks retained history and client registration without recording
+credentials or private account data.
+
+Expected footprint: five existing CLI Rust files, the existing Docker tunnel
+file, focused adjacent tests, and one owned troubleshooting paragraph; roughly
+350–550 added first-party code lines plus focused tests. There are no new
+dependencies, services, processes, stores, generated evidence corpora, or
+retained probes. Canonical edits are this bundle and the direct requirement,
+detailed specification, testcase, and one concise package result.
+
+The owner-approved provider correction adds one existing Rust file and its
+adjacent regression tests. Restricted creation uses the existing direct Docker
+creation code with explicit interactive stdin, stdin attachment, no image pull,
+and the admission-supervisor command. The existing exact `StdinOnce=true`
+validation remains. Publish the existing Compose environment selection and
+truthful project/service discovery labels so Dev Containers finds the running
+primary without creating another container. Compose still resolves and builds
+the project image; provider-owned runtime and security settings remain exact.
+Obtain a direct-created primary's service hash from Compose's own
+`config --hash spacesuit` over the exact existing project file and provider
+overlay. Publish that returned hash as standard Compose discovery metadata so
+group deletion includes the primary. Never fabricate a hash or duplicate its
+algorithm; do not introduce an Engine API adapter. Legacy primaries missing
+this metadata are replaced through the same data-preserving transfer path.
+
+Before signaling the exact app-server, close its verified official client
+proxies. Recheck their executable, UID, lifetime, argv, and exact socket peer
+at the signaling boundary; process names alone never authorize a signal.
+After signaling the exact app-server, retry read-only shutdown observations
+within the existing stop deadline while its verified client proxies disconnect.
+Only a successful exact observation may authorize continuation. Persistent
+inspection failure is partial because stop was already dispatched; a crossed
+listener remains a conflict. Real checks cover an attached official proxy,
+restricted account replacement, editor discovery/reuse, and controller loss
+with the existing supervisor/heartbeat and independent default-drop behavior.
+
+### 2026-09-09 identical-authentication shortcut
+
+Before entering the coordinated restart, compare the captured snapshot with
+the current target in the exact owned running container. Reuse the existing
+Docker exec secret-stdin pipe and installed `cmp`/coreutils for a byte comparison;
+return only a closed same/different result. Check target ancestry, file type,
+owner, mode, and stable metadata around the read. Drain stdin even when a
+difference is found early. No credential bytes or content hashes enter argv,
+stdout, stderr, state, logs, or evidence, and no staging file is created.
+Missing targets select normal replacement. Unsafe paths, inspection failures,
+or concurrent target changes report failure before quiescence or publication.
+
+Ordinary refresh and restricted refresh perform this read-only check in the
+CLI under their existing environment lock. Restricted refresh borrows and
+verifies the existing controller's current admission before comparison and
+dispatches its existing refresh action only for different bytes. This works
+with an already running controller from the authentication correction, without
+a controller protocol change or relaunch. A match returns the
+redacted unchanged result before changing the controller ready record, Radio,
+SSH, Remote, or the app-server. Do not update stored source metadata on a no-op.
+Different bytes retain the accepted capture/stop/publish/reconnect sequence.
+
+Architecture delta: the expected authored footprint is three existing Rust
+files (snapshot accessors, provider comparison, and CLI handling), adjacent
+tests, and the existing troubleshooting
+paragraph; approximately 150-250 production lines plus focused tests. The
+implementation remains Rust with the existing bounded Docker exec mechanism.
+There is no new process type, resident service, store, dependency, interface
+seam, file-format migration, credential digest, or retained probe. Source
+metadata alone cannot prove equality with a container-renewed token.
+
+Validation covers identical bytes with changed source metadata, same-account
+token changes, account changes, missing/unsafe targets, unavailable/unstable
+input, and comparison errors. Live ordinary and restricted checks retain an
+open official client through an identical refresh and prove unchanged process,
+connection, authentication target, registration, admission, and history facts.
+Changed credentials must still disconnect and activate the successor. Run the
+package acceptance commands and trusted validation before implementation and
+again at the committed revision; retain one concise result and remove exact
+task-owned runtime resources.
+
+### 2026-09-09 deletion and reconnect correction
+
+Use `storage.workspace: container` and `storage.codex_home: container` as the
+public defaults; either may independently select `volume`. The Docker provider
+records each scope's actual storage and observes only real resources.
+The project and session determine the environment identity and container name;
+configuration and acquisition changes never select a different environment.
+The workspace identity retained by that environment is independent of the
+current acquisition plan, including when a deleted checkout is reacquired.
+Legacy volume-backed records remain readable. When a recorded primary still exists,
+a storage-mode change transfers that scope without resetting it. If the
+primary was deleted, a container-local scope starts fresh and never revives an
+orphaned legacy volume. Cleanup of old storage requires exact prior ownership.
+
+For container-local compute replacement, keep the stopped prior container
+until the successor has received its complete workspace and Codex state through
+Docker's archive-copy boundary. Stream data with bounded memory, without a
+host archive, added permanent volume, background cleaner, or persistent data
+sidecar. Preserve the prior immutable container identity through an owned
+temporary rename, recover interrupted transfers from the existing operation
+record. Persist the successful successor and its pending predecessor proof in
+that same operation record before retiring the stopped predecessor. A retry
+finishes this cleanup before another replacement; explicit removal refuses
+uncompleted transfer records. No second checkpoint store is introduced.
+Initial acquisition uses the existing trusted Git setup boundary; any staging
+resource is temporary, belongs to the same project group, and is removed
+before readiness. Strong-network replacement still obtains fresh admission
+before project execution or credential publication.
+
+Pass the current explicit portable Codex settings to every native invocation
+with ordinary explicit CLI overrides taking precedence. Keep environment-only
+settings such as MCP transports in the environment. Reconcile current
+projections on each connection and restart the app-server when changed
+settings require activation. Recreate compute only for a changed immutable
+container setting or an explicit rebuild. Strong-controller reuse must not
+skip source refresh merely because the YAML digest is unchanged.
+Reuse the existing plan/projection preparation to compare current source
+content and actual managed file targets before returning a healthy controller.
+Retain safe target descriptors and one source digest in the existing operation
+record. Preflight all removed targets against their exact prior content and
+ownership before publication; source failures leave the previous targets intact.
+
+Expected footprint: the existing configuration document/project/plan code,
+two distributed schemas, initialization template, three existing CLI launch/
+controller/runtime files plus native-client construction, provider contract
+and realization code, adjacent meaningful tests, and existing documentation.
+Approximately 900-1500 production Rust lines plus focused tests. No new
+dependency, resident process, permanent store, or evidence corpus. The only
+additional runtime objects are bounded creation/transfer resources that are
+removed before success or retained as explicit recoverable partial state.
+
+Acceptance proves both deletion choices using real Docker Desktop group
+deletion, fresh remote resolution after default deletion, stop/start data
+retention, model/effort changes in an actual native Codex connection, and
+environment/mount/projection changes with dirty, untracked, ignored, Git, and
+Codex-history sentinels retained. Fault tests cover incomplete transfer,
+source failure, ownership mismatch, and fresh restricted admission. OrbStack
+behavior requires its own later platform replay and is not inferred from a
+Docker Desktop pass.
+
+### System-level impacts
+
+- Hard work-package dependencies: WP-002, WP-003, WP-005, WP-008.
+- Entry gate: G1.
+- Gate contributions: G4.
+- This package registers commands through its owned `crates/spacesuit-cli/src/commands/extensions/operations/**` surface and may make only the bounded additive Rust integration edits defined in the work-package registry; it cannot refactor or change behavior owned by WP-002 or WP-003.
+- Contribution gates are outputs and never package start conditions.
+- No module may create a grant, redefine another module data owner, or bypass a frozen interface.
+- Failure handling preserves durable state and refuses ambiguous or unsupported mutation.
+
+### Module-level impacts
+
+- `host-control`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `platform`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `workspace`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+
+### Owned code and evidence surfaces
+
+- `crates/spacesuit-provider-docker/src/runtime_control.rs` (automatic retained readiness recovery only)
+- `crates/spacesuit-cli/src/commands/radio.rs` (existing Controller registration and reconciliation independent of Radio enablement only)
+- `crates/spacesuit-provider-docker/src/bin/spacesuit-runtime-controller.rs` (bounded recovery scheduling only)
+
+- `crates/spacesuit-cli/src/commands/runtime.rs` (authentication correction and Remote-only relaunch guard only)
+- `crates/spacesuit-cli/src/commands/foundation/launch.rs` (approved authentication, reconnect, Desktop, and Remote-only Controller registration corrections)
+- `crates/spacesuit-cli/src/commands/foundation/controller.rs` (authentication correction only)
+- `crates/spacesuit-cli/src/commands/foundation/mod.rs` (approved authentication, reconnect, and Desktop corrections)
+- `crates/spacesuit-cli/src/commands/foundation/desktop_ssh.rs` (Desktop readiness and reconnect registration)
+- `crates/spacesuit-cli/src/commands/foundation/desktop_project.rs` (Desktop project declaration and import)
+- `crates/spacesuit-cli/src/commands/foundation/ssh_connect.rs` (private retained SSH connection helper)
+- `crates/spacesuit-cli/src/commands/mod.rs` (additive private SSH command registration only)
+- `crates/spacesuit-provider-docker/src/tunnel.rs` (authentication correction only)
+- `crates/spacesuit-provider-docker/src/provider.rs` (approved creation/shutdown, authentication comparison, and ordinary restart-policy adoption corrections)
+- `crates/spacesuit-core/src/projections/contract.rs` (authentication snapshot accessors only)
+- `crates/spacesuit-core/src/operations/**`
+- `crates/spacesuit-cli/src/commands/extensions/operations/**`
+- `docs/operations/cleanup.md`
+- `docs/operations/doctor-and-diagnostics.md`
+- `docs/operations/recovery.md`
+- `docs/operations/troubleshooting.md`
+- `docs/operations/update-and-rollback.md`
+- `docs/reference/state-and-files.md`
+- `spec/reports/work-packages/WP-016/**`
+- `spec/reports/gates/G4/**`
+
+## Interface and contract changes
+
+- `IFC-CONFIGURATION-POLICY-PLAN-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-HOST-CONTROL-OPERATIONS-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-NETWORK-CONTROL-ENFORCEMENT-001`: consume fresh namespace admission decisions during restart, restore, rollback, and recovery; never reuse a stale binding.
+- `IFC-WORKSPACE-MANAGED-STATE-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+
+## Data model and migrations
+
+- New state is versioned, atomic, redacted, ownership-bound, and covered by old/new reader fixtures where applicable.
+- A migration is explicit and previewable; it cannot silently enable authority, change repository identity, delete durable state, or expose a secret.
+- Recovery artifacts remain available until post-state verification and acknowledgement.
+
+## Testing strategy (mandatory)
+
+### End-to-end and integration
+
+- `UC-INSTALL-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `UC-RECOVERY-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `TC-ACC-HOST-CONTROL-001`: implement the package-local automation for its exact preconditions, steps, expected outcomes, data, and evidence fields; leave the canonical TESTCASE linkage for WP-017.
+- `TC-CON-HOST-CONTROL-001`: implement the package-local automation for its exact preconditions, steps, expected outcomes, data, and evidence fields; leave the canonical TESTCASE linkage for WP-017.
+- `TC-CON-PLATFORM-001`: implement the package-local automation for its exact preconditions, steps, expected outcomes, data, and evidence fields; leave the canonical TESTCASE linkage for WP-017.
+- `TC-PERF-PLATFORM-002`: implement the package-local automation for its exact preconditions, steps, expected outcomes, data, and evidence fields; leave the canonical TESTCASE linkage for WP-017.
+- `TC-SEC-PLATFORM-005`: implement the package-local automation for its exact preconditions, steps, expected outcomes, data, and evidence fields; leave the canonical TESTCASE linkage for WP-017.
+- `TC-SEC-PLATFORM-007`: implement the package-local automation for its exact preconditions, steps, expected outcomes, data, and evidence fields; leave the canonical TESTCASE linkage for WP-017.
+- `TC-ACC-CODEX-001`: rely on the accepted `WP-001` package result as a dependency; do not rerun or copy its test corpus.
+- `TC-ACC-WORKSPACE-001`: rely on the accepted `WP-005` package result as a dependency; do not rerun or copy its test corpus.
+- `TC-SEC-PLATFORM-009`: rely on the accepted `WP-001` package result as a dependency; do not rerun or copy its test corpus.
+
+### Unit and contract
+
+- Provider and consumer fixtures cover: IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-WORKSPACE-MANAGED-STATE-001.
+- Fault injection covers every controller-owned mutating boundary; stable errors and canonical values use golden fixtures.
+
+### Non-functional verification
+
+- Run the bounded provider-neutral and available local-runtime operations slice;
+  full platform replay belongs to WP-014, WP-015, and G9, and
+  provider-specific replay belongs to WP-011 and WP-012.
+- Race every namespace-changing operation against project entrypoints, attach/exec, credentials, Codex, and Radio. The prior admission binding must be unusable and work may resume only after the fresh epoch passes.
+- Audit diagnostic source selection with process-environment and core/crash
+  sentinels plus provider/file open-read spies; ordinary bundle consent must
+  not admit any forbidden source.
+- Security claims require denied behavior to fail from every origin that this package actually realizes; later provider packages replay the same suite on their own origins.
+- Performance, resource, log, privacy, durability, compatibility, and documentation checks use the numeric and matrix contracts in their NFRs.
+
+## Observability and operations
+
+- Human output names the component, safe next action, exact versions, plan fingerprint, and affected owned resources.
+- JSON/JSONL evidence remains schema-valid and separate from diagnostic stderr.
+- Logs and bundles obey content exclusion, redaction, consent, 16-MiB segment, 7-day, 256-MiB environment, and 2-GiB global limits.
+
+## Phasing and rollout
+
+1. Reconfirm hard dependencies, entry gates, requirement ownership, and unchanged interface fingerprints.
+2. Implement `list`, `stop`, auth status, read-only inspection, and `sync` as
+   one usable vertical slice with no prompts.
+3. Add refresh, preview-bound cleanup, recovery, export, and direct negative
+   tests in bounded increments; remove the nonfunctional duplicate self-update
+   surface and prove launch performs no package-update work.
+4. Pass direct unit/integration suites and every package-owned real cell without a separate runner or generated result corpus.
+5. Update only owned documentation and evidence paths, freeze the package report, and submit its declared gate contributions.
+
+## Risks and mitigations
+
+- Risk: provider limitations tempt a silent approximation. Mitigation: typed preflight and strict unsupported errors before mutation or credentials.
+- Risk: failure corrupts or crosses durable state. Mitigation: immutable identity, ownership receipts, journal replay, and fault injection.
+- Risk: evidence or docs overstate maturity. Mitigation: claim-to-test mapping and gate-controlled status labels.
+
+## Checklist
+
+- [ ] Hard dependencies and entry gates are accepted.
+- [ ] Interfaces and schemas are versioned with passing contract fixtures.
+- [ ] Every impacted requirement has canonical TESTCASE coverage; package automation and eligible predecessor evidence match the ownership graph.
+- [ ] Security review and negative tests pass for every package-owned origin.
+- [ ] Owned docs, status labels, and package reports are synchronized.
+- [ ] Full validation and repository policy scans pass.

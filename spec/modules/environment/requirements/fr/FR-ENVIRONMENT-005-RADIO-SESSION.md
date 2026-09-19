@@ -1,0 +1,92 @@
+---
+id: FR-ENVIRONMENT-005-RADIO-SESSION
+aliases: []
+type: fr
+title: Expose one bounded authenticated Radio session per environment
+status: draft
+module: environment
+owners: ['@emyhrer']
+priority: must
+risk: high
+created: '2026-08-29'
+updated: '2026-08-29'
+derived_from: [HLR-PLATFORM-007, HLR-PLATFORM-008]
+depends_on: [FR-ENVIRONMENT-001-IMAGES, FR-ENVIRONMENT-003-RUNTIME]
+applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+---
+
+# FR-ENVIRONMENT-005-RADIO-SESSION: Expose one bounded authenticated Radio session per environment
+
+## Requirement statement
+
+Each Radio-enabled environment SHALL expose one private authenticated session
+that binds the expected project, environment, app-server, and generation
+before accepting traffic. It SHALL relay only bounded official app-server
+frames and the exact attachment/result operations required by Radio. It SHALL
+hold no provider credential, runtime credential, lifecycle API, arbitrary
+shell API, or route to another environment.
+
+The endpoint SHALL be a prebuilt Rust binary in the project image and SHALL be
+invoked through a per-environment restricted credential. It SHALL not be built
+or downloaded during project launch.
+
+## Scenarios / acceptance criteria
+
+### AC-1: Exact authenticated session
+
+```gherkin
+Given the Hub has the current private credential and expected identity for one running environment
+When it opens the restricted session and presents the expected contract version
+Then the endpoint returns the exact project environment app-server and generation identity
+And app-server frames and bounded file operations become available
+```
+
+### AC-2: Wrong route or generation
+
+```gherkin
+Given a credential identity generation target path or contract version is wrong stale or ambiguous
+When a session is attempted
+Then it fails before app-server traffic or file mutation
+And it cannot fall back to another environment shell or path
+```
+
+### AC-3: Bounded files
+
+```gherkin
+Given an authenticated session stages an attachment or collects a result
+When the request names only its derived owned path and exact digest and length
+Then direct regular bytes within the frozen limits are transferred atomically
+And links escapes collisions changed bytes and excess counts or sizes fail closed
+```
+
+## Data requirements
+
+- Inputs: contract version, stable project/environment/app-server identities,
+  environment generation, operation correlation, bounded JSON frame or file
+  metadata, and optional exact body bytes.
+- Outputs: exact handshake, app-server frame/poll result, file receipt or
+  bounded result descriptors and bytes, and typed error.
+- The session retains no provider event history, transcript, credential, or
+  independent lifecycle state.
+
+## Error handling
+
+Identity, generation, authentication, framing, size, digest, path, app-server,
+and storage failures are typed and reveal no content. Retryability distinguishes
+transport loss from invalid authority or input.
+
+## Edge cases to test
+
+1. Stale generation reconnect and simultaneous connection attempts.
+2. Truncated, oversized, invalid-JSON, and unexpected binary frames.
+3. Symlink, traversal, case collision, byte-change, and storage exhaustion.
+4. Endpoint or app-server restart between an acknowledged request and result.
+
+## Observability evidence
+
+Redacted stable IDs, generations, operation kinds, byte counts, and typed
+outcomes only. Frames, filenames, paths, and file bytes do not enter logs.
+
+## Open questions
+
+- None.

@@ -1,0 +1,98 @@
+---
+id: SPEC-ENVIRONMENT-005-RADIO-SESSION
+aliases: []
+type: spec
+title: Authenticated environment Radio session
+status: draft
+module: environment
+owners: ['@emyhrer']
+created: '2026-08-29'
+updated: '2026-08-30'
+implements: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+interfaces:
+  provides: [IFC-ENVIRONMENT-RADIO-SESSION-001]
+  consumes: [IFC-RADIO-AGENT-DRIVER-001]
+related_adrs: [ADR-022]
+---
+
+# SPEC-ENVIRONMENT-005-RADIO-SESSION: Authenticated environment Radio session
+
+## Overview
+
+The project image contains one small Rust `spacesuit-agent-session` binary.
+The Hub opens it through a per-environment restricted SSH credential on the
+private control network. The authorized-key entry forces this binary and
+disables forwarding, PTY, agent forwarding, X11, and caller-selected commands.
+No additional public or host-published listener is introduced.
+
+The endpoint validates the expected contract version and returns the immutable
+route identity selected when the restricted credential was provisioned. It
+then multiplexes bounded official app-server frames and the existing owned
+attachment/result operations over one framed byte stream.
+
+## Public interfaces
+
+- Provides: `IFC-ENVIRONMENT-RADIO-SESSION-001`.
+- Consumes: `IFC-RADIO-AGENT-DRIVER-001`.
+
+## Detailed behavior
+
+1. The Hub creates a unique Ed25519 client keypair for the environment and
+   stores the private key only in Hub secrets. The local launch path receives
+   only the raw public authorization, synthesizes the restricted forced-command
+   entry from trusted route identities, and installs it in the environment. It
+   registers the resulting public route metadata with the Hub; neither the Hub
+   client private key nor the environment host private key crosses the Runtime
+   Controller interface.
+2. The forced command carries the controller-authored project, environment,
+   app-server, generation, socket, inbox, and outbox identities. Caller text
+   cannot replace them.
+3. The Hub connects through the environment's private control network. SSH
+   authenticates the credential before the binary starts.
+4. The endpoint and Hub exchange a versioned handshake. The Hub compares every
+   returned identity with its trusted route before sending a frame or bytes.
+5. App-server send/poll operations connect only to the exact existing official
+   app-server Unix socket. The endpoint does not start a second app-server.
+6. Attachment and result operations accept only controller-derived paths below
+   fixed owned roots. Writes are staged, length/digest checked, and atomically
+   published. Results are stable direct regular files within existing limits.
+7. Disconnect closes the endpoint process and upstream proxy without changing
+   the environment or app-server lifecycle.
+
+## Data contract
+
+The stream uses a four-byte unsigned big-endian header length followed by a
+strict JSON header and the declared binary body. Header, body, aggregate,
+operation, and queue limits are frozen in the IFC schema. Every request has one
+monotonic connection-local correlation and receives exactly one response;
+app-server polling returns message, idle, or closed explicitly.
+
+## Error handling and recovery
+
+- Authentication and forced-command failures expose no session protocol.
+- Wrong version/identity/generation closes before upstream or filesystem work.
+- Truncated, extra, malformed, oversized, or digest-mismatched input closes the
+  affected request and removes any partial owned file.
+- Transport loss is retryable. Reconnect creates a new transport generation and
+  resumes the same app-server/thread state through ordinary driver
+  reconciliation; it never replays an uncertain command automatically.
+
+## Security considerations
+
+The endpoint runs as the environment runtime user with fixed roots. It receives
+no Slack/Discord credential, Hub state, Controller credential, engine socket,
+Kubernetes token, or general shell command. Network isolation and unique keys
+prevent one environment from addressing another. Environment-controlled output
+is untrusted and strictly decoded by the Hub.
+
+## Observability
+
+Only version, redacted identity, generation, operation kind, bounded byte
+counts, duration, and typed outcome are eligible for logs. Protocol bodies,
+paths, filenames, app-server frames, keys, and user content are excluded.
+
+## Test hooks
+
+Use in-memory framed streams, deterministic identities, temporary owned roots,
+and a fake app-server proxy. Production tests use the exact restricted SSH
+entry and image binary.

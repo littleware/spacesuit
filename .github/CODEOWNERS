@@ -1,0 +1,48 @@
+# Default ownership remains explicit until module-specific maintainers exist.
+* @emyhrer
+
+# Repository governance and distribution.
+/.github/CODEOWNERS @emyhrer
+/.github/workflows/ @emyhrer
+/AGENTS.md @emyhrer
+/LICENSE @emyhrer
+
+# Product contracts, evidence reports, architecture, and security surfaces.
+/spec/ @emyhrer
+/spec/_generated/ @emyhrer
+/spec/reports/ @emyhrer
+/spec/reports/work-packages/ @emyhrer
+/spec/reports/gates/ @emyhrer
+/spec/work-packages/ @emyhrer
+/spec/system/ @emyhrer
+/spec/system/architecture/ @emyhrer
+/spec/system/interfaces/ @emyhrer
+/spec/system/security/ @emyhrer
+/spec/system/requirements/nfr/security/ @emyhrer
+/spec/modules/_index.yaml @emyhrer
+/spec/modules/**/security/ @emyhrer
+/spec/modules/**/testcases/security/ @emyhrer
+
+# Module-owned artifacts and provided interfaces.
+/spec/modules/platform/ @emyhrer
+/spec/system/interfaces/platform/ @emyhrer
+/spec/modules/configuration-policy/ @emyhrer
+/spec/system/interfaces/configuration-policy/ @emyhrer
+/spec/modules/host-control/ @emyhrer
+/spec/system/interfaces/host-control/ @emyhrer
+/spec/modules/workspace/ @emyhrer
+/spec/system/interfaces/workspace/ @emyhrer
+/spec/modules/projections/ @emyhrer
+/spec/system/interfaces/projections/ @emyhrer
+/spec/modules/codex/ @emyhrer
+/spec/system/interfaces/codex/ @emyhrer
+/spec/modules/environment/ @emyhrer
+/spec/system/interfaces/environment/ @emyhrer
+/spec/modules/network-control/ @emyhrer
+/spec/system/interfaces/network-control/ @emyhrer
+/spec/modules/backend-docker/ @emyhrer
+/spec/system/interfaces/backend-docker/ @emyhrer
+/spec/modules/kubernetes-targets/ @emyhrer
+/spec/system/interfaces/kubernetes-targets/ @emyhrer
+/spec/modules/radio/ @emyhrer
+/spec/system/interfaces/radio/ @emyhrer

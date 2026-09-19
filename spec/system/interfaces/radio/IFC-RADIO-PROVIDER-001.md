@@ -1,0 +1,227 @@
+---
+id: IFC-RADIO-PROVIDER-001
+aliases: []
+type: interface
+title: Radio messaging-provider adapter
+status: draft
+module: radio
+owners: ['@emyhrer']
+created: '2026-08-14'
+updated: '2026-09-11'
+version: 5.0.0
+provided_by:
+  module: radio
+  spec: SPEC-RADIO-002-SLACK
+breaking_change_from: 4.x
+deprecation_date: null
+---
+
+# IFC-RADIO-PROVIDER-001: Radio messaging-provider adapter
+
+## Associated contract files
+
+- `schema.json` defines immutable provider principals and conversations,
+  provider and ingress-transport capabilities, normalized inbound actions,
+  outbound presentations, attachment descriptors, acknowledgements, and
+  delivery receipts and owner interaction requests. Transient owner views use
+  the typed in-process `ProviderViewPresentation` family described below.
+
+## Contract definition
+
+The provider boundary publishes `ProviderIdentity`, `RemotePrincipal`,
+`ProviderConversation`, `AcceptedProviderCapabilities`, `ProviderHealth`,
+`ProviderInboundEnvelope`, `ProviderOutboundEnvelope`, `InboundAttachment`,
+`OutboundAttachment`, `QuestionAnswer`, `InteractiveQuestion`, `RadioLimits`,
+`ProviderAcknowledgement`, `ProviderDeliveryReceipt`,
+`ProviderInteractionRequest`, and `ProviderViewPresentation`.
+
+Conversation work carries stable job/delivery/message identity. Owner views
+and installation interactions carry request/principal identity without a fake
+conversation, work job or command. Lifecycle results retain their real durable
+Hub job/presentation IDs through receipt or rejection work envelopes, without a
+Codex command ID. The common interaction families cover Home,
+navigation, Settings, Fresh/Reuse New task, creation retry/cancel, project
+notification policy, exact-thread resume, Stop/Restart/Delete environment and
+private Remote pairing. Exact text Resume and Remote pairing preserve their
+existing route/owner checks; neither invents an interaction token. Bounded
+selected input is untrusted; signed correlation
+and current Hub authority resolve the actual target. Native trigger/view/hash,
+input-block coordinates and response mechanisms remain adapter-private.
+
+Provider-specific Socket Mode, Gateway, HTTPS interaction, OAuth, Web API,
+Block Kit, component, token, URL, cursor, and raw error objects remain entirely
+adapter-private. Provider kind and ingress transport are distinct generic
+identities; neither selects a Hub route or Codex target.
+
+## Behavioral contract
+
+### Invariants
+
+- INV-1: Every inbound conversation-work envelope uses contract `5.0.0` and carries immutable provider,
+  installation, tenant, application, conversation, provider-thread, owner,
+  delivery, logical-message, and correlation identities. Provider kind is a
+  bounded opaque identifier, not a closed Slack enum. Display names and email
+  never establish identity.
+- INV-2: `ingressTransport` is independently declared as
+  `outbound-session` or `inbound-https`. Slack Socket Mode maps to
+  `outbound-session`. Transport details never enter provider identity, Hub
+  route keys, or core state.
+- INV-3: The accepted capability record contains the exact supported closed
+  action set and frozen content/delivery bounds. A failed or partial probe is
+  not a runtime capability record and cannot enter a route.
+- INV-4: Conversation work selects exactly one closed action: `message`,
+  `status`, `new-thread`, `fork-thread`, `archive-thread`, `delete-thread`,
+  `list-models`, `set-model`, `set-effort`, `steer`, `interrupt`, `cancel`,
+  `inner-approval-response`, or `request-user-input-response`. New-thread
+  carries text, set-model carries modelId and set-effort carries effort.
+  Resume and environment lifecycle use the separate Hub interaction family,
+  because they must be resolved before an attached execution route exists.
+- INV-5: Ordinary text can select only `message`. Every other mutating action
+  requires either the exact accepted textual grammar or a Hub-authored signed
+  opaque single-use correlation. Model output, quoted controls, reactions,
+  edits, filenames, provider markup, and provider-authored UI cannot select an
+  action. Lifecycle actions require Hub-authored interaction correlation and
+  still grant no Controller authority by themselves. Exact textual Stop or
+  Restart requests open the existing signed selection surface; they do not
+  directly admit a mutation. Static work controls retain the original signed
+  interactionCorrelationRef on their envelope; pending-request/active-turn
+  controls retain it on their action. Both locations together are rejected.
+  Tokenless Hub-origin provider controls are rejected. Exact already-admitted
+  internal lifecycle interruption has a private record/version and is never a
+  provider-wire action.
+- INV-6: Provider payloads and files are bounded user data and never copied
+  into control-plane logs, diagnostics, evidence, or error detail.
+- INV-7: Conversation-work acknowledgement proves only that immutable event bytes
+  and attachment intent were durably persisted under one stable Radio job. It
+  never waits for attachment bytes, contains no driver command ID, and does not
+  prove authorization, dispatch, execution, or completion. Native owner-view
+  acknowledgements confirm request handling only and never invent work IDs.
+- INV-8: Provider delivery is at least once. Stable job, optional command, and
+  presentation identities remain fixed across retry. Agent completion and
+  provider delivery are separate facts.
+- INV-9: A normalized inbound envelope is emitted only after every accepted
+  attachment is acquired and staged. It carries owned opaque refs, digests,
+  sizes, media classes, and untrusted display names only. Provider file IDs,
+  bearer URLs, credentials, acquisition state, and arbitrary paths never cross
+  the interface.
+- INV-10: One logical provider event is keyed by provider installation,
+  conversation, and logical message ID. Same key/digest is duplicate; same key
+  with changed content is a hard conflict. Provider delivery IDs are not the
+  logical-event key.
+- INV-11: Every interactive response is valid only for the exact provider
+  tuple, route owner, project/environment/thread target, pending request or
+  active turn, plan, environment generation, Radio writer fence, capability
+  revision, expiry, and single-use disposition resolved from its signed opaque
+  correlation.
+- INV-12: Outbound presentations contain inert bounded content and fixed Hub
+  templates only. They may present receipt, active-turn controls, progress,
+  final, failure, exact Codex status, approvals, questions, Mission Control,
+  selection UI, or lifecycle result. They never embed model-authored actions or
+  raw runtime/provider payloads.
+  A pre-dispatch rejection has no commandId; status, failure and model-catalog
+  work results require it. Catalogs preserve ordered live model/effort/service-
+  tier metadata. Transient owner views use ProviderViewPresentation without
+  work IDs; durable lifecycle results retain their actual Hub job identity.
+- INV-13: Provider normalization yields a provider conversation key before Hub
+  route lookup. The adapter never supplies project, environment, app-server,
+  Codex-thread, Radio-writer-fence, Runtime Controller, or lifecycle authority.
+- INV-14: The provider adapter carries no official-client presence state and
+  cannot gate connection admission. Any supported client may connect without a
+  provider-mediated handoff; upstream coexistence or clean displacement and
+  exact-thread reconnect remain app-server/client behavior.
+
+### Frozen limits
+
+- 65,536 Unicode characters per normalized text value.
+- 10 attachments/result files, 100 MiB per file, 250 MiB aggregate.
+- 100 queued jobs and 512 MiB spool per provider attachment.
+- 24-hour admission/ingress/staging retention and seven-day pending-outbound retention.
+- At least five seconds between replaceable progress posts.
+
+### Error model
+
+| Code | Meaning | Retryable |
+| --- | --- | --- |
+| `RAD_PROVIDER_UNAVAILABLE` | Provider ingress or output API is unavailable. | Yes with bounded backoff |
+| `RAD_PROVIDER_UNAUTHORIZED` | Provider credentials or immutable installation identity are invalid. | No until local repair |
+| `RAD_PROVIDER_IDENTITY` | Provider, principal, conversation, thread, or event identity is not registered/attached. | No |
+| `RAD_PROVIDER_RATE_LIMIT` | Provider requests are rate limited. | Yes after declared delay |
+| `RAD_PROVIDER_GAP` | History retention or permission cannot reconcile a watermark gap. | No automatic dispatch |
+| `RAD_PROVIDER_DELIVERY` | An outbound presentation is pending or permanently failed. | Depends on typed disposition |
+| `RAD_PROVIDER_ATTACHMENT` | Provider file acquisition or descriptor validation failed. | Only from a fresh bounded request |
+| `RAD_PROVIDER_INTERACTION` | An interaction is forged, stale, replayed, expired, wrong-owner, or target-mismatched. | No |
+| `RAD_PROVIDER_CAPABILITY` | Action or presentation is not supported by the current adapter capability. | No until capability changes |
+
+## Transient view and request boundary
+
+`ProviderInteractionRequest` is a strict v5 JSON record with request identity,
+principal and a closed intent. Settings operations are Open, Select model or
+effort by signed choice, Page, Refresh and Close. New task operations are Open
+with Global/Project/Environment context, Change, Refresh, Page by signed cursor,
+Submit and Close. Fresh/Reuse selection retains optional signed project/target
+choices and configured, branch or PR source input. Incomplete source text may
+be empty while editing; submission still uses the existing workspace validator.
+There is no arbitrary field-name/value UI language.
+
+`ProviderViewPresentation` is an in-process Rust enum over the existing bounded
+Mission Control snapshot/view, Settings view, New task view and creation progress
+records. The existing page, choice, content and correlation bounds remain in
+force. Native renderers consume these records directly. They are not a second
+serialized UI protocol: `schema.json` covers serialized records, while Rust
+exhaustive matching and native rendering tests check this typed view family.
+This avoids copying full snapshots or model catalogs solely to cross an
+in-process adapter boundary. No render-format metadata is persisted.
+
+Static and active-turn agent authorization consumes a separate normalized
+provider control record; native modal triggers remain with the adapter. The
+provider port receives `ProviderRoute` coordinates and an accepted capability
+record, never `RadioBinding` or its local authority target. The Slack connection
+validates the accepted profile against its authenticated installation before a
+service can run.
+
+## Compatibility notes
+
+Version 4 removes Slack as a core provider enum, separates provider kind from
+ingress transport, and adds the WP-021 thread/catalog/lifecycle action and
+presentation shapes. Version 3 readers must reject version 4 rather than
+discarding route, capability, or authority semantics.
+
+## Known consumers
+
+- `SPEC-RADIO-001-CORE`
+- `SPEC-RADIO-003-MISSION-CONTROL`
+- `SPEC-HOST-CONTROL-001-OPERATIONS`
+- `SPEC-PLATFORM-001-RELEASE`
+- `SPEC-RADIO-004-AGENT-COLLABORATION`
+- Provider contract tests used by Radio routing and recovery qualification
+
+## Migration guidance
+
+Version 5 corrects the unreleased version 4 handoff: completing signed work
+provenance and owner requests changed its published contract, so those changes
+require a major version. The implemented v4 records are accepted only by
+private retained-state readers; their original digests and Settings admission
+stamps are checked before conversion. Current writers and live ingress use
+v5. Versions 3 and 4 never become an alternate live authority path.
+
+The existing Slack adapter maps its immutable installation/workspace/app/
+channel/thread/user IDs into the generic v5 fields, declares
+`providerKind=slack` and `ingressTransport=outbound-session`, and preserves
+existing durable job/delivery identities. Private storage decoding accepts
+only the exact historical records and validates their original digests before
+conversion. Live readers remain strictly v5. The WP-021 plan's v2 Radio and
+attachment metadata / 3.0.0 Hub metadata transition preserves job history,
+deduplication, outbox, watermarks, Settings authority and uncertain outcomes.
+Spool keys, record identities, expiry and encryption remain unchanged. No
+re-registration, permanent compatibility service or duplicated execution state
+machine is part of this upgrade. Older binaries reject newer state; after new
+work is admitted, retain it and repair forward instead of restoring a stale
+snapshot. Unsubmitted stale views may require refresh; conversion never renews
+expired or consumed authority.
+
+## Versioning policy
+
+- Patch: non-semantic clarification and diagnostic descriptions.
+- Minor: additive optional metadata whose treatment is explicit.
+- Major: provider/transport identity, route key, action, acknowledgement,
+  content, attachment, delivery, or security-boundary change.

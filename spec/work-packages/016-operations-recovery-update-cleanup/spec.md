@@ -1,0 +1,506 @@
+---
+type: feature-spec
+feature_id: '016'
+title: Operations recovery and cleanup
+status: active
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-13'
+modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
+interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
+requirements_impacted:
+- FR-CODEX-003-INTERACTIVE
+- FR-RADIO-001-BINDING
+- FR-HOST-CONTROL-002-LIFECYCLE
+- FR-HOST-CONTROL-003-OWNERSHIP
+- FR-HOST-CONTROL-004-DURABILITY
+- FR-HOST-CONTROL-006-OPERATIONS
+- FR-HOST-CONTROL-009-RUNTIME-CONTROLLER
+- FR-PROJECTIONS-005-REFRESH
+- FR-WORKSPACE-003-DURABILITY
+- HLR-PLATFORM-005
+- HLR-PLATFORM-006
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-OPS-002
+- NFR-PLATFORM-OPS-003
+- NFR-PLATFORM-PERF-001
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-PRIV-001
+- NFR-PLATFORM-REL-001
+- NFR-PLATFORM-REL-002
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+use_cases_impacted: [UC-INSTALL-001, UC-RECOVERY-001]
+requires_arb_review: true
+security_sensitive: true
+---
+
+# Feature specification: Operations recovery and cleanup
+
+## Context and problem statement
+
+This package is reopened by the 2026-08-24 usable-project amendment. Several
+documented lifecycle and refresh operations were never registered in the CLI,
+and full project projections had no operational refresh path.
+
+WP-016 delivers this outcome: Make every environment understandable,
+recoverable, exportable, and safely cleanable without source inspection or
+risk to unrelated or durable data. Native package update and rollback remain
+owned by the platform distribution channel.
+
+It may start only after every hard work-package dependency and entry gate listed below is complete or accepted. The gates it contributes to are outputs, not start conditions. A failed or unavailable prerequisite blocks the package; it does not authorize reduced scope, silent fallback, or a weaker realization.
+
+## Goals and non-goals
+
+### Owner-approved 2026-09-13 runtime interruption recovery
+
+After a WSL update interrupted Docker and left both retained work environments
+offline, the owner explicitly authorized implementation, a tested and merged
+pull request, and an updated local executable. T012 owns the bounded recovery
+correction below. Existing user containers must not be removed or used for
+failure injection. Existing package gate acceptance and the implemented
+retained Runtime Controller operation remain the entry basis; this correction
+does not claim completion of WP-021 or its provider interface work.
+
+Ordinary default-allow primary containers use Docker's `unless-stopped` policy.
+Local launch upgrades a proven-owned legacy primary in place, without changing
+its immutable identity, workspace, or Codex home. Restricted primary containers
+retain disabled automatic restart and require fresh local network admission.
+Docker remains the authority for whether an explicitly stopped container may
+restart; the Controller must never turn a stopped or absent environment into
+running compute during automatic recovery.
+
+The already enabled Runtime Controller performs bounded reconciliation of its
+locally registered running default-allow environments. After a runtime restart,
+it restores missing app-server and SSH readiness through the existing retained
+realization, ownership checks, journal, process generations, and public keys.
+Healthy services are reused. Recovery never stops or replaces running compute,
+starts stopped compute, creates an environment, reads current project YAML,
+copies new authentication, or overrides an existing task. A concurrent stop,
+changed registration, missing compute, or unverified ownership fails closed.
+The existing SSH helper resolves the current host port when Desktop reconnects;
+phone reconnection does not depend on a Desktop connection triggering repair.
+
+Native launch registers Remote-only environments with the already enabled
+Controller independently of the project's Radio setting. Reuse the existing
+local import, native registration fences, and deterministic profile identity;
+do not enable Radio or contact its Hub when Radio is disabled. Such readiness
+records omit the optional Radio public key and require no private Radio route.
+Existing Radio registrations retain their exact key and ingress validation.
+The existing native registration fence retains an optional realization digest
+so unchanged Remote-only imports reuse their profile generation and changed
+configuration advances it once. Older fences remain readable; a missing digest
+causes one conservative generation advance before the new fingerprint is saved.
+Pending import recovery and forward environment observations preserve this
+digest. This adds no catalog or control operation.
+
+Additional owned code is `crates/spacesuit-provider-docker/src/provider.rs`,
+`crates/spacesuit-provider-docker/src/runtime_control.rs`, and
+`crates/spacesuit-provider-docker/src/bin/spacesuit-runtime-controller.rs`,
+`crates/spacesuit-cli/src/commands/radio.rs`, the Radio relaunch guard in
+`crates/spacesuit-cli/src/commands/runtime.rs`, and the existing
+`crates/spacesuit-cli/src/commands/foundation/launch.rs` activation path, with
+adjacent tests and `docs/operations/recovery.md`. Expected footprint is roughly
+400-800 production Rust lines plus focused tests. Use the existing service loop
+and bounded pending-mutation record; add no dependency, service, host daemon,
+store, remote operation, or arbitrary command surface. A private pending-mode
+field may distinguish service restoration from explicit compute restart and
+must be readable when absent in retained records.
+
+```gherkin
+Given an owned default-allow environment was running before Docker restarted
+When Docker restores it and the enabled Runtime Controller reconciles it
+Then its original container workspace and Codex history remain
+And authenticated SSH and the retained official Remote app-server are usable
+And deliberately stopped absent foreign and restricted environments are unchanged
+```
+
+### Owner-approved 2026-09-10 Desktop project registration correction
+
+The owner requested a fix and merged pull request for disconnected SSH
+environments and the absence of their projects in Codex Desktop. This bounded
+T008 slice makes successful client activation register the selected SSH alias
+and `/workspace` through Desktop's existing versioned configuration importer.
+Launch and recovery preserve unrelated declarations, named-session separation,
+existing checkouts, active tasks, and history. Pinning tasks is not acceptance.
+Registration must not relocate existing projectless tasks or rewrite Desktop's
+private state. A ready SSH registration requires authenticated execution through
+the exact generated alias with strict host-key verification.
+
+This slice additionally owns `foundation/desktop_ssh.rs`,
+`foundation/desktop_project.rs`, and their adjacent tests beneath
+`crates/spacesuit-cli/src/commands/`, plus the existing launch/module integration
+and `docs/operations/recovery.md`. Expected implementation is two bounded native
+helpers, existing integration calls, and focused tests; it adds no dependency,
+resident process, provider API, protocol proxy, or task/history store. The only
+new retained configuration is Desktop's own versioned project declaration.
+Accepted package prerequisites remain valid. Full trusted specification
+validation is required before implementation; existing user containers must
+remain running throughout development and verification.
+
+### 2026-09-10 SSH reconnect recovery implementation
+
+The owner's requested restart correction also owns T009: a Desktop or native
+SSH connection to a running retained default-allow container automatically
+runs the existing local launch/recovery path,
+then reaches the current provider-observed loopback SSH endpoint. This repairs
+both missing exec-started services and stale published ports after a container
+or Docker restart. It preserves the same retained container, checkouts, and
+history when configuration is unchanged, and reuses the current app-server
+instead of starting another one. Exact read-only ownership inspection precedes
+activation; a stopped, removed, or mismatched container is not started or
+recreated by a background SSH reconnect. Restricted connections reuse a current
+native controller; missing admission still requires explicit local launch.
+
+The generated OpenSSH alias invokes one private native `__ssh-connect` helper
+through standard `ProxyCommand`. This is an encrypted SSH byte pipe within the
+existing native client boundary, with no app-server protocol interpretation,
+new listener, resident watchdog, or environment-side process. The selected
+project root, project identity, and named session are encoded in the existing
+owned SSH configuration together with the selected environment ID; connection
+loads current saved project configuration.
+The correction additionally owns `foundation/ssh_connect.rs`, the bounded
+private command registry entry in `commands/mod.rs`, and the existing
+authentication-refresh call site for preserving connection registration.
+Expected additional footprint is one small native connection helper, adjacent
+tests, and existing integration edits. No provider API or storage schema changes
+are required. Recovery without any local client reconnecting is not claimed.
+
+### Owner-requested 2026-09-10 client continuity correction
+
+The owner requires switching between Desktop, Remote, Slack, and the official
+CLI while continuing the same task. T010 corrects existing Radio discovery and
+resume behavior: the authorized selected environment's bounded catalog includes
+tasks from every working directory and client source. Existing route, owner,
+environment, generation, and thread identity checks remain authoritative.
+Reading, resuming, continuing, or forking an existing task preserves its
+app-server working directory and effective model, reasoning, approval, and
+sandbox settings unless the user explicitly changes them. New Radio tasks keep
+the existing selected workspace and permission defaults.
+
+This bounded correction additionally owns
+`crates/spacesuit-radio/src/driver.rs`, its adjacent tests, and the directly
+affected continuity steps in `TC-ACC-RADIO-001`. Inspect the official native CLI
+resume behavior against a disposable retained task; amend only the already
+owned native-client argument integration if a forced default is proven to
+override an existing task. No new module boundary, driver, route operation,
+project catalog, task store, or synchronization process is authorized.
+Desktop's supported project importer remains the registration boundary;
+upstream projectless-task grouping limitations must be reported accurately.
+Full trusted specification validation precedes implementation.
+
+### Owner-approved 2026-09-10 Remote project registration
+
+The owner explicitly approved automatic Remote project registration. T011 adds
+one bounded launch-time operation through the existing native Remote bootstrap
+connection to the exact running app-server. Before ready output or pairing,
+list its official projects and ensure one project whose sole root is
+`/workspace`. Preserve an existing project's identity and name. If absent,
+create it with the selected project/session label and a stable environment
+idempotency key. The upstream project store remains the data of record; no
+local project catalog or task assignment store is introduced.
+
+This operation additionally owns the existing `commands/remote.rs`, the narrow
+active-environment integration in `commands/runtime.rs`, and the launch call.
+It reuses the existing bounded `app_server_requests` connection, dependency,
+and authentication path. Expected footprint is one bounded helper with adjacent
+tests and two integration calls, with no new process, module, transport, or
+retained storage. The native Radio thread driver remains exclusively in the
+Hub. This approved bootstrap operation never starts, resumes, moves, or edits
+tasks. Desktop's supported importer remains its independent project boundary.
+The existing session contract is clarified to distinguish the Radio driver
+from native Remote bootstrap; its wire definitions and Hub placement are
+unchanged. Full trusted validation precedes implementation.
+
+### Owner-approved 2026-09-09 authentication activation correction
+
+The owner requested a fix, pull request, and merge for authentication refresh
+leaving the running Codex process on its cached account. The owner separately
+approved the bounded coordinated restart across the existing launch, private
+network-controller, and client transport code for both normal and restricted
+networking. This amendment implements AC-9 of
+`FR-HOST-CONTROL-006-OPERATIONS` and the direct authentication-refresh slice of
+`TC-ACC-HOST-CONTROL-001`. Existing dependency and gate acceptance remains the
+entry basis; this correction does not claim renewed platform qualification.
+
+For this correction only, the package additionally owns the necessary edits in
+`crates/spacesuit-cli/src/commands/runtime.rs`,
+`crates/spacesuit-cli/src/commands/foundation/launch.rs`,
+`crates/spacesuit-cli/src/commands/foundation/controller.rs`,
+`crates/spacesuit-cli/src/commands/foundation/mod.rs`, and
+`crates/spacesuit-provider-docker/src/tunnel.rs`. These edits reopen an exact
+ready context, stop its app-server, reuse client registration, and retarget the
+existing native tunnel. No other lifecycle behavior or ownership is changed.
+
+The owner additionally approved correcting the two provider defects exposed by
+the live refresh checks, while preserving the requirements' intent. This
+correction also owns `crates/spacesuit-provider-docker/src/provider.rs`: retain
+the exact supervisor and stdin-disconnect checks, create restricted primary
+containers through the existing direct Docker path, and wait for verified
+app-server/proxy shutdown before publishing authentication. Compose remains
+the project-image authority and Dev Containers must reuse the same primary.
+No new provider API, service, store, or weaker admission path is introduced.
+
+### Owner-approved 2026-09-09 identical-authentication shortcut
+
+The owner requested that explicit refresh be a no-op when the captured source
+is byte-for-byte identical to the current owned authentication target. Compare
+the complete opaque files before quiescence or publication, including when the
+source file metadata has changed. An exact match returns `unchanged: true` and
+`codexRestarted: false` without changing authentication, process generations,
+client connections, registrations, admission, or durable state. A previous
+source-version match or matching account alone is insufficient: Codex may
+have renewed the target independently. A different token or account continues
+through the accepted coordinated replacement path. Missing targets require
+publication; unsafe or unverifiable comparisons fail without lifecycle changes.
+
+This bounded T006 amendment additionally owns two read-only snapshot accessors
+in `crates/spacesuit-core/src/projections/contract.rs` and a comparison helper
+in the existing Docker provider. It adds no wire contract, credential store,
+credential fingerprint, account parser, persistent component, or dependency.
+
+### Owner-approved 2026-09-09 deletion and reconnect correction
+
+The owner selected container-local storage as the default with configurable
+persistence, and required scope-explicit settings. The top-level `storage`
+object names `workspace` and `codex_home` separately; each accepts `container`
+(default) or `volume`. Workspace covers all of `/workspace`, including Git,
+edits, and worktrees beneath that root. Codex home covers the complete
+environment `~/.codex`, including history, sessions, and any worktrees there.
+Other paths, including `/tmp`, remain container-local. Container-local state
+is deleted immediately with its project container/group in Docker Desktop or
+OrbStack; volume-backed scopes survive and reattach. A removed checkout is
+reacquired from the current configured remote ref. Ordinary stop/start and
+reconnect preserve acknowledged workspace and Codex state in every selection.
+
+Every managed connection loads current project configuration and eligible
+source snapshots. Current Codex settings govern the native client invocation
+as well as the environment app-server. Configuration changes that require
+compute replacement preserve the checkout and Codex history; changing the
+repository/ref alone never resets an existing checkout. New copied/generated
+input declarations replace their exact owned targets on reconnect, including
+removal of formerly declared targets. No source failure may erase a prior
+complete target or report an unapplied configuration as current.
+
+This correction owns the directly affected configuration parsing and schemas,
+native-client argument construction, launch/controller reconciliation, Docker
+provider storage and resource records, initialization Compose template, and
+their adjacent tests and existing configuration/operations documentation.
+`ADR-024` records the storage decision and migration boundaries. Existing
+module ownership and accepted entry dependencies remain unchanged. The
+amendment authorizes implementation after full trusted specification
+validation; it does not claim unrun macOS or release qualification.
+
+### Goals
+
+- Make every environment understandable, recoverable, exportable, and safely
+  cleanable without source inspection or risk to unrelated or durable data.
+- Ship the native `list`, `stop`, `sync`, `auth status`, and `auth refresh`
+  operations documented for ordinary project use. They consume the same typed
+  lifecycle and projection primitives as create/reuse and never prompt for a
+  token or infer ambient authority.
+- Deliver only through the frozen module specifications and interfaces listed in this package.
+- Produce automated, real-platform, secret-free evidence for the exact package cells and gate contributions named below.
+
+### Non-goals
+
+- Automatic diagnostic upload or a second host-controller self-updater.
+- Cleanup based on names/labels without immutable ownership proof.
+- Treating credentials, prompts, model output, or project file content as observability data.
+
+## Stakeholders and actors
+
+- Product owner and gate approver: `@emyhrer`
+- Package implementer and reviewers
+- Developers using native macOS and Windows hosts
+- Official native Codex client and environment app-server/runtime where applicable
+- Selected Docker provider and kubeconfig projection where applicable
+
+## User journeys and scenarios (source of truth for E2E behavior)
+
+### Scenario 1: Operations recovery update and cleanup succeeds
+
+```gherkin
+Given WP-002, WP-003, WP-005, and WP-008 are complete and G1 is accepted
+When doctor/status/inspect/logs/diagnostics/recovery/export/GC provide exact safe outcomes and preserve every unselected durable and unowned resource
+Then the package records a successful outcome without broadening any frozen contract
+And every declared test and required package cell produces reviewable evidence
+And host-control launch performs no package update lookup download installation or migration
+```
+
+### Scenario 2: Required behavior fails or is unverifiable
+
+```gherkin
+Given the package is collecting evidence for G4
+When a fault loses acknowledged work, diagnostics leak content, logs exceed caps, cleanup crosses ownership/scope, or host control mutates the installed package
+Then the package records a failed or blocked contribution without weakening the resolved plan
+And no dependent package or contributed gate is unlocked
+```
+
+## Requirements (mandatory)
+
+### Functional and quality requirements
+
+- `FR-HOST-CONTROL-002-LIFECYCLE`
+- `FR-HOST-CONTROL-003-OWNERSHIP`
+- `FR-HOST-CONTROL-004-DURABILITY`
+- `FR-HOST-CONTROL-006-OPERATIONS`
+- `FR-PROJECTIONS-005-REFRESH`
+- `FR-WORKSPACE-003-DURABILITY`
+- `HLR-PLATFORM-005`
+- `HLR-PLATFORM-006`
+- `NFR-PLATFORM-OPS-001`
+- `NFR-PLATFORM-OPS-002`
+- `NFR-PLATFORM-OPS-003`
+- `NFR-PLATFORM-PERF-001`
+- `NFR-PLATFORM-PERF-002`
+- `NFR-PLATFORM-PRIV-001`
+- `NFR-PLATFORM-REL-001`
+- `NFR-PLATFORM-REL-002`
+- `NFR-PLATFORM-SEC-001`
+- `NFR-PLATFORM-SEC-002`
+
+### Data requirements
+
+- Exclusively owned implementation, documentation, and evidence surfaces:
+  `crates/spacesuit-provider-docker/src/bin/spacesuit-runtime-controller.rs`,
+  `crates/spacesuit-core/src/operations/**`,
+  `crates/spacesuit-cli/src/commands/extensions/operations/**`,
+  `crates/spacesuit-radio/src/driver.rs`,
+  `crates/spacesuit-cli/src/commands/remote.rs`,
+  `crates/spacesuit-cli/src/commands/radio.rs`,
+  `crates/spacesuit-cli/src/commands/runtime.rs`,
+  `crates/spacesuit-cli/src/commands/foundation/launch.rs`,
+  `crates/spacesuit-cli/src/commands/foundation/controller.rs`,
+  `crates/spacesuit-cli/src/commands/foundation/mod.rs`,
+  `crates/spacesuit-cli/src/commands/foundation/desktop_ssh.rs`,
+  `crates/spacesuit-cli/src/commands/foundation/desktop_project.rs`,
+  `crates/spacesuit-cli/src/commands/foundation/ssh_connect.rs`,
+  `crates/spacesuit-cli/src/commands/mod.rs`,
+  `crates/spacesuit-provider-docker/src/tunnel.rs`,
+  `crates/spacesuit-provider-docker/src/provider.rs`,
+  `crates/spacesuit-core/src/projections/contract.rs`,
+  `crates/spacesuit-core/src/configuration/document.rs`,
+  `crates/spacesuit-core/src/configuration/project.rs`,
+  `crates/spacesuit-core/src/configuration/mod.rs`,
+  `crates/spacesuit-core/src/configuration/plan.rs`,
+  `crates/spacesuit-core/src/host_control/init.rs`,
+  `crates/spacesuit-cli/src/commands/foundation/native_client.rs`,
+  `crates/spacesuit-provider-docker/src/contract.rs`,
+  `crates/spacesuit-provider-docker/src/lib.rs`,
+  `crates/spacesuit-provider-docker/src/runtime_control.rs`,
+  `crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs`,
+  `schemas/spacesuit.project.schema.json`, `schemas/spacesuit.schema.json`,
+  `.devcontainer/spacesuit.example.yaml`,
+  `docs/reference/configuration.md`,
+  `docs/operations/cleanup.md`, `docs/operations/doctor-and-diagnostics.md`,
+  `docs/operations/recovery.md`, `docs/operations/troubleshooting.md`,
+  `docs/operations/update-and-rollback.md`, `docs/reference/state-and-files.md`,
+  `spec/reports/work-packages/WP-016/**`, `spec/reports/gates/G4/**`.
+- This package registers commands through its owned `crates/spacesuit-cli/src/commands/extensions/operations/**` surface and may make only the bounded additive Rust integration edits defined in the work-package registry; it cannot refactor or change behavior owned by WP-002 or WP-003.
+- Direct Rust tests live beside the behavior they exercise or in an existing integration-test root. This package creates no evidence runner, package verifier, generated result corpus, parallel state store, or test-only runtime component.
+- State and evidence use versioned typed contracts; secret values and user content never enter test reports.
+- Retention follows the applicable durability, log, diagnostic, and release-evidence contracts.
+- The owner-approved 2026-08-26 correction removes the nonfunctional
+  host-controller self-update family from `FR-HOST-CONTROL-006-OPERATIONS`,
+  `SPEC-HOST-CONTROL-001-OPERATIONS`,
+  `IFC-HOST-CONTROL-OPERATIONS-001`,
+  `IFC-CONFIGURATION-POLICY-PLAN-001`, and `ADR-010`; platform packaging remains
+  the sole native update and rollback path.
+- Every restart, restore, rollback, migration, or provider recovery that may create or change a local network namespace first closes workload and credential gates, invalidates the prior admission binding, and obtains a fresh namespace-bound open decision before resuming work.
+
+### Error handling requirements
+
+- A missing hard dependency or entry-gate report yields `blocked`; a failed, skipped, or unverifiable criterion blocks this package contribution to G4.
+- Unsupported provider behavior is diagnosed before credential-bearing work and is never approximated.
+- Partial mutations are reconciled through exact ownership and journal receipts.
+
+## Dependencies and constraints
+
+### Hard work-package dependencies
+
+- `WP-002`
+- `WP-003`
+- `WP-005`
+- `WP-008`
+
+### Entry gates
+
+- `G1` must be accepted before this package starts.
+
+### Gate contributions
+
+- `G4` consumes this package evidence; `G4` is not an entry prerequisite for this package.
+
+### Required cells and evidence scope
+
+- Run the bounded provider-neutral and available local-runtime failure,
+  restart, export, diagnostics, cleanup, and recovery slices, plus the negative
+  proof that host-control launch performs no package update work.
+  Full platform replay belongs to WP-014, WP-015, and G9; provider-specific
+  replay belongs to WP-011 and WP-012.
+- On native Windows, exercise `list`, `stop`, `sync`, `auth status`, and
+  `auth refresh` against a real project with copied/generated/environment/mount/
+  Git/instruction/skill/Codex-auth projections. Prove atomic update,
+  prior-target preservation, exact lifecycle state, and no token prompt or
+  ambient-source fallback.
+- For every restricted-network local restart, restore, rollback, and namespace-changing recovery, prove the old admission record cannot reopen a gate, autonomous restart stays disabled, and a fresh nonce, removed helper, final authority inspection, and current denial probes are required before resume.
+- Diagnostic negatives seed full process-environment listings and
+  cross-platform core/crash artifacts on host, local-runtime, and Kubernetes
+  inspection surfaces and prove previews/bundles never request, open, read, or
+  retain them even after ordinary consent.
+- A later provider package replays shared suites on its own origins; an earlier package never claims evidence for a provider that does not yet exist.
+- One branch, worktree, issue, and pull request are used for this package.
+
+## Open questions
+
+- None. A newly discovered choice that changes scope, security, platform support, interfaces, ownership, or acceptance behavior requires a planning change before implementation continues.
+
+## Acceptance evidence
+
+### Direct TESTCASE automation obligations
+
+- `TC-ACC-HOST-CONTROL-001`
+- `TC-ACC-PROJECTIONS-001`
+- `TC-CON-HOST-CONTROL-001`
+- `TC-CON-PLATFORM-001`
+- `TC-PERF-PLATFORM-002`
+- `TC-SEC-PLATFORM-005`
+- `TC-SEC-PLATFORM-007`
+
+### Reused TESTCASE evidence
+
+- `TC-ACC-CODEX-001` is owned by `WP-001`. Its accepted package result is a dependency input; this package does not rerun or copy that test corpus.
+- `TC-ACC-WORKSPACE-001` is owned by `WP-005`. Its accepted package result is a dependency input; this package does not rerun or copy that test corpus.
+- `TC-SEC-PLATFORM-009` is owned by `WP-001`. Its accepted package result is a dependency input; this package does not rerun or copy that test corpus.
+
+### Acceptance commands
+
+All commands use only repository files created by this package or inherited from completed hard dependencies.
+
+```text
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
+Record one concise secret-free Markdown result from the commands above. Gate owners may summarize completed prerequisite results; no raw-result corpus or generated report hierarchy is required.
+
+## Spec delta
+
+## ADDED
+
+- WP-016 owned implementation, fixtures, package-local automation, package report, owned documentation synchronization, and declared gate contributions for the requirement and interface IDs above.
+
+## MODIFIED
+
+- Package-local automation is added only for the direct obligations: TC-ACC-HOST-CONTROL-001, TC-CON-HOST-CONTROL-001, TC-CON-PLATFORM-001, TC-PERF-PLATFORM-002, TC-SEC-PLATFORM-005, TC-SEC-PLATFORM-007. Canonical TESTCASE artifacts remain unchanged until WP-017 synchronizes links from frozen reports.
+- Predecessor TESTCASE artifacts and reports remain unchanged; this package records only its direct test outcomes.
+- The owner-approved package-update ownership correction and the bounded
+  2026-09-09 authentication activation correction are the canonical behavior
+  changes authorized by this implementation package.
+
+## REMOVED
+
+- The duplicate host-controller update/rollback command and contract family;
+  verified native packages and their transactional setup remain unchanged.

@@ -1,0 +1,78 @@
+---
+id: TC-SEC-RADIO-005
+aliases: []
+type: testcase
+level: security
+title: Prevent logical-room communication from crossing identity or authority boundaries
+status: draft
+module: radio
+owners: ['@emyhrer']
+created: '2026-08-24'
+updated: '2026-08-29'
+verifies:
+- FR-RADIO-012-COLLABORATION
+- NFR-PLATFORM-SEC-003
+- NFR-PLATFORM-PRIV-002
+spec_refs: [SPEC-RADIO-004-AGENT-COLLABORATION]
+use_case_refs: [UC-AGENT-COLLABORATION-001]
+automated_by: []
+---
+
+# TC-SEC-RADIO-005: Prevent logical-room communication from crossing identity or authority boundaries
+
+## Preconditions
+
+- Two same-project rooms, at least three exact agent members, a second project,
+  authenticated environment sessions, private Slack mirrors, the exact route
+  owner, and a non-owner provider principal exist with boundary spies.
+
+## Steps
+
+1. Attempt agent and human-source impersonation, display-name routing,
+   wrong-room/mirror use, non-member send, member substitution, membership-
+   generation rollback, copied route state, stale environment/session/thread
+   generation, and provider-identifier-selected recipients.
+2. Attempt cross-project room creation, membership, send, delivery, and mirror
+   reattachment before and after WP-022 activation. Require default-deny with
+   no latent setting or fallback that can enable it.
+3. Put slash commands, Block Kit-looking JSON, mentions, links, bidi text,
+   fake owner controls, task/vote/review language, paths, and secret requests
+   in every message body position.
+4. Attempt to use an agent or optional owner message to alter room membership,
+   configuration, policy, credentials,
+   lifecycle, model control, destructive authority, workspace ownership, or
+   another agent's state.
+5. Attempt to use a room message or membership change to move an agent, Codex
+   thread, workspace, volume, or environment, or to create a task, role, vote,
+   review, QA, rework, handoff, or integration record.
+6. Inspect Hub state, agent environments, logs, diagnostics, evidence, and
+   local terminal
+   state for Slack credentials, other-agent data, message content, and
+   unbounded retention.
+
+## Expected results
+
+- Every forged, crossed, stale, non-member, wrong-mirror, or authority-widening
+  attempt fails before recipient input or Hub publication, with no alternate
+  room, recipient, or project.
+- Cross-project communication remains unavailable and cannot be activated by
+  WP-022.
+- Ordinary agent and human content cannot create a Hub control, membership
+  change, orchestration state, or migration.
+- No Slack credential or other-agent private state reaches an agent
+  environment, log, diagnostic, or evidence record.
+- Only existing Hub room/route metadata and bounded transient delivery storage
+  exist; no collaboration storage system appears and terminal or expired
+  content is removed.
+
+## Test data
+
+- Cross-product of room, project, member, generation, agent source, route-owner
+  and non-owner provider principals, mirror attachment, message identity,
+  digest, expiry, and content-injection fixtures.
+
+## Evidence / observability
+
+- Allow/deny matrix, zero-recipient and zero-authority spies, per-recipient
+  counts, cross-project and wrong-mirror results, Hub/session credential scans,
+  bounded-retention inventory, and zero-orchestration/migration/store proof.

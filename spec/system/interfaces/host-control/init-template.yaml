@@ -1,0 +1,154 @@
+version: "9.0.0"
+status: "draft"
+owner: "@emyhrer"
+updated: "2026-08-28"
+
+template:
+  id: "spacesuit-default"
+  version: "9"
+  operationValue: "spacesuit-default/9"
+  encoding: "utf-8"
+  lineEnding: "lf"
+  finalLineFeed: true
+
+manifest:
+  files:
+    - path: ".devcontainer/spacesuit.yaml"
+      contentTemplate: |
+        schema_version: "1"
+        project:
+          name: "{{PROJECT_ID}}"
+        {{WORKSPACE}}
+        container:
+          engine:
+            host: raw
+        agents:
+          codex:
+            auto_update: false
+            configuration:
+              approval_policy: never
+              sandbox_mode: danger-full-access
+        network:
+          mode: default-allow
+    - path: ".devcontainer/spacesuit.compose.yaml"
+      contentTemplate: |
+        services:
+          spacesuit:
+            build:
+              context: .
+              dockerfile: Dockerfile
+            image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit:latest}
+            container_name: ${SPACESUIT_CONTAINER_NAME:?run spacesuit launch first}
+            restart: "no"
+            network_mode: ${SPACESUIT_NETWORK_MODE:-bridge}
+            working_dir: /workspace
+            user: ${SPACESUIT_CONTAINER_USER:-developer}
+            volumes:
+              - type: volume
+                source: workspace
+                target: /workspace
+              - type: volume
+                source: codex-session
+                target: /home/developer/.codex
+            command: ["sleep", "infinity"]
+
+        volumes:
+          workspace:
+            external: true
+            name: ${SPACESUIT_WORKSPACE_VOLUME:?run spacesuit launch first}
+          codex-session:
+            external: true
+            name: ${SPACESUIT_CODEX_SESSION_VOLUME:?run spacesuit launch first}
+    - path: ".devcontainer/Dockerfile"
+      contentTemplate: |
+        # Optional project-image customization. Ordinary launch uses the prebuilt image
+        # named by spacesuit.compose.yaml and never builds. Set container.compose_build
+        # in spacesuit.yaml to build this file only when the project image is missing,
+        # or run `spacesuit launch --rebuild` after changing it.
+        FROM ghcr.io/littleware/spacesuit:latest
+    - path: ".devcontainer/.dockerignore"
+      contentTemplate: |
+        /spacesuit.yaml
+    - path: ".devcontainer/devcontainer.json"
+      contentTemplate: |
+        {
+          "name": "Spacesuit: {{PROJECT_ID}}",
+          "dockerComposeFile": "spacesuit.compose.yaml",
+          "service": "spacesuit",
+          "initializeCommand": [
+            "spacesuit",
+            "launch",
+            "--project",
+            "${localWorkspaceFolder}"
+          ],
+          "workspaceFolder": "/workspace",
+          "remoteUser": "developer",
+          "overrideCommand": false,
+          "shutdownAction": "none"
+        }
+    - path: ".devcontainer/.gitignore"
+      contentTemplate: |
+        .env
+        spacesuit.yaml
+
+workspaceVariants:
+  remote:
+    content: |-
+      workspace:
+        mode: remote
+        repository:
+          url: "{{REMOTE_URL}}"
+          ref: "{{REF_KIND}}:{{REF_VALUE}}"
+          submodules: false
+          lfs: false
+  localOnly:
+    content: |-
+      workspace:
+        mode: local-only
+
+substitutions:
+  projectId:
+    token: "{{PROJECT_ID}}"
+    derivation: >-
+      A stable project-safe identifier derived from the validated remote URL or
+      canonical native project-root identity.
+  workspace:
+    token: "{{WORKSPACE}}"
+    selection: >-
+      Explicit local-only selects localOnly. Otherwise init requires one valid
+      credential-free HTTPS or SSH origin and an exact validated ref.
+  remoteUrl:
+    token: "{{REMOTE_URL}}"
+    derivation: >-
+      Exact credential-free origin URL after validation; init performs no
+      network access.
+  refKind:
+    token: "{{REF_KIND}}"
+    derivation: >-
+      branch, tag, commit, remote-ref, or pull-request from explicit input or
+      validated local Git facts.
+  refValue:
+    token: "{{REF_VALUE}}"
+    derivation: "Exact validated ref value."
+
+rendering:
+  stringEscaping: >-
+    Use JSON double-quoted string escaping without the surrounding quotes and
+    reject values that cannot round-trip through the destination field.
+  tokenRule: >-
+    Every selected token occurs exactly once and no unresolved token remains.
+  manifestDigest: >-
+    SHA-256 over canonical JSON for the ordered file projections containing
+    path, content encoding, byte length, and exact content digest.
+  writeRule: >-
+    Preview then atomically create all six files only when every target is
+    absent and contained. Preserve an existing real .devcontainer directory
+    and every unrelated file in it; create and roll back the directory only
+    when init created it.
+  forbiddenEffects:
+    - "backend connection or image acquisition"
+    - "environment creation or inspection"
+    - "credential or secret access"
+    - "Codex session access"
+    - "host checkout copy, bind, or import"
+    - "any project-local file other than the six manifest entries"

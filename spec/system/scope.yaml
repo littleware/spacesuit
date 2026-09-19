@@ -1,0 +1,411 @@
+version: "1.0.0"
+status: "active"
+owner: "@emyhrer"
+updated: "2026-08-21"
+
+dispositions:
+  v1: >-
+    Release-blocking Spacesuit outcome. Every first-party realization is part of
+    the Apache-2.0 core; explicit user-installed platform prerequisites may
+    retain their own terms.
+  deferred: >-
+    Outside v1. V1 contracts reject it unless a later owner-ratified decision,
+    requirements, interfaces, and work package add it.
+  upstream: >-
+    Owned by an external project or provider. Spacesuit integrates with the
+    published behavior but does not reimplement or claim ownership of it.
+  excluded: >-
+    Not a Spacesuit product outcome under the current charter and rejected when
+    requested as if it were supported.
+
+items:
+  - id: "SCOPE-001"
+    title: "Complete controlled Linux development workstation"
+    disposition: "v1"
+    gates: ["G2", "G3", "G9"]
+    refs: ["HLR-PLATFORM-001"]
+    note: >-
+      A complete workstation is project-defined and usable, not merely
+      schema-valid. It includes remote workspace acquisition, project image
+      builds, the declared toolchain, environment and file inputs, Git and
+      agent authentication, project instructions and skills, and direct use
+      through Codex and VS Code Dev Containers. Spacesuit must be able to
+      build, test, and develop itself in such an environment.
+
+  - id: "SCOPE-002"
+    title: "One official Codex app-server shared by CLI Remote, Desktop SSH, and Radio"
+    disposition: "v1"
+    gates: ["G1", "G2", "G3", "G9"]
+    refs: ["HLR-PLATFORM-002", "ADR-003", "ADR-010", "ADR-016"]
+    note: >-
+      The official native CLI retains its Remote TUI, Codex Desktop uses its
+      upstream SSH and official app-server-proxy flow, and Radio uses the
+      native Rust Hub client through the bounded authenticated environment
+      session. Any supported surface may connect to one exact Codex thread on
+      one managed in-environment app-server without a required prior disconnect;
+      upstream may retain both connections or cleanly displace one, and no
+      surface is emulated.
+
+  - id: "SCOPE-003"
+    title: "Externally enforced policy containment from one hierarchical grant tree"
+    disposition: "v1"
+    gates: ["G5", "G9"]
+    refs: ["HLR-PLATFORM-003", "ADR-004", "ADR-005", "ADR-013"]
+
+  - id: "SCOPE-004"
+    title: "Managed Git workspaces, typed projections, and one-way Codex authentication"
+    disposition: "v1"
+    gates: ["G4", "G9"]
+    refs: ["ADR-006", "ADR-008", "ADR-009"]
+
+  - id: "SCOPE-005"
+    title: "Local Docker authority private engine runtime security and cleanup"
+    disposition: "v1"
+    gates: ["G6", "G9"]
+    refs: ["HLR-PLATFORM-004"]
+    note: >-
+      The current production cut supports explicit host deny/raw, independently
+      optional environment-private rootless engine access, supported exact
+      runtime-security controls, and ownership-proven ordered cleanup.
+
+  - id: "SCOPE-006"
+    title: "Explicit external Kubernetes development-target access qualified with local k3d"
+    disposition: "v1"
+    gates: ["G7", "G9"]
+    refs: ["HLR-PLATFORM-004", "UC-KUBERNETES-001", "ADR-015"]
+
+  - id: "SCOPE-007"
+    title: "Persistent lifecycle, durability scopes, recovery, export, and owned cleanup"
+    disposition: "v1"
+    gates: ["G4", "G9"]
+    refs: ["HLR-PLATFORM-005", "ADR-012", "ADR-013"]
+
+  - id: "SCOPE-008"
+    title: "Headless execution and independent concurrent environments"
+    disposition: "v1"
+    gates: ["G8", "G9"]
+    refs: ["HLR-PLATFORM-005", "UC-HEADLESS-001", "UC-CONCURRENCY-001"]
+    note: >-
+      V1 proves that multiple independently owned Spacesuit environments can
+      run together without crossing resources, state, control, or cleanup.
+      It does not include reusable worker-pool orchestration.
+
+  - id: "SCOPE-009"
+    title: "Native macOS and Windows distribution with an open local core"
+    disposition: "v1"
+    gates: ["G2", "G3", "G9"]
+    refs: ["HLR-PLATFORM-006", "ADR-014"]
+
+  - id: "SCOPE-010"
+    title: "Recursive Spacesuit-managed environments"
+    disposition: "deferred"
+    refs: ["ADR-007"]
+
+  - id: "SCOPE-011"
+    title: "Native Linux host product and Windows containers"
+    disposition: "deferred"
+    refs: ["HLR-PLATFORM-004"]
+
+  - id: "SCOPE-012"
+    title: "Production adoption of an optional VM-backed backend candidate"
+    disposition: "deferred"
+    optional_evaluation: "WP-018"
+    release_dependency: false
+    refs: ["ADR-011"]
+
+  - id: "SCOPE-013"
+    title: "Hosted, fleet, multi-tenant, and commercial Spacesuit services"
+    disposition: "deferred"
+    condition: "Any future service is additive to the complete open local product."
+    refs: ["ADR-014"]
+
+  - id: "SCOPE-014"
+    title: "Codex TUI, app-server behavior, model API, and account service"
+    disposition: "upstream"
+    refs: ["HLR-PLATFORM-002"]
+
+  - id: "SCOPE-015"
+    title: "Container runtimes, Kubernetes control planes, AKS, source remotes, and external identity providers"
+    disposition: "upstream"
+    note: >-
+      Spacesuit owns open adapters, validation, policy compilation, and evidence;
+      it does not own provider internals or their separately accepted terms.
+
+  - id: "SCOPE-016"
+    title: "Replacement Codex TUI, model gateway, undocumented protocol, general protocol proxy, arbitrary wire rewriting, or host execution fallback"
+    disposition: "excluded"
+    refs: ["HLR-PLATFORM-001", "HLR-PLATFORM-002", "ADR-003"]
+    note: >-
+      A narrow native Rust client generated and conformance-tested against the
+      documented schema emitted by the pinned official app-server is permitted.
+      A native Rust compatibility shim may normalize only structurally
+      identified absolute-path metadata between unlike client/server platforms,
+      selected from the platform handshake and actual path syntax rather than a
+      version allowlist. It cannot rewrite arbitrary strings, proxy arbitrary
+      protocols, expose or retain raw frames, redefine Codex semantics, call the
+      model API, or emulate private protocol behavior.
+
+  - id: "SCOPE-017"
+    title: "Capability presets, named security modes, or unrelated flat grant switches"
+    disposition: "excluded"
+    refs: ["ADR-004"]
+
+  - id: "SCOPE-018"
+    title: "Implicit host-checkout import or undeclared live host view"
+    disposition: "excluded"
+    refs: ["ADR-006", "ADR-008"]
+    note: >-
+      V1 still forbids any implicit host-checkout bind, copy, snapshot, or
+      import. Exact owner-declared live host mounts are supported as explicit
+      projections in read-only or read-write mode. A read-write mount grants
+      the environment write authority over only that declared host path and
+      must be reported as expanded authority; it never qualifies for a denial
+      claim over that path.
+
+  - id: "SCOPE-019"
+    title: "Required Spacesuit account, hosted control plane, default telemetry, or proprietary first-party v1 capability"
+    disposition: "excluded"
+    refs: ["HLR-PLATFORM-006", "ADR-014"]
+
+  - id: "SCOPE-020"
+    title: "Containment against compromise of the recorded trusted computing base"
+    disposition: "excluded"
+    refs: ["ADR-005"]
+    note: >-
+      This exclusion covers a compromised owner, host controller, host or
+      backend-VM kernel, hypervisor, runtime, or selected network provider. It
+      does not weaken the v1 requirement to prove that adversarial workload
+      code, including root inside the primary environment, cannot exceed an
+      eligible resolved plan or alter its outer enforcement boundary.
+
+  - id: "SCOPE-021"
+    title: "Spacesuit-managed internal k3d or other Kubernetes clusters"
+    disposition: "deferred"
+    refs: ["ADR-015"]
+
+  - id: "SCOPE-022"
+    title: "Spacesuit environments hosted on Kubernetes"
+    disposition: "deferred"
+    refs: ["ADR-022", "WP-021"]
+    note: >-
+      WP-021 does not implement a Kubernetes Hub, Runtime Controller, pod
+      lifecycle provider, RBAC model, NetworkPolicy integration, operator, or
+      CRD. A provider-native Kubernetes realization requires a separate
+      owner-approved plan. Agent-operated external kubeconfig behavior remains
+      in v1 under SCOPE-021 and WP-012.
+
+  - id: "SCOPE-023"
+    title: "Slack-first Radio Hub for one owner and registered Spacesuit environments"
+    disposition: "v1"
+    gates: ["G1R", "G2", "G3", "G4", "G8R", "G10", "G9"]
+    refs: ["HLR-PLATFORM-007", "UC-RADIO-001", "ADR-017", "ADR-022"]
+    note: >-
+      Radio is explicitly enabled as one installation-scoped unprivileged Hub.
+      It uses a user-created Slack app, outbound Socket Mode and Web API from the
+      Hub, immutable local project-channel registration, and one private
+      authenticated bounded session per environment. Provider credentials stay
+      in Hub-only secret files; the Hub has no runtime authority. Radio does not
+      require a Spacesuit cloud service, public listener, VPN, or custom client.
+
+  - id: "SCOPE-024"
+    title: "Same-project logical agent rooms with private Slack mirrors"
+    disposition: "deferred"
+    refs: ["HLR-PLATFORM-009", "ADR-017", "ADR-021", "UC-AGENT-COLLABORATION-001", "WP-022"]
+    note: >-
+      After G10, a separately activated WP-022 may let exact Spacesuit-managed
+      top-level agents in one registered project exchange bounded ordinary text
+      in Hub logical direct/group rooms mirrored into an owner-visible private
+      Slack project communication channel. The owner may inspect and optionally
+      participate as a clearly attributed human source. Spacesuit routes and
+      displays the messages but
+      does not interpret plans, discussions, votes, reviews, or handoffs or
+      maintain orchestration state. It adds no permanent transcript archive,
+      collaboration storage system, agent migration, authority, listener,
+      direct agent network, or general framework. Cross-project rooms remain
+      default-deny and require a later accepted contract plus separate owner
+      activation.
+
+  - id: "SCOPE-025"
+    title: "Matrix, end-to-end encrypted Radio, custom Spacesuit clients, and other transports"
+    disposition: "deferred"
+    refs: ["ADR-016", "ADR-017"]
+    note: >-
+      V1 rejects unratified transport kinds and does not ship a Spacesuit web,
+      desktop, phone, or tablet client.
+
+  - id: "SCOPE-026"
+    title: "Slack service and native clients plus official Codex clients and app-server"
+    disposition: "upstream"
+    refs: ["ADR-016"]
+    note: >-
+      Spacesuit owns the local adapter, policy, authorization, reliability, and
+      evidence behavior. Slack owns its cloud service, clients, delivery and
+      retention behavior; OpenAI owns Codex, app-server, its documented
+      protocol, native Remote TUI, Codex Desktop, and Desktop SSH lifecycle.
+
+  - id: "SCOPE-027"
+    title: "Additional host architectures, operating systems, container runtimes, and general VM backends"
+    disposition: "deferred"
+    refs: ["HLR-PLATFORM-004", "ADR-011"]
+    note: >-
+      First-class native Linux hosts, Windows ARM64, Windows Server, Podman,
+      remote Docker, Colima, Lima, and general microVM or other runtime
+      backends are outside v1. The separately activated Docker Sandboxes
+      evaluation in WP-018 remains only an optional candidate evaluation and
+      does not imply support for a general microVM backend.
+
+  - id: "SCOPE-028"
+    title: "Company, foundation, separate organization, or contributor-license prerequisite"
+    disposition: "excluded"
+    refs: ["HLR-PLATFORM-006", "ADR-014"]
+    note: >-
+      V1 requires no company, foundation, separately controlled organization,
+      contributor license agreement, commercial account, or commercial
+      control plane. Normal repository hosting and the Apache-2.0 project
+      license do not create such a prerequisite.
+
+  - id: "SCOPE-029"
+    title: "Bare interactive entry and usable project initialization"
+    disposition: "v1"
+    gates: ["G2", "G3", "G9"]
+    refs: ["HLR-PLATFORM-001", "FR-HOST-CONTROL-001-COMMAND", "UC-OPEN-001"]
+    note: >-
+      Bare `spacesuit` is equivalent to resolving, creating when necessary,
+      and opening the current project's official Codex experience.
+      `spacesuit init` atomically writes the minimal `spacesuit.yaml` and
+      `.devcontainer/devcontainer.json` adapter required for both native
+      Spacesuit and VS Code Dev Containers entry. It never starts an
+      environment or writes generated runtime state into the project.
+
+  - id: "SCOPE-030"
+    title: "VS Code Dev Containers entry to the managed environment"
+    disposition: "v1"
+    gates: ["G2", "G3", "G9"]
+    refs: ["HLR-PLATFORM-001", "FR-ENVIRONMENT-002-TOOLS"]
+    note: >-
+      The checked-in project descriptor uses the ordinary VS Code Dev
+      Containers contract. Reopen in Container may create or reuse the exact
+      Spacesuit-managed primary environment and must attach to `/workspace` as
+      the declared runtime user with the same effective plan, state, and
+      processes used by Codex. It must not create a parallel development
+      container or require a Spacesuit-authored editor extension or protocol.
+
+  - id: "SCOPE-031"
+    title: "Spacesuit-authored IDE extension or IDE client"
+    disposition: "deferred"
+    refs: ["HLR-PLATFORM-001"]
+    note: >-
+      V1 provides the project-local Dev Containers descriptor and standard
+      backend facts but ships no custom Spacesuit IDE extension or alternate
+      IDE client.
+
+  - id: "SCOPE-032"
+    title: "Opt-in project-local Codex shim"
+    disposition: "v1"
+    gates: ["G2", "G3", "G9"]
+    refs: ["HLR-PLATFORM-001", "FR-HOST-CONTROL-001-COMMAND"]
+    note: >-
+      An explicit, off-by-default project-local shim may route `codex`
+      invocation into the current Spacesuit project. It is owned, inspectable,
+      removable, and scoped to that project.
+
+  - id: "SCOPE-033"
+    title: "Implicit or global replacement of the upstream Codex installation"
+    disposition: "excluded"
+    refs: ["HLR-PLATFORM-001", "ADR-003"]
+    note: >-
+      Spacesuit never shadows, replaces, edits, or removes the user's global
+      upstream Codex installation without a separate explicit future product
+      decision.
+
+  - id: "SCOPE-034"
+    title: "Spacesuit-managed registry or volume shared across environments"
+    disposition: "excluded"
+    refs: ["HLR-PLATFORM-004"]
+    note: >-
+      Provider-native volumes are owned by exactly one environment. Spacesuit
+      does not own or operate container registries; projects may use ordinary
+      external registries or create project-local services through their own
+      image and instructions. The closed sharing capability contains only named runtime
+      caches, build-cache imports, and service networks. A shared-registry or
+      shared-volume field is rejected as unknown rather than treated as a
+      dormant or implicit grant.
+
+  - id: "SCOPE-035"
+    title: "Native host control plane with one persistent primary environment container"
+    disposition: "v1"
+    gates: ["G5", "G6", "G9"]
+    refs: ["HLR-PLATFORM-003", "ADR-005", "ADR-018"]
+    note: >-
+      The native Rust host controller realizes policy outside workload
+      authority through host, backend-VM, runtime, provider, or
+      namespace-scoped kernel enforcement installed before admission. The
+      ordinary realization has one persistent primary environment container
+      and no persistent controller, firewall, DNS, gateway, or
+      engine-mediation sidecar container. A pinned short-lived provider setup
+      helper may install and verify kernel state, then exits before Codex
+      starts. Project-requested services, builds, or private-engine workloads
+      may add governed containers only after enrollment in the same verified
+      boundary.
+
+  - id: "SCOPE-036"
+    title: "Reusable worker pools leases and reset-before-reuse"
+    disposition: "deferred"
+    refs: ["FR-HOST-CONTROL-007-POOLS", "ADR-007"]
+    note: >-
+      Pool capacity, worker reuse, leases, heartbeats, expiry, quarantine,
+      queues, and reset-before-reuse are not part of the current product cut.
+      A later owner-ratified package may activate them without changing the v1
+      independent-environment isolation requirement.
+
+  - id: "SCOPE-037"
+    title: "Mediated host-engine access"
+    disposition: "deferred"
+    refs: ["FR-BACKEND-DOCKER-002-ENGINE"]
+    note: >-
+      The current provider accepts only explicit deny or raw host-engine
+      authority. Mediated selection fails before Docker mutation or credential
+      release; no proxy or partial mediation is substituted.
+
+  - id: "SCOPE-038"
+    title: "GPU assignment to Spacesuit environments"
+    disposition: "in_scope"
+    refs: ["FR-BACKEND-DOCKER-001-REALIZE"]
+    note: >-
+      GPU assignment is always explicit and preserves typed vendor, device,
+      and function grants without widening. The current provider supports
+      NVIDIA on Docker Desktop for Windows when the NVIDIA runtime is
+      discovered; unsupported vendors, runtimes, and platforms fail before
+      project mutation or credential release. Omission or explicit denial
+      assigns no GPU.
+
+  - id: "SCOPE-040"
+    title: "Single-owner multi-project Slack Mission Control"
+    disposition: "v1"
+    gates: ["G10", "G9"]
+    refs: ["HLR-PLATFORM-008", "ADR-020", "ADR-022", "UC-MISSION-CONTROL-001", "WP-021"]
+    note: >-
+      Owner-activated WP-021 implements one Radio Hub, mobile-first Slack App
+      Home, one channel per registered project, one root conversation per Codex
+      thread, separate isolated environments for parallel writers, concise task
+      reports, per-project notifications, live model/effort controls, and the
+      complete reviewed Codex textual-command catalog. Optional remote
+      environment lifecycle uses the separately provisioned bounded Runtime
+      Controller. Codex Remote remains upstream and each environment keeps one
+      authenticated loopback SSH endpoint. No Spacesuit cloud service, public
+      Socket-Mode listener, SSH router, Remote UI, multi-owner role, or
+      orchestration is added.
+
+  - id: "SCOPE-041"
+    title: "Agent orchestration, multi-owner RBAC, and broader agent teams"
+    disposition: "deferred"
+    refs: ["ADR-017", "ADR-021"]
+    note: >-
+      Mission decomposition, dependency graphs, assignment, scheduling, roles,
+      technical-decision and voting semantics, review, QA, rework, artifact
+      handoff, integration, workspace coordination, multiple human owners,
+      authority delegation, cross-project or cross-host teams, distributed
+      consensus, and fleet orchestration remain beyond WP-022. A later
+      owner-ratified orchestration package may use WP-022 messaging, but none of
+      these behaviors reserves fields, interfaces, commands, or runtime paths
+      in v1, WP-021, or WP-022.

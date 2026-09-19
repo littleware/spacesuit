@@ -1,0 +1,512 @@
+version: "1.0.0"
+status: "active"
+owner: "@emyhrer"
+updated: "2026-08-21"
+
+ratings:
+  likelihood: ["low", "medium", "high"]
+  impact: ["moderate", "high", "critical"]
+  state: ["open", "monitoring", "mitigated", "accepted", "closed"]
+
+rules:
+  - "Every open risk has one accountable owner, a concrete trigger, mitigation, stop or release condition, trace references, and a next review gate."
+  - "A passing implementation test does not close a risk until residual exposure and the accepted gate evidence are reviewed."
+  - "Critical and high residual risks cannot be waived by a work package; an owner-ratified planning decision and gate update are required."
+  - "A provider-owned limitation is still a Spacesuit release risk when a v1 outcome depends on it."
+  - "Risk evidence contains no credentials, prompt or answer bodies, attachments, private paths, or user project content."
+
+risks:
+  - id: "RISK-001"
+    title: "Official Codex remote transport changes or remains unsupported"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "The exact official native-client and environment-harness surface is experimental, renamed, incompatible, or unavailable in a required release or cell."
+    mitigation: "Source-traced TC-ACC-CODEX-001 staged feasibility, exact candidate pinning, handshake/content-selected path-metadata normalization for unlike native path syntaxes, independent process/thread observations, protected production canaries, recorded support designation, and no private-protocol fallback."
+    stop_or_release_condition: "G1 is rejected if any TC-ACC-CODEX-001 path needs private protocol maintenance, arbitrary or non-path rewriting, a version-only compatibility allowlist, sshd command interception, a second app-server, transcript replay, or host fallback; later production qualification independently blocks unsupported release behavior."
+    requirements: ["HLR-PLATFORM-002", "FR-CODEX-001-PAIR", "FR-CODEX-002-REMOTE", "FR-CODEX-005-TRANSPORT"]
+    adrs: ["ADR-003"]
+    controls: ["CTRL-SEC-002"]
+    tests: ["TC-ACC-CODEX-001", "TC-CON-CODEX-001"]
+    work_packages: ["WP-001"]
+    gates: ["G1", "G9"]
+
+  - id: "RISK-002"
+    title: "Host attachment paths are unreadable or over-broadly projected"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "An official client cannot transfer a required macOS or native-Windows attachment, or support requires an undeclared broad mount or protocol rewrite."
+    mitigation: "Production interaction, projection, security, and platform packages test initial image, clipboard, drag-and-drop, declared and denied external files, temporary paths, drive letters, Unicode, spaces, and UNC disposition on every assigned host."
+    stop_or_release_condition: "The applicable production platform gate is rejected if required attachment parity cannot be achieved through an official opaque surface and an explicit narrow projection."
+    requirements: ["FR-CODEX-002-REMOTE", "FR-CODEX-003-INTERACTIVE", "FR-PROJECTIONS-001-INPUTS"]
+    adrs: ["ADR-003", "ADR-006"]
+    controls: ["CTRL-SEC-005", "CTRL-SEC-006"]
+    tests: ["TC-SEC-PLATFORM-006"]
+    work_packages: ["WP-008", "WP-014", "WP-015"]
+    gates: ["G2", "G3", "G9"]
+
+  - id: "RISK-003"
+    title: "Native Windows behavior diverges from macOS"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "A required native-Windows CLI, path, terminal, signal, attachment, Docker Desktop, packaging, or recovery workflow lacks behavioral parity."
+    mitigation: "Native Windows participates in production gates with explicit path, named-pipe, restart, and signed-distribution evidence."
+    stop_or_release_condition: "No v1 release while any required native-Windows workflow is failed, skipped, WSL-only, or unverifiable."
+    requirements: ["FR-PLATFORM-002-PLATFORM", "NFR-PLATFORM-REL-002"]
+    adrs: ["ADR-014"]
+    controls: ["CTRL-SEC-008"]
+    tests: ["TC-ACC-PLATFORM-001"]
+    work_packages: ["WP-015", "WP-017"]
+    gates: ["G3", "G9"]
+
+  - id: "RISK-004"
+    title: "Codex authentication cannot be synchronized safely"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "The official authentication flow cannot be represented by a one-way opaque snapshot with safe refresh, permissions, redaction, and revocation."
+    mitigation: "Host-origin one-way synchronization, opaque secret handles, atomic refresh, malicious-output scans, and no import of Codex history, sessions, logs, or caches."
+    stop_or_release_condition: "The affected authentication mode remains unsupported if it requires cleartext planning, bidirectional sync, or unbounded host state."
+    requirements: ["FR-PROJECTIONS-004-SECRETS", "FR-PROJECTIONS-005-REFRESH", "NFR-PLATFORM-PRIV-001"]
+    adrs: ["ADR-009"]
+    controls: ["CTRL-SEC-001", "CTRL-SEC-005"]
+    tests: ["TC-ACC-PROJECTIONS-001", "TC-SEC-PLATFORM-005"]
+    work_packages: ["WP-008"]
+    gates: ["G4", "G9"]
+
+  - id: "RISK-005"
+    title: "Local Codex transport is exposed or its token leaks"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "A non-loopback path reaches the local transport or a transport token appears in a process, log, diagnostic, crash, evidence, or archive."
+    mitigation: "Authenticated high-entropy loopback handles, negative LAN/IPv4/IPv6 probes, rotation tests, secret scans, and no public listener."
+    stop_or_release_condition: "Any unauthenticated, LAN-reachable, or leaked-token production path rejects its platform gate and blocks release."
+    requirements: ["FR-CODEX-005-TRANSPORT", "NFR-PLATFORM-SEC-001", "NFR-PLATFORM-PRIV-001"]
+    adrs: ["ADR-003", "ADR-005"]
+    controls: ["CTRL-SEC-001", "CTRL-SEC-002", "CTRL-SEC-005"]
+    tests: ["TC-SEC-PLATFORM-002", "TC-SEC-PLATFORM-005"]
+    work_packages: ["WP-006"]
+    gates: ["G2", "G3", "G9"]
+
+  - id: "RISK-006"
+    title: "A governed workload escapes the full outer firewall"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "Any runtime, app-server, hook, service, build, private-engine, registry, or external-target origin sends or receives an undeclared packet, reaches an undeclared host/peer/control channel, changes the namespace-scoped kernel guard, or creates an ungoverned origin."
+    mitigation: "Externally installed workload-inaccessible default-drop kernel enforcement, one governed attachment path, host-native policy DNS and pass-through gateway for hostname routes, anti-spoofing, complete origin/interface inventory, hostile-root multi-protocol and alternate-channel probes, requested/effective/realized/verified comparison, and fail-closed health loss."
+    stop_or_release_condition: "Any packet or alternate-channel bypass, stale or incomplete inventory, failed-open component, or unverifiable origin rejects the containment verdict, G5, and the corresponding release claim."
+    requirements: ["FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-002-EGRESS", "FR-NETWORK-CONTROL-004-HEALTH", "NFR-PLATFORM-SEC-001"]
+    adrs: ["ADR-005", "ADR-013"]
+    controls: ["CTRL-SEC-003", "CTRL-SEC-004"]
+    tests: ["TC-SEC-PLATFORM-003", "TC-SEC-PLATFORM-004"]
+    work_packages: ["WP-009", "WP-010", "WP-011", "WP-012"]
+    gates: ["G5", "G6", "G7", "G9"]
+
+  - id: "RISK-007"
+    title: "Required model or authentication endpoint sets drift"
+    state: "open"
+    likelihood: "high"
+    impact: "high"
+    trigger: "The active provider or identity flow uses an endpoint, redirect, DNS, TLS, or refresh path that cannot be derived exactly from resolved configuration and opaque authentication mode."
+    mitigation: "Content-derived exact HTTPS routes, fail-closed endpoint validation, active uncredentialed reachability, representative negative admission checks, visible diagnostics, and the complete G9 bypass matrix."
+    stop_or_release_condition: "A release pair or provider integration is blocked if it works only with undeclared general egress."
+    requirements: ["FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-002-EGRESS", "FR-CODEX-001-PAIR"]
+    adrs: ["ADR-010", "ADR-013"]
+    controls: ["CTRL-SEC-003", "CTRL-SEC-004"]
+    tests: ["TC-SEC-PLATFORM-003"]
+    work_packages: ["WP-010", "WP-017"]
+    gates: ["G5", "G9"]
+
+  - id: "RISK-008"
+    title: "Engine or privilege grants expand authority beyond the public claim"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "Raw host-engine, private-engine, device, privilege, namespace, enforcement-admin, writable enforcement surface, or alternate control-channel access is hidden, inferred, or described as compatible with policy containment."
+    mitigation: "Explicit host-engine deny/mediated/raw, independent private-engine configuration, a closed native mediation contract with validate-enroll-then-start, closed containment disqualifiers, deterministic authority reports, and direct socket/pipe/vsock/namespace/device probes."
+    stop_or_release_condition: "Any hidden grant, omitted host-engine choice, understated authority, or verified containment verdict in the presence of a disqualifier rejects configuration or release."
+    requirements: ["FR-BACKEND-DOCKER-002-ENGINE", "FR-CONFIGURATION-POLICY-003-CAPABILITY", "FR-CONFIGURATION-POLICY-006-AUTHORITY"]
+    adrs: ["ADR-004", "ADR-005"]
+    controls: ["CTRL-SEC-008"]
+    tests: ["TC-SEC-PLATFORM-008", "TC-ACC-CONFIGURATION-POLICY-001"]
+    work_packages: ["WP-002", "WP-009", "WP-011"]
+    gates: ["G5", "G6", "G9"]
+
+  - id: "RISK-009"
+    title: "OrbStack and Docker Desktop behavior diverges"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "A mount, network, engine, shared-namespace helper, admission supervisor, namespace identity, host/provider gateway, direct-host path, automatic proxy, DNS, IPv6, host-network, sleep, restart, restore, late attachment, or enforcement outcome differs between required OrbStack and Docker Desktop cells."
+    mitigation: "Independent real cells, complete interface and control-channel inventories, externally installed kernel-policy and setup-instance-removal receipts, provider event and setting observation, external probes, component-fault tests, exact version manifests, and no shared-code or primary-container evidence collapse."
+    stop_or_release_condition: "A failed or incomplete required runtime cell blocks its platform gate; a restricted plan is rejected on any backend that cannot prove the full outer-firewall contract."
+    requirements: ["FR-PLATFORM-002-PLATFORM", "FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-002-EGRESS", "NFR-PLATFORM-REL-002", "NFR-PLATFORM-SEC-001"]
+    adrs: ["ADR-014"]
+    controls: ["CTRL-SEC-003", "CTRL-SEC-008"]
+    tests: ["TC-ACC-PLATFORM-001", "TC-SEC-PLATFORM-003", "TC-SEC-PLATFORM-008"]
+    work_packages: ["WP-010", "WP-014", "WP-015", "WP-017"]
+    gates: ["G2", "G3", "G5", "G9"]
+
+  - id: "RISK-010"
+    title: "Kubeconfig projection grants unintended cluster access"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "A broad or unsafe source is copied, an absent context falls back, a remote endpoint is rewritten, or kubeconfig bytes enter logs or retained artifacts."
+    mitigation: "Use typed bounded copy paths, reject links and missing contexts, rewrite only literal loopback hosts, preserve all remote endpoints, publish at mode 0600, and keep bytes secret-safe."
+    stop_or_release_condition: "Any source-boundary escape, fallback context, non-loopback rewrite, credential disclosure, or fresh-environment authentication failure blocks G7."
+    requirements: ["FR-KUBERNETES-TARGETS-001-PREFLIGHT", "FR-KUBERNETES-TARGETS-003-POLICY", "FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-002-EGRESS", "NFR-PLATFORM-SEC-001"]
+    adrs: ["ADR-015"]
+    controls: ["CTRL-SEC-002", "CTRL-SEC-006", "CTRL-SEC-008"]
+    tests: ["TC-ACC-KUBERNETES-TARGETS-001", "TC-CON-KUBERNETES-TARGETS-001", "TC-SEC-PLATFORM-006", "TC-SEC-PLATFORM-008"]
+    work_packages: ["WP-008", "WP-012"]
+    gates: ["G7", "G9"]
+
+  - id: "RISK-011"
+    title: "Credentials or private content leak into artifacts"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "A secret, token, private path, prompt, answer, message, or attachment enters arguments, logs, images, layers, state, export, metrics, evidence, diagnostics, or crash data."
+    mitigation: "Opaque handles, minimal lifetimes, centralized redaction, malicious-output fixtures, archive preview and consent, and full secret scans."
+    stop_or_release_condition: "Any critical leak or unexplained secret sentinel blocks the affected gate and release."
+    requirements: ["FR-PROJECTIONS-004-SECRETS", "NFR-PLATFORM-PRIV-001", "NFR-PLATFORM-SEC-002"]
+    adrs: ["ADR-005", "ADR-009"]
+    controls: ["CTRL-SEC-001", "CTRL-SEC-005", "CTRL-SEC-009"]
+    tests: ["TC-SEC-PLATFORM-005", "TC-SEC-RADIO-002", "TC-SEC-RADIO-003", "TC-SEC-PLATFORM-009"]
+    work_packages: ["WP-008", "WP-016", "WP-017", "WP-020"]
+    gates: ["G4", "G9"]
+
+  - id: "RISK-012"
+    title: "Concurrent environments or revisions collide"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "Same-project environments share or overwrite identity, ports, networks, state, credentials, leases, engines, registries, target boundaries, or cleanup scope."
+    mitigation: "Immutable IDs, global target-claim validation, deterministic allocation, locks, leases, and independent real concurrency tests."
+    stop_or_release_condition: "Any cross-environment data, authority, or destructive collision rejects G8 and release."
+    requirements: ["FR-HOST-CONTROL-005-CONCURRENCY", "FR-CONFIGURATION-POLICY-004-TARGETS"]
+    adrs: ["ADR-008", "ADR-012"]
+    controls: ["CTRL-SEC-007"]
+    tests: ["TC-SEC-PLATFORM-007", "TC-PERF-PLATFORM-002"]
+    work_packages: ["WP-005", "WP-013"]
+    gates: ["G8", "G9"]
+
+  - id: "RISK-013"
+    title: "Crash, reconciliation, or migration loses durable work"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "A process kill, host/runtime restart, partial mutation, malformed state, or migration loses acknowledged managed workspace or durable session state."
+    mitigation: "Journaled transitions, atomic receipts, immutable ownership, reconciliation, export, recovery, fault injection, and migration backups."
+    stop_or_release_condition: "Any unrecoverable acknowledged durable-state loss blocks G4 and release."
+    requirements: ["FR-HOST-CONTROL-004-DURABILITY", "FR-WORKSPACE-003-DURABILITY", "NFR-PLATFORM-REL-001"]
+    adrs: ["ADR-012", "ADR-013"]
+    controls: ["CTRL-SEC-007"]
+    tests: ["TC-ACC-HOST-CONTROL-001", "TC-CON-PLATFORM-001"]
+    work_packages: ["WP-005", "WP-016"]
+    gates: ["G4", "G9"]
+
+  - id: "RISK-014"
+    title: "Architecture or operating-system artifacts drift"
+    state: "open"
+    likelihood: "medium"
+    impact: "high"
+    trigger: "arm64 and amd64 images, macOS packages, Windows packages, or their dependency and behavior manifests cease to match."
+    mitigation: "Pinned multi-architecture manifests, signed provenance, functional parity, boundary-version tests, and real-host installation."
+    stop_or_release_condition: "An unavailable or divergent required architecture or host cell blocks its platform gate and release."
+    requirements: ["FR-ENVIRONMENT-001-IMAGES", "FR-PLATFORM-002-PLATFORM", "FR-PLATFORM-003-RELEASE"]
+    adrs: ["ADR-014"]
+    controls: ["CTRL-SEC-009"]
+    tests: ["TC-ACC-PLATFORM-001", "TC-SEC-PLATFORM-009"]
+    work_packages: ["WP-004", "WP-014", "WP-015", "WP-017"]
+    gates: ["G2", "G3", "G9"]
+
+  - id: "RISK-015"
+    title: "Scope expands into replacement clients protocols or unrelated platforms"
+    state: "monitoring"
+    likelihood: "medium"
+    impact: "high"
+    trigger: "Implementation introduces a replacement Codex UI, private protocol, required Spacesuit messaging client, unrelated runtime, or unratified platform to work around a gate."
+    mitigation: "Explicit scope dispositions, interface ownership, no-fallback ADRs, work-package front doors, and owner-ratified planning changes."
+    stop_or_release_condition: "Unratified scope cannot delay, weaken, or bypass a required gate and is removed before release."
+    requirements: ["FR-PLATFORM-001-SCOPE", "HLR-PLATFORM-002", "HLR-PLATFORM-006"]
+    adrs: ["ADR-003", "ADR-014", "ADR-016"]
+    controls: ["CTRL-SEC-009"]
+    tests: ["TC-ACC-PLATFORM-001", "TC-SEC-PLATFORM-009"]
+    work_packages: ["WP-000", "WP-017", "WP-019", "WP-020"]
+    gates: ["G0", "G1", "G1R", "G9"]
+
+  - id: "RISK-016"
+    title: "Daily-use performance misses release budgets"
+    state: "open"
+    likelihood: "medium"
+    impact: "high"
+    trigger: "Warm attach, cached cold start, status, reconnect, controller overhead, queue growth, or resource use misses its ratified budget."
+    mitigation: "Per-cell distributions, phase timing, provider-delay separation, profiling, bounded caches and queues, and release-candidate dogfood."
+    stop_or_release_condition: "A missed release-blocking budget or unbounded resource path blocks release."
+    requirements: ["NFR-PLATFORM-PERF-001", "NFR-PLATFORM-PERF-002"]
+    adrs: ["ADR-012"]
+    controls: ["CTRL-SEC-007"]
+    tests: ["TC-PERF-PLATFORM-001", "TC-PERF-PLATFORM-002"]
+    work_packages: ["WP-014", "WP-015", "WP-017", "WP-020"]
+    gates: ["G2", "G3", "G9"]
+
+  - id: "RISK-017"
+    title: "External Kubernetes access is mistaken for host or environment semantics"
+    state: "monitoring"
+    likelihood: "medium"
+    impact: "high"
+    trigger: "An external target silently emulates host mounts, hosts the Spacesuit environment, or claims unavailable local lifecycle behavior."
+    mitigation: "Separate target interface, explicit capability matrix, negative configuration tests, and target-specific workspace and ownership boundaries."
+    stop_or_release_condition: "Any silent translation of impossible host or environment behavior blocks G7 and release."
+    requirements: ["FR-KUBERNETES-TARGETS-002-BOUNDARY", "FR-PLATFORM-001-SCOPE"]
+    adrs: ["ADR-015"]
+    controls: ["CTRL-SEC-008"]
+    tests: ["TC-ACC-KUBERNETES-TARGETS-001", "TC-ACC-PLATFORM-001"]
+    work_packages: ["WP-012"]
+    gates: ["G7", "G9"]
+
+  - id: "RISK-018"
+    title: "Upgrade combines incompatible CLI image Codex state or content contracts"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "An update crosses an unsupported compatibility window, strands durable state, changes authority, or migrates public-content identity silently."
+    mitigation: "Signed compatibility manifest, preview, backups, explicit migrations, interrupted-write recovery, rollback disposition, and public-content contract tests."
+    stop_or_release_condition: "An update that strands durable data, broadens authority, or loses public identity blocks release."
+    requirements: ["NFR-PLATFORM-OPS-002", "FR-CONFIGURATION-POLICY-005-CHANGE", "FR-PLATFORM-003-RELEASE"]
+    adrs: ["ADR-010", "ADR-012"]
+    controls: ["CTRL-SEC-007", "CTRL-SEC-009"]
+    tests: ["TC-CON-PLATFORM-001", "TC-ACC-PLATFORM-001"]
+    work_packages: ["WP-016", "WP-017"]
+    gates: ["G4", "G9"]
+
+  - id: "RISK-019"
+    title: "Broad configured authority is marketed as a narrow security boundary"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "Public content, diagnostics, or evidence understate host input, engine, privilege, namespace, device, network, control-channel, or target authority, or infer containment from configuration without current proof."
+    mitigation: "Requested/effective/realized/verified authority report, closed containment disposition and disqualifier set, explicit trusted-computing-base limitations, claim manifest, external negative tests, and no named security profiles."
+    stop_or_release_condition: "Any misleading authority claim, stale or inferred containment verdict, or verified verdict with a disqualifying grant blocks documentation acceptance and release."
+    requirements: ["FR-CONFIGURATION-POLICY-006-AUTHORITY", "NFR-PLATFORM-OPS-003", "NFR-PLATFORM-SEC-001"]
+    adrs: ["ADR-004", "ADR-005"]
+    controls: ["CTRL-SEC-008"]
+    tests: ["TC-ACC-PLATFORM-002", "TC-SEC-PLATFORM-008"]
+    work_packages: ["WP-009", "WP-017"]
+    gates: ["G5", "G9"]
+
+  - id: "RISK-020"
+    title: "Authoring seed dependency or generated material contaminates product history"
+    state: "monitoring"
+    likelihood: "low"
+    impact: "high"
+    trigger: "Private authoring tooling, unapproved generated content, prohibited lineage, secret material, or incompatible license enters a product or release artifact."
+    mitigation: "Allowlisted local tooling, separate provenance, content/history/archive scans, license review, and independently authored open artifacts."
+    stop_or_release_condition: "Any prohibited or unexplained material blocks G0 and release."
+    requirements: ["HLR-PLATFORM-006", "FR-PLATFORM-003-RELEASE", "NFR-PLATFORM-SEC-002"]
+    adrs: ["ADR-001", "ADR-014"]
+    controls: ["CTRL-SEC-009"]
+    tests: ["TC-SEC-PLATFORM-009", "TC-ACC-PLATFORM-001"]
+    work_packages: ["WP-000", "WP-017"]
+    gates: ["G0", "G9"]
+
+  - id: "RISK-021"
+    title: "Host inputs are mutated or substituted silently"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "A copied or live read-only input writes back, follows an escaping link, changes source identity, or silently substitutes for the managed workspace."
+    mitigation: "Typed source and target claims, plan-before-read, read-only live views, exact copied snapshots, link rules, receipts, and host sentinels."
+    stop_or_release_condition: "Any silent host mutation, overwrite, deletion, escape, or workspace substitution blocks G4 and release."
+    requirements: ["FR-PROJECTIONS-001-INPUTS", "FR-PROJECTIONS-002-CONTEXT", "FR-WORKSPACE-004-BOUNDARY"]
+    adrs: ["ADR-006", "ADR-008"]
+    controls: ["CTRL-SEC-006"]
+    tests: ["TC-SEC-PLATFORM-006", "TC-ACC-PROJECTIONS-001"]
+    work_packages: ["WP-005", "WP-008"]
+    gates: ["G4", "G9"]
+
+  - id: "RISK-022"
+    title: "Cleanup removes unowned or retained data"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "Reset, remove, garbage collection, rollback, or stale recovery selects a resource without immutable ownership or disregards durability scope."
+    mitigation: "Ownership labels and receipts, dry-run selection, affected-scope confirmation, unowned sentinels, retention rules, and post-cleanup inventory."
+    stop_or_release_condition: "Any unowned or unauthorized durable deletion blocks the applicable gate and release."
+    requirements: ["FR-HOST-CONTROL-003-OWNERSHIP", "FR-HOST-CONTROL-006-OPERATIONS", "FR-WORKSPACE-003-DURABILITY"]
+    adrs: ["ADR-012"]
+    controls: ["CTRL-SEC-007"]
+    tests: ["TC-SEC-PLATFORM-007", "TC-ACC-HOST-CONTROL-001"]
+    work_packages: ["WP-005", "WP-016"]
+    gates: ["G4", "G9"]
+
+  - id: "RISK-023"
+    title: "Enterprise proxy TLS or private AKS assumptions fail"
+    state: "open"
+    likelihood: "medium"
+    impact: "high"
+    trigger: "A declared corporate proxy, TLS server name, exec authentication, private endpoint, or route cannot be preflighted or preserved safely."
+    mitigation: "Typed proxy and kubeconfig contracts, explicit TLS/route facts, private-endpoint failure fixtures, diagnostics, and reject-before-credential behavior."
+    stop_or_release_condition: "Unsupported enterprise networking is reported before mutation or credentials and cannot be approximated silently."
+    requirements: ["FR-NETWORK-CONTROL-002-EGRESS", "FR-KUBERNETES-TARGETS-001-PREFLIGHT", "FR-PROJECTIONS-003-KUBECONFIG"]
+    adrs: ["ADR-015"]
+    controls: ["CTRL-SEC-003", "CTRL-SEC-008"]
+    tests: ["TC-SEC-PLATFORM-003", "TC-ACC-KUBERNETES-TARGETS-001"]
+    work_packages: ["WP-008", "WP-010", "WP-012"]
+    gates: ["G5", "G7", "G9"]
+
+  - id: "RISK-024"
+    title: "Worker pools multiply secrets cost or resources without bounds"
+    state: "accepted"
+    likelihood: "medium"
+    impact: "high"
+    trigger: "Pool capacity, lease retry, credential scope, reset, idle expiry, or cleanup becomes unbounded or crosses environments."
+    mitigation: "Bounded capacity and budgets, atomic leases, least-lived credentials, reset-before-reuse, idle expiry, accounting, and owned cleanup."
+    stop_or_release_condition: "Any later activation requires a new owner-ratified package and must not weaken current independent-environment isolation."
+    requirements: ["FR-HOST-CONTROL-007-POOLS", "NFR-PLATFORM-PERF-002"]
+    adrs: ["ADR-007"]
+    controls: ["CTRL-SEC-007"]
+    tests: ["TC-PERF-PLATFORM-002", "TC-SEC-PLATFORM-007"]
+    work_packages: []
+    gates: []
+
+  - id: "RISK-025"
+    title: "Official Codex app-server lacks a required Radio operation"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "The pinned official Codex app-server or its documented generated schema cannot natively start, resume, steer, interrupt, emit progress, or return a terminal outcome."
+    mitigation: "Bounded WP-019 proof in the frozen reference cell, exact upstream binary and schema fingerprints, focused direct-operation checks, visible rejection of unproven methods, and no private-protocol fallback; WP-020/G8R qualifies production attachments, server requests, recovery, and platform cells."
+    stop_or_release_condition: "Any missing or unverifiable official operation rejects G1R and blocks WP-020; no replacement protocol is authorized."
+    requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-REL-003"]
+    adrs: ["ADR-016"]
+    controls: ["CTRL-SEC-010"]
+    tests: ["TC-ACC-CODEX-002", "TC-ACC-RADIO-001", "TC-CON-RADIO-001"]
+    work_packages: ["WP-019", "WP-020"]
+    gates: ["G1R", "G8R", "G9"]
+
+  - id: "RISK-026"
+    title: "Slack credentials or Radio content cross an unintended boundary"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "A Slack credential, provider endpoint/URL/file ID, workspace identity, or cross-binding content enters the environment; or prompt, response, approval, question, or attachment bytes escape the authorized app-server/projection channel into arguments, project files, logs, diagnostics, evidence, archives, or another binding."
+    mitigation: "Hub-only provider secrets, one narrow authenticated generation-bound environment session, Hub-authored signed interaction controls, bounded verified attachment transfer, evidence-safe digests, redaction sentinels, and cross-route boundary tests on macOS and Windows."
+    stop_or_release_condition: "Any Slack secret/provider reference crossing into app-server state outside the authorized turn, any cross-binding content, or any copy outside the explicitly authorized bounded prompt/approval/question/attachment/result channels rejects G8R or G9."
+    requirements: ["NFR-PLATFORM-SEC-003", "NFR-PLATFORM-PRIV-002"]
+    adrs: ["ADR-022"]
+    controls: ["CTRL-SEC-010", "CTRL-SEC-012"]
+    tests: ["TC-SEC-RADIO-002", "TC-SEC-RADIO-003", "TC-SEC-PLATFORM-009"]
+    work_packages: ["WP-020"]
+    gates: ["G4", "G8R", "G9"]
+
+  - id: "RISK-027"
+    title: "Remote Radio authority exceeds bounded conversation control"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "A Slack principal can change lifecycle, configuration, grants, target selection, outer destructive authority, or another thread, or an inner app-server approval is confused with outer Spacesuit authority."
+    mitigation: "One allowlisted owner, exact project/environment/thread/provider-attachment route, least-authority command model, default deny, Hub-authored signed controls for app-server-native questions and inner approvals within the frozen plan, no remote outer approval or destructive capability, and principal-isolation tests."
+    stop_or_release_condition: "Any unauthorized principal or operation reaching the agent or host rejects G8R and release."
+    requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-SEC-003", "UC-RADIO-001"]
+    adrs: ["ADR-017", "ADR-022"]
+    controls: ["CTRL-SEC-010", "CTRL-SEC-011"]
+    tests: ["TC-ACC-RADIO-001", "TC-SEC-RADIO-001"]
+    work_packages: ["WP-020"]
+    gates: ["G2", "G3", "G8R", "G9"]
+
+  - id: "RISK-028"
+    title: "Slack replay rate limits or reconnect create duplicate or lost agent work"
+    state: "open"
+    likelihood: "high"
+    impact: "high"
+    trigger: "Socket reconnect, retry-after, out-of-order delivery, duplicate logical message, changed digest for one message ID, stale history watermark, Hub crash, or partial attachment produces duplicate prompts, lost replies, wrong-thread actions, or an unbounded queue."
+    mitigation: "Stable distinct delivery/logical-message and operation IDs, hard conflict on changed content for one logical key, per-thread ordering, idempotency, bounded history reconciliation and queues, TTL, jittered retry-after handling, recovery receipts, and visible terminal outcomes."
+    stop_or_release_condition: "Unbounded, duplicate, lost, conflicting, or cross-thread work rejects G8R."
+    requirements: ["NFR-PLATFORM-REL-003", "NFR-PLATFORM-PERF-002"]
+    adrs: ["ADR-022"]
+    controls: ["CTRL-SEC-011"]
+    tests: ["TC-INT-RADIO-001", "TC-PERF-PLATFORM-002"]
+    work_packages: ["WP-020", "WP-016"]
+    gates: ["G4", "G8R", "G9"]
+
+  - id: "RISK-029"
+    title: "Slack provider outage or client behavior undermines Radio availability"
+    state: "open"
+    likelihood: "high"
+    impact: "high"
+    trigger: "Slack is unavailable, changes Socket Mode or Web API behavior, delays notifications, revokes an app, rate-limits delivery, or a host is offline or asleep."
+    mitigation: "Explicit upstream dependency disclosure, exact provider/client version evidence, protected canary, visible offline state, durable bounded per-conversation history watermark, and no claim that work continues while the host is offline."
+    stop_or_release_condition: "Spacesuit must recover safely and report provider unavailability; it cannot claim E2E availability or silently add a Spacesuit cloud relay."
+    requirements: ["NFR-PLATFORM-REL-003", "NFR-PLATFORM-OPS-003"]
+    adrs: ["ADR-022"]
+    controls: ["CTRL-SEC-011"]
+    tests: ["TC-ACC-RADIO-001", "TC-INT-RADIO-001", "TC-ACC-PLATFORM-002"]
+    work_packages: ["WP-020", "WP-016", "WP-017"]
+    gates: ["G4", "G8R", "G9"]
+
+  - id: "RISK-030"
+    title: "Slack privacy is mistaken for end-to-end encryption"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "Documentation or UI implies that Slack Radio content is private from Slack or workspace administrators, or omits retention and provider-processing boundaries."
+    mitigation: "Explicit non-E2EE disclosure, private user-owned workspace/app/channel guidance, minimum content retention, attachment expiry, public-content claim checks, and deferred E2E client scope."
+    stop_or_release_condition: "Any E2E or provider-blind privacy claim blocks documentation acceptance and release."
+    requirements: ["NFR-PLATFORM-PRIV-002", "NFR-PLATFORM-OPS-003"]
+    adrs: ["ADR-022"]
+    controls: ["CTRL-SEC-012"]
+    tests: ["TC-ACC-PLATFORM-002", "TC-SEC-RADIO-002"]
+    work_packages: ["WP-020", "WP-017"]
+    gates: ["G2", "G3", "G8R", "G9"]
+
+  - id: "RISK-031"
+    title: "A second Radio Hub writer or future collaboration path creates split authority"
+    state: "open"
+    likelihood: "medium"
+    impact: "critical"
+    trigger: "Two Hub processes sharing one installation state store write one project/environment/thread/provider-attachment route concurrently; app credentials or state are copied to another installation; or future role and consensus semantics leak into v1 implicitly."
+    mitigation: "One active fenced Hub writer per installation state store, exact principal/project/environment/thread/provider-attachment/job IDs, one provider app installation per Hub state store, explicit installation identity, and deferral of orchestration and consensus without reserved APIs."
+    stop_or_release_condition: "Any second writer within one supported local topology or any implicit collaboration behavior rejects production Radio. Cross-host reuse remains explicitly unsupported; future multi-instance support requires new scope, ADRs, requirements, interfaces, coordination authority, and gates."
+    requirements: ["HLR-PLATFORM-007", "NFR-PLATFORM-SEC-003", "NFR-PLATFORM-REL-003"]
+    adrs: ["ADR-017", "ADR-022"]
+    controls: ["CTRL-SEC-010", "CTRL-SEC-011"]
+    tests: ["TC-INT-RADIO-001", "TC-SEC-RADIO-001"]
+    work_packages: ["WP-020"]
+    gates: ["G8R", "G9"]
+
+  - id: "RISK-032"
+    title: "Single-container firewall admission or namespace lifecycle races"
+    state: "open"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "Project code or credentials run before kernel policy verification; a setup helper survives admission; a restart, restore, provider transition, or late attachment changes namespace state without re-gating; or a required provider cannot prove the lifecycle without a persistent policy sidecar."
+    mitigation: "Fresh one-use admission nonce, automatic restart disabled, pinned helper with exact namespace identity and minimal authority, atomic IPv4/IPv6 program installation, helper exit/removal proof, final capability/seccomp/device inspection, external probes, provider event monitoring, and complete re-admission after every namespace change."
+    stop_or_release_condition: "Any admission race, surviving helper, stale namespace evidence, missing provider event, bypass, or required cell that needs an unratified persistent sidecar rejects the verified verdict and blocks G5 and release."
+    requirements: ["HLR-PLATFORM-003", "FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-004-HEALTH", "FR-BACKEND-DOCKER-004-PLATFORM", "NFR-PLATFORM-SEC-001"]
+    adrs: ["ADR-005", "ADR-018"]
+    controls: ["CTRL-SEC-003", "CTRL-SEC-004", "CTRL-SEC-008"]
+    tests: ["TC-SEC-PLATFORM-003", "TC-SEC-PLATFORM-004", "TC-SEC-PLATFORM-008", "TC-ACC-BACKEND-DOCKER-001"]
+    work_packages: ["WP-010", "WP-011", "WP-014", "WP-015", "WP-017"]
+    gates: ["G5", "G6", "G9"]
+
+  - id: "RISK-033"
+    title: "Logical-room communication is misrouted duplicated or mistaken for authority"
+    state: "deferred"
+    likelihood: "high"
+    impact: "critical"
+    trigger: "A direct/group room message is attributed to another agent or human source, delivered to a non-member or other project, repeated for one recipient after retry, routed by provider identity, retained without bound, used to migrate an agent, or interpreted as an owner control or orchestration transition."
+    mitigation: "Hub-authenticated agent or route-owner source identity, Hub-owned same-project room membership and generation, provider-non-authoritative private mirrors, per-recipient stable logical-message idempotency, bounded text/group/queue/retry/expiry, Hub-only provider credentials, ordinary-content treatment, transient encrypted TTL delivery state, and negative routing/authority/migration tests."
+    stop_or_release_condition: "Any crossed non-member cross-project or duplicate recipient input, forged agent/human source, provider-selected membership, authority change, Slack credential projection, unbounded retention, collaboration storage system, permanent Spacesuit transcript, agent migration, or orchestration behavior rejects G11."
+    requirements: ["HLR-PLATFORM-009", "FR-RADIO-012-COLLABORATION", "NFR-PLATFORM-SEC-003", "NFR-PLATFORM-REL-003"]
+    adrs: ["ADR-017", "ADR-020", "ADR-021"]
+    controls: ["CTRL-SEC-010", "CTRL-SEC-011"]
+    tests: ["TC-ACC-RADIO-004", "TC-CON-RADIO-004", "TC-SEC-RADIO-005"]
+    work_packages: ["WP-022"]
+    gates: ["G11"]

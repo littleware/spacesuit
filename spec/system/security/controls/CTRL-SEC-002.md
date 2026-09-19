@@ -1,0 +1,44 @@
+---
+id: CTRL-SEC-002
+aliases: []
+type: security-control
+title: Opaque credential gating and one-way synchronization
+status: draft
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-07-20'
+satisfies_nfrs: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
+compliance: []
+scope: system
+---
+
+# CTRL-SEC-002: Opaque credential gating and one-way synchronization
+
+## Control intent
+
+Deliver only explicitly configured credentials, only after the outer boundary
+is verified, without exposing secret bytes to controller-visible channels or
+allowing environment state to mutate the host source.
+
+## Implementation guidance
+
+- Acquire only the selected source; Codex authentication imports only the
+  official host authentication file, never the complete Codex home.
+- Keep secret bytes out of configuration, plans, argv, logs, layers, dry runs,
+  diagnostics, exports, archives, and ordinary content digests.
+- Use opaque handles across module interfaces and restrictive owned storage at
+  the final environment location.
+- Gate initial delivery and refresh on readiness, realized-state inspection,
+  and all required uncredentialed negative probes.
+- Refresh atomically from a stable snapshot. Never reverse-sync environment
+  changes or infer a network grant from credential configuration.
+
+## Verification
+
+- Execute `TC-SEC-PLATFORM-002` with byte-unique secret and adjacent-file
+  sentinels on every applicable backend.
+
+## Evidence
+
+- Credential-gate receipt, restrictive-permission inspection, source/target
+  version metadata, reverse-write sentinel result, and zero-match secret scans.

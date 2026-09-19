@@ -1,0 +1,630 @@
+---
+type: feature-tasks
+feature_id: '021'
+title: Radio control plane and multi-project Mission Control
+status: review
+owners: ['@emyhrer']
+created: '2026-08-24'
+updated: '2026-09-17'
+plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
+---
+
+# Tasks: Radio control plane and multi-project Mission Control
+
+### T001 - Ratify boundaries contracts and eligible package
+- Depends on: []
+- Impacts:
+  - Requirements: [FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-PROVIDER-001]
+  - Tests: [TC-ACC-HOST-CONTROL-001, TC-ACC-RADIO-003, TC-CON-ENVIRONMENT-002, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002, TC-INT-RADIO-001]
+- Steps:
+  1. Apply ADR-022 and ADR-023, ownership, threat, interface, work-package,
+     and gate amendments.
+  2. Validate schema, traces, coverage, interfaces, and package readiness.
+- Definition of done:
+  - The package is eligible and every new authority seam has one provider, contract, and test intent.
+
+### T002 - Implement the authenticated agent-session boundary
+- Depends on: [T001]
+- Impacts:
+  - Requirements: [FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-RADIO-001-CORE]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-AGENT-DRIVER-001]
+  - Tests: [TC-CON-ENVIRONMENT-002, TC-SEC-RADIO-004]
+- Steps:
+  1. Add the bounded Rust endpoint/client and stable identity/generation handshake.
+  2. Move app-server frames and bounded attachment/result operations behind it.
+  3. Bake it into the image and remove Radio's Docker-provider dependency.
+- Definition of done:
+  - The Hub controls the exact environment through the session contract while
+    retaining no engine authority; the environment keeps only the engine
+    authority admitted by its effective project configuration and network
+    mode.
+
+### T003 - Extract the singleton foreground Hub
+- Depends on: [T002]
+- Impacts:
+  - Requirements: [FR-HOST-CONTROL-008-RADIO, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE]
+  - Specs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
+  - Interfaces: [IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
+  - Tests: [TC-INT-RADIO-001, TC-SEC-RADIO-004]
+- Steps:
+  1. Add the foreground Hub binary, protected file secrets, explicit roots, and installation stack/image.
+  2. Move resident service logic out of `spacesuit`; remove OS login autostart.
+  3. Make CLI Hub operations one-shot and verify no resident provider relay remains; the separately opted-in Fresh launch worker owns only registered native preparation.
+  4. Isolate local administration and durable state ownership from blocking
+     provider, agent-session/app-server, and Controller I/O inside the same Hub
+     process; keep one push-driven Socket Mode connection available while Radio
+     runs and perform no history or local downstream work when no environment/
+     profile exists.
+- Definition of done:
+  - One unprivileged Hub container runs Radio and has no engine or project
+    mount; its admin path remains bounded under stalled external I/O without a
+    new service or store.
+
+### T004 - Add multi-route Slack threads and Mission Control
+- Depends on: [T003]
+- Impacts:
+  - Requirements: [FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS]
+  - Specs: [SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001]
+  - Tests: [TC-ACC-RADIO-003, TC-CON-RADIO-003, TC-SEC-RADIO-004]
+- Steps:
+  1. Add one route registry around unchanged per-thread cores and migrate the test binding by re-registration.
+  2. Implement natural project-channel/thread routing and complete Codex thread/status/catalog controls.
+  3. Add App Home, concise cards, notifications, and a connect-at-any-time
+     journey in which CLI, Desktop, Remote, and Radio reach the same app-server
+     and exact thread without a prior disconnect. Connect a new client while
+     another is connected, accept either upstream coexistence or clean
+     displacement, then prove reconnect and exact-thread continuation. Also
+     prove current-thread visibility, ordinary turns, status, steer, interrupt,
+     pending-request correlation, stale-control rejection, and recovery without
+     replay. Do not use client presence as an admission condition.
+- Definition of done:
+  - One Slack connection controls two projects and several exact threads without crossing.
+
+#### T004 provider v4 continuation (2026-09-10)
+
+- Correct IFC-RADIO-PROVIDER-001/schema and the directly affected Radio design
+  and test intent; validate before implementation under the existing gates.
+- Preserve all current work and owner-view operations, strict generic identity
+  and transport capabilities, signed control provenance and native UI parity.
+- Implement explicit legacy storage decoding/current writes and preserve every
+  durable identity, uncertain outcome, deduplication entry and watermark.
+- Prove TC-CON-RADIO-001/003 and TC-SEC-RADIO-004 conformance, migration,
+  cross-target/replay rejection and lifecycle interruption with focused tests.
+- Complete T006/T007's available automated and packaging checks; record native
+  and physical-platform qualification as separate outstanding acceptance.
+
+Implementation and the available automated/packaging checks are complete. The
+[implementation validation](handoff.md#implementation-validation-2026-09-10)
+records changed files, exact commands, retained-state evidence and remaining
+native qualification. This does not accept the broader T006/T007 gate cells.
+
+#### T004 current Home and task-navigation amendment (2026-09-05)
+
+- Validate the bounded FR-RADIO-008/SPEC-RADIO-003/TC-ACC-RADIO-003 amendment
+  under the existing accepted WP-021 entry gates before runtime edits.
+- Project existing pending requests into truthful attention states; implement
+  Needs you, All work, Projects, compact Task rows, and Reply ready labels.
+- Preserve exact targets through deterministic priority/activity pagination,
+  including stale ordering rejection; expose direct authorized conversation
+  links and progressive task/project/environment detail.
+- Run focused Radio tests for attention, ordering, stale controls, Block Kit
+  bounds and missing links, then the package acceptance commands. Record native
+  iPhone and Slack Web proof separately; do not infer native proof from tests.
+
+#### T004 direct Home Answer/Review amendment (2026-09-05)
+
+- Validate the explicit transient-content bounds and overflow behavior in
+  SPEC-RADIO-003-MISSION-CONTROL, then run full canonical validation before
+  source implementation under the existing WP-021 entry gates.
+- Retain normalized request display content transiently in the existing driver
+  pending entry and project it with exact current Radio authority. Add native
+  Home Answer/Review and explicit selection among multiple pending requests,
+  using only existing normalized question/inner-approval response actions.
+- Validate exact owner, provider attachment, target, request, plan, generation,
+  writer fence, capability and Radio interaction expiry at opening and
+  submission. Preserve upstream first-response-wins and existing inner-approval
+  limits; opening or
+  dismissing a modal must not answer or consume a pending request.
+- Prove actual text/options, honest reason/command-only approval presentation,
+  stale/forged/cross-target controls, resolution races, Radio interaction
+  expiry, cache bounds and 24-hour display expiry from its own initial
+  in-memory admission. Display expiry removes no pending metadata. Home,
+  modal handling and display reconstruction cannot extend or reissue existing
+  correlations; baseline authorized upstream replay/recovery and fresh
+  correlation issuance remain unchanged, with old expired tokens invalid.
+  Prove deterministic overflow, teardown and supported replay without replay
+  or refill solely for display content. Missing content must preserve attention
+  and exact-task recovery without persistent display data,
+  provider-history reconstruction or longer outbox retention.
+- Run focused Radio tests, then required acceptance commands. Record Slack
+  Web and native iPhone evidence separately and keep unevidenced cells open.
+
+#### T004 project notification preference amendment (2026-09-06)
+
+- Review the bounded FR-RADIO-011/SPEC-RADIO-003/TC-ACC-RADIO-003/
+  TC-SEC-RADIO-004 and WP-021 spec/plan/tasks amendment, run focused schema and
+  trace checks while drafting, then pass full canonical validation before
+  source implementation under existing WP-021 entry gates.
+- Expose Off, Needs attention and Attention and completion with the saved
+  value in project detail. Authenticate the current installation's registered
+  owner while Radio is enabled; bind exact project/channel authority, selected
+  closed policy, purpose, existing expiry and current notification-control
+  revision. No environment/task/Controller readiness or downstream call is
+  required, and Off never hides Needs you attention.
+- Add only one private persisted global u64 notification-control revision to
+  existing Hub state. Checked-increment for actual policy changes, new
+  project/channel registrations and successful detachments, including local
+  administration. Use the existing state owner's whole-state compare-and-swap
+  to commit the policy/registration and revision atomically before semantic
+  success; conflicts reject and refresh without replay. No-ops, duplicates and
+  failures advance nothing; revision exhaustion fails without partial mutation.
+  An uncertain commit/reply/readback requires a fresh committed-state read,
+  never replay. Recover unauthenticated stale opaque targets through explicit
+  Projects selection/refresh without a token-target registry.
+- Apply committed policy to live delivery state without replacing route
+  services, reconnecting the app-server, changing writer fences, dropping
+  pending-request displays or interrupting/replaying work. Preserve that
+  behavior for policy-only local administration as well. Keep all existing
+  progress and authoritative-event delivery requirements unchanged.
+- Prove exact native authorization, tampered/expired/wrong-purpose selections,
+  all three values, empty/unavailable routes, no downstream calls, service and
+  pending-work continuity, no-op/duplicate/conflict cases, A-to-B-to-A,
+  same-ID detach/re-registration, other-project policy isolation, atomic-write
+  failure and u64 exhaustion. Verify legacy state defaults the missing field to
+  zero and normal restart restores the committed policy/revision; explicitly
+  record that an older strict binary cannot read the amended state in place.
+- Run focused Radio tests and the required package acceptance commands after
+  implementation. Record Slack Web and native iPhone proof separately and
+  retain only concise redacted outcomes. No new public interface, store,
+  service, dependency, per-project revision map or token registry is added.
+
+#### T004 routine progress presentation amendment (2026-09-06)
+
+- Amend only FR-RADIO-011, SPEC-RADIO-002/003, TC-ACC-RADIO-001/003 and the
+  existing WP-021 spec/plan/tasks. Run focused schema/trace checks while
+  drafting and full canonical validation before implementation under the
+  existing accepted WP-021 entry gates.
+- Remove private controller progress buffering and timed outbox staging.
+  Continue validating and accepting exact current driver events, updating
+  bounded Home snapshots and retaining final/actionable output, active-turn
+  controls and explicit owner-requested results. Deliver previously durable
+  progress with its original identity, expiry and retry rules; do not reset
+  or migrate delivery state.
+- Use only controller.rs production changes, existing colocated tests in
+  driver/controller/service/Hub as needed and the Slack guide. Add no public
+  interface, field, text cache, dependency, store, process or replacement
+  status card. Prove native final-answer input independently from progress,
+  bounded Home updates, no new progress outbox/posts after repeated events or
+  elapsed time, normal/drain paths, exact-target rejection and durable retry.
+- Run focused Radio tests and complete package acceptance commands; retain
+  only concise outcomes. Slack Web and native iPhone behavior remains a
+  separate required observation, without a guaranteed-push claim.
+
+#### T004 current descriptive notification context amendment (2026-09-06)
+
+- Amend only SPEC-RADIO-003-MISSION-CONTROL, TC-ACC-RADIO-003 and this WP-021
+  spec/plan/tasks bundle under FR-RADIO-011-NOTIFICATIONS. Review the bounded
+  footprint, run focused schema/trace checks and pass full canonical validation
+  before source implementation under the existing accepted entry gates.
+- Change only existing Radio controller.rs, driver.rs, service.rs, hub.rs and
+  slack_transport.rs production code, colocated tests and the Slack guide.
+  Refresh or clear one
+  bounded private context field before every normal, drain/Stop, recovered and
+  acquisition delivery batch using exact current project/attachment and
+  core/driver/session/thread/generation/fence authority. Use available current
+  project/task labels and the original presentation's reason; missing labels
+  are explicit. Add no context map, stored field, public interface, dependency,
+  store, process or downstream lookup.
+- Apply the SPEC's raw/escaped context bounds only after unchanged source
+  chunking. Decorate the first request, its existing block card and existing
+  file initial comment without extra messages, duplicate owner mentions,
+  altered action payloads or changed upload semantics. If context cannot fit,
+  retain the original delivery and record full contextual-preview qualification
+  as unavailable or failed for that case; do not truncate/reflow source or
+  treat this as full owner-goal completion.
+- Prove exact joins and every delivery path, missing/changed/injected labels,
+  original-event reason, native bounds and unchanged serialized envelope,
+  digest, chunk partition/IDs, metadata, expiry, actions and retry behavior.
+  Run focused Radio tests and complete package acceptance commands. Keep
+  native Slack Web/iPhone observations and unmet context cases separate from
+  automated or provider-publication results; retain only concise evidence.
+
+#### T004 ordinary formatted replies amendment (2026-09-06)
+
+- Amend only WP-021 spec/plan/tasks, FR-RADIO-002, SPEC-RADIO-002,
+  TC-ACC-RADIO-001 and the directly affected SPEC-RADIO-003 context clause.
+  Run focused schema/trace checks and full canonical validation before source
+  edits under the existing accepted entry gates.
+- Use existing slack_transport.rs, colocated tests and the Slack guide to
+  deliver supported original final text in the normal conversation with native
+  headings/lists/code/tables/links and authorized images/files. Split only at
+  native limits, preserve every source character and order, and allow multipart text
+  with existing verified attachments. Preserve inert content, mention/unfurl
+  suppression, exact targets and delivery recovery. Add no reader, summary
+  operation, arbitrary image acquisition, field, store or interface. Delegate
+  Markdown interpretation to Slack; add no parser or syntax reconstruction.
+  Remove this increment's unqualified parser implementation, its dedicated
+  tests and dependency entries from the workspace/Radio manifests and lockfile;
+  preserve independent delivery fixes and tests. Implement the minimal native
+  policy explicitly approved by the owner on 2026-09-06: prefer paragraph,
+  line or whitespace boundaries in the latter half of a fitting part and
+  otherwise use a Unicode boundary, with no trimming or reconstruction.
+  Formatting spanning messages may change. Show a part containing raw `<@`
+  or `<!` as explicitly labeled original plain text in bounded native sections;
+  other parts pass unchanged to native Markdown. Verify ordinary native
+  formatting, the literal-control exception regardless of Markdown context,
+  source completeness and order, and all actual Markdown, section and escaped
+  fallback-text limits. Keep native Web/iPhone observations distinct from tests.
+- Keep the 65,536-character final-text bound as a separate unresolved limit.
+  Touch driver.rs only if its existing out-of-bound rejection can become
+  truthful through the current failure shape; never label discarded text as a
+  complete answer. Prove actual escaped wire/block bounds and retain the
+  current file count/size/authority limits.
+- Keep durable envelope/job/command/presentation IDs unchanged. Use distinct
+  deterministic provider-part IDs for changed rendering, never a reused
+  deduplication ID for a different source slice or partition. Prefer old-outbox drain before upgrade;
+  retained delivery may repeat under the existing at-least-once guarantee.
+  Publish body parts before files complete, with no duplicate initial comment;
+  mark Delivered only after both complete without provider truncation. Test
+  rate-limit/retry, truncation warnings and restart; bounded retry may continue.
+  Run package acceptance commands and record Slack Web/native iPhone proof
+  separately without closing unproved completeness cells.
+
+#### T004 live Settings amendment (2026-09-06)
+
+- Implement the existing requested Settings behavior within this package after
+  focused amendment of WP-021 spec/plan/tasks, SPEC-RADIO-002/003 and
+  TC-ACC-RADIO-003/TC-SEC-RADIO-004, focused schema/trace checks and full
+  canonical validation. At this earlier Settings increment, keep provider-v4
+  conformance unfinished;
+  do not make global identity conversion or retained-payload migration a
+  prerequisite, and do not weaken the accepted interfaces.
+- Use the existing shared live catalog/current-thread projection and native
+  modal surfaces. Show actual model and effort, preserve catalog order, apply
+  selections independently through existing operations, explain next-turn
+  behavior and offer Close. Opening/dismissal is read-only; mutation still
+  requires durable admission. Missing, pending or uncertain facts are explicit.
+- Normalize genuine native selections as opaque correlations and resolve them
+  through shared exact current authority. Add only the plan's checked
+  per-thread revision and single bounded pending authorization record to the
+  existing snapshot. Commit consumption, stamp and stable job atomically;
+  deduplicate original logical events before single-use rejection. Reject
+  forged/stale/reused tokens, overflow and competing unsettled Settings jobs.
+  Do not require an active turn or introduce a token registry.
+- Revalidate the frozen authorization and current catalog before dispatch,
+  preserve original identities and uncertain-operation recovery, and report
+  success only after the driver's matching settings confirmation. Refresh both
+  selectors after a model change. Clear pending authorization only at terminal
+  settlement while retaining existing job/deduplication records.
+- Verify idle-thread operation, actual current effort, ordered catalogs,
+  native option/view bounds, unsupported and stale choices, every exact target,
+  unchanged choices, same-event retries, competing/replayed events, lost
+  acknowledgement, restart, failed/uncertain commit and revision exhaustion.
+  Use existing colocated tests and the guide, run complete package acceptance
+  commands, and record native Slack Web/iPhone journeys separately.
+
+### T005 - Add optional Runtime Controller and multiple environments
+
+- Depends on: [T004]
+- Impacts:
+  - Requirements: [FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-007-LIFECYCLE, FR-RADIO-009-CONCURRENT-AGENTS]
+  - Specs: [SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-001-CORE, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-ACC-HOST-CONTROL-001, TC-ACC-RADIO-003, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002]
+- Steps:
+  1. Extract the closed Controller service with exact local environment registration, fencing, and retained lifecycle.
+  2. Implement observe and retained stop of exact registered owned containers,
+     plus restart for default-allow containers. Reject default-deny restart,
+     missing compute, and every unregistered creation or override field before mutation;
+     `WP-023` owns remote default-deny restart.
+  3. Add explicit environment-instance IDs and independent state/network/session resources through local launch; register only their public route metadata for Hub control.
+  4. Hide lifecycle actions unless the Controller advertises authority.
+  5. Make stop persist exact-route unavailability and prove Hub worker
+     quiescence before runtime mutation. Implement the bounded remote-Stop
+     amendment below to interrupt exact active work automatically, drain
+     authoritative settlement and hold other work. Make relaunch
+     exact-register and revalidate readiness before reopening the route.
+  6. Make full local environment removal idempotently and generation-fenced
+     remove its exact Controller profile, Hub route/records/artifacts, and
+     Hub-owned SSH identity, including a route-absent retained profile, before
+     finalizing the inert local lifecycle record.
+- Definition of done:
+  - Disabled mode grants no Runtime Controller authority; the Hub has no engine
+    authority in either mode, agent environments retain only the authority
+    admitted by their effective project configuration and network mode, and
+    enabled mode controls locally registered existing environments and
+    separately opted-in registered Fresh creation. Remote restart is limited to
+    default-allow; default-deny restart fails closed and remains local until
+    WP-023. Retained stop and full removal have distinct, exact, retry-safe
+    outcomes.
+
+#### T005 remote Stop interruption and drain amendment (2026-09-06)
+
+The following retained-Stop amendment remains unchanged by registered Fresh;
+Fresh has its own bounded preparation and settlement below.
+
+- Amend only WP-021 spec/plan/tasks, FR-RADIO-007-LIFECYCLE,
+  SPEC-RADIO-001-CORE, SPEC-RADIO-003-MISSION-CONTROL and TC-ACC-RADIO-003.
+  Run focused schema/trace checks while drafting and full canonical validation
+  before source implementation under the existing accepted WP-021 entry gates.
+- Use the existing admitted remote Stop lifecycle and attachment identity to
+  create at most one existing durable Interrupt Radio job per attached thread.
+  Freeze the first authoritative current active target after admission through
+  the existing TargetedControl fields: optional Radio job ID, turn
+  reference/generation, app-server process generation and Radio writer fence.
+  Validate them against current active state, the exact current core/driver
+  route and Hub lifecycle job/environment authority. Persist dispatch
+  before I/O and never replay a Dispatched uncertain command or substitute a
+  new target on reconnect.
+  Recover exact orphan ingress under its original scope/digest/expiry before
+  any Radio-job recreation; skip generic ingress reconciliation on this path
+  and fail expired or mismatched records instead of replacing the attempt.
+- Keep only exact-route recovery, this Stop's interrupt, authoritative-event
+  processing and required terminal/result/outbox drain active while unavailable.
+  Hold queued, other Authorized and attachment-pending jobs unchanged, with no
+  provider history/ingress poll through the route service, attachment
+  acquisition or new/queued turn dispatch. Revalidate every held targeted
+  control's complete persisted target against the current active turn and
+  validate exact current core/driver route, session, app-server, thread, plan,
+  generation and writer-fence authority before later dispatch. Reject drift
+  before I/O; do not invent a historical per-job connection/session/plan
+  snapshot or reuse a refreshed connection to replay uncertain commands.
+- Require a fresh exact native thread read proving strict Idle and no
+  in-progress turn, current attachment/route/core synchronization, terminal
+  and pending-request drain, and live worker acknowledgement before dropping
+  drained services and sending Controller Stop. Cached Idle, NotLoaded,
+  synthesized terminal state, service absence and interrupt acknowledgement
+  alone prove nothing. Preserve normal provider delivery policy and retries
+  after required effects reach the durable outbox boundary.
+- Show Stop pending from the exact pending lifecycle job and hide/reject
+  duplicate Stop or conflicting Restart while it is pending. Successful
+  interrupt without authoritative settlement remains visibly pending under
+  existing bounds; rejected or unconfirmed attempts may durably fail and
+  permit a fresh owner Stop without reopening ordinary work. Add no settlement
+  timer or automatic replay, and grant no interruption authority to Restart,
+  generic unavailability, local stop or recovery.
+- Keep production changes within the six existing Radio source files named
+  in the plan, with focused tests in existing modules and the existing Slack
+  guide. Add no stored field, schema, public interface, dependency, store,
+  service, process or evidence system. Prove all above paths with focused
+  tests, run the package acceptance commands, and record live Slack Stop
+  separately without claiming an unobserved journey passed.
+
+### T006 - Prove recovery and strong-network separation
+- Depends on: [T005]
+- Impacts:
+  - Requirements: [FR-RADIO-007-LIFECYCLE, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+  - Specs: [SPEC-RADIO-001-CORE, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-INT-RADIO-001, TC-SEC-RADIO-004]
+- Steps:
+  1. Reconcile exact retained threads and uncertain turns without replay.
+  2. Restore Hub routes and Controller journal across independent failures.
+  3. Prove strong mode rejects raw host-engine access before mutation and prove
+     provider, unconfigured engine, controller, and cross-project denial from
+     hostile agents.
+- Definition of done:
+  - Failure and strong-network journeys preserve their declared capability and blast-radius invariants.
+
+### T007 - Qualify the complete control plane and submit gates
+- Depends on: [T006]
+- Impacts:
+  - Requirements: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001]
+  - Tests: [TC-ACC-HOST-CONTROL-001, TC-ACC-RADIO-003, TC-CON-ENVIRONMENT-002, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002, TC-CON-RADIO-003, TC-INT-RADIO-001, TC-SEC-RADIO-004]
+- Steps:
+  1. Run every qualification journey from the approved architecture plan on
+     its required venue, including uncoordinated cross-client connection,
+     reconnect, app-server-authoritative arbitration, isolated Hub admin under
+     blocked external I/O, push-driven idle behavior, stop/quiesce/relaunch,
+     and both route-present and route-absent full-removal retries.
+  2. Run workspace tests, lint, formatting, specification tooling, security, secret, packaging, and image checks.
+  3. Record one concise WP-021 result and submit corrected G8R and G10 contributions.
+- Definition of done:
+  - Every required journey is directly evidenced and no claim exceeds its proof.
+
+The 2026-09-18 release prequalification correction keeps lifecycle admission
+helpers compiled for Unix production and for unit tests on every host. Their
+production caller is Unix-only; Windows must pass the existing strict Clippy
+command without broad warning suppression. This changes one existing Rust
+source file and adds no runtime behavior, interface, state, dependency, process
+or test harness. Run the existing lifecycle admission tests on Windows and
+Linux, then the package's workspace, formatting and strict Clippy checks.
+
+### T008 - Direct Codex Remote pairing and retained phone access
+- Depends on: [T007]
+- Impacts:
+  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS]
+  - Specs: [SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-PROVIDER-001]
+  - Tests: [TC-ACC-RADIO-003]
+- Steps:
+  1. Prove the shipped app-server's direct enrollment and code issuance;
+     retain actual phone pairing as owner-deferred acceptance (2026-09-04).
+  2. Add launch-time and later CLI pairing plus authorized private Slack code delivery.
+  3. Prove retained restart, later phone reconnect, exact-thread client switching,
+     required strong-network egress, code privacy, and replay/authorization rejection.
+  4. Complete available validation and open and merge the bounded PR with the
+     owner-deferred phone acceptance cells explicitly marked unproved.
+- Definition of done:
+  - The owner can pair at launch or later through Slack and control the same
+    environment from the phone without Desktop running; concise evidence covers
+    successful return after restart with retained Codex state.
+
+### T009 - Registered Fresh creation and blank New task destinations
+- Depends on: [T005]
+- Impacts:
+  - Requirements: [HLR-PLATFORM-008, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-003-AUTHORITY, FR-RADIO-009-CONCURRENT-AGENTS]
+  - Specs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-HOST-CONTROL-002, TC-ACC-RADIO-003, TC-SEC-RADIO-004]
+- Steps:
+  1. Finish the exact registered host/template, Controller v2 and native worker
+     amendments. The worker has owner approval. Each actual Fresh launch or
+     relaunch, including a retry that launches again, reads
+     current spacesuit.yaml at its registered project path; registration does
+     not freeze that file or its filesystem directory identity. Fresh clones
+     the launch-time configured or explicitly overridden source through existing workspace behavior; ordinary Git
+     manages later branches/PRs. Pass full canonical validation before
+     source implementation and do not infer authorization from drafting.
+  2. Add the bounded native worker, protected local registration, fixed private
+     wait/claim/completion and exact matching import settlement. Reuse common
+     launch and existing native environment records, including unchanged
+     strong-network admission. Keep local admin responsive while waiting or
+     launching. Preserve existing retained registrations/receipts on upgrade.
+  3. Add shared New task creation metadata and native Fresh/Reuse controls.
+     No creation prompt or startup prompt spool exists. A blank conversation
+     uses its exact attachment reservation and waits for ordinary first input
+     after verified readiness. Persist the exact Ready reply disposition
+     and immutable provider message timestamp on existing records; filter both
+     history and delayed live input before normalization. Reconcile ambiguous
+     posts before any conflicting root update or cancellation cleanup. Preserve
+     confirmed boundaries and reconcile old root-edit attempts distinctly
+     before a fresh-session reply or exact cancellation cleanup. Cover
+     all existing selection bounds with pages.
+  4. Preserve one creation/environment and exact owned workspace through retry,
+     cancellation and uncertain recovery. A running session retains its
+     applied values during Refresh, reconnect and registration recovery;
+     an actual new launch uses current YAML. Reserve capacity before effects, reject ownership drift and
+     unknown authority, and never purge partial resources or fall back to Reuse.
+  5. Prove no creation-time model turn, ordinary first-message durability,
+     worker/Hub/Controller restart, duplicate/conflicting controls, readiness,
+     capacity, shared-files disclosure and exact cleanup ownership. Run focused
+     tests then all package acceptance commands and image/package checks.
+     Record native Slack Web/iPhone behavior separately from source/prototype.
+- Definition of done:
+  - The owner creates the environment or blank task first and sends prompts
+    only after Ready. Fresh uses one independently owned clone of its selected source and
+    Codex state through ordinary launch; Reuse uses only its selected ready
+    environment without Controller authority. Every required acceptance cell
+    has direct evidence, with no hidden prompt buffer or unproved fallback.
+
+### T010 - Separately confirmed selected-environment Delete
+- Depends on: [T005]
+- Impacts:
+  - Requirements: [HLR-PLATFORM-008, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL]
+  - Specs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-001-CORE, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-HOST-CONTROL-002, TC-ACC-RADIO-003, TC-SEC-RADIO-004]
+- Steps:
+  1. Record the owner's 2026-09-08 selected-environment decision and finish the
+     directly affected v3 contract/security/acceptance amendment. Pass full
+     canonical validation under existing accepted entry gates before source.
+  2. Add explicit Delete capability, closed v3 request/outcomes and one original
+     host claim in the existing pending journal. Preserve v1/v2 replay and let
+     only the v3 native waiter accept Delete.
+  3. Reuse native exact locks, frozen resource preview and full removal.
+     Reconcile partial effects and exact Controller/Hub/native deregistration
+     without replacing resources, losing the pending intent or widening scope.
+  4. Add separately confirmed exact Slack Delete and reuse strict active-turn
+     interruption/drain. Preserve pending/final result delivery through owned
+     route removal and reject stale/unconfirmed/conflicting actions.
+  5. Run focused meaningful tests, complete package acceptance, and matched
+     artifact builds. Prove the approved real Slack deletion of the task-owned
+     test environment while preserving project and other environments; record
+     deferred native/platform cells as unproved.
+- Definition of done:
+  - One selected environment's full owned data/runtime/registrations are absent
+    before Deleted; confirmation cancellation has no effects, duplicate/crash
+    recovery preserves one deletion, and other environments/project state remain.
+
+### T011 - Automatic project Radio setup and credential repair
+- Depends on: [T004]
+- Impacts:
+  - Requirements: [FR-RADIO-001-BINDING, FR-RADIO-002-SLACK-SOCKET, FR-HOST-CONTROL-008-RADIO]
+  - Specs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-CONFIGURATION-POLICY-001-PLAN]
+  - Interfaces: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001]
+  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003, TC-SEC-RADIO-004]
+- Steps:
+  1. Validate the owner's configured-identity, zero-interaction launch amendment.
+  2. Add owner identity configuration and the exact private-channel grant set.
+  3. Reconcile provider/project setup through bounded durable Hub state and its
+     existing live worker; automatically reuse/create and invite, then verify Ready.
+  4. Repair retained SSH material through the exact existing credential journal
+     and generation-fenced registration, preserving work and unrelated resources.
+  5. Test real local request/response paths, interrupted and repeated setup,
+     historical metadata, missing keys, conflicts, native bounds and private
+     admin responsiveness; run complete acceptance and packaging checks.
+- Definition of done:
+  - Normal launch with the supplied valid configuration requires no additional
+    action, converges on one owned channel and ready route, and preserves retained
+    work through the tested failures. Native qualification is reported separately.
+
+
+T011 implementation and available automated/packaging checks are complete.
+[Automatic launch validation](handoff.md#automatic-launch-validation-2026-09-11)
+records exact commands, recovery coverage, fixture provenance and native/live
+claims that remain unproved. This does not accept the broader release gates.
+
+### T012 - Isolate Controller connections from lifecycle execution
+- Depends on: [T005, T011]
+- Impacts:
+  - Requirements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003]
+  - Specs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-HOST-CONTROL-002]
+- Steps:
+  1. Record the reproduced service-lock contention and validate the owner's
+     bounded independent-connection amendment before implementation.
+  2. Separate bounded connection handling and committed health/quota reads
+     from one queued state owner, preserving exact completion and wait leases.
+  3. Prove blocked provider/recovery and slow-client isolation, delayed real
+     completion, lease expiry/disconnect, overload and owner-failure behavior.
+  4. Run package acceptance, build the matching Controller candidate, and
+     repeat native Windows launch before declaring PR #86 merge-ready.
+- Definition of done:
+  - Recovery and Docker work cannot cause connection contention failures;
+    registration acknowledges only its actual result, and live wait authority
+    expires independently. Native qualification remains explicit until passed.
+
+### T013 - One runtime authority and independent client connections
+- Depends on: [T005, T011, T012]
+- Impacts:
+  - Requirements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-007-LIFECYCLE, NFR-PLATFORM-REL-003]
+  - Specs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-HOST-CONTROL-002]
+- Steps:
+  1. Amend ADR-022 and direct contracts for the owner-approved authority change;
+     pass full canonical validation before implementation.
+  2. Let the Controller reconcile exact owned environment inputs and allocate
+     internal revisions; recover interrupted imports without native counters.
+  3. Discover existing app-server connections directly; retain lifecycle safety
+     only when actually starting, replacing or deleting runtime resources.
+  4. Remove Hub runtime registration, use fresh exact capabilities, and migrate
+     retained state while preserving jobs, requests, credentials and work.
+  5. Prove recovery and client behavior, run complete checks and mounted-engine
+     probes, update the PR and native verifier with remaining claims explicit.
+- Definition of done:
+  - Connections and handover require only exact endpoint/authentication/API
+    compatibility. Runtime lifecycle has one authority; ordinary reconciliation
+    needs no user repair, synchronized counter or duplicate Hub profile.
+    Required native and broader release qualification remains explicit.
+
+T013 implementation and available automated, packaging and mounted-engine checks
+are complete. [Runtime authority validation](handoff.md#one-runtime-authority-and-independent-clients-2026-09-17)
+records the migration, recovery and direct API connection evidence. The
+[native Windows result](handoff.md#native-windows-launch-passed-2026-09-18)
+now passes first/repeated launch; broader release gates are not accepted by
+these tests.
+
+The 2026-09-18 native run passed MSVC compilation and Hub installation, then
+failed at the native installation lock before Controller installation or either
+launch. Its verification tooling correction is complete under the existing
+acceptance intent: it preserves the source candidate, captures bounded current
+lock/process observations, restores pre-backup service state on every backup
+exit, and tests partial-stop, copy, restoration and post-backup installation
+failures. Protected backups remain intact and unproved Windows observations
+remain explicit. Do not add speculative product retries or treat a later
+uncontended success as identification of this failure's owner.
+The subsequent instrumented run passed on the unchanged product candidate,
+including Controller installation and both launches. The original lock holder
+remains unidentified; [issue #93](https://github.com/littleware/spacesuit/issues/93)
+keeps that investigation open without claiming a product correction. The
+[merge-readiness review](handoff.md#merge-readiness-review-2026-09-18) records
+the satisfied PR checks and the remaining release qualification separately.

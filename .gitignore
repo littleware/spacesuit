@@ -2,4 +2,8 @@
 /spacesuit.exe
 /.devcontainer/spacesuit.yaml
 /.devcontainer/.env
-/spec/
+/spec/_generated/
+/.worktrees/
+/.venv/
+__pycache__/
+*.py[cod]
