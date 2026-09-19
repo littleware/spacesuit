@@ -119,6 +119,39 @@ unfixed high/critical findings. Retain concise identities and outcomes only;
 build caches and scanner outputs are disposable. Do not publish release
 aliases or replace running user resources.
 
+## Hardened image migration
+
+Replace the runtime FROM lines in three existing Dockerfiles with pinned
+Chainguard multi-architecture inputs. Verify the upstream signatures and
+architecture manifests before selection. Map the existing utilities to Wolfi
+packages, retain GNU tool behavior where the provider relies on it, remove
+OpenSSH-generated keys before the install layer commits, and preserve the
+runtime identities and filesystem permissions. Copy the same independently
+verified Docker CLI into the minimal glibc controller image.
+
+The architecture delta is a distribution/package-source substitution: no new
+first-party code, process, persistent store, interface, or runtime authority.
+Expected authored implementation is about 100 Dockerfile/documentation lines
+across the three runtime Dockerfiles, the existing project Dockerfile, the
+candidate step label, and two guides. Existing disposable build caches and
+scanner output suffice; retain one concise WP-004 report. Existing Rust
+builder stages remain build inputs and are not shipped in runtime images.
+
+Use APK in the project Dockerfile for the existing compiler, Python validator,
+browser, and Docker tools; preserve its Rust, kubectl, and k3d selection. Add a
+migration note with an ordinary project-image example. Prior Debian runtime
+evidence remains historical until the corresponding new-image checks pass.
+
+Run the existing lifecycle, storage/recovery/deletion, authenticated app-server,
+and network-admission tests against the immutable candidate development image.
+Run both service entrypoints and private-socket health checks in owned,
+isolated containers. Verify fresh per-environment SSH keys and actual Codex
+initialize/config-read on both architectures. Build the migrated self-host
+Dockerfile and execute its declared tools. Scan all six runtime images with
+unfixed high/critical findings included, inspect base layers for private keys,
+and record native versus emulated coverage. No release alias is published and
+no live user service is replaced. Cleanup uses exact task-owned identities.
+
 ## Risks
 
 - Mutable tag drift: use a local immutable result until explicit refresh.

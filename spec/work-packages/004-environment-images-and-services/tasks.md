@@ -37,7 +37,7 @@ plan_ref: spec/work-packages/004-environment-images-and-services/plan.md
 - Steps:
   1. Resolve or explicitly refresh one compatible immutable local image.
   2. Prepare stable project environment ID, runtime user, and optional limits.
-  3. Keep the maintained project-agnostic Debian 13 slim base multi-architecture,
+  3. Keep the maintained project-agnostic Chainguard Wolfi base multi-architecture,
      include only Codex and broadly useful generic utilities, and record its
      versioned compatibility facts.
   4. Install the bounded Rust commit-attribution helper in that image.
@@ -132,3 +132,21 @@ plan_ref: spec/work-packages/004-environment-images-and-services/plan.md
 - Definition of done:
   - Default SSH keys are absent from every base-image layer and required per-environment SSH behavior still works.
   - Available OS fixes and the verified current embedded Docker CLI are installed; remaining scan findings retain their blocking disposition.
+
+### T008 - Migrate and qualify the three Chainguard runtime images
+
+- Depends on: ["T007"]
+- Impacts:
+  - Requirements: ["FR-ENVIRONMENT-001-IMAGES", "FR-ENVIRONMENT-002-TOOLS", "NFR-PLATFORM-SEC-002"]
+  - Specs: ["SPEC-ENVIRONMENT-001-DEFINITION"]
+  - Interfaces: []
+  - Tests: ["TC-CON-ENVIRONMENT-001", "TC-ACC-ENVIRONMENT-001"]
+- Steps:
+  1. Verify and pin both architectures of the selected Chainguard inputs.
+  2. Replace all three runtime bases while preserving required tools, identities, permissions, and the complete official Codex package.
+  3. Migrate the existing self-host Dockerfile and customization guide to APK.
+  4. Build and scan all six runtime images; run actual lifecycle, storage/recovery, network, app-server, SSH, and service checks plus self-host tool verification.
+  5. Run package acceptance commands, record concise results and unresolved coverage, and clean only exact owned resources.
+- Definition of done:
+  - Both architectures preserve the current runtime contract and all six complete images pass high/critical and secret scans.
+  - Custom-image and self-host tools execute in the migrated environment; no release or physical-platform verdict is inferred.
