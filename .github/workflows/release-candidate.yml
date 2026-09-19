@@ -162,7 +162,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build the pinned Debian 13 slim image
+      - name: Build the pinned Chainguard development image
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -205,6 +205,56 @@ jobs:
           sbom: true
           tags: ${{ steps.identity.outputs.runtime_controller_tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
+
+      - name: Verify native candidate executables and fresh SSH identity
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        shell: bash
+        env:
+          BASE_IMAGE: ${{ steps.identity.outputs.tags }}
+          HUB_IMAGE: ${{ steps.identity.outputs.radio_hub_tags }}
+          CONTROLLER_IMAGE: ${{ steps.identity.outputs.runtime_controller_tags }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none "$HUB_IMAGE" --help
+          docker run --rm --network none "$CONTROLLER_IMAGE" --help
+          docker run --rm --network none --entrypoint /usr/local/bin/docker "$CONTROLLER_IMAGE" --version
+          docker run --rm --interactive --read-only --network none \
+            --tmpfs /tmp:mode=1777 \
+            --tmpfs /home/developer/.ssh:uid=1000,gid=1000,mode=0700 \
+            --entrypoint /bin/bash "$BASE_IMAGE" -s <<'SSH'
+          set -euo pipefail
+          test "$(id -u)" = 1000
+          test -z "$(find /etc/ssh -maxdepth 1 -name 'ssh_host_*_key*' -print)"
+          mkdir -m 700 /home/developer/.ssh/qualification
+          cd /home/developer/.ssh/qualification
+          ssh-keygen -q -t ed25519 -N '' -f host
+          ssh-keygen -q -t ed25519 -N '' -f client
+          cp client.pub authorized_keys
+          chmod 600 authorized_keys
+          printf '%s ' '[127.0.0.1]:2222' > known_hosts
+          cat host.pub >> known_hosts
+          /usr/sbin/sshd -D -e -f /dev/null -p 2222 \
+            -oListenAddress=127.0.0.1 -oHostKey="$PWD/host" -oPidFile="$PWD/pid" \
+            -oAuthorizedKeysFile="$PWD/authorized_keys" -oAllowUsers=developer \
+            -oAuthenticationMethods=publickey -oPubkeyAuthentication=yes \
+            -oPasswordAuthentication=no -oKbdInteractiveAuthentication=no \
+            -oPermitRootLogin=no -oUsePAM=no -oStrictModes=yes \
+            -oDisableForwarding=yes -oPermitTunnel=no -oLogLevel=ERROR &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in 1 2 3 4 5; do
+            if ssh -F /dev/null -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none \
+              -oStrictHostKeyChecking=yes -oUserKnownHostsFile="$PWD/known_hosts" \
+              -oConnectTimeout=2 -i client -p 2222 developer@127.0.0.1 \
+              'test "$(id -u)" = 1000 && codex --version && getent passwd developer'; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          SSH
 
   image:
     name: Assemble and scan every candidate platform

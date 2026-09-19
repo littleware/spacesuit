@@ -16,7 +16,7 @@ project-specific toolchain.
 
 Put the project's operating-system packages, language runtimes, compilers,
 debuggers, browsers, infrastructure clients, and other stable tools in
-`.devcontainer/Dockerfile` by extending that base. The same Debian 13 slim
+`.devcontainer/Dockerfile` by extending that base. The same Chainguard Wolfi
 runtime and image contract are used in default-allow and default-deny modes:
 
 ```dockerfile
@@ -24,13 +24,18 @@ FROM ghcr.io/littleware/spacesuit:latest
 
 USER root
 
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends build-essential cmake \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache build-base cmake
 
 WORKDIR /workspace
 USER developer
 ```
+
+The maintained base now uses Wolfi's `apk` package manager. Before adopting
+this image in an existing project, replace Debian `apt`/`dpkg` commands and
+Debian-specific package sources with the corresponding Wolfi packages. Update
+and rebuild the project Dockerfile explicitly; running environments keep their
+existing immutable image until refreshed. Wolfi uses glibc and supports both
+Linux AMD64 and ARM64. There is no automatic package-manager translation.
 
 The Dockerfile owns its `FROM` line. Spacesuit injects no hidden base argument.
 The adjacent `.devcontainer/spacesuit.compose.yaml` is the sole image authority

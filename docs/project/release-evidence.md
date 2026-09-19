@@ -26,7 +26,10 @@ cover:
 - Slack Radio ordinary turns, status, steer, interrupt, and independent
   verification of the requested workspace effects.
 
-These results qualify those journeys for this candidate; they do not imply
+These results refer to the Debian candidate that was exercised. The replacement
+Chainguard images must pass their own corresponding runtime checks before
+that evidence can be claimed for them. These results qualify those journeys
+for the tested candidate; they do not imply
 that unrelated combinations or untested behavior have passed.
 
 Physical macOS conformance is deferred. Hosted macOS builds and package smoke

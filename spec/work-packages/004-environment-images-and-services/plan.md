@@ -131,9 +131,9 @@ verified Docker CLI into the minimal glibc controller image.
 
 The architecture delta is a distribution/package-source substitution: no new
 first-party code, process, persistent store, interface, or runtime authority.
-Expected authored implementation is about 100 Dockerfile/documentation lines
+Expected authored implementation is about 160 Dockerfile/documentation lines
 across the three runtime Dockerfiles, the existing project Dockerfile, the
-candidate step label, and two guides. Existing disposable build caches and
+candidate native-runtime smoke step, and two guides. Existing disposable build caches and
 scanner output suffice; retain one concise WP-004 report. Existing Rust
 builder stages remain build inputs and are not shipped in runtime images.
 
@@ -144,6 +144,10 @@ evidence remains historical until the corresponding new-image checks pass.
 
 Run the existing lifecycle, storage/recovery/deletion, authenticated app-server,
 and network-admission tests against the immutable candidate development image.
+The existing native AMD64/ARM64 candidate jobs also prove public-key-only SSH
+with fresh keys and run the service executables. This covers OpenSSH's native
+seccomp behavior, which cannot be qualified by ARM64 user-mode emulation on
+the Windows AMD64 host. Keep OpenSSH sandboxing enabled.
 Run both service entrypoints and private-socket health checks in owned,
 isolated containers. Verify fresh per-environment SSH keys and actual Codex
 initialize/config-read on both architectures. Build the migrated self-host
