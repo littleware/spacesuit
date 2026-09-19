@@ -139,7 +139,10 @@ builder stages remain build inputs and are not shipped in runtime images.
 
 Use APK in the project Dockerfile for the existing compiler, Python validator,
 browser, and Docker tools; preserve its Rust, kubectl, and k3d selection. Add a
-migration note with an ordinary project-image example. Prior Debian runtime
+migration note with an ordinary project-image example. Pin the self-host
+Dockerfile and example to the scanned Wolfi candidate digest while release
+aliases still select Debian; do not promote an alias to make APK builds work.
+Prior Debian runtime
 evidence remains historical until the corresponding new-image checks pass.
 
 Run the existing lifecycle, storage/recovery/deletion, authenticated app-server,

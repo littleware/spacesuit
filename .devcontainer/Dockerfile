@@ -2,7 +2,8 @@
 
 FROM rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS rust-toolchain
 
-FROM ghcr.io/littleware/spacesuit:latest
+# Scanned Wolfi candidate; release aliases move only after WP-017 qualification.
+FROM ghcr.io/littleware/spacesuit@sha256:175e43fccaf8db69f5f5eb46a1057a5285c3fc7b1686051a054a3dc1ed1f5f5d
 
 ARG TARGETARCH
 ARG K3D_VERSION=v5.9.0
