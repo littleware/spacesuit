@@ -70,6 +70,9 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
      checks first, then the deferred macOS cells when suitable hosts are
      available; record partial scope without an aggregate release verdict.
   2. Record concise secret-free commands, versions, outcomes, required skips, and failures in the package report.
+     The [local Chainguard prequalification report](../../reports/work-packages/WP-017/local-chainguard-2026-09-18.md)
+     records the additional Windows runtime checks and owner-deferred registry
+     qualification; it is partial evidence, with no G9 verdict.
   3. Update owned public-content records and shared claim aggregation, then
      validate the final README, page map, examples, assets, and evidence
      bindings without adding a maturity note or legend.
