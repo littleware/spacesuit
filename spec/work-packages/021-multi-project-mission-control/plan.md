@@ -17,7 +17,7 @@ rollout_strategy: replacement-before-release
 
 ## Hardened-image runtime qualification correction
 
-Amend only the existing Hub verification predicate and its colocated tests in
+Amend the existing Hub verification predicate and its colocated tests in
 `crates/spacesuit-provider-docker/src/provider.rs`. Require exactly one PATH
 entry and permit at most one exact image CA variable; do not accept arbitrary
 environment values or weaken other runtime checks. Add cases for Wolfi,
@@ -25,6 +25,8 @@ duplicate entries, missing PATH, substituted certificate paths and unexpected
 variables. No additional process, component, dependency or persistent data is
 needed. Validate this bounded package amendment before implementation, then
 run the provider tests and native installation replacement/reconnection replay.
+Use the portable `rm -f` option for ephemeral SSH-key cleanup in the existing
+`docker_foundation_smoke.rs` replay; retain its deletion and absence assertions.
 Retain concise results in the existing WP-021 report directory and return the
 result to WP-017 qualification.
 
