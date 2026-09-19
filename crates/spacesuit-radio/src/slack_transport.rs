@@ -5010,7 +5010,10 @@ impl SlackSocketDelivery {
                 .filter(|value| !value.is_empty() && value.len() <= 255)
                 .ok_or_else(|| malformed_provider("Slack attachment has no bounded media type"))?;
             if executable_media_type(mimetype)
-                || file.get("mode").and_then(Value::as_str) != Some("hosted")
+                || !matches!(
+                    file.get("mode").and_then(Value::as_str),
+                    Some("hosted" | "snippet")
+                )
                 || file.get("is_external").and_then(Value::as_bool) == Some(true)
             {
                 return Err(provider_error(
@@ -11173,7 +11176,7 @@ mod tests {
 
     #[test]
     fn attachment_event_becomes_a_durable_intent_without_downloading() {
-        let text = json!({
+        let mut event = json!({
             "type": "events_api",
             "envelope_id": "delivery-file-1",
             "payload": {
@@ -11197,29 +11200,65 @@ mod tests {
                     }]
                 }
             }
-        })
-        .to_string();
-        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&text).unwrap() else {
-            panic!("expected a delivery");
-        };
-        assert!(delivery.has_attachments());
-        let intent = delivery
-            .normalize_attachment_intent(
-                &binding(),
-                &id("B123"),
-                RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
-            )
-            .unwrap();
-        assert_eq!(intent.attachments.len(), 1);
-        assert_eq!(intent.attachments[0].display_label, "attachment-1");
-        assert_eq!(intent.attachments[0].declared_byte_length, 12);
-        assert!(
-            std::str::from_utf8(intent.provider_payload())
-                .unwrap()
-                .contains("url_private_download")
-        );
+        });
+        for mode in ["hosted", "snippet"] {
+            event["payload"]["event"]["files"][0]["mode"] = json!(mode);
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&event.to_string()).unwrap()
+            else {
+                panic!("expected a delivery");
+            };
+            assert!(delivery.has_attachments());
+            let intent = delivery
+                .normalize_attachment_intent(
+                    &binding(),
+                    &id("B123"),
+                    RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                )
+                .unwrap();
+            assert_eq!(intent.attachments.len(), 1);
+            assert_eq!(intent.attachments[0].display_label, "attachment-1");
+            assert_eq!(intent.attachments[0].declared_byte_length, 12);
+            assert!(
+                std::str::from_utf8(intent.provider_payload())
+                    .unwrap()
+                    .contains("url_private_download")
+            );
+        }
 
-        let control = text
+        for (field, value) in [
+            ("mode", json!("external")),
+            ("mode", json!("post")),
+            ("mode", json!("unknown")),
+            ("mode", Value::Null),
+            ("is_external", json!(true)),
+            ("mimetype", json!("application/x-executable")),
+            (
+                "url_private_download",
+                json!("https://example.com/private-file"),
+            ),
+        ] {
+            let mut invalid_event = event.clone();
+            invalid_event["payload"]["event"]["files"][0][field] = value;
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&invalid_event.to_string()).unwrap()
+            else {
+                panic!("expected a delivery");
+            };
+            assert!(
+                delivery
+                    .normalize_attachment_intent(
+                        &binding(),
+                        &id("B123"),
+                        RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+                    )
+                    .is_err(),
+                "invalid attachment field {field} was accepted"
+            );
+        }
+
+        let control = event
+            .to_string()
             .replace("\"type\":\"message\"", "\"type\":\"app_mention\"")
             .replace("inspect this", "<@B123> status");
         let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&control).unwrap() else {
@@ -13444,7 +13483,7 @@ mod tests {
                     "id": "F123",
                     "size": 12,
                     "mimetype": "text/plain",
-                    "mode": "hosted",
+                    "mode": "snippet",
                     "is_external": false,
                     "url_private_download": "https://files.slack.com/files-pri/T123-F123/content"
                 }]
