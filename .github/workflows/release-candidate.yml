@@ -253,7 +253,7 @@ jobs:
           ready=0
           for attempt in 1 2 3 4 5; do
             if ssh-keyscan -T 2 -t ed25519 -p 2222 127.0.0.1 > observed_keys 2>/dev/null \
-              && test "$(awk '{print $2 " " $3}' observed_keys)" = "$(cut -d ' ' -f 1,2 host.pub)" \
+              && test "$(awk '$1 !~ /^#/ {print $2 " " $3}' observed_keys)" = "$(cut -d ' ' -f 1,2 host.pub)" \
               && ssh -F /dev/null -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none \
               -oStrictHostKeyChecking=yes -oUserKnownHostsFile="$PWD/known_hosts" \
               -oConnectTimeout=2 -i client -p 2222 developer@127.0.0.1 \
