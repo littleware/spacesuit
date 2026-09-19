@@ -5,11 +5,29 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-17'
+updated: '2026-09-18'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
 # Tasks: Radio control plane and multi-project Mission Control
+
+### T014 - Qualify the hardened Hub runtime environment
+- Depends on: [T013]
+- Impacts:
+  - Requirements: [FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-007-LIFECYCLE, NFR-PLATFORM-SEC-003]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-RADIO-001-CORE]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001]
+  - Tests: [TC-CON-ENVIRONMENT-002, TC-ACC-RADIO-003, TC-SEC-RADIO-004]
+- Steps:
+  1. Validate the bounded correction for the reproduced native image mismatch.
+  2. Accept the single image-owned CA variable and prove all other environment
+     deviations remain rejected through the existing Hub identity tests.
+  3. Replace and recover the native Hub using its local hardened image; prove
+     recorded project connections recover, then replay the affected journeys.
+- Definition of done:
+  - The approved image passes exact runtime verification and connection
+    recovery without admitting arbitrary variables or weakening authority.
+    Remaining release failures stay explicit.
 
 ### T001 - Ratify boundaries contracts and eligible package
 - Depends on: []
