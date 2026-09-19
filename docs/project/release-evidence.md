@@ -57,8 +57,11 @@ belong to the new attempt. Assembly fails if either input is unavailable.
 
 When candidate publication is enabled, each of the six immutable platform
 images is scanned for OS/library vulnerabilities and secrets. Unfixed
-high/critical findings fail the checks. A build-only run does not perform
-registry scans and is not a qualification result. Windows archives produced
+high/critical findings fail the checks. Build-only runs load and scan all three
+images on each native runner and exercise fresh SSH keys and host-key scanning
+without registry publication. They produce runtime prechecks; published artifact
+digests, provenance and SBOM attestations still require separate verification.
+Windows archives produced
 by this workflow remain explicitly unsigned prechecks.
 
 Final publication requires the exact qualified artifacts, signatures and Mac

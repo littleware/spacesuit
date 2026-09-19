@@ -150,7 +150,9 @@ and network-admission tests against the immutable candidate development image.
 The existing native AMD64/ARM64 candidate jobs also prove public-key-only SSH
 with fresh keys, readiness key scanning, Hub key generation/recovery and the
 service executables. Build-only jobs load their local images and run these
-same probes without publishing to a registry. This covers OpenSSH's native
+same probes and all three high/critical and secret scans without publishing
+to a registry. Provenance and SBOM attestations remain required for publication;
+the runner's local Docker exporter does not retain them. This covers OpenSSH's native
 seccomp behavior, which cannot be qualified by ARM64 user-mode emulation on
 the Windows AMD64 host. Keep OpenSSH sandboxing enabled.
 Run both service entrypoints and private-socket health checks in owned,
