@@ -2,7 +2,8 @@
 
 FROM rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS rust-toolchain
 
-FROM ghcr.io/littleware/spacesuit:latest
+# Scanned Wolfi candidate; release aliases move only after WP-017 qualification.
+FROM ghcr.io/littleware/spacesuit@sha256:175e43fccaf8db69f5f5eb46a1057a5285c3fc7b1686051a054a3dc1ed1f5f5d
 
 ARG TARGETARCH
 ARG K3D_VERSION=v5.9.0
@@ -18,30 +19,17 @@ ENV PATH="/usr/local/cargo/bin:/home/developer/.cargo/bin:${PATH}"
 ENV RUSTUP_HOME=/usr/local/rustup
 ENV CARGO_HOME=/home/developer/.cargo
 
-RUN export DEBIAN_FRONTEND=noninteractive \
-    && apt-get update \
-    && apt-get install --yes --no-install-recommends \
-        build-essential \
+RUN apk add --no-cache \
+        build-base \
         chromium \
-        python3 \
-        python3-jsonschema \
-        python3-referencing \
-        python3-venv \
-        python3-yaml \
-    && install -d -m 0755 /etc/apt/keyrings \
-    && curl --fail --silent --show-error --location \
-        https://download.docker.com/linux/debian/gpg \
-        --output /etc/apt/keyrings/docker.asc \
-    && chmod a+r /etc/apt/keyrings/docker.asc \
-    && . /etc/os-release \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
-        > /etc/apt/sources.list.d/docker.list \
-    && apt-get update \
-    && apt-get install --yes --no-install-recommends \
-        docker-buildx-plugin \
-        docker-ce-cli \
-        docker-compose-plugin \
-    && rm -rf /var/lib/apt/lists/* \
+        docker-cli \
+        docker-cli-buildx \
+        docker-compose \
+        python-3.12 \
+        py3.12-jsonschema \
+        py3.12-pip \
+        py3.12-referencing \
+        py3.12-pyyaml \
     && rustup component add clippy rustfmt \
     && printf '%s\n' \
         'export PATH="/usr/local/cargo/bin:/home/developer/.cargo/bin:${PATH}"' \

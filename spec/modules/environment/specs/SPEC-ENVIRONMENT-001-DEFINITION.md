@@ -7,7 +7,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-28'
+updated: '2026-09-18'
 implements:
 - FR-ENVIRONMENT-001-IMAGES
 - FR-ENVIRONMENT-002-TOOLS
@@ -29,7 +29,7 @@ related_adrs: [ADR-005, ADR-010, ADR-012, ADR-014, ADR-015, ADR-018]
 
 ## Overview
 
-The environment module provides one compatible project-agnostic Debian 13 slim
+The environment module provides one compatible project-agnostic Chainguard Wolfi
 base and selects one project image built directly above it. It prepares only
 the stable identity, runtime user, and optional limits needed to realize one
 complete development container. The base owns Codex and broadly useful generic
@@ -43,10 +43,13 @@ utilities; the project image owns the project toolchain.
 
 ## Detailed behavior
 
-1. Publish the maintained project-agnostic Debian 13 slim base for Linux
+1. Publish the maintained project-agnostic Chainguard Wolfi base for Linux
    `amd64` and `arm64`, with Codex, the versioned image contract, and only
    broadly useful development utilities. It contains no language, compiler,
-   Docker, Kubernetes, or project-specific toolchain.
+   Docker, Kubernetes, or project-specific toolchain. Project customization
+   uses Wolfi APK packages; the maintained image exposes no APT compatibility
+   layer. The separate Hub uses Wolfi and the Controller uses glibc-dynamic,
+   preserving their existing runtime authorities and service contracts.
 2. Use the committed Compose `spacesuit` service as the one image authority
    for native launch and Dev Containers.
 3. On ordinary launch, inspect the local service image first and pull only when

@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-18'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-002]
@@ -19,7 +19,7 @@ applies_nfr: [NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-002]
 
 ## Requirement statement
 
-The system SHALL provide one maintained project-agnostic Debian 13 slim Linux
+The system SHALL provide one maintained project-agnostic Chainguard Wolfi Linux
 amd64/arm64 base image and use the committed Compose `spacesuit` service as the
 sole project-image authority for native launch and VS Code Dev Containers. The
 base SHALL contain Codex and broadly useful development utilities, but no

@@ -6,17 +6,15 @@ COPY crates ./crates
 COPY schemas ./schemas
 RUN cargo build --locked --release --package spacesuit-radio --bin spacesuit-radio-hub
 
-FROM debian:13-slim
+FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d
 
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes \
-    && apt-get install --yes --no-install-recommends ca-certificates openssh-client tini \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 spacesuit \
-    && useradd --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin spacesuit \
-    && install -d -o spacesuit -g spacesuit -m 0700 \
-        /var/lib/spacesuit/state \
-        /var/lib/spacesuit/secrets
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates openssh-client tini \
+    && addgroup -g 10001 spacesuit \
+    && adduser -D -H -u 10001 -G spacesuit -h /nonexistent -s /sbin/nologin spacesuit \
+    && mkdir -p /var/lib/spacesuit/state /var/lib/spacesuit/secrets \
+    && chown -R 10001:10001 /var/lib/spacesuit \
+    && chmod 0700 /var/lib/spacesuit/state /var/lib/spacesuit/secrets
 
 COPY --from=build /src/target/release/spacesuit-radio-hub /usr/local/bin/spacesuit-radio-hub
 

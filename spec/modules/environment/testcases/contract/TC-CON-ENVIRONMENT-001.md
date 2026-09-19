@@ -56,6 +56,15 @@ automated_by: []
    identity. Scan both architectures of all three images, retain unresolved
    findings, and do not infer a release verdict from successful builds.
 
+10. Verify the selected Chainguard signatures and platform manifests. Execute
+    required utilities, read-only service health, fresh SSH identities, and
+    actual Codex initialize/config-read in both resulting architectures.
+    Exercise existing lifecycle, storage recovery/deletion, authenticated
+    reconnect, and network-admission tests against the candidate base. Build
+    the APK-based project Dockerfile and execute its Rust, Python validation,
+    browser, Docker/Compose/Buildx, kubectl, and k3d tools. Record native versus
+    emulated evidence and all remaining qualification gaps.
+
 ## Expected results
 
 - Consumers accept only the two current closed shapes with consistent typed

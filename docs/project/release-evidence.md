@@ -26,8 +26,15 @@ cover:
 - Slack Radio ordinary turns, status, steer, interrupt, and independent
   verification of the requested workspace effects.
 
-These results qualify those journeys for this candidate; they do not imply
-that unrelated combinations or untested behavior have passed.
+These results refer to the Debian candidate that was exercised. The replacement
+Chainguard candidate has separately passed native AMD64/ARM64 builds and SSH,
+all six high/critical and secret scans, service health checks, and native
+Windows authenticated app-server reconnect, storage-mode deletion/recovery,
+and replacement network-admission tests. Its project toolchain builds and
+executes on AMD64. These checks do not carry forward the Debian candidate's
+CLI/Desktop/Slack journeys or qualify unrelated combinations. The exact inputs,
+commands, results, and limitations are recorded in the tracked WP-004
+`chainguard-migration-2026-09-18.md` report.
 
 Physical macOS conformance is deferred. Hosted macOS builds and package smoke
 checks may catch build and packaging defects, but they do not substitute for

@@ -40,7 +40,7 @@ without inventing a second description of the project's Docker environment. The 
 sole project-image authority for native launch and VS Code Dev Containers.
 Ordinary launch must be fast and never build.
 
-WP-004 owns the maintained project-agnostic Debian 13 slim base, immutable
+WP-004 owns the maintained project-agnostic Chainguard Wolfi base, immutable
 project-image resolution, the small project-bound runtime definition, and the
 safe opt-in Compose build path. Provider lifecycle and security controls remain
 in their owning packages.
@@ -147,7 +147,27 @@ host keys, and rescan all six image/platform pairs. Remaining high/critical
 findings stay visible and release-blocking; no ignore rule, unapproved
 distribution change, or security waiver is part of this amendment.
 
-- Owned surfaces: images/**, crates/spacesuit-core/src/environment/**, crates/spacesuit-provider-docker/src/environment_build.rs, crates/spacesuit-provider-docker/src/lib.rs, spec/reports/work-packages/WP-004/**
+- Owned surfaces: .devcontainer/Dockerfile, .github/workflows/release-candidate.yml, docs/guides/custom-environment.md, docs/project/release-evidence.md, images/**, crates/spacesuit-core/src/environment/**, crates/spacesuit-provider-docker/src/environment_build.rs, crates/spacesuit-provider-docker/src/lib.rs, spec/reports/work-packages/WP-004/**
+
+## Owner-approved hardened runtime images (2026-09-18)
+
+The owner approved migration of all three runtime images to Chainguard after
+current Debian updates and Docker's public hardened Debian packages retained
+the blocking findings. This supersedes T007's distribution-preservation limit.
+Use pinned, signature-verified Chainguard Wolfi for the development base and
+Radio Hub, and Chainguard glibc-dynamic for the Runtime Controller. Preserve
+both Linux architectures, the complete verified official Codex package,
+existing generic utilities, runtime users, immutable image contract, and all
+existing admission, SSH, network, storage, and service behavior.
+
+Project customization now uses Wolfi APK packages. Migrate Spacesuit's own
+project Dockerfile and document the package-manager change for other projects;
+provide no hidden APT compatibility layer. Runtime refresh remains explicit
+and existing user environments are not replaced during qualification.
+Qualify the complete resulting images, including installed packages and copied
+binaries, with all six high/critical scans and real runtime checks. Vendor
+base scan results alone do not qualify a Spacesuit release. No finding is
+suppressed or waived by this change.
 
 ## Acceptance commands
 
@@ -173,6 +193,11 @@ Retain only concise secret-free outcomes and exact owned-resource cleanup.
 - `TC-CON-ENVIRONMENT-001` covers current OS packages, the existing embedded
   Docker CLI, absent default SSH keys across image layers, and unchanged
   runtime-generated SSH identity. Release disposition remains WP-017-owned.
+
+- `FR-ENVIRONMENT-001-IMAGES` and `SPEC-ENVIRONMENT-001-DEFINITION` select
+  the owner-approved Wolfi base and APK customization.
+- `TC-CON-ENVIRONMENT-001` covers all three hardened runtime images and the
+  migrated self-host toolchain. Interface shapes remain unchanged.
 
 ## REMOVED
 

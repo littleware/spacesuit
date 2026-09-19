@@ -26,7 +26,7 @@ RUN CARGO_PROFILE_RELEASE_PANIC=abort \
     CARGO_PROFILE_RELEASE_STRIP=symbols \
     cargo build --locked --release --package spacesuit-agent-session
 
-FROM debian:13-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132
+FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d
 
 ARG TARGETARCH
 
@@ -35,41 +35,49 @@ LABEL org.opencontainers.image.title="Spacesuit development base"
 LABEL io.github.littleware.spacesuit.contract="1"
 
 RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
-    && export DEBIAN_FRONTEND=noninteractive \
-    && apt-get update \
-    && apt-get upgrade --yes \
-    && apt-get install --yes --no-install-recommends \
+    && apk upgrade --no-cache \
+    && apk add --no-cache \
         bash \
+        bind-tools \
         ca-certificates \
+        coreutils \
         curl \
         diffutils \
-        dnsutils \
         file \
+        findutils \
         gh \
         git \
+        glibc-locale-en \
+        gnutar \
+        grep \
         gzip \
         iproute2 \
-        iputils-ping \
+        iputils \
         jq \
         less \
-        libstdc++6 \
-        locales \
+        libc-bin \
+        libstdc++ \
+        mount \
         nftables \
         openssh-client \
         openssh-server \
+        openssh-keygen \
+        openssl \
         patch \
-        passwd \
         procps \
+        sed \
+        shadow \
         sudo \
-        tar \
         tini \
+        umount \
         unzip \
-        xz-utils \
+        util-linux \
+        xz \
         zip \
     && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
-    && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 developer \
     && useradd --uid 1000 --gid developer --create-home --shell /bin/bash developer \
+    && install -d -m 0755 /etc/sudoers.d \
     && printf '%s\n' 'developer ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/developer \
     && chmod 0440 /etc/sudoers.d/developer \
     && install -d -o developer -g developer /workspace \
