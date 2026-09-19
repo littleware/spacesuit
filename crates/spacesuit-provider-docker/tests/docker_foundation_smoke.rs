@@ -3453,7 +3453,7 @@ impl HubEphemeralSshIdentity {
                 "10001:10001",
                 "spacesuit-radio-hub",
                 "rm",
-                "--force",
+                "-f",
                 &files[0],
                 &files[1],
                 &files[2],

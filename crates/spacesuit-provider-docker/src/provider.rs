@@ -13260,13 +13260,24 @@ fn radio_hub_container_is_verified(observed: &ContainerObservation, require_runn
                     .iter()
                     .any(|alias| alias == RADIO_HUB_COMPOSE_SERVICE)
         });
-    let exact_environment = observed.config.env.len() == 1
-        && observed.config.env[0].starts_with("PATH=")
-        && !observed
+    let exact_environment = observed
+        .config
+        .env
+        .iter()
+        .filter(|value| value.starts_with("PATH="))
+        .count()
+        == 1
+        && observed
             .config
             .env
             .iter()
-            .any(|value| is_engine_environment(value));
+            .filter(|value| value.starts_with("SSL_CERT_FILE="))
+            .count()
+            <= 1
+        && observed.config.env.iter().all(|value| {
+            value.starts_with("PATH=")
+                || value == "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
+        });
     // Compose's image label is a valid content identity, but newer Compose
     // releases do not guarantee that it equals Docker's immutable image ID.
     let exact_image_identity = ContainerImage::new(observed.image_id.clone()).is_ok()
@@ -17429,6 +17440,29 @@ mod tests {
         });
         let accepted: ContainerObservation = serde_json::from_value(hub.clone()).unwrap();
         assert!(super::radio_hub_container_is_verified(&accepted, true));
+
+        let path = "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin";
+        let certificates = "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt";
+        for (environment, accepted) in [
+            (vec![path, certificates], true),
+            (vec![certificates, path], true),
+            (vec![], false),
+            (vec![certificates], false),
+            (vec![path, path], false),
+            (vec![path, certificates, certificates], false),
+            (vec![path, "SSL_CERT_FILE=/tmp/foreign-ca.pem"], false),
+            (vec![path, "SSL_CERT_FILE="], false),
+            (vec![path, "LD_PRELOAD=/tmp/foreign.so"], false),
+        ] {
+            let mut candidate = hub.clone();
+            candidate["Config"]["Env"] = json!(environment);
+            let candidate: ContainerObservation = serde_json::from_value(candidate).unwrap();
+            assert_eq!(
+                super::radio_hub_container_is_verified(&candidate, true),
+                accepted,
+                "unexpected Hub environment disposition: {environment:?}"
+            );
+        }
 
         let mut wrong_image = hub.clone();
         wrong_image["Image"] = json!("sha256:not-a-digest");

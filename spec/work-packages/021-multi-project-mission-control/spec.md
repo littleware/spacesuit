@@ -756,3 +756,20 @@ route; tests SHALL include stale aliases, key loss, concurrent setup, ambiguous
 create/invite replies, archived/missing channels, authorization drift, reboot of
 the Hub during setup and unchanged other-project work. Live/native qualification
 remains separately recorded and is not implied by automated tests.
+
+### Hardened-image runtime qualification correction (2026-09-18)
+
+The owner-authorized release replay exposed a mismatch between the approved
+Chainguard Hub image and native Hub verification: Wolfi inherits
+`SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`, while verification accepts
+only PATH. Accept that one image-owned CA path, at most once, alongside exactly
+one PATH entry. Preserve acceptance of the previously qualified image without
+the optional variable. Reject every other variable, duplicate, missing PATH,
+or substituted CA path. Retain all existing identity, mount, network, capability,
+credential and health requirements. This corrects image compatibility without
+changing authority, public interfaces, storage, or release gates.
+
+Replay replacement of the installation Hub and restoration of its exact
+recorded project connections against the local hardened image. A healthy Hub
+alone is insufficient evidence. Keep unrelated environments and their durable
+state intact, and report any remaining native SSH or client failures explicitly.
