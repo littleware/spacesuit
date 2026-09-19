@@ -62,6 +62,7 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         openssh-client \
         openssh-server \
         openssh-keygen \
+        openssh-keyscan \
         openssl \
         patch \
         procps \
