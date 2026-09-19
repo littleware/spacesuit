@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:interface:workspace-managed-state:1.0.0",
+  "title": "Spacesuit managed workspace bundle",
+  "oneOf": [
+    { "$ref": "#/$defs/WorkspacePlan" },
+    { "$ref": "#/$defs/WorkspaceCreationSelector" },
+    { "$ref": "#/$defs/WorkspaceState" },
+    { "$ref": "#/$defs/WorkspaceReceipt" },
+    { "$ref": "#/$defs/WorkspaceExport" },
+    { "$ref": "#/$defs/WorkspaceRecovery" }
+  ],
+  "$defs": {
+    "Id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "Digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "GitObjectId": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+    "GitRemote": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "url"],
+          "properties": {
+            "kind": { "const": "https" },
+            "url": {
+              "type": "string",
+              "pattern": "^https://[^\\s/:]+(?::[0-9]+)?/[^\\s\\\\]+$",
+              "x-spacesuit-semantic-validator": "git-https-remote-v1"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "url"],
+          "properties": {
+            "kind": { "const": "ssh" },
+            "url": {
+              "type": "string",
+              "anyOf": [
+                { "pattern": "^ssh://(?:[^\\s/@]+@)?[^\\s/:]+(?::[0-9]+)?/[^\\s\\\\]+$" },
+                { "pattern": "^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\\s\\\\]+$" }
+              ],
+              "x-spacesuit-semantic-validator": "git-ssh-remote-v1"
+            }
+          }
+        }
+      ]
+    },
+    "RepositoryIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonicalRemote"],
+      "properties": {
+        "canonicalRemote": { "$ref": "#/$defs/GitRemote" },
+        "credentialHandle": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "WorkspaceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["branch", "tag", "commit", "remote-ref", "pull-request"]
+        },
+        "value": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "RemoteWorkspaceCreation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "repository"],
+      "properties": {
+        "mode": { "const": "remote" },
+        "repository": { "$ref": "#/$defs/RepositoryIdentity" },
+        "ref": { "$ref": "#/$defs/WorkspaceRef" },
+        "submodules": { "type": "boolean", "default": false },
+        "lfs": { "type": "boolean", "default": false }
+      }
+    },
+    "ResolvedWorkspaceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selected", "commit"],
+      "properties": {
+        "selected": { "$ref": "#/$defs/WorkspaceRef" },
+        "commit": { "$ref": "#/$defs/GitObjectId" }
+      }
+    },
+    "ResolvedRemoteWorkspaceCreation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode", "repository", "resolvedRef", "refSource", "submodules", "lfs"
+      ],
+      "properties": {
+        "mode": { "const": "remote" },
+        "repository": { "$ref": "#/$defs/RepositoryIdentity" },
+        "requestedRef": { "$ref": "#/$defs/WorkspaceRef" },
+        "resolvedRef": { "$ref": "#/$defs/ResolvedWorkspaceRef" },
+        "refSource": {
+          "type": "string",
+          "enum": ["authored", "advertised-default"]
+        },
+        "submodules": { "type": "boolean" },
+        "lfs": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "refSource": { "const": "authored" } }, "required": ["refSource"] },
+          "then": { "required": ["requestedRef"] },
+          "else": { "not": { "required": ["requestedRef"] } }
+        }
+      ]
+    },
+    "LocalOnlyWorkspaceCreation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "initialBranch"],
+      "properties": {
+        "mode": { "const": "local-only" },
+        "initialBranch": { "const": "main" }
+      }
+    },
+    "WorkspaceCreationSelector": {
+      "oneOf": [
+        { "$ref": "#/$defs/RemoteWorkspaceCreation" },
+        { "$ref": "#/$defs/LocalOnlyWorkspaceCreation" }
+      ]
+    },
+    "ResolvedWorkspaceCreation": {
+      "oneOf": [
+        { "$ref": "#/$defs/ResolvedRemoteWorkspaceCreation" },
+        { "$ref": "#/$defs/LocalOnlyWorkspaceCreation" }
+      ]
+    },
+    "WorkspacePlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspaceId", "runtimePath", "creation", "durability", "pushPolicy"],
+      "properties": {
+        "workspaceId": { "$ref": "#/$defs/Id" },
+        "runtimePath": { "const": "/workspace" },
+        "creation": { "$ref": "#/$defs/ResolvedWorkspaceCreation" },
+        "durability": { "const": "durable" },
+        "pushPolicy": { "type": "string", "enum": ["configured-remote", "disabled-until-user-configures"] }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "creation": {
+                "type": "object",
+                "required": ["mode"],
+                "properties": { "mode": { "const": "local-only" } }
+              }
+            }
+          },
+          "then": { "properties": { "pushPolicy": { "const": "disabled-until-user-configures" } } },
+          "else": { "properties": { "pushPolicy": { "const": "configured-remote" } } }
+        }
+      ]
+    },
+    "WorkspaceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspaceId", "state", "headRef", "unborn", "dirty", "durability", "observedAt"],
+      "properties": {
+        "workspaceId": { "$ref": "#/$defs/Id" },
+        "state": { "type": "string", "enum": ["absent", "materializing", "ready", "recovering", "failed"] },
+        "headRef": { "$ref": "#/$defs/Id" },
+        "headCommit": { "$ref": "#/$defs/GitObjectId" },
+        "unborn": { "type": "boolean" },
+        "dirty": { "type": "boolean" },
+        "durability": { "const": "durable" },
+        "observedAt": { "type": "string", "format": "date-time" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "unborn": { "const": true } } },
+          "then": { "not": { "required": ["headCommit"] } },
+          "else": { "required": ["headCommit"] }
+        }
+      ]
+    },
+    "WorkspaceReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receiptId", "workspaceId", "operation", "stateDigest", "ownershipId"],
+      "properties": {
+        "receiptId": { "$ref": "#/$defs/Id" },
+        "workspaceId": { "$ref": "#/$defs/Id" },
+        "operation": { "type": "string", "enum": ["clone", "initialize", "reuse", "recreate", "reset", "export", "recover"] },
+        "stateDigest": { "$ref": "#/$defs/Digest" },
+        "ownershipId": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "WorkspaceExport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exportId", "workspaceId", "headRef", "unborn", "contentDigest", "createdAt", "destinationKind"],
+      "properties": {
+        "exportId": { "$ref": "#/$defs/Id" },
+        "workspaceId": { "$ref": "#/$defs/Id" },
+        "headRef": { "$ref": "#/$defs/Id" },
+        "headCommit": { "$ref": "#/$defs/GitObjectId" },
+        "unborn": { "type": "boolean" },
+        "contentDigest": { "$ref": "#/$defs/Digest" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "destinationKind": { "type": "string", "enum": ["patch", "bundle", "archive", "remote"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "unborn": { "const": true } } },
+          "then": { "not": { "required": ["headCommit"] } },
+          "else": { "required": ["headCommit"] }
+        }
+      ]
+    },
+    "WorkspaceRecovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recoveryId", "workspaceId", "sourceReceiptId", "actions", "destructive"],
+      "properties": {
+        "recoveryId": { "$ref": "#/$defs/Id" },
+        "workspaceId": { "$ref": "#/$defs/Id" },
+        "sourceReceiptId": { "$ref": "#/$defs/Id" },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/Id" }, "minItems": 1 },
+        "destructive": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:interface:platform-public-content:1.0.0",
+  "title": "Spacesuit public content manifest",
+  "$ref": "#/$defs/PublicContentManifest",
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$",
+      "maxLength": 128
+    },
+    "Path": {
+      "type": "string",
+      "pattern": "^(?:README\\.md|docs/[A-Za-z0-9._/-]+)$",
+      "maxLength": 512
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "WorkPackageId": {
+      "type": "string",
+      "pattern": "^WP-[0-9]{3}$"
+    },
+    "GateId": {
+      "type": "string",
+      "pattern": "^G[0-9]+[A-Z]*$"
+    },
+    "ArtifactRef": {
+      "type": "string",
+      "pattern": "^(?:HLR|FR|NFR|UC|ADR|IFC|SPEC|CTRL|TM|TC)-[A-Z0-9-]+$"
+    },
+    "EvidenceBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate", "reportPattern"],
+      "properties": {
+        "gate": { "$ref": "#/$defs/GateId" },
+        "reportPattern": {
+          "type": "string",
+          "pattern": "^spec/reports/(?:gates|work-packages)/[A-Za-z0-9*/._-]+$",
+          "maxLength": 512
+        }
+      }
+    },
+    "PageRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pageId", "path", "kind", "purpose", "ownerWorkPackage"],
+      "properties": {
+        "pageId": { "$ref": "#/$defs/Id" },
+        "path": { "$ref": "#/$defs/Path" },
+        "kind": {
+          "type": "string",
+          "enum": ["readme", "getting-started", "concept", "guide", "reference", "operations", "security", "project", "asset-provenance"]
+        },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "ownerWorkPackage": { "$ref": "#/$defs/WorkPackageId" },
+        "parentPageId": { "$ref": "#/$defs/Id" },
+        "claimIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Id" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "ClaimRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claimId", "ownerWorkPackage", "sourcePageId", "basis", "requirementRefs"],
+      "properties": {
+        "claimId": { "$ref": "#/$defs/Id" },
+        "ownerWorkPackage": { "$ref": "#/$defs/WorkPackageId" },
+        "sourcePageId": { "$ref": "#/$defs/Id" },
+        "sourceAnchor": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "basis": {
+          "type": "string",
+          "enum": ["ratified-target-contract", "accepted-release-evidence"]
+        },
+        "requirementRefs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ArtifactRef" },
+          "uniqueItems": true
+        },
+        "evidenceBindings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EvidenceBinding" },
+          "uniqueItems": true
+        },
+        "securityOrAvailabilityClaim": { "type": "boolean", "default": false }
+      }
+    },
+    "AssetExport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "format", "digest"],
+      "properties": {
+        "path": { "$ref": "#/$defs/Path" },
+        "format": { "type": "string", "enum": ["svg", "png", "webp", "gif", "mp4"] },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "digest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "AssetRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assetId", "purpose", "ownerWorkPackage", "sourcePath", "sourceDigest", "license", "accessibility", "exports", "renderContexts"],
+      "properties": {
+        "assetId": { "$ref": "#/$defs/Id" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "ownerWorkPackage": { "$ref": "#/$defs/WorkPackageId" },
+        "sourcePath": { "$ref": "#/$defs/Path" },
+        "sourceDigest": { "$ref": "#/$defs/Digest" },
+        "license": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accessibility": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role", "altText"],
+              "properties": {
+                "role": { "const": "meaningful" },
+                "altText": { "type": "string", "minLength": 1, "maxLength": 512 }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role"],
+              "properties": { "role": { "const": "decorative" } }
+            }
+          ]
+        },
+        "exports": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/AssetExport" }
+        },
+        "renderContexts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "enum": ["light", "dark", "narrow", "wide", "social"] },
+          "uniqueItems": true
+        },
+        "toolMetadata": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "fontLicenseRefs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "uniqueItems": true
+        }
+      }
+    },
+    "PublicContentManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "contentRevision", "productName", "valueProposition", "shortPromise", "pages", "claims", "assets"],
+      "properties": {
+        "contractVersion": { "const": "1.0.0" },
+        "contentRevision": {
+          "$ref": "#/$defs/Digest",
+          "description": "SHA-256 of the domain-separated, length-framed, path-sorted, LF-normalized public page and asset byte stream defined by IFC-PLATFORM-PUBLIC-CONTENT-001; the manifest itself is excluded."
+        },
+        "productName": { "const": "Spacesuit" },
+        "valueProposition": { "const": "A fully equipped development environment for coding agents, with you in control." },
+        "shortPromise": { "const": "Everything your agent needs. Exactly the access you allow." },
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/PageRecord" }
+        },
+        "claims": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ClaimRecord" }
+        },
+        "assets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AssetRecord" }
+        }
+      }
+    }
+  }
+}

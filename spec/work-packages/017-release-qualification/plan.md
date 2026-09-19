@@ -1,0 +1,339 @@
+---
+type: feature-plan
+feature_id: '017'
+title: Release qualification
+status: review
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-18'
+spec_ref: spec/work-packages/017-release-qualification/spec.md
+requirements_impacted:
+- FR-BACKEND-DOCKER-001-REALIZE
+- FR-BACKEND-DOCKER-002-ENGINE
+- FR-BACKEND-DOCKER-004-PLATFORM
+- FR-CODEX-001-PAIR
+- FR-CODEX-002-REMOTE
+- FR-CODEX-003-INTERACTIVE
+- FR-CODEX-004-HEADLESS
+- FR-CODEX-005-TRANSPORT
+- FR-CODEX-006-CONTROL
+- FR-CONFIGURATION-POLICY-001-CONFIG
+- FR-CONFIGURATION-POLICY-002-PLAN
+- FR-CONFIGURATION-POLICY-003-CAPABILITY
+- FR-CONFIGURATION-POLICY-004-TARGETS
+- FR-CONFIGURATION-POLICY-005-CHANGE
+- FR-CONFIGURATION-POLICY-006-AUTHORITY
+- FR-CONFIGURATION-POLICY-007-RADIO
+- FR-ENVIRONMENT-001-IMAGES
+- FR-ENVIRONMENT-002-TOOLS
+- FR-ENVIRONMENT-003-RUNTIME
+- FR-ENVIRONMENT-004-BUILD
+- FR-ENVIRONMENT-005-RADIO-SESSION
+- FR-HOST-CONTROL-001-COMMAND
+- FR-HOST-CONTROL-002-LIFECYCLE
+- FR-HOST-CONTROL-003-OWNERSHIP
+- FR-HOST-CONTROL-004-DURABILITY
+- FR-HOST-CONTROL-005-CONCURRENCY
+- FR-HOST-CONTROL-006-OPERATIONS
+- FR-HOST-CONTROL-008-RADIO
+- FR-HOST-CONTROL-009-RUNTIME-CONTROLLER
+- FR-KUBERNETES-TARGETS-001-PREFLIGHT
+- FR-KUBERNETES-TARGETS-002-BOUNDARY
+- FR-KUBERNETES-TARGETS-003-POLICY
+- FR-KUBERNETES-TARGETS-004-CLEANUP
+- FR-NETWORK-CONTROL-001-PROGRAM
+- FR-NETWORK-CONTROL-002-EGRESS
+- FR-NETWORK-CONTROL-003-INGRESS
+- FR-NETWORK-CONTROL-004-HEALTH
+- FR-PLATFORM-001-SCOPE
+- FR-PLATFORM-002-PLATFORM
+- FR-PLATFORM-003-RELEASE
+- FR-PROJECTIONS-001-INPUTS
+- FR-PROJECTIONS-002-CONTEXT
+- FR-PROJECTIONS-003-KUBECONFIG
+- FR-PROJECTIONS-004-SECRETS
+- FR-PROJECTIONS-005-REFRESH
+- FR-PROJECTIONS-006-RADIO
+- FR-RADIO-001-BINDING
+- FR-RADIO-002-SLACK-SOCKET
+- FR-RADIO-003-AUTHORITY
+- FR-RADIO-004-AGENT-DRIVER
+- FR-RADIO-005-ATTACHMENTS
+- FR-RADIO-006-DELIVERY
+- FR-RADIO-007-LIFECYCLE
+- FR-RADIO-008-MISSION-CONTROL
+- FR-RADIO-009-CONCURRENT-AGENTS
+- FR-RADIO-010-CATALOG-CONTROLS
+- FR-RADIO-011-NOTIFICATIONS
+- FR-WORKSPACE-001-ACQUIRE
+- FR-WORKSPACE-002-REFS
+- FR-WORKSPACE-003-DURABILITY
+- FR-WORKSPACE-004-BOUNDARY
+- HLR-PLATFORM-001
+- HLR-PLATFORM-002
+- HLR-PLATFORM-003
+- HLR-PLATFORM-004
+- HLR-PLATFORM-005
+- HLR-PLATFORM-006
+- HLR-PLATFORM-007
+- HLR-PLATFORM-008
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-OPS-002
+- NFR-PLATFORM-OPS-003
+- NFR-PLATFORM-PERF-001
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-PRIV-001
+- NFR-PLATFORM-PRIV-002
+- NFR-PLATFORM-REL-001
+- NFR-PLATFORM-REL-002
+- NFR-PLATFORM-REL-003
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+- NFR-PLATFORM-SEC-003
+interfaces_touched:
+- IFC-BACKEND-DOCKER-PROVIDER-001
+- IFC-CODEX-SESSION-001
+- IFC-CONFIGURATION-POLICY-PLAN-001
+- IFC-ENVIRONMENT-DEFINITION-001
+- IFC-ENVIRONMENT-RADIO-SESSION-001
+- IFC-HOST-CONTROL-OPERATIONS-001
+- IFC-HOST-CONTROL-RUNTIME-002
+- IFC-KUBERNETES-TARGETS-ACCESS-001
+- IFC-NETWORK-CONTROL-ENFORCEMENT-001
+- IFC-PLATFORM-PUBLIC-CONTENT-001
+- IFC-PROJECTIONS-MATERIALIZATION-001
+- IFC-RADIO-AGENT-DRIVER-001
+- IFC-RADIO-PROVIDER-001
+- IFC-WORKSPACE-MANAGED-STATE-001
+risk_level: high
+rollout_strategy: big-bang
+---
+
+# Implementation plan: Release qualification
+
+## Summary of approach
+
+Begin with already-eligible native-Windows and platform-independent release
+checks, then add the owner-deferred native-macOS cells when suitable hosts are
+available. Every realization is derived from the one resolved plan and
+inspected against typed receipts. Partial prequalification never implies G9.
+
+## Candidate pipeline correction
+
+Change only `.github/workflows/release-candidate.yml` and
+`docs/project/release-evidence.md`. Use ordinary GitHub Actions and existing
+pinned build/scanner actions. Keep source revision, resolved Codex release,
+three image index digests, and six platform digests in ordinary job outputs
+and summaries. Use unique source/run/attempt candidate tags so a rerun cannot
+replace an earlier candidate's tag. Final release alias promotion remains
+unavailable until final G9 qualification and signing are ready.
+
+Use the checked-in Rust toolchain rather than a contradictory workflow
+version. Scan OS/library vulnerabilities on all six image/platform pairs,
+including unfixed high/critical findings. A failed scan cannot be interpreted
+as successful qualification; run remaining scans when their inputs are valid
+so failures are visible. Validate workflow syntax, tag derivation, complete
+platform resolution, and a real candidate run. Preserve the existing unsigned
+Windows archive/manifest verification. No new first-party program, runtime
+component, storage system, or generated evidence corpus is needed.
+
+WP-021's existing Mission Control and security suites and G10 join the final
+release checklist. Hosted builds and browser interaction cannot substitute
+for physical host/mobile results, signing, or the required sustained use.
+
+## Architecture and design
+
+### System-level impacts
+
+- Hard work-package dependencies: WP-002, WP-003, WP-004, WP-005, WP-006,
+  WP-007, WP-008, WP-009, WP-010, WP-011, WP-012, WP-013, WP-014,
+  WP-015, WP-016, WP-019, WP-020, and WP-021.
+- Entry gates: G1R, G3, G4, G5, G6, G7, and G8. G2, G8R, and G10 remain mandatory
+  finalization dependencies for G9.
+- Gate contributions: G9.
+- This package may make only the bounded additive Rust integration edits defined in the work-package registry when required by its owned implementation; it cannot refactor or change behavior owned by WP-002 or WP-003.
+- Contribution gates are outputs and never package start conditions.
+- No module may create a grant, redefine another module data owner, or bypass a frozen interface.
+- Failure handling preserves durable state and refuses ambiguous or unsupported mutation.
+
+### Module-level impacts
+
+- `platform`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `configuration-policy`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `host-control`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `workspace`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `projections`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `codex`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `environment`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `network-control`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `backend-docker`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `kubernetes-targets`: implement only the behavior and owned data assigned by its module README and detailed SPEC.
+- `radio`: consume the frozen WP-019 and WP-020 reports and verify only the
+  behavior and owned data assigned by its module README and detailed SPECs.
+
+### Owned code and evidence surfaces
+
+- `release/**`
+- `.github/workflows/release-candidate.yml`
+- `README.md`
+- `docs/assets/PROVENANCE.md`
+- `docs/assets/visual-brief.md`
+- `docs/concepts/how-it-works.md`
+- `docs/project/contributing.md`
+- `docs/project/release-evidence.md`
+- `docs/reference/platform-matrix.md`
+- `docs/security/limitations.md`
+- `docs/security/model.md`
+- `docs/security/reporting.md`
+- `spec/reports/work-packages/WP-017/**`
+- `spec/reports/gates/G9/**`
+
+## Interface and contract changes
+
+- `IFC-BACKEND-DOCKER-PROVIDER-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-KUBERNETES-TARGETS-ACCESS-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-CODEX-SESSION-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-CONFIGURATION-POLICY-PLAN-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-ENVIRONMENT-DEFINITION-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-HOST-CONTROL-OPERATIONS-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-NETWORK-CONTROL-ENFORCEMENT-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-PLATFORM-PUBLIC-CONTENT-001`: validate the provider schema, stable
+  identities, ownership, claims, examples, asset provenance, and every public
+  consumer without a breaking change unless a separately reviewed contract
+  amendment lands first.
+- `IFC-RADIO-AGENT-DRIVER-001`: verify the accepted official-driver contract
+  and its no-private-protocol invariant.
+- `IFC-RADIO-PROVIDER-001`: verify Slack binding, authority, delivery,
+  attachment, recovery, and redaction conformance.
+- `IFC-PROJECTIONS-MATERIALIZATION-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+- `IFC-WORKSPACE-MANAGED-STATE-001`: implement and test without a breaking change unless a separately reviewed contract amendment lands first.
+
+## Data model and migrations
+
+- New state is versioned, atomic, redacted, ownership-bound, and covered by old/new reader fixtures where applicable.
+- A migration is explicit and previewable; it cannot silently enable authority, change repository identity, delete durable state, or expose a secret.
+- Recovery artifacts remain available until post-state verification and acknowledgement.
+
+## Testing strategy (mandatory)
+
+### End-to-end and integration
+
+- `UC-AUTHORITY-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `UC-CONCURRENCY-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `UC-HEADLESS-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `UC-INSTALL-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `UC-KUBERNETES-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `UC-OPEN-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- `UC-RECOVERY-001`: run the applicable primary, alternate, failure, recovery, and unsupported paths.
+- No package-local TESTCASE automation is owned by this package.
+- `TC-ACC-BACKEND-DOCKER-001`: rerun through its normal package test target from `WP-011`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-KUBERNETES-TARGETS-001`: rerun through its normal package test target from `WP-012`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-CODEX-001`: rerun through its normal package test target from `WP-001`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-CODEX-003`: consume or replay immutable project-local shim
+  automation from `WP-006`, write results only to this package report, and do
+  not modify the TESTCASE or predecessor evidence.
+- `TC-ACC-CONFIGURATION-POLICY-001`: rerun through its normal package test target from `WP-002`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-ENVIRONMENT-001`: rerun through its normal package test target from `WP-004`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-HOST-CONTROL-001`: rerun normal product targets from every
+  contributing predecessor and compose the accepted slices; record only the
+  G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-NETWORK-CONTROL-001`: rerun through its normal package test target from `WP-010`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-PLATFORM-001`: rerun through its normal package test target from `WP-014`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-PLATFORM-002`: rerun through its normal package test target from `WP-014`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-PROJECTIONS-001`: rerun through its normal package test target from `WP-008`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-ACC-WORKSPACE-001`: rerun through its normal package test target from `WP-005`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-BACKEND-DOCKER-001`: rerun through its normal package test target from `WP-011`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-KUBERNETES-TARGETS-001`: rerun through its normal package test target from `WP-012`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-CODEX-001`: rerun through its normal package test target from `WP-001`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-CONFIGURATION-POLICY-001`: rerun through its normal package test target from `WP-002`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-ENVIRONMENT-001`: rerun through its normal package test target from `WP-004`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-HOST-CONTROL-001`: rerun normal product targets from every
+  contributing predecessor and compose the accepted slices; record only the
+  G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-NETWORK-CONTROL-001`: rerun through its normal package test target from `WP-010`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-PLATFORM-001`: rerun through its normal package test target from `WP-002`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-PROJECTIONS-001`: rerun through its normal package test target from `WP-008`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-CON-WORKSPACE-001`: rerun through its normal package test target from `WP-005`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-PERF-PLATFORM-001`: consume the initial G1 feasibility slice from
+  `WP-001` plus every production/platform slice from its declared owning
+  package, verify the complete unchanged step set, and finalize accumulated
+  canonical linkage without modifying predecessor evidence.
+- `TC-PERF-PLATFORM-002`: rerun normal product targets from the contributing
+  later packages and compose the accepted slices; record only the G9 outcome
+  and do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-001`: rerun through its normal package test target from `WP-002`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-002`: consume the initial WP-001 transport
+  non-disclosure slice plus every credential lifecycle, projection, platform,
+  and release slice from its declared owning package, then finalize accumulated
+  canonical linkage without modifying predecessor evidence.
+- `TC-SEC-PLATFORM-003`: rerun through its normal package test target from `WP-010`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-004`: rerun through its normal package test target from `WP-006`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-005`: rerun normal product targets from every contributing
+  predecessor and compose the accepted slices; record only the G9 outcome and
+  do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-006`: rerun through its normal package test target from `WP-005`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-007`: rerun through its normal package test target from `WP-007`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-008`: rerun through its normal package test target from `WP-009`; record only the G9 outcome and do not modify predecessor artifacts.
+- `TC-SEC-PLATFORM-009`: consume the initial WP-001 pinned-Codex slice plus
+  every image, distribution, supply-chain, and release slice from its declared
+  owning package, then finalize accumulated canonical linkage without
+  modifying predecessor evidence.
+
+### Unit and contract
+
+- Provider and consumer fixtures cover: IFC-BACKEND-DOCKER-PROVIDER-001,
+  IFC-KUBERNETES-TARGETS-ACCESS-001, IFC-CODEX-SESSION-001,
+  IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-DEFINITION-001,
+  IFC-HOST-CONTROL-OPERATIONS-001,
+  IFC-NETWORK-CONTROL-ENFORCEMENT-001,
+  IFC-PLATFORM-PUBLIC-CONTENT-001,
+  IFC-PROJECTIONS-MATERIALIZATION-001, and
+  IFC-WORKSPACE-MANAGED-STATE-001.
+- Fault injection covers every controller-owned mutating boundary; stable errors and canonical values use golden fixtures.
+
+### Non-functional verification
+
+- Replay every required matrix cell on real hosts and targets, freeze exact version windows and reference hardware, and bind all evidence to signed immutable release artifacts.
+- Security claims require denied behavior to fail from every origin that this package actually realizes; later provider packages replay the same suite on their own origins.
+- Performance, resource, log, privacy, durability, compatibility, and documentation checks use the numeric and matrix contracts in their NFRs.
+- Required skips and quarantines fail. Diagnostic quarantines require a bounded
+  owner/issue/expiry record, and protected live-provider suites publish only
+  redacted metadata.
+- Release dogfood requires ten macOS daily-use days, five substantive native
+  Windows workflows, and at least 100 aggregate active agent session-hours.
+  It also requires two distinct substantive real projects: one large
+  repository and a separate large multi-service Kubernetes project, each with
+  real build/test/run/debug work and an accepted substantive change, plus two
+  concurrent revisions of the same project with isolation evidence.
+
+## Observability and operations
+
+- Human output names the component, safe next action, exact versions, plan fingerprint, and affected owned resources.
+- JSON/JSONL evidence remains schema-valid and separate from diagnostic stderr.
+- Logs and bundles obey content exclusion, redaction, consent, 16-MiB segment, 7-day, 256-MiB environment, and 2-GiB global limits.
+
+## Phasing and rollout
+
+1. Reconfirm hard dependencies, entry gates, requirement ownership, and unchanged interface fingerprints.
+2. Land contract fixtures, fakes, negative tests, and fault-injection seams.
+3. Implement the smallest vertical behavior behind no public support claim.
+4. Pass shared unit/integration suites and every package-owned real cell.
+5. Update only owned documentation and evidence paths, freeze the package report, and submit its declared gate contributions.
+
+## Risks and mitigations
+
+- Risk: provider limitations tempt a silent approximation. Mitigation: typed preflight and strict unsupported errors before mutation or credentials.
+- Risk: failure corrupts or crosses durable state. Mitigation: immutable identity, ownership receipts, journal replay, and fault injection.
+- Risk: evidence or docs overstate verified behavior. Mitigation: internal
+  claim-to-test and claim-to-gate mapping without a public maturity note or
+  legend.
+
+## Checklist
+
+- [ ] Hard dependencies and entry gates are accepted.
+- [ ] Interfaces and schemas are versioned with passing contract fixtures.
+- [ ] Every impacted requirement has canonical TESTCASE coverage; package automation and eligible predecessor evidence match the ownership graph.
+- [ ] Security review and negative tests pass for every package-owned origin.
+- [ ] Owned docs, public-content manifest, claim bindings, assets, and package
+  reports are synchronized.
+- [ ] Full validation and repository policy scans pass.

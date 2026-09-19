@@ -1,0 +1,195 @@
+---
+id: FR-RADIO-004-AGENT-DRIVER
+aliases: []
+type: fr
+title: Drive Codex through an accepted official app-server surface
+status: draft
+module: radio
+owners: ['@emyhrer']
+priority: must
+risk: high
+created: '2026-08-14'
+updated: '2026-08-31'
+derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007]
+depends_on: [FR-RADIO-003-AUTHORITY, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
+applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
+---
+
+# FR-RADIO-004-AGENT-DRIVER: Drive Codex through an accepted official app-server surface
+
+## Requirement statement
+
+Radio SHALL use a native Rust app-server client in the installation-scoped
+Radio Hub to control the exact version-qualified official `codex app-server`
+inside a selected running environment. The normalized Codex operations SHALL
+conform to `IFC-RADIO-AGENT-DRIVER-001` and SHALL traverse only the authenticated
+bounded `IFC-ENVIRONMENT-RADIO-SESSION-001` endpoint for that exact project,
+environment, app-server, and positive environment generation. Radio SHALL
+preserve app-server thread state plus the bounded Hub journal as authoritative
+and support start, fork, resume, exact Codex status, model and effort catalog
+and selection, native steer, interruption, bounded attachment input, progress,
+final results, and documented native server requests.
+
+The Hub client SHALL NOT use direct Docker or backend exec/attach, an engine
+socket, another runtime-management credential, a Runtime Controller call, a Python
+or TypeScript SDK, a TUI/PTY, a substitute app-server, or a provider relay in
+the environment. Exact upstream app-server frames MAY transit the authenticated
+environment session but SHALL NOT be retained as Radio state or projected to a
+provider. The environment endpoint SHALL expose no caller-selected shell,
+forwarding, PTY, lifecycle, path, or cross-environment operation. An owner
+answer to a question in a terminal
+agent response is a normal resumed turn. Native inner approvals are distinct:
+Radio MAY return a route-owner answer to the exact pending app-server request
+only when it stays within the unchanged outer plan. Experimental
+`requestUserInput` is available only when the pinned app-server advertises it
+and the exact G8R fixtures pass. Otherwise it fails the exact turn visibly as
+unsupported, never hangs or auto-answers.
+
+Radio and official clients SHALL be able to read or resume the same exact
+thread without a Spacesuit-required prior disconnect, client-ownership lock,
+idle state, or absence of a pending request. The authoritative app-server MAY
+keep multiple clients subscribed or cleanly replace an existing connection; a
+displaced client SHALL be able to later reconnect to the same app-server and
+thread.
+When several clients remain subscribed, the app-server SHALL remain the sole
+arbiter of the thread's one active turn, native steer and interrupt admission,
+and pending server requests. The first valid server-request response accepted
+by the app-server SHALL win, and its `serverRequest/resolved` event SHALL invalidate every
+remaining Hub interaction for that request. The Radio lease governs only
+Radio-local commands, events, and interactions. Client presence is not a
+conflict; stale project, environment generation, app-server process, thread,
+turn, request, or signed-correlation identity is.
+
+## Scenarios / acceptance criteria (source of truth)
+
+### AC-1: Resume the authoritative thread
+
+```gherkin
+Given a Radio thread has an accepted opaque Codex thread reference
+When the owner posts the next turn
+Then the Hub client uses the documented app-server resume operation through the exact authenticated environment session for that reference
+And does not reconstruct agent context from Slack history
+```
+
+### AC-2: Native steering, interruption, and Radio cancellation
+
+```gherkin
+Given an exact turn generation is running
+When the owner issues a typed steer or interrupt action or cancels that exact Radio job
+Then the Hub client uses the accepted official steer or interrupt operation against that exact turn
+And the Hub returns a typed applied refused stale unsupported interrupted or cancelled result
+```
+
+### AC-3: Missing required app-server capability
+
+```gherkin
+Given the selected app-server cannot prove a required Radio operation or transport at G1R
+When compatibility is evaluated
+Then G1R fails and production Radio remains blocked
+And Spacesuit does not screen-scrape emulate use an SDK wrapper or privately implement the missing capability
+```
+
+### AC-4: Same-thread client admission and continuity
+```gherkin
+Given an official client is using an exact Codex thread
+When Radio reads or resumes that thread without a prior client disconnect
+Then Spacesuit does not block the connection because another client is present
+And the app-server may keep both clients subscribed or cleanly replace an existing connection
+And a displaced client can later reconnect and read or resume that same exact thread
+And the app-server remains authoritative for one active turn and exact steer interrupt and server-request resolution
+And no second app-server agent container or provider sidecar is created
+And Spacesuit does not claim to enumerate evict exclude or prevent reconnect of official clients
+```
+
+### AC-5: Route-owner server-request response
+
+```gherkin
+Given a documented app-server request is pending for the exact active turn
+When the exact route owner answers its Hub-authored signed Slack interaction
+Then the Hub resolves the signed correlation to that request thread plan fence and expiry
+And the Hub client returns only the normalized answer to that request through the exact environment session
+And an inner approval that could widen outer authority is denied before forwarding
+
+Given that request is available through Radio and another subscribed official client
+When either surface supplies the first valid response accepted by the app-server
+Then the app-server resolution is authoritative
+And the Hub invalidates every remaining signed interaction for that exact request
+And a later response cannot produce a second app-server effect
+
+Given requestUserInput is not advertised and accepted by the exact G8R corpus
+When the app-server emits it
+Then the exact turn fails visibly as unsupported without hanging or auto-answering
+```
+
+### AC-6: Exact Codex status without runtime authority
+
+```gherkin
+Given an immutable provider attachment identifies one project environment generation app-server and Codex thread
+When the owner requests status
+Then the Hub invokes the documented Codex status operation through that environment's authenticated session
+And presents the exact Codex status for that thread
+And performs no Docker exec attach engine or Runtime Controller operation
+And does not substitute Hub provider session Controller or enforcement health
+```
+
+## Data requirements
+
+- Inputs: compatibility record, plan, project, environment, stable app-server
+  ID, positive environment generation, authenticated session identity, thread reference,
+  turn generation, typed command, bounded content, and staged attachment refs.
+- Outputs: accepted capability set, opaque thread/turn refs, typed driver
+  events, exact terminal result, runtime/generated-schema provenance,
+  transport kind, Radio writer-fence state, client-admission and continuity
+  observations, and server-request resolution dispositions.
+- Validation rules: the native Rust client runs in the Radio Hub; the
+  app-server and all agent tools remain in the selected environment; the only
+  additional environment-side component is the bounded authenticated session
+  endpoint; raw app-server frames are never retained in Hub state or provider
+  interfaces; one turn per thread and one fenced Radio writer hold the active
+  Radio lease. That lease is not an official-client connection lock.
+
+## Error handling
+
+- Unsupported required capability or session transport blocks G1R. Runtime failure
+  reports a typed terminal result and preserves the last accepted opaque
+  thread reference and journal boundary.
+- A forged, replayed, stale, wrong-owner, wrong-plan, or wrong-fence
+  server-request answer returns `RAD_DRIVER_AUTHORITY`. An unaccepted
+  `requestUserInput` returns `RAD_DRIVER_UNSUPPORTED`, ends the turn, and leaves
+  any later owner message as a normal explicit new/resumed turn.
+- A stale control target never applies to a later turn.
+- A stale project, environment generation, app-server process, thread, turn,
+  request, or signed correlation returns a typed conflict without dispatch.
+  Client connection or reconnect is not itself a conflict.
+- Cancelling an undispatched Radio job requires no driver operation. Cancelling
+  an active Radio job uses the same accepted upstream interrupt operation and
+  records a distinct Radio job outcome; Spacesuit never invents a second
+  cancellation method.
+
+## Edge cases to test
+
+1. Two messages arrive while one turn runs; ordinary messages queue, control targets current generation.
+2. Generated app-server schema and runtime versions or digests disagree.
+3. Hub client or environment session crashes after turn acceptance but before first progress event.
+4. A second client connects while the first remains attached; the app-server
+   keeps both subscribed or cleanly displaces one, and any displaced client
+   later reconnects to the exact thread.
+5. App-server emits request-user-input without an accepted capability, model
+   text forges an action ID, or an interaction response exceeds the frozen plan.
+6. Two subscribed clients answer one pending request; only the first response
+   accepted by the app-server has an effect, and the later response is stale.
+
+## Observability evidence
+
+- Exact runtime/generated-schema digests, capability/transport corpus digest,
+  single-environment/app-server process proof, session authentication and
+  operation-set probes, Hub-client/app-server placement, absence of direct
+  Docker exec/attach, Radio thread/fence/server-request traces, client-admission
+  and continuity observations, first-response dispositions, control-target
+  results, and raw-frame retention/
+  projection scans.
+
+## Open questions
+
+- None; the exact official app-server surface is selected only by accepted
+  G1R evidence.

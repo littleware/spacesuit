@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:interface:kubernetes-targets-access:1.0.0",
+  "title": "Spacesuit kubeconfig projection intent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["seed"],
+  "properties": {
+    "context": { "$ref": "#/$defs/NonEmpty" },
+    "seed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["config", "dir"] },
+        "source": { "$ref": "#/$defs/HostSourcePath" },
+        "target": { "$ref": "#/$defs/EnvironmentTargetPath" }
+      }
+    },
+    "rewriteLoopback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^(?:[A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])$"
+        },
+        "tlsServerName": { "$ref": "#/$defs/NonEmpty" }
+      }
+    }
+  },
+  "$defs": {
+    "NonEmpty": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "RelativePath": {
+      "allOf": [
+        { "$ref": "#/$defs/NonEmpty" },
+        {
+          "not": {
+            "anyOf": [
+              { "pattern": "^(?:/|\\\\|[A-Za-z]:[\\\\/])" },
+              { "pattern": "(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)" }
+            ]
+          }
+        }
+      ]
+    },
+    "AbsolutePath": {
+      "allOf": [
+        { "$ref": "#/$defs/NonEmpty" },
+        {
+          "anyOf": [
+            { "pattern": "^/" },
+            { "pattern": "^[A-Za-z]:[\\\\/]" },
+            { "pattern": "^\\\\\\\\[^\\\\/]+[\\\\/][^\\\\/]+" }
+          ]
+        }
+      ]
+    },
+    "HostSourcePath": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base", "path"],
+          "properties": {
+            "base": { "enum": ["project", "host-home"] },
+            "path": { "$ref": "#/$defs/RelativePath" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base", "path"],
+          "properties": {
+            "base": { "const": "absolute" },
+            "path": { "$ref": "#/$defs/AbsolutePath" }
+          }
+        }
+      ]
+    },
+    "EnvironmentTargetPath": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base", "path"],
+          "properties": {
+            "base": { "enum": ["workspace", "environment-home"] },
+            "path": { "$ref": "#/$defs/RelativePath" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base", "path"],
+          "properties": {
+            "base": { "const": "absolute" },
+            "path": { "$ref": "#/$defs/AbsolutePath" }
+          }
+        }
+      ]
+    }
+  }
+}

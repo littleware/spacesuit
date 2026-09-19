@@ -1,0 +1,152 @@
+---
+id: IFC-RADIO-AGENT-DRIVER-001
+aliases: []
+type: interface
+title: Radio normalized Codex app-server control and event stream
+status: draft
+module: codex
+owners: ['@emyhrer']
+created: '2026-08-14'
+updated: '2026-09-01'
+version: 5.0.0
+provided_by:
+  module: codex
+  spec: SPEC-CODEX-002-CONTROL
+breaking_change_from: 4.x
+deprecation_date: null
+---
+
+# IFC-RADIO-AGENT-DRIVER-001: Radio normalized Codex app-server control and event stream
+
+## Associated contract files
+
+- `schema.json` in the Codex interface root defines driver compatibility,
+  environment/thread bindings, closed commands, ordered events, Radio-local
+  fences, attachment inputs, and terminal outcomes. The provider and
+  environment-session contracts remain separate boundaries.
+
+## Contract definition
+
+The driver port publishes `AcceptedDriverCompatibility`,
+`AcceptedDriverCapabilities`, `AcceptedAppServerTransports`,
+`DriverRouteBinding`, `NewDriverThreadBinding`, `ExistingDriverThreadBinding`,
+`DriverBinding`, `RadioFence`, `DriverCommandEnvelope`, `DriverEventEnvelope`,
+`DriverPreflightRejection`, the closed driver commands, attachment descriptors,
+thread/list/status/catalog/selection results, control/server-request results,
+and terminal outcomes.
+
+Codex thread, turn, request, model, and session references are bounded opaque
+identifiers. Version-specific upstream JSON-RPC frames and provider identities
+are not members of this normalized contract.
+
+## Behavioral contract
+
+### Invariants
+
+- INV-1: Accepted compatibility binds exact official Codex version/digest,
+  generated app-server schema digest, environment architecture, scenario
+  corpus, native Rust Hub client, authenticated environment-session transport,
+  official client transports, and structurally true required capabilities.
+  Python/TypeScript SDKs are not runtime dependencies. A rejected probe never
+  enters a plan or route.
+- INV-2: A route binding contains the exact internal driver route, project,
+  environment, positive environment and session generations, stable app-server
+  identity and process generation, plan, and accepted driver, but no thread or
+  mutation authority; it is valid only for route-scoped thread/model discovery.
+  A new binding adds a positive Radio-local fence but no invented thread
+  reference. A successful start returns the official opaque thread reference
+  and generation. An existing binding adds that exact thread and generation;
+  every later thread-bound command uses it. Container/pod and provider IDs are
+  not driver identity.
+- INV-3: The current closed normalized command set is `start-turn`,
+  `resume-turn`, `fork-thread`, `list-threads`, `read-thread`,
+  `reconcile-thread`, `archive-thread`, `delete-thread`, `status`,
+  `list-models`, `set-model`, `set-effort`, `steer-turn`, `interrupt-turn`, inner
+  approval, and qualified request-user-input. A missing required upstream
+  behavior fails visibly; it is never approximated through TUI scraping, prose
+  parsing, inferred process control, private methods, or an SDK wrapper.
+- INV-4: Exactly one turn is active per Codex thread. Start creates a thread and
+  first turn; resume creates a later turn on the exact thread. Final prose may
+  ask for input, but the next ordinary message is a normal resume. Only a
+  documented pending server request enters the signed response path.
+- INV-5: Steer and interrupt name the exact active opaque turn and generation.
+  Stale, absent, terminal, or unsupported targets return a closed result and
+  cannot affect a later turn. Radio job cancellation either removes local
+  undispatched work or uses the same accepted interrupt operation.
+- INV-6: Start and route-scoped list commands use expected thread generation
+  zero; every thread-bound command uses the exact positive generation.
+  Commands/events use
+  stable idempotency and strictly increasing sequences. Same identity/digest is
+  idempotent; changed reuse is a hard conflict.
+- INV-7: Every command names current positive environment and app-server process
+  generations. Stale generations cannot cross exact compute/session/app-server
+  replacement and generations never overlap.
+- INV-8: Attachment inputs are immutable owned descriptors already transferred
+  through the environment session. The driver cannot name host paths, provider
+  URLs, arbitrary environment destinations, or result exports.
+- INV-9: The native Rust driver executes in the Radio Hub and reaches the exact
+  official app-server only through `IFC-ENVIRONMENT-RADIO-SESSION-001`. The
+  session endpoint and app-server execute in the selected environment. No
+  direct engine operation, second app-server, provider relay, SDK runtime,
+  sidecar, host harness, or agent-tool fallback is representable.
+- INV-10: Driver events contain normalized thread results/listings, exact
+  status, live model/effort catalog, selection results, and bounded user-facing
+  data only. The Hub client parses documented app-server JSON-RPC using generated
+  types, but raw frames remain transient inside the client/session transport and
+  are never a Radio-core interface or durable record.
+- INV-11: Every Radio-originated thread mutation and signed interaction carries
+  the current positive Radio-local fence. Stale Radio work fails before
+  dispatch and cannot affect a later Radio controller generation. The fence
+  does not represent official-client ownership or presence. The native CLI,
+  Codex Desktop, Codex Remote, and Radio may connect to the same app-server and
+  thread without Spacesuit coordination, a prior disconnect, or a handoff
+  ceremony. Spacesuit does not track client presence or use it as an admission
+  input. Upstream may keep clients connected concurrently or cleanly displace
+  an existing client; a displaced client can later reconnect to the exact
+  authoritative thread. Documented app-server state and methods arbitrate
+  active turns, pending server requests, and stale controls.
+- INV-12: Codex/app-server storage remains authoritative. Reconciliation uses
+  documented list/read/status events and never replays provider history or an
+  uncertain command to reconstruct thread state.
+
+### Error model
+
+| Code | Meaning | Retryable |
+| --- | --- | --- |
+| `RAD_DRIVER_INCOMPATIBLE` | Runtime/schema/corpus/session transport or required capability is not accepted. | No for that tuple |
+| `RAD_DRIVER_SESSION` | Exact environment session or Codex thread cannot be reached/started/resumed. | Depends on typed transport/upstream result |
+| `RAD_DRIVER_STALE_ENVIRONMENT` | Environment or app-server generation changed. | After exact route reconciliation |
+| `RAD_DRIVER_STALE_TURN` | Control targets a non-current turn/generation. | No |
+| `RAD_DRIVER_UNSUPPORTED` | Official app-server lacks the requested operation. | No; owning gate fails if required |
+| `RAD_DRIVER_AUTHORITY` | A server-request response widens plan authority or misses the pending request. | No |
+| `RAD_DRIVER_CONFLICT` | Idempotency, binding, thread, generation, or Radio-fence conflicts. | No |
+| `RAD_DRIVER_ENFORCEMENT` | Outer enforcement blocks admission/execution. | Only after unchanged-plan recovery |
+| `RAD_DRIVER_TERMINAL` | Official turn ended with typed failure/interruption. | New owner turn where valid |
+
+## Compatibility notes
+
+Version 4 moves the native driver from the host process into the Radio Hub,
+replaces container/binding identity with stable environment generations and an
+internal driver route, carries traffic through the authenticated environment
+session, distinguishes the Radio fence from Runtime Controller authority, and adds
+the documented WP-021 thread/status/catalog operations. Version 3 readers must
+reject version 4.
+
+## Migration guidance
+
+There is no released compatibility lineage for this interface. Replace
+incompatible pre-release test state and deploy the current components together;
+do not add migration adapters or compatibility code.
+
+## Known consumers
+
+- `SPEC-RADIO-001-CORE`
+- `SPEC-RADIO-003-MISSION-CONTROL`
+- Driver contract and recovery tests
+
+## Versioning policy
+
+- Patch: clarifications and optional diagnostics.
+- Minor: additive optional event metadata/capability descriptions.
+- Major: compatibility, transport, command, thread identity, generation,
+  Radio fence, uncoordinated client attachment, attachment, placement, or protocol-boundary change.

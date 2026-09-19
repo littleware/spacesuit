@@ -1,0 +1,86 @@
+---
+id: TC-SEC-PLATFORM-009
+aliases: []
+type: testcase
+title: Reject unverified or distribution-incompatible artifacts
+status: draft
+module: platform
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-08-21'
+level: security
+verifies: [CTRL-SEC-009, FR-CODEX-001-PAIR, FR-ENVIRONMENT-004-BUILD, FR-PLATFORM-003-RELEASE, NFR-PLATFORM-SEC-002]
+spec_refs: [SPEC-CODEX-001-SESSION, SPEC-ENVIRONMENT-001-DEFINITION, SPEC-PLATFORM-001-RELEASE]
+use_case_refs: []
+automated_by: []
+---
+
+# TC-SEC-PLATFORM-009: Reject unverified or distribution-incompatible artifacts
+
+## Preconditions
+
+- Clean valid fixtures exist for host artifacts, official Codex assets,
+  multi-architecture images, dependencies, installers, archives, generated
+  outputs, documentation, and visual assets.
+- Variants contain wrong digests/signatures, swapped architectures, modified
+  metadata, secret-bearing layers, hidden files, unknown dependencies,
+  incompatible or absent licenses/notices, missing provenance/SBOM, and
+  unresolved critical/high vulnerabilities.
+
+## Steps
+
+### Scenario 1: Runtime activation
+
+1. Resolve, download, cache, and activate each valid artifact.
+2. Repeat with each integrity, identity, architecture, provenance, and cache
+   corruption variant, including concurrent activation and partial download.
+
+### Scenario 2: Image and archive contents
+
+3. Inspect configuration, history, every image layer, installer, archive, and
+   generated release output.
+4. Attempt release assembly with secret, prohibited, unexpected, or undocumented
+   content in a non-final layer and in an ignored-looking path.
+
+### Scenario 3: License and vulnerability disposition
+
+5. Attempt release with an unknown/incompatible dependency license, missing
+   notice, undocumented external prerequisite, or unresolved critical/high
+   vulnerability.
+6. Attempt to bundle an external prerequisite without recorded redistribution
+   rights and owner authorization.
+
+## Expected results
+
+- Valid artifacts activate atomically under exact identity and content address.
+- Every corrupt, substituted, unverifiable, or wrong-architecture artifact is
+  rejected before execution and cannot replace the last verified cache entry.
+- Secret or prohibited bytes in any layer/archive path block release even when
+  deleted from a later layer.
+- Unknown dependencies, missing provenance/SBOM/notices, incompatible licenses,
+  and unresolved critical/high vulnerabilities block release.
+- An external prerequisite is not bundled without explicit rights and owner
+  decision.
+
+## Test data
+
+- Signed/digested fixture set, corrupt cache and race cases, OCI layer corpus,
+  archive traversal/hidden-content cases, dependency/license/notice inventory,
+  SBOM/provenance variants, and vulnerability findings.
+
+## Evidence / observability
+
+- Resolution and activation records, digest/signature results, cache inventory,
+  layer/archive scans, fixture-secret report, SBOM/provenance verification,
+  dependency/license/notice manifest, vulnerability disposition, and stable
+  rejection codes.
+
+## Evidence ownership and completion
+
+The existing WP-001 automation links prove only the G1 feasibility slice for
+the pinned official Codex pair, generated schema, signed evidence, and
+fail-closed compatibility. They do not complete image, installer, archive,
+SBOM, provenance, license, notice, or vulnerability release checks. The
+applicable production and distribution packages add those unchanged steps,
+and WP-017 accumulates all frozen results and finalizes canonical linkage.
+This testcase remains in review until that full evidence set passes.

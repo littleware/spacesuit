@@ -1,0 +1,197 @@
+---
+id: IFC-CODEX-SESSION-001
+aliases: []
+type: interface
+title: Image-owned Codex runtime, compatible clients, session, and transport
+status: draft
+module: codex
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-01'
+version: 7.0.0
+provided_by:
+  module: codex
+  spec: SPEC-CODEX-001-SESSION
+breaking_change_from: 6.x
+deprecation_date: null
+---
+
+# IFC-CODEX-SESSION-001: Image-owned runtime, compatible clients, session, and transport
+
+## Associated contract files
+
+- The Codex provider-root `schema.json` is the versioned Codex contract bundle.
+  The definitions listed below belong to this interface. The same provider
+  bundle contains the independently declared and tested
+  `IFC-RADIO-AGENT-DRIVER-001` definitions because `codex` provides both
+  interfaces. The Radio provider contract remains in its separate
+  `spec/system/interfaces/radio/schema.json` bundle.
+
+## Contract definition
+
+The control contract publishes `ImageCodexIdentity`, `CompatibilityPairKey`,
+`NativeClientAsset`, `LinuxCodexRuntimeAsset`, `CodexPair`, `ScenarioCorpusKey`,
+`CompatibilityEvidence`, `AcceptedCompatibilityEvidence`, `SessionLaunch`,
+`SessionHandle`, the discriminated `TransportHandle`, `ArgumentPassthrough`, `HeadlessRun`,
+`HeadlessOutputLimits`, `HeadlessTermination`, and `CodexEventEnvelope`.
+The native Rust integration consumes only the documented, source/schema-qualified
+app-server JSON-RPC surface generated from the selected official Codex binary.
+Raw app-server frames are process-local implementation data and are not part of
+this Spacesuit interface.
+
+The provider-root fingerprint covers the whole Codex bundle; semantic
+conformance for this definition subset is owned here, while Radio driver
+semantics are owned by `IFC-RADIO-AGENT-DRIVER-001` and
+`TC-CON-RADIO-001`. A later change to either subset changes the bundle
+fingerprint and requires all affected interface reviews.
+
+## Behavioral contract
+
+### Invariants
+
+- INV-1: Verified immutable image metadata is the sole source of the concrete
+  Linux release, digest, environment platform, architecture, and protocol and
+  configuration-schema identities. Project configuration, invocation
+  arguments, and connecting clients cannot select or restate it.
+- INV-2: A compatibility-pair key is exactly one required host cell: native
+  macOS on arm64 or amd64, or native Windows 10 on amd64, with one Linux
+  environment runtime of the same architecture. It records native and
+  environment releases independently; equality is neither required nor
+  sufficient for compatibility. Artifact records carry only their fixed roles
+  and observed digests and cannot restate or contradict the key.
+- INV-3: Compatibility evidence structurally contains the exact `CodexPair` it
+  certifies and one version-and-digest `ScenarioCorpusKey`. A session launch
+  contains that accepted evidence rather than independent pair and evidence
+  references, so detached or cross-corpus launch evidence cannot be
+  represented. The image runtime identity remains fixed for the environment
+  and session. Native client discovery is local and never changes the
+  image-owned release.
+- INV-4: Spacesuit neither mutates a global Codex installation nor implements
+  a replacement harness, model API, terminal UI, general protocol proxy, or
+  arbitrary wire-rewriting layer. Its native Rust Radio Hub client may consume
+  documented app-server methods and generated schemas through the authenticated
+  environment session. One bounded
+  compatibility boundary may translate only source/schema-qualified absolute
+  path metadata when locally known and negotiated platforms plus observed path
+  syntax select translation. Version alone never selects or rejects it. The
+  boundary never exposes, persists, replays, or forwards raw app-server frames
+  as a Spacesuit contract and never changes non-path content.
+- INV-5: The official native client invoked as `codex --remote` owns terminal
+  UI, while Codex Desktop owns its GUI and upstream SSH lifecycle. The native
+  client and server record their independently observed versions; version
+  difference alone is not an activation gate. One pinned official `codex app-server` process inside the primary
+  environment container owns the Codex thread, direct tools, hooks, skills,
+  MCP, shell, Git, and subagent execution. Its exact binary and version are
+  baked into and verified against the selected image.
+- INV-6: Radio reaches the existing app-server only through the selected
+  environment's private authenticated generation-fenced session. That endpoint
+  exposes documented app-server frames and bounded attachment/result
+  operations, not a general listener or forwarding path. CLI Remote retains its
+  authenticated host-loopback WebSocket path. Desktop reaches the same
+  environment socket through key-authenticated SSH and its official proxy with
+  source-qualified bootstrap suppression. No public or unauthenticated endpoint
+  is permitted. Each underlying path remains a raw byte transport; the bounded
+  path-metadata compatibility boundary sits above it and is pass-through unless
+  structurally selected.
+- INV-7: An unavailable environment, pair, or transport never causes a host
+  harness or host agent-tool fallback.
+- INV-8: Authentication is consumed only through an opaque projections handle;
+  this module does not acquire or serialize credential values. Launch records
+  either the exact snapshot handle or an explicit no-snapshot disposition.
+- INV-9: Every headless run declares positive in-memory buffer, retained-byte,
+  retention-time, and consumer-stall limits before launch. A terminated run
+  has exactly one discriminated outcome: natural process exit or signal,
+  cancellation, timeout, backpressure, or launch failure. Cancellation,
+  timeout, and backpressure preserve whether the process never started,
+  exited with its full platform code, or terminated by signal. Backpressure
+  additionally records the bounded buffer high-water and retained-byte counts;
+  active runs have no terminal outcome.
+- INV-10: A caller that explicitly selects headless output receives ordered
+  opaque upstream and final-output JSON values, including scalar final text,
+  through the versioned stdout data plane. Those payloads are not controller
+  observability and are never copied into logs, diagnostics, evidence, or
+  support archives.
+- INV-11: One environment has at most one active app-server instance for a
+  bound thread. The official Linux Codex runtime, app-server, and every model-
+  generated tool execute in that environment. The native Rust Radio thread driver executes
+  only in the Radio Hub and reaches the app-server through the smallest
+  authenticated environment-session endpoint. The Hub has no runtime-engine
+  credential or project mount, and the endpoint has no provider or lifecycle
+  authority. A second app-server, agent container, or host harness is not a
+  valid fallback.
+- INV-11a: `appServerInstanceId` is the stable environment-owned identity for
+  the managed app-server role. Each owned process start has a strictly
+  increasing `processGeneration`; each environment replacement advances
+  `environmentGeneration` and authenticates a fresh session generation. These
+  generations never overlap and preserve the exact persisted Codex thread over
+  retained workspace and complete Codex storage.
+- INV-12: Codex thread state and the bounded Hub journal are authoritative.
+  Slack is a projection and cannot reconstruct the thread or prove local
+  execution. Any disagreement fails closed for reconciliation.
+- INV-13: The native CLI, Codex Desktop, Codex Remote, and Radio may connect to
+  the same app-server and thread without Spacesuit coordination, a prior
+  disconnect, or a handoff ceremony. Spacesuit does not track client presence
+  or use it as an admission input. Upstream may keep clients connected
+  concurrently or cleanly displace an existing client; a displaced client can
+  later reconnect to the exact authoritative thread. Documented app-server
+  state and methods arbitrate active turns, pending server requests, and stale
+  controls. A Radio-local fence protects Radio controller commands, signed
+  interactions, and recovery from stale Radio work only and does not govern an
+  official client.
+
+- INV-14: Native Remote bootstrap may use the existing bounded authenticated
+  connection to the exact running app-server for Remote setup and one
+  launch-time workspace registration. It lists official projects and reuses
+  the sole `/workspace` project or idempotently creates it before readiness or
+  pairing. The upstream project store is authoritative. Ambiguous, malformed,
+  unsupported, or unbounded results fail visibly. Bootstrap never drives or
+  relocates tasks and creates no new process, transport, or local catalog.
+  This does not change the Radio driver placement or any wire record.
+
+### Error model
+
+| Code | Meaning | Retryable |
+| --- | --- | --- |
+| `CDX_RELEASE_NOT_FOUND` | The requested official release cannot be resolved. | Yes for transient discovery |
+| `CDX_INTEGRITY_FAILED` | An artifact identity or digest check failed. | No; discard artifact |
+| `CDX_PAIR_MISMATCH` | An asset, host cell, shared architecture, or compatibility record contradicts the canonical compatibility-pair key or image identity. | No |
+| `CDX_INCOMPATIBLE` | Initialization or a required operation fails for the observed client/runtime tuple. | No for that tuple |
+| `CDX_TRANSPORT_LOST` | The opaque protected transport disconnected. | Yes when enforcement remains verified |
+| `CDX_SESSION_STALE` | The environment, authenticated session, or app-server generation no longer matches the route. | After exact route reconciliation |
+| `CDX_ENFORCEMENT_BLOCKED` | Reconnect is blocked by enforcement recovery. | Yes only after verification |
+| `CDX_UNSUPPORTED_ARGUMENT` | A documented protected or incompatible argument combination was supplied. | No |
+
+## Compatibility notes
+
+Optional diagnostic fields are additive. Image-identity discrimination, canonical
+compatibility-pair key shape, supported host cells, role-specific asset identity,
+pair-contained accepted evidence, corpus identity, authentication disposition,
+cache fallback, protected argument set, thread identity, transport
+discrimination, uncoordinated client attachment or Radio-fence semantics,
+Hub/session placement, environment or app-server generation,
+declared output limits, termination, event envelope, or no-fallback semantics
+are breaking.
+
+## Migration guidance
+
+There is no released compatibility lineage for this interface. Replace
+incompatible pre-release test state and deploy the current components together;
+do not add migration adapters or compatibility code.
+
+## Known consumers
+
+- `SPEC-HOST-CONTROL-001-OPERATIONS`
+- `SPEC-PROJECTIONS-001-MATERIALIZATION`
+- `SPEC-ENVIRONMENT-001-DEFINITION`
+- `SPEC-BACKEND-DOCKER-001-PROVIDER`
+- `SPEC-KUBERNETES-TARGETS-001-ACCESS`
+- `SPEC-CODEX-002-CONTROL`
+- `SPEC-RADIO-001-CORE`
+
+## Versioning policy
+
+- Patch: clarification and optional diagnostics.
+- Minor: additive optional control or event metadata.
+- Major: image identity, exact-pair, compatibility, argument, thread, transport,
+  uncoordinated client attachment, Radio fence, environment/session identity or generation, placement, event,
+  or fallback semantic changes.

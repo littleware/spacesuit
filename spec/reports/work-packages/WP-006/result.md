@@ -1,0 +1,197 @@
+# WP-006 result: interactive Codex foundation
+
+Result: complete
+
+WP-006 delivered the bounded production Codex transport in
+`6f9aaeeb0bbf14a057139e4b93662f6798c27de0` through
+[PR 11](https://github.com/littleware/spacesuit/pull/11), then closed the reopened
+VS Code Dev Containers gap in `0906dfc045c6d9fed4b92a0534a74ac70fa0b085`
+through [PR 45](https://github.com/littleware/spacesuit/pull/45).
+
+## Implemented
+
+- strict Rust release-pair, session, transport, argument, and stable-error
+  values bound to the frozen Codex interface fingerprint;
+- behavior-compatible use of the official native Codex already installed on
+  the host, plus inspection of the image-owned Linux Codex release before use;
+- exactly one supervised official app-server inside that container, with an
+  authenticated ephemeral host-loopback transport for official native Remote;
+- protected endpoint, token-source, and `/workspace` fields while unrelated
+  client arguments remain literal; and
+- exact reuse of the same primary container by the installed VS Code Dev
+  Containers workflow from both stopped and running states.
+
+The reopened change adds the two exact upstream discovery labels only to the
+existing primary container and binds their values to the existing ownership
+proof with one redacted digest. It preserves the host path supplied by VS Code
+for upstream identity while continuing to mount no host checkout. A label
+mismatch fails closed instead of launching a fallback container.
+
+That correction changed five tracked Rust files with 317 insertions and 39
+deletions. It added no dependency, service, protocol, listener, sidecar,
+runtime, runner, verifier, store, generated corpus, or alternate environment.
+
+## 2026-08-29 image-owned runtime correction
+
+Codex is baked into the maintained Spacesuit image and is never downloaded or
+installed during ordinary launch. The native client remains a host
+prerequisite discovered from `PATH`; Spacesuit checks behavior compatibility
+rather than hashing, caching, or replacing it. `launch` makes the container,
+app-server, durable thread, and SSH endpoint ready, while `connect` optionally
+starts that installed native CLI against the same app-server. The product
+Desktop reconnect and relaunch journeys passed against Codex 0.150.1.
+
+## Native Windows result
+
+On native Windows 10 Pro 22H2 build 19045, Docker Engine 29.3.1, VS Code Dev
+Containers 0.466.0, and its bundled Dev Containers CLI 0.88.0:
+
+- `cargo fmt --all -- --check`: passed;
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
+  passed;
+- `cargo test --workspace --all-features`: passed, 333 tests with 11 explicit
+  external or manual cells ignored;
+- the source-built `spacesuit launch` created one disposable primary container
+  with runtime user `developer` and workspace `/workspace`;
+- after that container was stopped, the actual installed Dev Containers engine
+  discovered it by the exact workspace/config labels, invoked the common start
+  path, restarted it, and returned its unchanged container ID;
+- two additional opens while running returned that same ID and the primary
+  container count remained exactly one; and
+- a copied-path mismatch failed with exit 1, left the original ID unchanged,
+  and created no fallback container.
+
+The source trace used the exact installed extension behavior and the matching
+official source commit `f683c29f64a20109b4453e5149807e390ff65133`.
+Focused contract tests cover exact absolute attach identity, primary-container
+label binding, and mismatch rejection. Every test-owned container, volume,
+state directory, project copy, and bootstrap directory was removed; no WP-006
+Docker resource remains.
+
+Full trusted specification tooling agent validation passed against immutable base
+`667f5d28efd4cb914d1e265c46d2e1411c6caa63` and enforcement digest
+`sha256:6d9a782c5c5e9ad13d706fa1e53b6b57b56cd5878677e42f0f5a324c408269bb`.
+Repository, ownership, secret, content, history, and zero-reference scans
+passed.
+
+## Quick macOS result and budget
+
+[Workflow run 32804521713]([historical workflow run])
+tested the immutable merge commit with only the bounded Cargo commands:
+
+- `macos-15` Apple Silicon: passed in 133 seconds;
+- `macos-15-intel` Intel: passed in 381 seconds; and
+- GitHub's timing API reported 0 billable milliseconds and USD 0.00 actual
+  cost.
+
+Conservative accounting rounds each cell up independently to ten total runner
+minutes, USD 0.80. Cumulative conservative use under the owner's current USD
+20 remaining-work cap is USD 1.67, leaving at least USD 18.33.
+
+## 2026-08-25 reconnect correction
+
+The WP-017 native-Windows replay exposed two narrow WP-006 defects. An abrupt
+official Remote client disconnect was incorrectly escalated from one
+connection to the shared tunnel, and app-server stop attempted to signal the
+runtime-user process as capability-restricted root. The correction classifies
+only closed/reset client WebSocket outcomes as connection-local, preserves all
+other transport failures as fatal, signals the app-server as its exact runtime
+user, and re-observes the exact process after bounded TERM/KILL waits so a
+natural-exit race is idempotent while a changed or additional process still
+fails closed.
+
+The cached official 0.149.0 Windows/Linux Docker smoke passed initialize,
+abrupt disconnect, second initialize, tunnel health, exact app-server
+inspection, clean stop, and ownership-proven cleanup in 41.5 seconds. The
+focused provider suite passed 48 tests with its external cells ignored; full
+workspace formatting, Clippy with warnings denied, and 362 ordinary Rust tests
+passed with only the declared external/manual cells ignored. Focused specification tooling
+schema, trace, coverage, and interface validation passed. The correction adds
+no dependency, process, service, listener, store, protocol surface, or
+retained evidence artifact.
+
+The correction was squash-merged as
+`3aeefaf027c1e727f9589bbee091ed1f18fae450` through
+[PR 55](https://github.com/littleware/spacesuit/pull/55).
+
+## 2026-09-09 native connection correction
+
+The owner's native `launch -c` hang was reproduced with official Windows CLI
+0.153.4 and the existing Linux app-server 0.153.2. The native TUI expected an
+enabled host-only MCP server, while only the environment's servers reported
+startup. The actual environment MCP server was healthy. A bounded official
+CLI inspection now identifies config-backed host names, excluding plugin
+contributions only during inspection. An invocation-only table removes those
+native expectations without changing saved configuration or forwarding MCP
+overrides to environment start/resume/fork. Source qualification used the
+official `rust-v0.153.4` TUI startup and Remote configuration code; the same
+Remote override filter was also confirmed in `rust-v0.150.1`.
+
+Native version detection and MCP inspection preserve the same explicit native
+bootstrap environment as the TUI, including configuration home, application
+data, and temporary directories. Detection honors PATH order and distinguishes
+absence from access, spawn, nonzero exit, timeout, excessive output, and invalid
+release observations. The original one-time lookup failure was not reproduced;
+no claim is made that its exact cause has been established.
+
+Changed files:
+
+- `crates/spacesuit-cli/src/commands/foundation/native_client.rs`
+- `crates/spacesuit-provider-docker/src/tunnel.rs`
+- `docs/concepts/codex-boundary.md`
+
+Validation:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`: passed.
+- `cargo test --workspace --all-features`: 922 passed, 13 existing
+  external/manual cells ignored.
+- `cargo test -p spacesuit-cli native_client`: all eight focused tests passed,
+  covering PATH ordering, probe failures, release format, literal MCP names,
+  limits, and private-field exclusion.
+- Full trusted specification tooling validation passed before implementation and again for
+  committed source `61d0bc4dd79a533bce24b112eb5aa20b4166ad33`, with immutable
+  base `5f617524ec3a1144aece9bc2c5a40345e1b59784`, anchor generation 1,
+  enforcement root
+  `sha256:37473fc43e7c4281601bb5f6c94c2a95a550413d70d8e1eb9277c01df5526394`,
+  and final validator exit 0 in 284263 ms.
+- The source-built `spacesuit launch -c`, using the invoking owner's native
+  terminal environment, reached the official prompt. `/mcp` reported 139
+  connected environment tools, and one short diagnostic model exchange
+  completed without tools or workspace edits.
+- `packaging/windows/package.ps1 -OutputDirectory
+  target/wp006-native-connect-package-61d0bc4`: passed. All four manifest
+  artifact hashes, the source revision, and archive hash were independently
+  verified. The packaged `spacesuit launch -c -- resume <owned-thread>`
+  restored the same saved exchange, reached the prompt, retained 139 connected
+  MCP tools, and exited 0 with the same thread ID. The primary container,
+  start time, and single app-server process remained unchanged.
+- An empty diagnostic session had no resumable rollout and failed resume;
+  the passing reconnect verdict uses the real saved diagnostic thread.
+
+The correction was squash-merged through
+[PR 83](https://github.com/littleware/spacesuit/pull/83) as
+`370955eaf2c6c6d9f468443c2d50677c6fe9e867`. Its tree matches the verified
+package source. The native executable was installed with SHA-256
+`cfdc37da774f7702d0b017f8062cade3cec80d578eec2cf16062fda71d9fb4df`; the
+prior executable is retained as an ownership-verified backup. Archive SHA-256
+is `4c26f226bfbaf52ede5616dc459e777680234bafb32eb93cc25fe976af1cb1a4`.
+
+All task-owned native clients and temporary proxy processes exited. The exact
+completed diagnostic conversation was archived through the official app-server;
+its ordinary Codex history is not package evidence. No additional Docker
+resource, fixture tree, auth snapshot, SSH key, diagnostic instrumentation,
+raw-frame file, or configuration copy is retained. The owner's original
+stalled client was preserved and must be exited before retrying from that
+terminal. This correction does not extend the qualified native/platform or
+client/runtime matrix and does not repeat deferred physical-macOS qualification.
+
+## Deliberately deferred
+
+- Authentication projection and an online model turn remain WP-008/WP-010.
+- Headless execution and machine output remain WP-007.
+- Desktop production SSH integration and full native platform qualification
+  remain WP-014/WP-015; accepted WP-001 feasibility is not restated as
+  production evidence here.
+- Network enforcement, Radio, Slack, packaging, broad performance work, and
+  release qualification remain in their named later packages.

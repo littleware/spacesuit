@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:interface:environment-definition:2.0.0",
+  "title": "Spacesuit project image and runtime bundle",
+  "oneOf": [
+    { "$ref": "#/$defs/EnvironmentPlan" },
+    { "$ref": "#/$defs/ImageArtifact" }
+  ],
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000-\\u001F\\u007F]+$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "Platform": {
+      "type": "string",
+      "enum": ["linux/amd64", "linux/arm64"]
+    },
+    "ResourceLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpuMilli", "memoryBytes", "processLimit", "storageBytes"],
+      "properties": {
+        "cpuMilli": { "type": "integer", "minimum": 1 },
+        "memoryBytes": { "type": "integer", "minimum": 1 },
+        "processLimit": { "type": "integer", "minimum": 1 },
+        "storageBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ImageArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reference", "digest", "platform", "contractVersion"],
+      "properties": {
+        "reference": { "$ref": "#/$defs/Id" },
+        "digest": { "$ref": "#/$defs/Digest" },
+        "platform": { "$ref": "#/$defs/Platform" },
+        "contractVersion": { "type": "integer", "const": 1 }
+      }
+    },
+    "EnvironmentPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environmentId", "runtimeUser"],
+      "properties": {
+        "environmentId": { "$ref": "#/$defs/Id" },
+        "runtimeUser": { "$ref": "#/$defs/Id" },
+        "resources": { "$ref": "#/$defs/ResourceLimits" }
+      }
+    }
+  }
+}

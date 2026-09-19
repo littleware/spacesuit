@@ -1,0 +1,1811 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:interface:backend-docker-provider:2.0.0",
+  "title": "Spacesuit Docker backend provider bundle",
+  "oneOf": [
+    { "$ref": "#/$defs/DockerTarget" },
+    { "$ref": "#/$defs/DockerRuntimeIdentity" },
+    { "$ref": "#/$defs/DockerCapabilityReport" },
+    { "$ref": "#/$defs/DockerProviderRequest" },
+    { "$ref": "#/$defs/DockerProviderResponse" },
+    { "$ref": "#/$defs/DockerResourceHandle" },
+    { "$ref": "#/$defs/DockerInspectionFacts" },
+    { "$ref": "#/$defs/DockerTransportHandle" }
+  ],
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Semver": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "OwnershipProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ownerId",
+        "resourceId",
+        "providerId",
+        "creationNonce",
+        "receiptDigest"
+      ],
+      "properties": {
+        "ownerId": { "$ref": "#/$defs/Id" },
+        "resourceId": { "$ref": "#/$defs/Id" },
+        "providerId": { "$ref": "#/$defs/Id" },
+        "creationNonce": { "$ref": "#/$defs/Id" },
+        "receiptDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "ResourceReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receiptId",
+        "operationId",
+        "resourceKind",
+        "resourceId",
+        "providerId",
+        "observedAt",
+        "ownership",
+        "factsDigest"
+      ],
+      "properties": {
+        "receiptId": { "$ref": "#/$defs/Id" },
+        "operationId": { "$ref": "#/$defs/Id" },
+        "resourceKind": { "$ref": "#/$defs/Id" },
+        "resourceId": { "$ref": "#/$defs/Id" },
+        "providerId": { "$ref": "#/$defs/Id" },
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "ownership": { "$ref": "#/$defs/OwnershipProof" },
+        "factsDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "ProviderEnvelopeConformanceFingerprint": {
+      "const": "sha256:8b7e881204ec496fd6477a165fc10ada2a0f66630add597dd0c5f7375915d7b0"
+    },
+    "ProviderComponentPlanBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "component",
+        "interfaceId",
+        "contractVersion",
+        "planDigest"
+      ],
+      "properties": {
+        "component": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "projections",
+            "codex",
+            "environment",
+            "network",
+            "backend"
+          ]
+        },
+        "interfaceId": { "$ref": "#/$defs/Id" },
+        "contractVersion": { "const": "1.0.0" },
+        "planDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "ProviderError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "category", "message", "retryable"],
+      "properties": {
+        "code": { "$ref": "#/$defs/Id" },
+        "category": {
+          "type": "string",
+          "enum": [
+            "prerequisite",
+            "policy",
+            "backend",
+            "timeout",
+            "cancellation",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retryable": { "type": "boolean" },
+        "safeActions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "ProviderRequestEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "contractVersion",
+        "conformanceFingerprint",
+        "requestId",
+        "operationId",
+        "projectId",
+        "environmentId",
+        "provider",
+        "providerContractVersion",
+        "kind",
+        "targetFingerprint",
+        "planFingerprint",
+        "idempotencyKey",
+        "extensionDigest",
+        "requestFingerprint",
+        "componentPlans"
+      ],
+      "properties": {
+        "schema": { "const": "spacesuit.provider-request/v1" },
+        "contractVersion": { "const": "1.0.0" },
+        "conformanceFingerprint": {
+          "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
+        },
+        "requestId": { "$ref": "#/$defs/Id" },
+        "operationId": { "$ref": "#/$defs/Id" },
+        "projectId": { "$ref": "#/$defs/Id" },
+        "environmentId": { "$ref": "#/$defs/Id" },
+        "provider": {
+          "type": "string",
+          "enum": ["docker"]
+        },
+        "providerContractVersion": { "$ref": "#/$defs/Semver" },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "discover",
+            "create",
+            "reconcile",
+            "inspect",
+            "start",
+            "stop",
+            "pause",
+            "resume",
+            "remove",
+            "transport",
+            "verify"
+          ]
+        },
+        "targetFingerprint": { "$ref": "#/$defs/Digest" },
+        "planFingerprint": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/Digest" }
+          ]
+        },
+        "idempotencyKey": { "$ref": "#/$defs/Id" },
+        "extensionDigest": { "$ref": "#/$defs/Digest" },
+        "requestFingerprint": { "$ref": "#/$defs/Digest" },
+        "componentPlans": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ProviderComponentPlanBinding" },
+          "uniqueItems": true
+        },
+        "destructiveAuthorizationId": { "$ref": "#/$defs/Id" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": { "const": "discover" }
+            },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "planFingerprint": { "type": "null" },
+              "componentPlans": { "maxItems": 0 }
+            }
+          },
+          "else": {
+            "properties": {
+              "planFingerprint": { "$ref": "#/$defs/Digest" },
+              "componentPlans": { "minItems": 1 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": { "const": "remove" }
+            },
+            "required": ["kind"]
+          },
+          "then": {
+            "required": ["destructiveAuthorizationId"]
+          },
+          "else": {
+            "not": {
+              "required": ["destructiveAuthorizationId"]
+            }
+          }
+        }
+      ]
+    },
+    "ProviderResponseEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "contractVersion",
+        "conformanceFingerprint",
+        "requestId",
+        "operationId",
+        "projectId",
+        "environmentId",
+        "provider",
+        "providerContractVersion",
+        "kind",
+        "targetFingerprint",
+        "planFingerprint",
+        "idempotencyKey",
+        "requestFingerprint",
+        "extensionDigest",
+        "responseFingerprint",
+        "status",
+        "receipts",
+        "observedAt"
+      ],
+      "properties": {
+        "schema": { "const": "spacesuit.provider-response/v1" },
+        "contractVersion": { "const": "1.0.0" },
+        "conformanceFingerprint": {
+          "$ref": "#/$defs/ProviderEnvelopeConformanceFingerprint"
+        },
+        "requestId": { "$ref": "#/$defs/Id" },
+        "operationId": { "$ref": "#/$defs/Id" },
+        "projectId": { "$ref": "#/$defs/Id" },
+        "environmentId": { "$ref": "#/$defs/Id" },
+        "provider": {
+          "type": "string",
+          "enum": ["docker"]
+        },
+        "providerContractVersion": { "$ref": "#/$defs/Semver" },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "discover",
+            "create",
+            "reconcile",
+            "inspect",
+            "start",
+            "stop",
+            "pause",
+            "resume",
+            "remove",
+            "transport",
+            "verify"
+          ]
+        },
+        "targetFingerprint": { "$ref": "#/$defs/Digest" },
+        "planFingerprint": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/Digest" }
+          ]
+        },
+        "idempotencyKey": { "$ref": "#/$defs/Id" },
+        "requestFingerprint": { "$ref": "#/$defs/Digest" },
+        "extensionDigest": { "$ref": "#/$defs/Digest" },
+        "responseFingerprint": { "$ref": "#/$defs/Digest" },
+        "status": {
+          "type": "string",
+          "enum": ["succeeded", "failed", "partial", "unsupported"]
+        },
+        "receipts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ResourceReceipt" }
+        },
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "error": { "$ref": "#/$defs/ProviderError" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": { "const": "succeeded" }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "not": {
+              "required": ["error"]
+            }
+          },
+          "else": {
+            "required": ["error"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": ["failed", "unsupported"]
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "receipts": { "maxItems": 0 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": { "const": "discover" }
+            },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "planFingerprint": { "type": "null" }
+            }
+          },
+          "else": {
+            "properties": {
+              "planFingerprint": { "$ref": "#/$defs/Digest" }
+            }
+          }
+        }
+      ]
+    },
+    "DockerTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "targetId",
+        "product",
+        "contextId",
+        "endpointKind",
+        "endpointHandle",
+        "targetFingerprint"
+      ],
+      "properties": {
+        "targetId": { "$ref": "#/$defs/Id" },
+        "product": {
+          "type": "string",
+          "enum": ["orbstack", "docker-desktop"]
+        },
+        "contextId": { "$ref": "#/$defs/Id" },
+        "endpointKind": {
+          "type": "string",
+          "enum": [
+            "unix-socket",
+            "windows-named-pipe",
+            "managed-proxy"
+          ]
+        },
+        "endpointHandle": { "$ref": "#/$defs/Id" },
+        "targetFingerprint": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "DockerRuntimeIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "targetFingerprint",
+        "product",
+        "version",
+        "hostOs",
+        "hostArchitecture",
+        "contextId",
+        "engineApi",
+        "endpointKind",
+        "daemonMode",
+        "storageDriver",
+        "snapshotter"
+      ],
+      "properties": {
+        "targetFingerprint": { "$ref": "#/$defs/Digest" },
+        "product": {
+          "type": "string",
+          "enum": ["orbstack", "docker-desktop"]
+        },
+        "version": { "$ref": "#/$defs/Id" },
+        "hostOs": {
+          "type": "string",
+          "enum": ["macos", "windows"]
+        },
+        "hostArchitecture": {
+          "type": "string",
+          "enum": ["arm64", "amd64"]
+        },
+        "contextId": { "$ref": "#/$defs/Id" },
+        "engineApi": { "$ref": "#/$defs/Id" },
+        "endpointKind": {
+          "type": "string",
+          "enum": [
+            "unix-socket",
+            "windows-named-pipe",
+            "managed-proxy"
+          ]
+        },
+        "daemonMode": {
+          "type": "string",
+          "enum": ["rootless", "rootful"]
+        },
+        "storageDriver": { "$ref": "#/$defs/Id" },
+        "snapshotter": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/Id" }
+          ]
+        }
+      }
+    },
+    "DockerHostEngineEndpointIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "targetDigest"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "selected-backend",
+            "unix-socket",
+            "windows-named-pipe",
+            "managed-proxy"
+          ]
+        },
+        "targetDigest": { "$ref": "#/$defs/Digest" }
+      },
+      "x-spacesuit-semantic-validator": "host-engine-endpoint-identity-v1"
+    },
+    "DockerHostEngineMediationBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion", "providerId", "policyDigest",
+        "rawTransportsReachable", "dockerCompatibleApi",
+        "childAdmission", "verificationEvidenceId"
+      ],
+      "properties": {
+        "contractVersion": { "const": "spacesuit.host-engine-mediation/v1" },
+        "providerId": { "$ref": "#/$defs/Id" },
+        "policyDigest": { "$ref": "#/$defs/Digest" },
+        "rawTransportsReachable": { "const": false },
+        "dockerCompatibleApi": { "const": false },
+        "childAdmission": { "const": "validate-enroll-then-start" },
+        "verificationEvidenceId": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "LinuxCapabilityName": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "LinuxCapabilityAddName": {
+      "type": "string",
+      "pattern": "^(?!(?:ALL|SYS_PTRACE)$)[A-Z][A-Z0-9_]*$"
+    },
+    "DockerSeccompIntent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "const": "runtime-default" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "acknowledged"],
+          "properties": {
+            "mode": { "const": "unconfined" },
+            "acknowledged": { "const": true }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "profileDigest"],
+          "properties": {
+            "mode": { "const": "custom" },
+            "profileDigest": { "$ref": "#/$defs/Digest" }
+          }
+        }
+      ]
+    },
+    "DockerRuntimeSecurityIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "privileged",
+        "noNewPrivileges",
+        "capabilityAdd",
+        "capabilityDrop",
+        "seccomp",
+        "userNamespace",
+        "hostNamespaces",
+        "sysPtrace"
+      ],
+      "properties": {
+        "privileged": { "type": "boolean" },
+        "noNewPrivileges": { "type": "boolean" },
+        "capabilityAdd": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LinuxCapabilityAddName" },
+          "uniqueItems": true
+        },
+        "capabilityDrop": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LinuxCapabilityName" },
+          "uniqueItems": true
+        },
+        "seccomp": { "$ref": "#/$defs/DockerSeccompIntent" },
+        "userNamespace": {
+          "type": "string",
+          "enum": ["runtime-default", "private", "host"]
+        },
+        "hostNamespaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["network", "pid", "ipc", "uts", "cgroup"]
+          },
+          "uniqueItems": true
+        },
+        "sysPtrace": { "type": "boolean" }
+      },
+      "x-spacesuit-semantic-validator": "docker-runtime-security-intent-v1"
+    },
+    "DockerGpuSelection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "const": "all" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "deviceHandles"],
+          "properties": {
+            "mode": { "const": "specific" },
+            "deviceHandles": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Id" },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        }
+      ]
+    },
+    "DockerGpuIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grantId", "vendor", "selection", "functions"],
+      "properties": {
+        "grantId": { "$ref": "#/$defs/Id" },
+        "vendor": {
+          "type": "string",
+          "enum": ["nvidia", "amd", "intel"]
+        },
+        "selection": { "$ref": "#/$defs/DockerGpuSelection" },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["compute", "utility", "graphics", "video", "display"]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "DockerCapabilityObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observationId",
+        "capability",
+        "support",
+        "mechanism",
+        "evidenceDigest"
+      ],
+      "properties": {
+        "observationId": { "$ref": "#/$defs/Id" },
+        "capability": { "$ref": "#/$defs/Id" },
+        "support": {
+          "type": "string",
+          "enum": ["supported", "unsupported", "unverifiable"]
+        },
+        "mechanism": { "$ref": "#/$defs/Id" },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "DockerPrivateEngineDiscovery": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "support",
+            "daemonMode",
+            "storageDriver",
+            "snapshotter",
+            "privilegeRequirements",
+            "mechanism",
+            "evidenceDigest"
+          ],
+          "properties": {
+            "support": { "const": "supported" },
+            "daemonMode": {
+              "type": "string",
+              "enum": ["rootless", "rootful"]
+            },
+            "storageDriver": { "$ref": "#/$defs/Id" },
+            "snapshotter": {
+              "oneOf": [
+                { "type": "null" },
+                { "$ref": "#/$defs/Id" }
+              ]
+            },
+            "privilegeRequirements": {
+              "$ref": "#/$defs/DockerRuntimeSecurityIntent"
+            },
+            "mechanism": { "$ref": "#/$defs/Id" },
+            "evidenceDigest": { "$ref": "#/$defs/Digest" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["support", "reason", "mechanism", "evidenceDigest"],
+          "properties": {
+            "support": {
+              "type": "string",
+              "enum": ["unsupported", "unverifiable"]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "daemon-mode-incompatible",
+                "storage-driver-incompatible",
+                "snapshotter-incompatible",
+                "privilege-requirement-unavailable",
+                "discovery-unavailable"
+              ]
+            },
+            "mechanism": { "$ref": "#/$defs/Id" },
+            "evidenceDigest": { "$ref": "#/$defs/Digest" }
+          }
+        }
+      ]
+    },
+    "DockerPathFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "factId",
+        "hostPathType",
+        "caseMode",
+        "sharingState",
+        "symlinkMode",
+        "evidenceDigest"
+      ],
+      "properties": {
+        "factId": { "$ref": "#/$defs/Id" },
+        "hostPathType": {
+          "type": "string",
+          "enum": [
+            "macos-posix",
+            "windows-drive",
+            "windows-unc",
+            "windows-named-pipe"
+          ]
+        },
+        "caseMode": {
+          "type": "string",
+          "enum": ["sensitive", "insensitive", "mixed"]
+        },
+        "sharingState": {
+          "type": "string",
+          "enum": ["available", "unavailable", "permission-required"]
+        },
+        "symlinkMode": {
+          "type": "string",
+          "enum": ["native", "restricted", "unsupported"]
+        },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "DockerNetworkFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "factId",
+        "origin",
+        "direction",
+        "verdict",
+        "mechanism",
+        "evidenceDigest"
+      ],
+      "properties": {
+        "factId": { "$ref": "#/$defs/Id" },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "main-environment",
+            "service",
+            "build",
+            "private-engine",
+            "registry-client"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["ingress", "egress"]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["verified", "failed", "unverifiable"]
+        },
+        "mechanism": { "$ref": "#/$defs/Id" },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "DockerNetworkEnforcementCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sharedNetworkNamespaceSetup",
+        "namespaceIdentityInspection",
+        "atomicNftablesInstall",
+        "ipv4",
+        "ipv6",
+        "runtimeEventMonitoring",
+        "providerSettingsInspection",
+        "admissionSupervisor",
+        "helperRemovalProof",
+        "execAttachByteTunnel",
+        "automaticUngatedRestartDisabled",
+        "checkpointRestoreRegated",
+        "evidenceDigest"
+      ],
+      "properties": {
+        "sharedNetworkNamespaceSetup": { "type": "boolean" },
+        "namespaceIdentityInspection": { "type": "boolean" },
+        "atomicNftablesInstall": { "type": "boolean" },
+        "ipv4": { "type": "boolean" },
+        "ipv6": { "type": "boolean" },
+        "runtimeEventMonitoring": { "type": "boolean" },
+        "providerSettingsInspection": { "type": "boolean" },
+        "admissionSupervisor": { "type": "boolean" },
+        "helperRemovalProof": { "type": "boolean" },
+        "execAttachByteTunnel": { "type": "boolean" },
+        "automaticUngatedRestartDisabled": { "type": "boolean" },
+        "checkpointRestoreRegated": { "type": "boolean" },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" }
+      },
+      "x-spacesuit-semantic-validator": "single-primary-container-enforcement-capabilities-v1"
+    },
+    "DockerCapabilityReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reportId",
+        "provider",
+        "providerContractVersion",
+        "targetFingerprint",
+        "observationSetDigest",
+        "runtime",
+        "observedAt",
+        "validUntil",
+        "capabilities",
+        "pathFacts",
+        "networkFacts",
+        "networkEnforcement",
+        "privateEngine"
+      ],
+      "properties": {
+        "reportId": { "$ref": "#/$defs/Id" },
+        "provider": { "const": "docker" },
+        "providerContractVersion": { "$ref": "#/$defs/Semver" },
+        "targetFingerprint": { "$ref": "#/$defs/Digest" },
+        "observationSetDigest": { "$ref": "#/$defs/Digest" },
+        "runtime": { "$ref": "#/$defs/DockerRuntimeIdentity" },
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "validUntil": { "$ref": "#/$defs/Timestamp" },
+        "capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerCapabilityObservation" }
+        },
+        "pathFacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerPathFact" }
+        },
+        "networkFacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerNetworkFact" }
+        },
+        "networkEnforcement": {
+          "$ref": "#/$defs/DockerNetworkEnforcementCapabilities"
+        },
+        "privateEngine": { "$ref": "#/$defs/DockerPrivateEngineDiscovery" }
+      }
+    },
+    "DockerEngineAuthorityRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "private"],
+      "properties": {
+        "host": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["access"],
+          "properties": {
+            "access": {
+              "type": "string",
+              "enum": ["deny", "mediated", "raw"]
+            },
+            "endpointIdentity": {
+              "$ref": "#/$defs/DockerHostEngineEndpointIdentity"
+            },
+            "mediation": {
+              "$ref": "#/$defs/DockerHostEngineMediationBinding"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "access": { "const": "deny" } },
+                "required": ["access"]
+              },
+              "then": { "not": { "anyOf": [{ "required": ["endpointIdentity"] }, { "required": ["mediation"] }] } },
+              "else": { "required": ["endpointIdentity"] }
+            },
+            {
+              "if": { "properties": { "access": { "const": "mediated" } }, "required": ["access"] },
+              "then": {
+                "required": ["mediation"],
+                "properties": { "endpointIdentity": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } }
+              }
+            },
+            {
+              "if": { "properties": { "access": { "const": "raw" } }, "required": ["access"] },
+              "then": {
+                "not": { "required": ["mediation"] },
+                "properties": { "endpointIdentity": { "not": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } } }
+              }
+            }
+          ]
+        },
+        "private": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["access", "durability"],
+          "properties": {
+            "access": {
+              "type": "string",
+              "enum": ["allow", "deny"]
+            },
+            "durability": {
+              "type": "string",
+              "enum": [
+                "durable",
+                "replaceable",
+                "ephemeral",
+                "not-applicable"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "access": { "const": "allow" }
+                },
+                "required": ["access"]
+              },
+              "then": {
+                "properties": {
+                  "durability": {
+                    "enum": ["durable", "replaceable", "ephemeral"]
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "durability": { "const": "not-applicable" }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "x-spacesuit-semantic-validator": "host-engine-endpoint-identity-v1"
+    },
+    "DockerDurabilityIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "disposition"],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "compute",
+            "workspace",
+            "codex-session",
+            "credentials",
+            "caches",
+            "copied-input",
+            "runtime-overlay",
+            "service-state",
+            "engine"
+          ]
+        },
+        "disposition": {
+          "type": "string",
+          "enum": ["durable", "refreshable", "replaceable", "ephemeral"]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "scope": {
+              "enum": [
+                "workspace",
+                "codex-session",
+                "service-state",
+                "engine"
+              ]
+            },
+            "disposition": { "const": "durable" }
+          }
+        },
+        {
+          "properties": {
+            "scope": { "const": "credentials" },
+            "disposition": { "const": "refreshable" }
+          }
+        },
+        {
+          "properties": {
+            "scope": {
+              "enum": [
+                "compute",
+                "caches",
+                "copied-input",
+                "runtime-overlay",
+                "service-state",
+                "engine"
+              ]
+            },
+            "disposition": { "const": "replaceable" }
+          }
+        },
+        {
+          "properties": {
+            "scope": {
+              "enum": [
+                "compute",
+                "credentials",
+                "caches",
+                "copied-input",
+                "runtime-overlay",
+                "service-state",
+                "engine"
+              ]
+            },
+            "disposition": { "const": "ephemeral" }
+          }
+        }
+      ]
+    },
+    "DockerResourceDurabilityBinding": {
+      "oneOf": [
+        {
+          "properties": {
+            "durabilityScope": {
+              "enum": [
+                "workspace",
+                "codex-session",
+                "service-state",
+                "engine"
+              ]
+            },
+            "durabilityDisposition": { "const": "durable" }
+          },
+          "required": ["durabilityScope", "durabilityDisposition"]
+        },
+        {
+          "properties": {
+            "durabilityScope": { "const": "credentials" },
+            "durabilityDisposition": { "const": "refreshable" }
+          },
+          "required": ["durabilityScope", "durabilityDisposition"]
+        },
+        {
+          "properties": {
+            "durabilityScope": {
+              "enum": [
+                "compute",
+                "caches",
+                "copied-input",
+                "runtime-overlay",
+                "service-state",
+                "engine"
+              ]
+            },
+            "durabilityDisposition": { "const": "replaceable" }
+          },
+          "required": ["durabilityScope", "durabilityDisposition"]
+        },
+        {
+          "properties": {
+            "durabilityScope": {
+              "enum": [
+                "compute",
+                "credentials",
+                "caches",
+                "copied-input",
+                "runtime-overlay",
+                "service-state",
+                "engine"
+              ]
+            },
+            "durabilityDisposition": { "const": "ephemeral" }
+          },
+          "required": ["durabilityScope", "durabilityDisposition"]
+        }
+      ]
+    },
+    "DockerTargetClaim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claimId", "targetKind", "normalizedTarget", "access"],
+      "properties": {
+        "claimId": { "$ref": "#/$defs/Id" },
+        "targetKind": {
+          "type": "string",
+          "enum": [
+            "path",
+            "port",
+            "socket",
+            "network",
+            "volume",
+            "resource-name"
+          ]
+        },
+        "normalizedTarget": {
+          "type": "string",
+          "minLength": 1
+        },
+        "access": {
+          "type": "string",
+          "enum": ["read-only", "read-write", "create", "exclusive"]
+        }
+      }
+    },
+    "DockerVerificationRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requirementId", "kind", "origins"],
+      "properties": {
+        "requirementId": { "$ref": "#/$defs/Id" },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "inspection",
+            "negative-probe",
+            "health-probe",
+            "ownership-proof",
+            "durability-proof"
+          ]
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "main-environment",
+              "service",
+              "build",
+              "private-engine",
+              "registry-client"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "DockerResourceSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerId",
+        "resourceId",
+        "receiptDigest",
+        "ownership"
+      ],
+      "properties": {
+        "providerId": { "$ref": "#/$defs/Id" },
+        "resourceId": { "$ref": "#/$defs/Id" },
+        "receiptDigest": { "$ref": "#/$defs/Digest" },
+        "ownership": { "$ref": "#/$defs/OwnershipProof" }
+      }
+    },
+    "DockerTransportIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["containerId", "hostAddress", "remotePort", "authenticationHandle"],
+      "properties": {
+        "containerId": { "$ref": "#/$defs/Id" },
+        "hostAddress": { "const": "127.0.0.1" },
+        "remotePort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "authenticationHandle": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "DockerProviderRequestExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "target",
+        "runtimeIdentity",
+        "requiredCapabilityIds",
+        "engineAuthority",
+        "durability",
+        "targetClaims",
+        "resourceSelectors",
+        "verificationRequirements",
+        "runtimeSecurity",
+        "gpus",
+        "transportIntent",
+        "authorizedDestructiveScopes"
+      ],
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "discover",
+            "create",
+            "reconcile",
+            "inspect",
+            "start",
+            "stop",
+            "pause",
+            "resume",
+            "remove",
+            "transport",
+            "verify"
+          ]
+        },
+        "target": { "$ref": "#/$defs/DockerTarget" },
+        "runtimeIdentity": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerRuntimeIdentity" }
+          ]
+        },
+        "requiredCapabilityIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Id" },
+          "uniqueItems": true
+        },
+        "engineAuthority": {
+          "$ref": "#/$defs/DockerEngineAuthorityRequest"
+        },
+        "durability": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerDurabilityIntent" }
+        },
+        "targetClaims": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerTargetClaim" }
+        },
+        "resourceSelectors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerResourceSelector" }
+        },
+        "verificationRequirements": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerVerificationRequirement" }
+        },
+        "runtimeSecurity": {
+          "$ref": "#/$defs/DockerRuntimeSecurityIntent"
+        },
+        "gpus": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerGpuIntent" },
+          "uniqueItems": true
+        },
+        "transportIntent": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerTransportIntent" }
+          ]
+        },
+        "authorizedDestructiveScopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "compute",
+              "workspace",
+              "codex-session",
+              "credentials",
+              "caches",
+              "copied-input",
+              "runtime-overlay",
+              "service-state",
+              "engine"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "DockerProviderRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["envelope", "extension"],
+      "properties": {
+        "envelope": {
+          "allOf": [
+            { "$ref": "#/$defs/ProviderRequestEnvelope" },
+            {
+              "properties": {
+                "provider": { "const": "docker" }
+              }
+            }
+          ]
+        },
+        "extension": {
+          "$ref": "#/$defs/DockerProviderRequestExtension"
+        }
+      }
+    },
+    "DockerResourceHandle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerId",
+        "kind",
+        "resourceId",
+        "ownerId",
+        "creationNonce",
+        "receiptDigest",
+        "durabilityScope",
+        "durabilityDisposition",
+        "observedAt"
+      ],
+      "properties": {
+        "providerId": { "$ref": "#/$defs/Id" },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "container",
+            "volume",
+            "network",
+            "image",
+            "build",
+            "private-engine",
+            "port",
+            "helper"
+          ]
+        },
+        "resourceId": { "$ref": "#/$defs/Id" },
+        "ownerId": { "$ref": "#/$defs/Id" },
+        "creationNonce": { "$ref": "#/$defs/Id" },
+        "receiptDigest": { "$ref": "#/$defs/Digest" },
+        "durabilityScope": {
+          "type": "string",
+          "enum": [
+            "compute",
+            "workspace",
+            "codex-session",
+            "credentials",
+            "caches",
+            "copied-input",
+            "runtime-overlay",
+            "service-state",
+            "engine"
+          ]
+        },
+        "durabilityDisposition": {
+          "type": "string",
+          "enum": [
+            "durable",
+            "refreshable",
+            "replaceable",
+            "ephemeral"
+          ]
+        },
+        "observedAt": { "$ref": "#/$defs/Timestamp" }
+      },
+      "allOf": [
+        { "$ref": "#/$defs/DockerResourceDurabilityBinding" }
+      ]
+    },
+    "DockerEngineAuthorityObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "private"],
+      "properties": {
+        "host": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requestedAccess", "authority"],
+          "properties": {
+            "requestedAccess": {
+              "type": "string",
+              "enum": ["deny", "mediated", "raw"],
+              "description": "Echo of the provider request host.access, which is the resolved effective host-engine decision."
+            },
+            "authority": {
+              "type": "string",
+              "enum": ["denied", "policy-mediated", "host-administrative", "unverifiable"]
+            },
+            "endpointIdentity": {
+              "$ref": "#/$defs/DockerHostEngineEndpointIdentity"
+            },
+            "mediation": {
+              "$ref": "#/$defs/DockerHostEngineMediationBinding"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "requestedAccess": { "const": "deny" } },
+                "required": ["requestedAccess"]
+              },
+              "then": {
+                "properties": { "authority": { "enum": ["denied", "unverifiable"] } },
+                "not": { "anyOf": [{ "required": ["endpointIdentity"] }, { "required": ["mediation"] }] }
+              },
+              "else": { "required": ["endpointIdentity"] }
+            },
+            {
+              "if": { "properties": { "requestedAccess": { "const": "mediated" } }, "required": ["requestedAccess"] },
+              "then": {
+                "required": ["mediation"],
+                "properties": {
+                  "authority": { "enum": ["policy-mediated", "unverifiable"] },
+                  "endpointIdentity": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } }
+                }
+              }
+            },
+            {
+              "if": { "properties": { "requestedAccess": { "const": "raw" } }, "required": ["requestedAccess"] },
+              "then": {
+                "not": { "required": ["mediation"] },
+                "properties": {
+                  "authority": { "const": "host-administrative" },
+                  "endpointIdentity": { "not": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } }
+                }
+              }
+            }
+          ],
+          "x-spacesuit-semantic-validator": "host-engine-access-and-mediation-v2"
+        },
+        "private": {
+          "type": "string",
+          "enum": ["denied", "environment-private", "unverifiable"]
+        }
+      }
+    },
+    "DockerDurabilityFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "requestedDisposition",
+        "realizedDisposition",
+        "verdict",
+        "evidenceDigest"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "compute",
+            "workspace",
+            "codex-session",
+            "credentials",
+            "caches",
+            "copied-input",
+            "runtime-overlay",
+            "service-state",
+            "engine"
+          ]
+        },
+        "requestedDisposition": {
+          "type": "string",
+          "enum": [
+            "durable",
+            "refreshable",
+            "replaceable",
+            "ephemeral"
+          ]
+        },
+        "realizedDisposition": {
+          "type": "string",
+          "enum": [
+            "durable",
+            "refreshable",
+            "replaceable",
+            "ephemeral",
+            "unverifiable"
+          ]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["verified", "failed", "unverifiable"]
+        },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "scope": {
+              "enum": [
+                "workspace",
+                "codex-session",
+                "service-state",
+                "engine"
+              ]
+            },
+            "requestedDisposition": { "const": "durable" },
+            "realizedDisposition": {
+              "enum": ["durable", "unverifiable"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "scope": { "const": "credentials" },
+            "requestedDisposition": { "const": "refreshable" },
+            "realizedDisposition": {
+              "enum": ["refreshable", "unverifiable"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "scope": {
+              "enum": [
+                "compute",
+                "caches",
+                "copied-input",
+                "runtime-overlay",
+                "service-state",
+                "engine"
+              ]
+            },
+            "requestedDisposition": { "const": "replaceable" },
+            "realizedDisposition": {
+              "enum": ["replaceable", "unverifiable"]
+            }
+          }
+        },
+        {
+          "properties": {
+            "scope": {
+              "enum": [
+                "compute",
+                "credentials",
+                "caches",
+                "copied-input",
+                "runtime-overlay",
+                "service-state",
+                "engine"
+              ]
+            },
+            "requestedDisposition": { "const": "ephemeral" },
+            "realizedDisposition": {
+              "enum": ["ephemeral", "unverifiable"]
+            }
+          }
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "realizedDisposition": { "const": "unverifiable" }
+            },
+            "required": ["realizedDisposition"]
+          },
+          "then": {
+            "properties": {
+              "verdict": { "enum": ["failed", "unverifiable"] }
+            }
+          },
+          "else": {
+            "properties": {
+              "verdict": { "enum": ["verified", "failed"] }
+            }
+          }
+        }
+      ]
+    },
+    "DockerEnforcementProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proofId",
+        "origin",
+        "capability",
+        "verdict",
+        "evidenceDigest",
+        "observedAt"
+      ],
+      "properties": {
+        "proofId": { "$ref": "#/$defs/Id" },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "main-environment",
+            "service",
+            "build",
+            "private-engine",
+            "registry-client"
+          ]
+        },
+        "capability": { "$ref": "#/$defs/Id" },
+        "verdict": {
+          "type": "string",
+          "enum": ["verified", "failed", "unverifiable"]
+        },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" },
+        "observedAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "DockerRuntimeSecurityFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requested",
+        "realized",
+        "verdict",
+        "incompatibilities",
+        "evidenceDigest"
+      ],
+      "properties": {
+        "requested": { "$ref": "#/$defs/DockerRuntimeSecurityIntent" },
+        "realized": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerRuntimeSecurityIntent" }
+          ]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["verified", "failed", "unverifiable"]
+        },
+        "incompatibilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "privileged",
+              "no-new-privileges",
+              "linux-capabilities",
+              "seccomp",
+              "user-namespace",
+              "host-namespace",
+              "sys-ptrace"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" }
+      },
+      "x-spacesuit-semantic-validator": "docker-runtime-security-fact-v1"
+    },
+    "DockerGpuFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requested",
+        "realized",
+        "verdict",
+        "evidenceDigest"
+      ],
+      "properties": {
+        "requested": { "$ref": "#/$defs/DockerGpuIntent" },
+        "realized": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerGpuIntent" }
+          ]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["verified", "failed", "unverifiable"]
+        },
+        "evidenceDigest": { "$ref": "#/$defs/Digest" }
+      },
+      "x-spacesuit-semantic-validator": "docker-gpu-fact-v1"
+    },
+    "DockerInspectionFacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inspectionId",
+        "targetFingerprint",
+        "planFingerprint",
+        "resources",
+        "engineAuthority",
+        "runtimeSecurity",
+        "gpus",
+        "durability",
+        "enforcementVerdict",
+        "observedAt"
+      ],
+      "properties": {
+        "inspectionId": { "$ref": "#/$defs/Id" },
+        "targetFingerprint": { "$ref": "#/$defs/Digest" },
+        "planFingerprint": { "$ref": "#/$defs/Digest" },
+        "resources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerResourceHandle" }
+        },
+        "engineAuthority": {
+          "$ref": "#/$defs/DockerEngineAuthorityObservation"
+        },
+        "runtimeSecurity": {
+          "$ref": "#/$defs/DockerRuntimeSecurityFact"
+        },
+        "gpus": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerGpuFact" },
+          "uniqueItems": true
+        },
+        "durability": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerDurabilityFact" }
+        },
+        "enforcementVerdict": {
+          "type": "string",
+          "enum": ["verified", "failed", "unverifiable"]
+        },
+        "observedAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "DockerTransportHandle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transportId",
+        "containerId",
+        "hostAddress",
+        "hostPort",
+        "authenticationHandle",
+        "state"
+      ],
+      "properties": {
+        "transportId": { "$ref": "#/$defs/Id" },
+        "containerId": { "$ref": "#/$defs/Id" },
+        "hostAddress": { "const": "127.0.0.1" },
+        "hostPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "authenticationHandle": { "$ref": "#/$defs/Id" },
+        "state": {
+          "type": "string",
+          "enum": ["starting", "ready", "disconnected", "closed"]
+        }
+      }
+    },
+    "DockerProviderResponseExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "target",
+        "runtimeIdentity",
+        "capabilityReport",
+        "resources",
+        "inspectionFacts",
+        "transportHandle",
+        "durabilityFacts",
+        "enforcementProofs"
+      ],
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "discover",
+            "create",
+            "reconcile",
+            "inspect",
+            "start",
+            "stop",
+            "pause",
+            "resume",
+            "remove",
+            "transport",
+            "verify"
+          ]
+        },
+        "target": { "$ref": "#/$defs/DockerTarget" },
+        "runtimeIdentity": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerRuntimeIdentity" }
+          ]
+        },
+        "capabilityReport": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerCapabilityReport" }
+          ]
+        },
+        "resources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerResourceHandle" }
+        },
+        "inspectionFacts": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerInspectionFacts" }
+          ]
+        },
+        "transportHandle": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/DockerTransportHandle" }
+          ]
+        },
+        "durabilityFacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerDurabilityFact" }
+        },
+        "enforcementProofs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DockerEnforcementProof" }
+        }
+      }
+    },
+    "DockerProviderResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["envelope", "extension"],
+      "properties": {
+        "envelope": {
+          "allOf": [
+            { "$ref": "#/$defs/ProviderResponseEnvelope" },
+            {
+              "properties": {
+                "provider": { "const": "docker" }
+              }
+            }
+          ]
+        },
+        "extension": {
+          "$ref": "#/$defs/DockerProviderResponseExtension"
+        }
+      }
+    }
+  }
+}

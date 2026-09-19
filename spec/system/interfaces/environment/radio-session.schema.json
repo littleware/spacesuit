@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:environment-radio-session:1.0.0",
+  "title": "Environment Radio session headers",
+  "oneOf": [
+    { "$ref": "#/$defs/sessionHello" },
+    { "$ref": "#/$defs/sessionAccepted" },
+    { "$ref": "#/$defs/sessionRequest" },
+    { "$ref": "#/$defs/sessionResponse" }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "environmentId", "appServerId", "environmentGeneration"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/id" },
+        "environmentId": { "$ref": "#/$defs/id" },
+        "appServerId": { "$ref": "#/$defs/id" },
+        "environmentGeneration": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "sessionHello": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "contractVersion", "expectedIdentity"],
+      "properties": {
+        "kind": { "const": "session-hello" },
+        "contractVersion": { "const": "1.0.0" },
+        "expectedIdentity": { "$ref": "#/$defs/identity" }
+      }
+    },
+    "sessionAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "contractVersion", "identity", "connectionGeneration"],
+      "properties": {
+        "kind": { "const": "session-accepted" },
+        "contractVersion": { "const": "1.0.0" },
+        "identity": { "$ref": "#/$defs/identity" },
+        "connectionGeneration": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "sessionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "requestId", "operation", "contentDigest", "bodyLength"],
+      "properties": {
+        "kind": { "const": "session-request" },
+        "requestId": { "$ref": "#/$defs/id" },
+        "operation": {
+          "enum": [
+            "app-server-send",
+            "app-server-poll",
+            "stage-attachment",
+            "remove-attachment",
+            "prepare-result-drop",
+            "collect-result-files",
+            "remove-result-drop"
+          ]
+        },
+        "contentDigest": { "$ref": "#/$defs/digest" },
+        "bodyLength": { "type": "integer", "minimum": 0, "maximum": 104857600 },
+        "metadata": { "type": "object", "maxProperties": 16 }
+      }
+    },
+    "sessionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "requestId", "outcome", "bodyLength"],
+      "properties": {
+        "kind": { "const": "session-response" },
+        "requestId": { "$ref": "#/$defs/id" },
+        "outcome": { "enum": ["succeeded", "idle", "closed", "failed"] },
+        "bodyLength": { "type": "integer", "minimum": 0, "maximum": 262144000 },
+        "contentDigest": { "$ref": "#/$defs/digest" },
+        "errorCode": {
+          "enum": ["SES_AUTH", "SES_IDENTITY", "SES_VERSION", "SES_FRAME", "SES_CONFLICT", "SES_APP_SERVER", "SES_FILE", "SES_LIMIT"]
+        },
+        "retryable": { "type": "boolean" },
+        "metadata": { "type": "object", "maxProperties": 32 }
+      }
+    }
+  }
+}

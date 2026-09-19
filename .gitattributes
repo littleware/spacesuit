@@ -1,2 +1,4 @@
 AGENTS.md text eol=lf
 SPACESUIT_PROJECT.md text eol=lf
+spec/** text eol=lf
+.github/CODEOWNERS -text

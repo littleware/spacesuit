@@ -1,0 +1,257 @@
+---
+id: SPEC-CODEX-001-SESSION
+aliases: []
+type: spec
+title: Official client/runtime pair session and transport contract
+status: draft
+module: codex
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-08-31'
+implements:
+- FR-CODEX-001-PAIR
+- FR-CODEX-002-REMOTE
+- FR-CODEX-003-INTERACTIVE
+- FR-CODEX-004-HEADLESS
+- FR-CODEX-005-TRANSPORT
+- NFR-PLATFORM-OPS-001
+- NFR-PLATFORM-OPS-002
+- NFR-PLATFORM-PERF-001
+- NFR-PLATFORM-PERF-002
+- NFR-PLATFORM-SEC-001
+- NFR-PLATFORM-SEC-002
+interfaces:
+  provides: [IFC-CODEX-SESSION-001]
+  consumes: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-WORKSPACE-MANAGED-STATE-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-KUBERNETES-TARGETS-ACCESS-001]
+related_adrs: [ADR-003, ADR-009, ADR-010, ADR-013, ADR-022]
+---
+
+# SPEC-CODEX-001-SESSION: Official client/runtime pair session and transport contract
+
+## Overview
+
+This module verifies one image-owned official Linux Codex runtime, discovers
+the installed official native client, records their independent identities in
+one compatibility key, binds compatibility evidence to their required
+behavior and the installed Desktop build, launches one pinned official
+app-server inside the primary environment container, supports the official
+native terminal client and Desktop's upstream SSH/proxy flow, supervises discriminated
+protected transport plus bounded cross-platform path-metadata normalization,
+passes through compatible Codex arguments, and records
+interactive and headless session state without owning authentication
+acquisition, a replacement harness, or the model API.
+
+Native launch also reuses its existing bounded Remote bootstrap connection to
+ensure the official app-server project catalog contains one sole `/workspace`
+root before readiness or pairing. Preserve an existing project's identity and
+name; create an absent project with a stable environment idempotency key.
+Reject ambiguous, malformed, unsupported, or exhausted bounded discovery.
+This operation never controls tasks and retains no new local project catalog.
+The Radio thread driver remains in the Hub; the upstream project store is the
+project data of record.
+
+## Public interfaces
+
+- Provides: `IFC-CODEX-SESSION-001`.
+- Consumes: exact plan, lifecycle, opaque auth handle, environment definition,
+  selected backend transport, authenticated environment-session transport,
+  exact app-server schema, authoritative app-server turn/request state, and the
+  Radio-local fence used only for Radio-originated work.
+
+## Detailed behavior
+
+1. Read the exact release, Linux digest, architecture, and protocol and
+   configuration-schema identities from verified immutable image metadata.
+   Reject project or invocation version selection. Discover the installed
+   official native client locally and record its reported release without a
+   release lookup, download, executable-content hash, or global mutation.
+2. Construct one closed compatibility key containing independent native and
+   environment releases, the native host platform, Linux environment platform,
+   and one architecture shared by both artifacts. Permit only native macOS
+   arm64/amd64 and native Windows 10 amd64 host cells. The image-owned runtime
+   record contains its observed digest; the native-client record contains its
+   reported release and locally known platform/architecture, not an executable
+   content digest. Records cannot independently restate conflicting release,
+   platform, or architecture. Release equality is neither necessary nor
+   sufficient; initialization and the required operation set decide
+   compatibility.
+3. Without an installed usable native CLI, `connect` blocks visibly while
+   `launch`, Desktop, and Radio remain able to use the image-owned runtime. The
+   environment release never changes because of a client.
+4. Treat the accepted `TC-ACC-CODEX-001` result only as the five-check G1 entry
+   prerequisite; it supplies no production compatibility, platform, security,
+   reliability, or performance qualification. Generate and fingerprint the
+   exact app-server schema from the selected binary, independently evaluate
+   the production compatibility contract, and bind that evidence structurally
+   to the exact compatibility tuple it certifies. The launch record has no independent pair
+   reference that could disagree. Then start one app-server in the primary
+   environment container. The installation-scoped Radio Hub reaches the
+   existing app-server only through that environment's private authenticated,
+   generation-fenced session. The session exposes only documented app-server
+   frames and bounded attachment/result operations, with no provider or
+   lifecycle credential, general shell, or forwarding API. The official native
+   client independently reaches the controlled Unix-socket app-server's
+   WebSocket stream through a backend raw tunnel published only on host
+   loopback when it starts with `codex --remote`. At the controlled host or
+   managed environment-socket transport boundary, one
+   native Rust compatibility shim forwards initialization unchanged, combines
+   the locally known client platform with the returned server platform, and
+   normalizes only source/schema-qualified absolute-path metadata whose
+   observed syntax and explicit bidirectional root map prove translation is
+   required. Versions are recorded for evidence but are not an activation
+   allowlist. Compatible values and all non-path fields remain unchanged;
+   unsafe required paths fail closed; frames and values are never retained.
+   Codex Desktop reaches that same socket
+   through key-authenticated SSH terminating in the primary environment and
+   its official `codex app-server proxy`; the exact source-qualified Desktop
+   build suppresses its own app-server bootstrap so it cannot replace or add
+   the managed process. The tunnel may use one bounded, ephemeral backend-attach
+   connector inside the primary environment namespace to relay opaque bytes
+   between exec/attach standard input and output and the app-server's
+   environment-loopback socket. The connector has no listener or durable
+   state and is reaped with the tunnel. It is not a driver, daemon, service,
+   sidecar, general protocol proxy, or second app-server. Desktop first uses
+   the ordinary upstream path; the same compatibility boundary participates
+   only if the handshake/content rule selects it.
+5. Pass unknown Codex arguments byte-for-byte unless they conflict with the
+   protected fields or a documented accepted-compatibility rule.
+6. Preserve official CLI and Desktop new, resume, fork, reconnect, interrupt, concurrent,
+   approval, attachment, slash-command, MCP, skill, hook, shell, Git, search,
+   status-line, and subagent behavior required by the production contract and
+   its assigned testcases. A native Rust app-server client may consume the
+   documented generated schema, but no Python or TypeScript SDK is a runtime
+   dependency and no general protocol proxy or raw-frame contract is created.
+   The path-metadata shim never scans or changes prompts, model content,
+   commands, tool input/output, authentication data, errors, or unknown fields.
+7. For headless use, preserve prompt argument/file/stdin, event order, final
+   output, cancellation, timeout, upstream signal and exit status, and
+   stdout/stderr semantics in the versioned envelope. Require positive buffer,
+   retained-byte, retention-time, and consumer-stall limits before launch.
+   When a limit is exhausted, terminate with the discriminated backpressure
+   reason, bounded accounting, and observed process result without dropping,
+   reordering, fabricating, or decoding upstream events.
+8. Ordinary transport loss reconnects the exact app-server thread, image
+   runtime, and observed client identity within the performance contract only while enforcement
+   remains verified. Enforcement loss disconnects every client and blocks
+   reconnect until unchanged-plan recovery verification passes.
+9. Preserve every permission and sandbox-profile control advertised by the
+   selected official release during an active session. The selected inner
+   profile governs the next turn without replacing the session, but it cannot
+   widen the unchanged resolved Spacesuit plan, create host authority, or be
+   emulated when upstream does not expose it.
+10. Meet `TC-PERF-PLATFORM-001` and the applicable production NFR thresholds
+    with representative sustained and bursty output, bounded controller memory
+    and retained storage. Detach, reconnect, and interruption preserve the same
+    thread, authoritative ordering, and clean terminal restoration. The
+    controller neither rewrites upstream output nor persists raw app-server
+    frames. Path metadata normalization is excluded from upstream output and
+    changes only the structurally identified metadata defined above.
+11. Offer optional project-local shell integration that makes `codex` resolve
+    through a project-owned shim only after explicit activation. The shim does
+    no Codex option parsing and delegates byte-for-byte to `spacesuit codex --`.
+    It is off by default and never edits global user/system PATH state,
+    replaces or modifies the upstream Codex installation, or affects another
+    project. A conflicting project path fails without overwrite.
+12. Keep one app-server instance in the primary environment container for the
+    bound thread. The native Rust Radio client runs only in the unprivileged
+    installation-scoped Hub and reaches the app-server only through the
+    authenticated environment session. The Hub has no runtime-engine
+    credential, project mount, or Runtime Controller authority. Never
+    introduce a second app-server, agent container, sidecar, or host harness as
+    a transport or recovery fallback. Keep one stable managed app-server
+    identity across owned restarts, increment its process generation, and stop
+    and account for the prior generation before a quiescent transport-mode
+    replacement starts.
+13. Treat app-server thread state and the bounded Hub journal as
+    authoritative. Slack is a projection and cannot reconstruct the thread or
+    prove execution. A disagreement stops dispatch for explicit reconciliation.
+14. Allow the native CLI, Codex Desktop, Codex Remote, and Radio to connect to
+    the same app-server and thread without Spacesuit coordination, a prior
+    disconnect, or a handoff ceremony. Do not track client presence or use it
+    as an admission input. Upstream may keep clients connected concurrently or
+    cleanly displace an existing client; reconnect a displaced client to the
+    exact authoritative thread. Use documented app-server state and methods to
+    arbitrate active turns, pending server requests, and stale controls. Bind
+    Radio-originated commands, events, signed interactions, and recovery to the
+    current positive Radio-local fence so stale Radio work fails before
+    dispatch without governing an official client.
+
+## Data contracts
+
+- Schemas: Codex session interface bundle, including `ImageCodexIdentity` and
+  `CompatibilityPairKey`,
+  role-specific artifact records, pair-bound `CompatibilityEvidence`,
+  discriminated app-server transports, exact thread
+  identity, environment/session/app-server placement and generations, and
+  the Radio-local fence on Radio-bound operations.
+  Raw app-server messages remain process-local implementation data.
+- Events: session lifecycle and headless wrapper events have stable sequence
+  numbers; upstream event payload remains upstream-owned. Explicit headless
+  stdout is a caller data plane and is not copied into controller logs,
+  evidence, diagnostics, or archives.
+
+## Error handling
+
+- Stable `CDX_*` codes classify local client discovery, integrity, host-cell/
+  architecture/evidence mismatch, compatibility, argument, transport, and
+  enforcement blocks.
+- Retries are bounded for ordinary transport only; integrity or compatibility
+  failures do not select, download, or retry another release silently.
+
+## Failure modes and recovery
+
+- What can go wrong: upstream release regression, missing or incompatible
+  installed client, client crash, app-server crash, transport loss, auth rejection,
+  stale turn/request control, journal/thread disagreement, or enforcement loss.
+- Detection: canonical compatibility-key validation, image/runtime digests, observed version evidence,
+  locally known client platform, server initialization platform fields,
+  source/schema-qualified path locations and observed path syntax, pair-bound
+  production compatibility evidence, process status, transport health, and
+  contract canaries.
+- Recovery/fallback: reconnect the same runtime/thread with a compatible
+  installed client, or block with exact evidence. Never mutate global Codex, run host tools, or
+  create another app-server, container, or sidecar.
+- Idempotency/consistency: session creation fixes the image runtime and
+  compatibility evidence once; reconnect cannot replace that environment
+  release, platform, architecture, or artifact.
+
+## Security considerations
+
+- Threats: endpoint publication, SSH-key disclosure, Desktop bootstrap of a
+  second app-server, token disclosure, mixed binaries, unsupported
+  native host cells, cross-architecture harnesses, detached evidence, argument
+  override, global installation mutation, client-presence admission, stale cross-surface control, host
+  fallback, raw-frame exposure, or protocol rewriting.
+- Mitigations: private authenticated generation-fenced Radio session,
+  authenticated host loopback in WebSocket mode, key-authenticated
+  environment-terminated Desktop SSH,
+  source-qualified bootstrap suppression and official proxy use, opaque
+  high-entropy handles, a single closed compatibility key,
+  pair-bound production compatibility evidence, image/runtime digests, protected
+  fields, generated version-specific types, authoritative app-server
+  turn/request arbitration, exact-thread reconnect, Radio-local stale-work fencing, no
+  proxy, and fail-closed transport behavior.
+
+## Observability
+
+- Logs: redacted canonical compatibility keys, image/runtime digests, and compatibility
+  evidence fingerprints, process states, phase timings, event metadata, and
+  classified errors; no prompts, model payloads, auth values, or frames.
+- Metrics: client discovery/compatibility, session attach/reconnect, transport overhead,
+  thread outcome, uncoordinated client-attachment outcome, and canary compatibility.
+- Traces: session and thread IDs link the exact image/runtime and client
+  compatibility key, pair-bound production
+  compatibility evidence, plan, auth snapshot handle, environment, primary
+  container, authenticated environment session, app-server, transport, Radio
+  fence where Radio controls, and lifecycle outcome.
+
+## Test hooks
+
+- Deterministic clock/time: injected observation and timeout clocks.
+- Seeded randomness/stable IDs: injectable session/transport IDs and token source.
+- Fakes/stubs for external dependencies: corrupt image identity, missing client,
+  unsupported native platform, architecture or harness-platform mismatch,
+  compatibility evidence bound to another pair, incompatible required method,
+  transport fault, enforcement-status transition, and process termination.
+  Unit hooks verify fail-closed transport behavior but never substitute for
+  the later provider and containment evidence.

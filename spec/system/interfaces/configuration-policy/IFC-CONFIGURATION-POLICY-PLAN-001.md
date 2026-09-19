@@ -1,0 +1,392 @@
+---
+id: IFC-CONFIGURATION-POLICY-PLAN-001
+aliases: []
+type: interface
+title: Project configuration and internal plan
+status: draft
+module: configuration-policy
+owners: ['@emyhrer']
+created: '2026-07-20'
+updated: '2026-09-11'
+version: 5.0.0
+provided_by:
+  module: configuration-policy
+  spec: SPEC-CONFIGURATION-POLICY-001-PLAN
+breaking_change_from: 4.x
+deprecation_date: null
+---
+
+# IFC-CONFIGURATION-POLICY-PLAN-001: Configuration plan and authority
+
+## Associated contract files
+
+- `spacesuit.project.schema.json` is the closed Draft 2020-12 public project
+  contract. The separate internal `schema.json` bundle covers selectors,
+  requested and resolved plans, typed component-plan bindings, provenance-rich
+  plan differences, target claims, typed backend observations, and
+  per-capability policy reports. The configuration portion includes closed
+  Git-repository context/local-overlay declarations and command-secret source
+  declarations whose owner-local argv and consent are finalized only in the
+  accepted projection plan.
+
+## Contract definition
+
+This is an in-process typed-data boundary, not an RPC protocol. The compact
+public schema contains project settings only. Private expansion publishes
+`ConfigurationDocument`, `OperationalSelector`, the compilation-only
+`RequestedPlan`, the redacted `RedactedRequestedAuthority`, `ResolvedPlan`,
+`PlanDiff`, `TargetClaim`, `BackendCapabilityInput`, and `PolicyReport`. It also
+publishes the closed `ComponentPlan`,
+`CanonicalCapabilityPath`, `CapabilityObservation`, redacted provenance,
+stale-grant-removal, and independent
+  host/private engine decision records used by those roots. Authored
+  configuration covers project identity, workspace, Compose build preference,
+  Codex settings, optional Spacesuit-owned commit attribution, connection
+  update policy, ordered Spacesuit context
+  sources, projections, authentication, kubeconfig, network, storage, container
+  engine/GPU settings, and Radio. Compose owns image selection; backend choice, tool
+  inventories, hooks, services, lifecycle,
+  concurrency, provider state, and evidence remain internal. It has no provider-fragment map,
+free-form `children` field, recursive managed-environment node, or generated
+resource identity. Kubernetes is not an environment backend in v1, and
+cluster, workload, PVC, storage, RBAC, policy, and scheduling fields are
+invalid. Kubeconfig projection is not a capability grant or component plan. A resolved plan is
+immutable, redacted, and identified by
+a deterministic fingerprint over canonical public fields. Secret material
+uses only discriminated opaque sources and typed delivery targets.
+
+## Behavioral contract
+
+### Invariants
+
+- INV-30: Public `storage` is a closed optional object with independently
+  optional `workspace` and `codex_home` fields, each exactly `container` or
+  `volume` and defaulting to `container`. They cover all of `/workspace` and
+  the environment `~/.codex`, respectively. Worktrees follow their containing
+  scope; other paths, including `/tmp`, remain container-local. Expansion
+  retains `lifecycle.workspaceStorage` and `lifecycle.codexHomeStorage` in the
+  immutable plan, separate from logical durability. Internal legacy documents
+  that omit these fields retain their existing volume-backed interpretation.
+- INV-31: Managed reconnect consumes current configuration and eligible source
+  snapshots. Applicable explicit Codex settings reach the native client as well
+  as the environment runtime, with explicit invocation overrides taking
+  precedence. Immutable container changes preserve workspace/Codex state via
+  owned replacement. Existing checkout contents are not reset by a changed
+  acquisition selector. See `ADR-024` for deletion and migration semantics.
+
+- INV-1: `.devcontainer/spacesuit.yaml` plus validated typed invocation
+  overrides are the only sources of project choices. Precedence is direct flag,
+  invocation overlay, project file, then safe default. Overrides are ephemeral
+  and cannot bypass the public schema or secret redaction.
+- INV-1a: Backend product/context and distribution image defaults are native
+  host installation observations, never project choices or project
+  fingerprint inputs. `container` is optional; it may name one prebuilt image
+  plus optional resources, engine, and GPU settings. `build` and `user` are
+  invalid. Omission selects the installation's documented default image alias.
+- INV-2: A disabled capability ancestor suppresses its entire descendant tree;
+  no selector, environment variable, backend default, or fragment can restore
+  a descendant. Structurally valid authored descendant settings remain inert
+  and retain suppressing-ancestor provenance; their presence is not a conflict.
+- INV-3: `capabilities.engines` is one privately expanded hierarchical subtree.
+  Public host and private-engine choices are independent beneath `container`.
+  Omitted ordinary configuration resolves host access to the documented raw
+  baseline; explicit strong-control settings may reduce that access but cannot
+  broaden it. Host product, context, and endpoint identity are runtime/provider
+  observations and never project values. Environment-private engine access is independent and optional;
+  omitting `capabilities.engines.private` resolves requested and effective
+  access to `deny` with `not-applicable` durability and derived omission
+  provenance. When present, an allowed private engine requires an explicit
+  `durable`, `replaceable`, or `ephemeral` disposition, while a denied private
+  engine requires `not-applicable`. Neither engine decision implies the
+  other, and an incompatible disposition is invalid. Runtime realization binds
+  any raw or denied request to the selected provider without inserting that
+  provider identity into project configuration or its fingerprint.
+- INV-4: Authored capability objects are closed. Unknown family names,
+  unknown child fields, and recursive managed-environment fields are invalid.
+  Omitted named subtrees other than the generated ordinary host-engine baseline resolve
+  disabled and are emitted explicitly in the effective tree. Kubernetes
+  workload fields cannot restate service-account token, RBAC, privilege,
+  Linux-capability, or security-context authority; such fields are invalid
+  even when the canonical capability parent is disabled.
+- INV-4a: `capabilities.radio` is the sole authored Radio enablement. It is a
+  closed optional object containing `enabled` and an optional closed Slack
+  object with app and bot token settings, optional bounded ownerUserId and the
+  existing statusline selection. Each token setting is a typed
+  literal or exact `env://`/`${NAME}`/`op://` whole-value reference and is removed before
+  canonical output, configuration identity, or plan compilation; disabled
+  Radio rejects it. Provider content, local pairing and binding state,
+  operational selectors, and backend defaults cannot enable or broaden Radio
+  and never enter the resolved plan. An enabled path binds to
+  one `radio` component plan and `IFC-RADIO-PROVIDER-001` contract version.
+- INV-5: Workspace configuration is discriminated by `mode`. Remote mode
+  requires `repository`, whose remote is a typed HTTPS or SSH Git endpoint,
+  and permits one optional `ref`; when `ref` is omitted,
+  source resolution selects the remote's advertised default and records the
+  concrete result. Shallow/depth, submodules, and LFS are explicit public settings.
+  Local-only mode forbids `repository` and `ref`. Local Windows, Unix,
+  relative, UNC, device, and `file://` repository paths are invalid before
+  source I/O. Verified image metadata owns the exact environment Codex release.
+  `agents.codex.configuration` uses exact upstream `config.toml` keys and
+  preserves authored values for the image-owned Codex runtime's native
+  validation. Spacesuit does not translate or maintain a second key list.
+  The initializer and public-project compiler share the defaults
+  `approval_policy = "never"` and `sandbox_mode = "danger-full-access"`.
+  Compilation fills each missing key independently, including when enclosing
+  optional objects are omitted; explicit values override these defaults.
+  The outer environment remains the authority boundary. Model and effort values
+  must be present in the pinned app-server's live supported model/config data.
+  `agents.codex.auto_update` is an optional boolean defaulting false. It
+  authorizes a managed connection-time latest-official-release check but
+  cannot carry a version. `agents.codex.statusline` is retained only for a
+  Spacesuit-launched native CLI and Slack's derived presentation; it conveys
+  no Desktop or Remote rendering guarantee.
+- INV-5a: `spacesuit_context.injection` is closed and optional. Its `enabled`
+  flag defaults true and `files` is an ordered unique list of project-relative
+  regular-file sources. It has no authored target or precedence. The
+  projection component later assigns and owns one independently randomized,
+  collision-checked target per source.
+- INV-5b: `agents.codex.commit_attribution` is an optional nonblank,
+  control-free Git identity. It expands only to the private
+  `codex.commitAttribution` value and never enters
+  `agents.codex.configuration`, `~/.codex/config.toml`, or the removed
+  `codex_git_commit` compatibility feature. When present, the projections
+  component derives one managed Codex-requirements intent containing the
+  authoritative `Co-authored-by` instruction, `features.hooks = true`, and one
+  synchronous `PreToolUse` handler for direct Bash Git commits. When absent,
+  Spacesuit adds no instruction, handler, or feature pin and leaves native
+  backend attribution untouched. Raw
+  `agents.codex.configuration.commit_attribution` is invalid.
+- INV-6: Operational selectors use closed global, project, or environment
+  scopes aligned with host-control operation kinds. Init/launch may select either
+  one typed ref from the configured repository or local-only creation, never
+  both and never another repository. Destructive authorization is required
+  only for remove/reset/recreate and recovery/GC apply;
+  it is invalid on unrelated operations. Selectors cannot mutate capabilities.
+- INV-7: Unsupported, contradictory, ambiguous, or unverifiable requests fail
+  before resource creation or credential delivery.
+- INV-8: Destination claims are normalized together and exact,
+  case-equivalent, ancestor, descendant, and reserved-path collisions are
+  rejected independent of declaration order.
+- INV-9: Raw `RequestedPlan` exists only at the compilation boundary and is
+  never embedded in `ResolvedPlan`. The resolved requested-authority view
+  contains a configuration digest, redacted operational intent, and ordered
+  capability-path records with parent linkage, configured/requested/effective
+  states, parameter and component-plan digests, redaction class, and exact
+  digest-only source/suppression provenance. It contains no secret bytes,
+  generated content, raw provenance identifiers or pointers, raw target-claim
+  identifiers, or unredacted host-private paths. Every resolved target value
+  and component target-claim reference is a digest. Every component entry is
+  a closed binding to contract version `1.0.0`, one named interface, plan
+  digest, capability set, target-claim digest set, affected-scope set, and
+  verification-requirement set; arbitrary component payloads are invalid.
+- INV-10: Every `PlanDiff.changes` item carries before/after provenance, its
+  action class, affected durability/authority scopes, and a complete
+  `StaleGrantRemoval` decision. The top-level affected scopes and stale-grant
+  removals are the deterministic union of the per-change records. A diff and
+  every nested record require `redacted: true`; provenance and identifiers are
+  digests, while a change path is either a canonical safe structural path, a
+  canonical capability path, or a digest.
+- INV-11: Every policy decision is keyed by capability and keeps `requested`,
+  `effective`, `realized`, `verified`, and `residual` separate. It also
+  carries redacted authored/derived source provenance and either the exact
+  digest-only suppressing-ancestor provenance or explicit null when no
+  ancestor suppressed it. Observation IDs are digests, reasons are closed
+  codes, and residual sources are discriminated public codes or digests. The
+  report and all nested residual/decision records require `redacted: true`. A
+  requested denial or disabled state cannot become an effective grant, and an
+  effective denial cannot be reported as realized `granted`.
+- INV-12: Provider observations are closed typed records with target/provider
+  identity, observation-set digest, the exact requested-parameter digest,
+  support, consistency, mechanism, evidence digest, and validity interval.
+  An observation bound to different parameters, or expired, contradictory,
+  ambiguous, or unverifiable facts, cannot authorize mutation.
+- INV-13: The privately expanded prebuilt image selection names exactly Linux
+  `amd64` and `arm64`;
+  transport egress routes name at least one TCP/UDP port, ICMP routes name no
+  ports and cannot mix protocols, and undeclared egress is denied. Ingress
+  publications bind a family-discriminated IP address and require explicit
+  acknowledgement for non-loopback scope; omitted host port means controlled
+  automatic allocation. IPv4, IPv6, and CIDR values use mutually exclusive
+  family-specific structures and a mandatory semantic address/network parser;
+  malformed addresses, invalid prefixes, family mismatches, and CIDRs with
+  host bits set fail before provider or network I/O.
+- INV-14: Relative file projections reject absolute syntax, absolute sockets
+  and devices reject relative syntax, portable `..` and control-character
+  path segments are invalid, and platform-specific drive, UNC, case, symlink,
+  and device semantics receive stricter validation before I/O.
+- INV-15: Workspace and Codex-session durability resolve to `durable` when
+  omitted. Durable service storage is named under `service-state`; no reset
+  selection can include the controller journal.
+- INV-16: The committed Compose `spacesuit` service is the sole project-image
+  authority. Ordinary launch never builds. `container.compose_build: true`
+  permits one build only when the stable derived local project image is absent,
+  and `launch --rebuild` forces one build only with that preference enabled.
+  BuildKit owns cache reuse; no file, context, or binary hash drives staleness.
+- INV-17: Runtime secret-file targets permit only `0400` or `0600`. Non-file
+  secret channels cannot carry file permissions.
+- INV-17a: An additional Git-repository context declaration names one
+  credential-free HTTPS/SSH URL, exact branch/tag/commit ref, native target,
+  includes, excludes, unique precedence, immutable-by-commit-and-content-
+  digest cache mode, fail-closed drift mode, refresh, and optional opaque
+  `host-fetch-only` authentication reference. A local overlay comes only from
+  an owner-configured host source and names exact contained relative override
+  paths without patterns at a distinct precedence. Each override must be
+  selected, not excluded, and collide with lower-precedence content;
+  non-colliding selected overlay paths may be added. Resolution binds the remote ref to a commit and
+  selected-content digest in the private projection plan. Imported repository
+  content cannot select host paths, commands, credentials, authentication,
+  overlays, precedence, or refresh behavior.
+  The private projection plan derives its cache key from credential-free URL
+  identity, context kind, resolved commit, ordered selectors, and selected-
+  content digest after canonical selector sorting; authentication is excluded
+  from cache material. Controller retrieval grants no environment network/DNS
+  access, credential, or backend identity.
+- INV-17b: A command-secret declaration names an opaque owner-local command
+  registration, host-controller-only and owner-configured-only authority,
+  consent required at plan acceptance, positive exact timeout and stdout
+  limits that cannot be silently widened, bounded-value-only untransformed
+  stdout, discard-without-capture stderr, zero-only exit, and one-
+  time or refreshable invocation lifecycle. The accepted projection plan, not
+  project configuration, supplies canonical typed argv with `shell: false`
+  and one-use owner consent bound to the same plan ID and digest of argv plus
+  all execution parameters. One-time pairs with operation lifetime and
+  `refresh: never`; refreshable pairs with refreshable lifetime and only
+  explicit or session-start refresh. Literal plaintext is not a secret source.
+  A configured manager names a manager adapter and opaque entry; it cannot be
+  reinterpreted as a command. The owner sees all non-secret command/execution
+  fields locally before acceptance; project content cannot author consent.
+- INV-18: `required` is optional on copied, live-read-only, live-read-write, and environment
+  host inputs and resolves to `true` when omitted.
+- INV-19: Resolution is monotonic. Configured or requested denial, absence,
+  disablement, or suppression cannot become effective enablement or allowance;
+  private-engine durability cannot become broader or change while access
+  remains allowed.
+- INV-20: `CanonicalCapabilityPath` is the one vocabulary used by resolved
+  authority records, component plans, stale-grant removals, provider
+  observations, and policy decisions. Filesystem syntax, URIs, traversal, and
+  unknown roots are invalid. Resolution verifies that every record's parent is
+  its immediate canonical ancestor and that ancestor records precede children.
+- INV-21: The capability hierarchy is closed to the current host-input,
+  credential, network, engine, privilege, device, and Radio paths. Disabled
+  ancestors preserve valid descendant intent and exact suppression provenance
+  but emit no component or provider effect.
+- INV-22: Durability pairs are canonical: workspace and Codex session are
+  durable; credentials are refreshable/ephemeral; caches, copied input, and
+  runtime overlay are replaceable/ephemeral; service state is
+  durable/replaceable/ephemeral. Kubernetes environment-backend,
+  internal-cluster, workload, and PVC fields are invalid in v1.
+- INV-23: A non-denied resolved host-engine decision carries requested and
+  effective endpoint kind plus exact target digest. A denial carries neither.
+  `raw` never uses a managed-proxy endpoint and is always a
+  host-administrative assurance expansion. `mediated` uses only a
+  managed-proxy endpoint and carries a closed mediation record that proves raw
+  transports and Docker-compatible APIs unreachable, binds digest-only
+  provider identity, policy, and verification evidence, and requires
+  validate-enroll-then-start child admission. A generic AuthZ
+  plugin or transparent socket proxy cannot satisfy that record. Requested and
+  effective identities are identical whenever access remains non-denied; a
+  dropped or mismatched identity is invalid.
+- INV-24: Controller-journal durability remains host-owned and cannot enter a
+  provider resource or provider destructive-authorization scope.
+- INV-25: `capabilities.privilege.runtime` is the sole authored low-level
+  runtime-security surface. When omitted or suppressed it compiles to the
+  restrictive baseline: non-privileged, `noNewPrivileges=true`, drop `ALL`, add
+  none, runtime-default seccomp, runtime-default user namespace, no host
+  namespace, and SYS_PTRACE disabled. Provider defaults are acceptable only
+  when fresh observation proves semantic equality to the resolved value.
+- INV-26: Runtime-security fields remain independent and closed: privileged,
+  no-new-privileges, Linux capability add/drop, seccomp, user namespace, host
+  namespaces, and `debugging.sysPtrace`. Capability add/drop sets are
+  duplicate-free and disjoint. `ALL` and `SYS_PTRACE` are invalid in generic
+  add; SYS_PTRACE is available only through the dedicated debugging decision.
+  Unconfined seccomp requires explicit acknowledgement, and custom seccomp
+  names a materialized regular-file projection whose digest replaces its bytes
+  before any provider request or report.
+- INV-27: `capabilities.devices.gpus` is the sole GPU grant surface. Each grant
+  names its vendor, all-versus-specific device selection, and nonempty function
+  set. Omission is no GPU. A generic provider device cannot bypass GPU typing,
+  and resolution cannot substitute vendor/devices/functions or widen specific
+  devices to all. Raw device identities never enter a resolved plan or public
+  evidence.
+- INV-28: Every low-level runtime-security leaf and the GPU subtree has a
+  canonical capability path and separate requested/effective/realized/verified/
+  residual reporting. Broad settings, including privileged, unconfined
+  seccomp, host user/other namespaces, disabled no-new-privileges, SYS_PTRACE,
+  and all-GPU selection, remain visible as assurance expansions when applicable.
+- INV-29: Docker private-engine discovery supplies exact `rootless`/`rootful`
+  mode, storage driver, active snapshotter or explicit null, and privilege
+  requirements. Missing, stale, ambiguous, drifted, or broader requirements
+  make the request unsupported before mutation; the compiler never chooses a
+  different engine mode, storage mechanism, or privilege context.
+
+### Error model
+
+| Code | Meaning | Retryable |
+| --- | --- | --- |
+| `CFG_SCHEMA_INVALID` | Version, type, key, duplicate mapping, or structural rule is invalid. | No |
+| `CFG_CAPABILITY_CONFLICT` | An effective capability depends on a suppressed node, grant sources are ambiguous or contradictory, or a required explicit decision is missing. An enabled-but-dormant descendant alone is not a conflict. | No |
+| `CFG_TARGET_COLLISION` | Two normalized target claims overlap or claim a reserved path. | No |
+| `CFG_BACKEND_UNSUPPORTED` | Observed backend capability cannot realize the request exactly. | No; choose a supported request or backend |
+| `CFG_OBSERVATION_INVALID` | Provider observations are stale, contradictory, ambiguous, malformed, or bound to the wrong contract. | Yes only by acquiring a new read-only observation set |
+| `CFG_STALE_GRANT_UNRESOLVED` | A change would leave previously realized authority active without the required removal evidence. | No mutation until removal is planned and verified |
+| `CFG_DISCOVERY_UNAVAILABLE` | Read-only prerequisite discovery failed transiently. | Yes, before mutation |
+| `CFG_SECRET_IN_PLAN` | A value attempted to cross the opaque secret boundary. | No |
+| `CFG_SECRET_COMMAND_UNAUTHORIZED` | An owner-local command binding or one-use consent for the exact command source and accepted plan is absent, stale, mismatched, or replayed. | No until the owner accepts that exact plan |
+
+## Compatibility notes
+
+Adding an optional typed observation or report field is additive. Adding a
+grant kind is additive only when old consumers reject it before mutation. Any
+reinterpretation of an engine decision, runtime-security/GPU intent, restrictive
+default, private-engine compatibility fact, durability disposition, provenance,
+stale-grant obligation, Git ref/commit/content/cache or overlay authority,
+command ownership/consent/execution/lifecycle boundary, component-plan binding,
+target normalization, or fingerprint input is a breaking change. Unknown
+fields remain errors.
+
+## Known consumers
+
+- `SPEC-HOST-CONTROL-001-OPERATIONS`
+- `SPEC-WORKSPACE-001-MANAGED`
+- `SPEC-PROJECTIONS-001-MATERIALIZATION`
+- `SPEC-CODEX-001-SESSION`
+- `SPEC-ENVIRONMENT-001-DEFINITION`
+- `SPEC-NETWORK-CONTROL-001-ENFORCEMENT`
+- `SPEC-BACKEND-DOCKER-001-PROVIDER`
+- `SPEC-KUBERNETES-TARGETS-001-ACCESS`
+- `SPEC-RADIO-001-CORE`
+- `SPEC-RADIO-002-SLACK`
+
+## Migration guidance
+
+Version 5 adds the scope-explicit storage choices and makes container-local
+workspace/Codex-home storage the public default. Existing volume-backed
+provider records remain readable; a surviving primary migrates without data
+loss, while container-local relaunch after deletion starts fresh. Managed
+reconnect applies current configuration and owned source snapshots. These
+behavior changes are the bounded owner-approved `ADR-024` amendment.
+
+Version 4 keeps native provider selection on the host, gives Compose sole
+project-image authority, exposes only the boolean `container.compose_build`
+preference, nests engine and GPU choices beneath `container`, scopes Codex
+settings beneath `agents.codex`, and represents project context as ordered path
+strings under `spacesuit_context.injection.files`. Targets and precedence are
+assigned internally. Existing source files are preserved and migration is
+preview-only until the owner writes the replacement project file.
+
+## Versioning policy
+
+- Patch: clarification or validation tightening that resolves the same valid
+  documents identically.
+- Minor: additive optional fields with strict old-consumer rejection.
+- Major: any default, required field, grant meaning, normalization,
+  fingerprint, or compatibility change, with migration guidance and a known
+  consumer impact list.
+
+## Automatic Radio setup configuration (2026-09-10)
+
+The additive optional public `radio.slack.owner_user_id` field expands to
+`capabilities.radio.slack.ownerUserId`. It is a bounded immutable human Slack ID
+used with the configured tokens for automatic project setup in WP-021 T011.
+No project/channel selection or registration value is required. Existing token
+redaction and explicit enabled/disabled semantics remain unchanged.
