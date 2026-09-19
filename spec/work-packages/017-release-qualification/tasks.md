@@ -73,6 +73,10 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
      The [local Chainguard prequalification report](../../reports/work-packages/WP-017/local-chainguard-2026-09-18.md)
      records the additional Windows runtime checks and owner-deferred registry
      qualification; it is partial evidence, with no G9 verdict.
+     Its [merged-main package result](../../reports/work-packages/WP-017/local-chainguard-2026-09-18.md#subsequent-merged-main-windows-package)
+     records the installed CLI identity and fresh/repeated installation,
+     rollback, upgrade and uninstall checks after PRs #103 through #105.
+     Signing and the remaining release cells are still outstanding.
   3. Update owned public-content records and shared claim aggregation, then
      validate the final README, page map, examples, assets, and evidence
      bindings without adding a maturity note or legend.
