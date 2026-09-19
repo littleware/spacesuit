@@ -74,6 +74,38 @@ copied binaries and each shipped native executable still require complete
 inventory/notice verification. Raw scanner and metadata outputs remain
 disposable under `target/`.
 
+## Subsequent merged-main Windows package
+
+After PRs #103 through #105, merged main
+`c57d67785bde3a5e5fe23011f8924edd73161364` passed
+`./packaging/windows/package.ps1 -OutputDirectory
+./target/qualification/windows-c57d677`. This was a fresh package with reused
+ordinary build caches, not a second empty-cache compilation. Its Rust source
+and dependency files match the tested implementation in
+`f388f1d0989748f23b48f668700d5dbb16a1ebbd`: formatting, strict workspace
+Clippy and 974 tests passed, with 16 external-runtime cases still explicitly
+ignored. Trusted repository validation passed on the PR's final revision
+`aac5292cf7f4b6db3873016393cdc9f65d345100` before squash merge.
+
+- ZIP SHA-256: `e606b131e42f3f3b7da097260467bbc758af640cdf003c4f89724b655b7a82df`.
+- CLI SHA-256: `3c1e010ac0e29163775d65778dfc206a7cabdbea87204704222c78ef98b68094`.
+- The exact five-file layout and all manifest file checksums passed. The
+  normal `spacesuit` command matches the packaged executable and reports
+  `release-0.1.0-c57d67785bde` with the full merged revision. Its prior executable
+  is retained in ignored qualification output.
+- The packaged setup executable passed fresh install, repeated install,
+  rollback to the preceding `b5d7ac6` package, upgrade to this candidate and
+  uninstall in the existing task-owned Unicode-path fixture. Executable
+  revision/checksum checks passed; uninstall preserved an unrelated sentinel
+  and restored the exact original user PATH.
+- The installed executable remains `NotSigned`. No release alias or public
+  artifact was published.
+
+The [Controller response result](../WP-021/controller-release-response-2026-09-18.md)
+records live Slack ordinary tasks, outbound text-file delivery and same-thread
+continuation after native stop/relaunch. Retained Fresh recovery and remote
+lifecycle readiness remain unqualified.
+
 ## Outstanding release evidence
 
 Registry download/public access remains explicitly deferred. Physical Mac
