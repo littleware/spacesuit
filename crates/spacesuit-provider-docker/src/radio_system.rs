@@ -662,19 +662,24 @@ fn decode_controller_admin_response(
     }
     let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
         .map_err(|_| HostControlError::backend_failure(false))?;
-    match (&response, success(&outcome)) {
-        (DockerControllerAdminResponse::InstallationQuota { .. }, true)
-        | (DockerControllerAdminResponse::FreshHostRegistered { .. }, true)
-        | (DockerControllerAdminResponse::FreshHostRevoked { .. }, true)
-        | (DockerControllerAdminResponse::FreshClaim { .. }, true)
-        | (DockerControllerAdminResponse::DeleteClaim { .. }, true)
-        | (DockerControllerAdminResponse::DeleteCompleted { .. }, true)
-        | (DockerControllerAdminResponse::FreshEmpty, true)
-        | (DockerControllerAdminResponse::FreshCompleted { .. }, true)
-        | (DockerControllerAdminResponse::Registered { .. }, true)
-        | (DockerControllerAdminResponse::Unregistered { .. }, true)
-        | (DockerControllerAdminResponse::Failed { .. }, false) => Ok(response),
-        _ => Err(HostControlError::backend_failure(false)),
+    let response_succeeded = match &response {
+        DockerControllerAdminResponse::Released { .. }
+        | DockerControllerAdminResponse::InstallationQuota { .. }
+        | DockerControllerAdminResponse::FreshHostRegistered { .. }
+        | DockerControllerAdminResponse::FreshHostRevoked { .. }
+        | DockerControllerAdminResponse::FreshClaim { .. }
+        | DockerControllerAdminResponse::DeleteClaim { .. }
+        | DockerControllerAdminResponse::DeleteCompleted { .. }
+        | DockerControllerAdminResponse::FreshEmpty
+        | DockerControllerAdminResponse::FreshCompleted { .. }
+        | DockerControllerAdminResponse::Registered { .. }
+        | DockerControllerAdminResponse::Unregistered { .. } => true,
+        DockerControllerAdminResponse::Failed { .. } => false,
+    };
+    if response_succeeded == success(&outcome) {
+        Ok(response)
+    } else {
+        Err(HostControlError::backend_failure(false))
     }
 }
 
@@ -1146,14 +1151,16 @@ mod tests {
         RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_DISABLE_ARGUMENTS,
         RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_IMAGE_FILE,
         RUNTIME_CONTROLLER_REMOVE_ARGUMENTS, RUNTIME_CONTROLLER_UP_ARGUMENTS,
-        bounded_controller_admin_body, configured_image_environment, hub_ensure_outcome,
-        natural_bounded_output, parse_container_status, parse_named_resource_listing,
-        publish_compose_file, publish_configured_image, publish_project_control_checkpoint,
+        bounded_controller_admin_body, configured_image_environment,
+        decode_controller_admin_response, hub_ensure_outcome, natural_bounded_output,
+        parse_container_status, parse_named_resource_listing, publish_compose_file,
+        publish_configured_image, publish_project_control_checkpoint,
         read_project_control_checkpoint, sidecar_path, validate_image_reference,
     };
+    use crate::DockerControllerAdminResponse;
     use spacesuit_core::{
         process::{NativeProcessTermination, SupervisedProcessOutcome, SupervisedTermination},
-        runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES,
+        runtime_control::{MAX_RUNTIME_CONTROLLER_FRAME_BYTES, RuntimeControllerControlFailure},
     };
 
     #[test]
@@ -1476,6 +1483,71 @@ mod tests {
             )
             .unwrap_err()
             .retryable
+        );
+    }
+
+    #[test]
+    fn controller_admin_accepts_successful_environment_release() {
+        let body = br#"{"kind":"released","runtime_id":"local-runtime","project_id":"project-1","environment_id":"environment-1","environment_generation":1}"#;
+        let response = decode_controller_admin_response(process_outcome(
+            SupervisedTermination::Natural,
+            0,
+            body.to_vec(),
+        ))
+        .unwrap();
+        let DockerControllerAdminResponse::Released {
+            runtime_id,
+            project_id,
+            environment_id,
+            environment_generation,
+        } = response
+        else {
+            panic!("expected the exact environment release response");
+        };
+        assert_eq!(runtime_id.as_str(), "local-runtime");
+        assert_eq!(project_id.as_str(), "project-1");
+        assert_eq!(environment_id.as_str(), "environment-1");
+        assert_eq!(environment_generation, 1);
+
+        for (termination, exit_code) in [
+            (SupervisedTermination::Natural, 1),
+            (SupervisedTermination::TimedOut, 0),
+        ] {
+            assert!(
+                decode_controller_admin_response(process_outcome(
+                    termination,
+                    exit_code,
+                    body.to_vec(),
+                ))
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn controller_admin_requires_failure_output_to_match_process_failure() {
+        let body = serde_json::to_vec(&DockerControllerAdminResponse::Failed {
+            failure: RuntimeControllerControlFailure::Invalid,
+        })
+        .unwrap();
+        assert!(matches!(
+            decode_controller_admin_response(process_outcome(
+                SupervisedTermination::Natural,
+                1,
+                body.clone(),
+            ))
+            .unwrap(),
+            DockerControllerAdminResponse::Failed {
+                failure: RuntimeControllerControlFailure::Invalid,
+            }
+        ));
+        assert!(
+            decode_controller_admin_response(process_outcome(
+                SupervisedTermination::Natural,
+                0,
+                body,
+            ))
+            .is_err()
         );
     }
 
