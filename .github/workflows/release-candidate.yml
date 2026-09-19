@@ -170,10 +170,10 @@ jobs:
           file: images/base/Dockerfile
           platforms: linux/${{ matrix.architecture }}
           load: ${{ github.event_name != 'push' && !inputs.publish_image }}
-          provenance: mode=max
+          provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
+          sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
           build-args: |
@@ -187,10 +187,10 @@ jobs:
           file: images/radio-hub/Dockerfile
           platforms: linux/${{ matrix.architecture }}
           load: ${{ github.event_name != 'push' && !inputs.publish_image }}
-          provenance: mode=max
+          provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
+          sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.radio_hub_tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
@@ -202,10 +202,10 @@ jobs:
           file: images/runtime-controller/Dockerfile
           platforms: linux/${{ matrix.architecture }}
           load: ${{ github.event_name != 'push' && !inputs.publish_image }}
-          provenance: mode=max
+          provenance: ${{ (github.event_name == 'push' || inputs.publish_image) && 'mode=max' || 'false' }}
           pull: true
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
-          sbom: true
+          sbom: ${{ github.event_name == 'push' || inputs.publish_image }}
           tags: ${{ steps.identity.outputs.runtime_controller_tags }}
           labels: org.opencontainers.image.revision=${{ needs.source.outputs.revision }}
 
