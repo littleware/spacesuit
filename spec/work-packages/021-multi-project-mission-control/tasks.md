@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-18'
+updated: '2026-09-19'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -659,3 +659,23 @@ failure are recorded in
   - The approved image passes exact runtime verification and connection
     recovery without admitting arbitrary variables or weakening authority.
     Remaining release failures stay explicit.
+
+### T015 - Recover verified inbound attachment staging
+- Depends on: [T002, T007, T014]
+- Impacts:
+  - Requirements: [FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-005-ATTACHMENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-RADIO-001-CORE]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001]
+  - Tests: [TC-CON-ENVIRONMENT-002, TC-ACC-RADIO-001, TC-SEC-RADIO-003]
+- Steps:
+  1. Validate the owner-authorized session v2 contract and migration amendment.
+  2. Verify and reuse exact owned inbox content across fresh requests and
+     reconnects; reject altered or unsafe files without destructive cleanup.
+  3. Prove visible permanent failure, safe transport recovery and matched-version
+     upgrade/rollback while retaining work and preventing duplicate turns.
+  4. Run complete checks and local image scans, then finish live inbound-file
+     acceptance and record concise evidence before marking PR #106 ready.
+- Definition of done:
+  - A real Slack attachment reaches one agent turn with verified content;
+    repeated staging and Hub recovery preserve that behavior. Unsafe files and
+    incompatible peers fail closed and visibly; broader release gates remain open.

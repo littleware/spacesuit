@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-29'
+updated: '2026-09-19'
 level: security
 verifies: [FR-RADIO-003-AUTHORITY, FR-RADIO-005-ATTACHMENTS, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -41,6 +41,10 @@ automated_by: []
    Hub-selected direct regular result artifact collected through that session
    from the fixed owned job result-drop root and verify its digest and exact
    provider-attachment/thread identity.
+5. Interrupt after environment staging and before dispatch, reconnect or
+   restart the Hub, and verify exact restaging and one eventual agent turn.
+   Replace or alter the owned inbox entry before recovery and verify visible
+   failure with no text-only dispatch, overwrite or removal of the suspect file.
 
 ## Expected results
 

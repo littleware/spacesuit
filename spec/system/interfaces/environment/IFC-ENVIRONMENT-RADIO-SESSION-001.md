@@ -7,12 +7,12 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-08-29'
-version: 1.0.0
+updated: '2026-09-19'
+version: 2.0.0
 provided_by:
   module: environment
   spec: SPEC-ENVIRONMENT-005-RADIO-SESSION
-breaking_change_from: null
+breaking_change_from: 1.x
 deprecation_date: null
 ---
 
@@ -63,7 +63,14 @@ The transport authentication and forced command select one
   of `/run/spacesuit/radio/outbox/`. Caller-supplied arbitrary paths are not
   representable.
 - INV-6: Attachment writes are staged, direct, non-link, length/digest checked,
-  and atomically published. Removal affects only the exact owned path.
+  and atomically published read-only. A fresh request for the same derived
+  attachment path may reuse an existing file only after verifying its exact
+  length and digest, direct regular-file ownership, and stable file identity
+  throughout the read. This also applies after reconnect or Hub recovery.
+  Changed content, links, special files, foreign ownership, or an unstable
+  read fail with `SES_FILE`; reuse never overwrites or removes the destination.
+  Only a fully verified owned file may have its permissions tightened to
+  read-only. Removal affects only the exact owned path.
 - INV-7: Result collection returns at most 10 stable direct regular files, at
   most 100 MiB each and 250 MiB aggregate, with digest, length, media class,
   and untrusted display name. Links, escapes, changes, and collisions fail the
@@ -93,14 +100,27 @@ The transport authentication and forced command select one
 
 ## Compatibility notes
 
-Version 1 is the initial contract. Consumers must reject unsupported major
-versions before any app-server or filesystem operation.
+Version 2 introduces verified attachment restaging across fresh requests and
+connections. Request-ID replay remains connection-local; this change grants
+no permission to replay an uncertain app-server command. Both peers require
+the exact supported version before any app-server or filesystem operation.
 
 ## Migration guidance
 
-There is no earlier production session contract to migrate. Existing direct
-runtime access is replaced by provisioning one restricted credential and
-route identity for each running environment.
+Build and qualify matching Hub and environment-session artifacts, then upgrade
+them together before resuming Radio work. A mixed-version connection fails
+closed before mutation; it must not reset or consume queued work. Preserve
+Hub intent, attachment descriptors, private staged bytes, route identities,
+workspace and Codex history. No new persistent format or migration store is
+introduced. Existing v1-owned inbox files may be reused only through the full
+v2 verification; permissions may then be tightened through that same verified
+file handle. Mismatches remain visible failures without replacement.
+
+Roll back the matched peers together while retaining their existing data.
+Container replacement must use the existing storage-preserving lifecycle;
+an image change alone is not proof that retained work survived. Qualify
+reconnect, pending-file recovery, wrong-version rejection and rollback before
+claiming deployment readiness.
 
 ## Versioning policy
 
@@ -110,5 +130,8 @@ or error-semantic changes require a major version and migration plan.
 
 ## Known consumers
 
+- `SPEC-CODEX-001-SESSION`
+- `SPEC-CODEX-002-CONTROL`
 - `SPEC-RADIO-001-CORE`
 - `SPEC-RADIO-003-MISSION-CONTROL`
+- `SPEC-RADIO-004-AGENT-COLLABORATION` (deferred; this does not activate WP-022)
