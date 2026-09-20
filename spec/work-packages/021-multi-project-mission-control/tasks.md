@@ -691,6 +691,10 @@ records local image scans and the still-failing native pending-file recovery
 and full rollback checks. The pending-key and merged Fresh corrections remove
 their earlier registration failures. The primary-storage ownership correction
 also restores native, Hub and Controller readiness after one image replacement.
-Repeated replacements that advance beyond the Controller's immediate successor
-still fail, and live attachment delivery remains unproved. T015 and PR #106
-remain incomplete.
+The interrupted-image replacement preflight now retires the prior Controller
+entry before another image change can skip its immediate-successor fence.
+A native interruption followed by selection of the original image returns
+Radio and Controller Ready without manual retirement and preserves the owned
+workspace and history. Full coordinated Hub/environment migration, visible
+expiry settlement and live attachment delivery remain unproved. T015 and
+PR #106 remain incomplete.

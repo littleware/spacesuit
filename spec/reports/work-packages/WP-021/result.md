@@ -1975,3 +1975,52 @@ under its earlier authorization plan. Its expiry and authorization were not
 changed to obtain a pass. Visible settlement of that retained job, a fresh live
 attachment, repeated staging and complete upgrade/rollback remain open.
 PR #106 stays draft; no G8R, G10 or G9 acceptance is claimed.
+
+### Interrupted image replacement ordering (2026-09-20 UTC)
+
+Native activation now settles an unfinished image replacement before a further
+image change can run `EnsureWorkspace`. It freshly observes the retained owned
+resources, fences and quiesces the exact older Hub route, obtains the existing
+Controller `ReleaseEnvironment` acknowledgement and persists that absence
+before allowing another replacement. Controller-owned inventory and the
+immediate-successor and ownership checks remain unchanged. A refused or lost
+acknowledgement leaves the original native record intact and stops activation.
+
+An unchanged image, a recorded process or a pending Fresh claim retains its
+existing reconciliation path. In particular, a lost startup reply during an
+ordinary reconnect does not introduce a Controller dependency. This increment
+changes only the existing native runtime/Radio helpers and their regression
+coverage; it adds no interface, durable field, service or dependency.
+
+- `cargo test --locked --workspace --all-targets --all-features --quiet` passed
+  on Windows: 980 passed, zero failed, 16 existing external-runtime ignores.
+  The same command with `--offline --target-dir /src/target` passed in the
+  existing Linux test container: 1,072 passed and the same 16 ignores.
+- Strict workspace/all-target/all-feature Clippy passed on both platforms;
+  `cargo fmt --all -- --check` and `git diff --check` passed. The expanded
+  regression covers refused or missing release acknowledgements, durable
+  retry with confirmed absence, an Unregistered cache, unchanged-image
+  reconnect, an already recorded process and pending Fresh ownership.
+- A development native CLI built from this increment launched the local
+  session-v2 base on the task-owned fixture. The test terminated only that
+  launch process after native generation 9 was durable, before any process
+  generation was recorded; the Controller still owned generation 8. Selecting
+  the original image and running ordinary `launch --project
+  <qualification-fixture> --format json` then exited zero in 67.39 seconds with
+  environment generation 10, process generation 11, Radio Ready and remote
+  lifecycle Ready. Direct Controller health agreed with both generations.
+  No manual retirement or persistent-state edit was used for this recovery.
+- The original base digest `7698a9558f1e883e9d2f1b2442b8e492903bd14a6d1a5864fd942038a9ba0463`
+  was restored. The 15-byte workspace sentinel retained the SHA-256 recorded
+  above, the retained rollout remained 93,871 bytes, and every other running
+  container retained its identity and image.
+
+An earlier harness attempt rewrote the generated Compose environment file's
+line endings and failed before the intended checkpoint. Correcting that
+task-owned file restored ordinary native launch; the attempt is not counted
+as interruption evidence. No product ownership check was relaxed for it.
+
+This proves the interrupted image-replacement/rollback cell before app-server
+startup. It does not prove complete coordinated Hub/session-v2 migration,
+expired-job settlement, live inbound-file delivery or release-artifact
+rollback. Those cells and PR #106 remain open; no release gate is accepted.
