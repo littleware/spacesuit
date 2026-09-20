@@ -13942,7 +13942,7 @@ mod tests {
         let mut input = resume_session_frame(
             serde_json::json!({
                 "kind": "session-accepted",
-                "contractVersion": "1.0.0",
+                "contractVersion": spacesuit_agent_session::CONTRACT_VERSION,
                 "identity": identity,
                 "connectionGeneration": 7,
             }),
@@ -14053,7 +14053,7 @@ mod tests {
         let mut input = resume_session_frame(
             serde_json::json!({
                 "kind": "session-accepted",
-                "contractVersion": "1.0.0",
+                "contractVersion": spacesuit_agent_session::CONTRACT_VERSION,
                 "identity": identity,
                 "connectionGeneration": 9,
             }),

@@ -5357,7 +5357,7 @@ mod tests {
         let mut inbound = session_frame(
             json!({
                 "kind":"session-accepted",
-                "contractVersion":"1.0.0",
+                "contractVersion":spacesuit_agent_session::CONTRACT_VERSION,
                 "identity":identity,
                 "connectionGeneration":9
             }),

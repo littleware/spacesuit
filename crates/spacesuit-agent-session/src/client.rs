@@ -363,6 +363,25 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_peer_version_fails_before_a_request() {
+        let mut peer = accepted(identity());
+        peer.contract_version = "1.0.0".to_owned();
+        let inbound = encode(&peer, &[], 0);
+        let mut output = Vec::new();
+        let error = SessionClient::connect(Cursor::new(inbound), &mut output, identity())
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), SessionErrorCode::Version);
+        let mut sent = FrameReader::new(Cursor::new(output));
+        assert!(sent.read_header::<crate::SessionHello>().unwrap().is_some());
+        assert!(
+            sent.read_header::<crate::SessionRequest>()
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn connection_closed_before_handshake_can_be_retried() {
         let error = SessionClient::connect(Cursor::new(Vec::<u8>::new()), Vec::new(), identity())
             .err()

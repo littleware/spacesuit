@@ -276,7 +276,7 @@ fn handshake_requires_exact_version_identity_and_positive_generations() {
 
     let roots = TestRoots::new();
     let mut wrong_version = SessionHello::new(identity(1));
-    wrong_version.contract_version = "2.0.0".to_owned();
+    wrong_version.contract_version = "1.0.0".to_owned();
     let mut engine =
         SessionEngine::new(identity(1), 10, FakePort::default(), roots.store()).unwrap();
     assert_eq!(
@@ -562,7 +562,7 @@ fn app_server_frame_limit_and_json_are_enforced_without_upstream_send() {
 }
 
 #[test]
-fn attachment_paths_are_derived_and_publication_checks_digest_and_collision() {
+fn attachment_paths_are_derived_and_existing_content_is_verified() {
     assert!(Identifier::new("../escape").is_err());
     assert!(Identifier::new("path/escape").is_err());
     let roots = TestRoots::new();
@@ -581,7 +581,116 @@ fn attachment_paths_are_derived_and_publication_checks_digest_and_collision() {
         .unwrap();
     let canonical_inbox = fs::canonicalize(&roots.inbox).unwrap();
     assert_eq!(path.parent(), Some(canonical_inbox.as_path()));
-    assert_eq!(fs::read(path).unwrap(), body);
+    assert_eq!(fs::read(&path).unwrap(), body);
+    assert_eq!(
+        store
+            .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+            .unwrap(),
+        path
+    );
+    assert!(fs::metadata(&path).unwrap().permissions().readonly());
+    for changed in [b"other".as_slice(), b"different length".as_slice()] {
+        assert_eq!(
+            store
+                .stage_attachment(
+                    &attachment,
+                    changed.len() as u64,
+                    Digest::of(changed),
+                    changed
+                )
+                .unwrap_err()
+                .code(),
+            SessionErrorCode::File
+        );
+        assert_eq!(fs::read(&path).unwrap(), body);
+    }
+    store.remove_attachment(&attachment).unwrap();
+    assert!(!path.exists());
+}
+
+// TC-CON-ENVIRONMENT-002: a lost stage response must not strand verified bytes.
+#[test]
+fn attachment_restaging_recovers_after_a_lost_response_and_new_connection() {
+    let roots = TestRoots::new();
+    let port = FakePort::default();
+    let attachment = identifier("recovered-attachment");
+    let body = b"retained attachment".to_vec();
+    let metadata = json!({
+        "attachmentId": attachment,
+        "length": body.len(),
+        "fileDigest": Digest::of(&body),
+    });
+    let stage = |id| {
+        request(
+            id,
+            Operation::StageAttachment,
+            Some(metadata.clone()),
+            &body,
+        )
+    };
+    let input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[(stage("1"), body.clone())],
+    );
+    let mut disconnected = DisconnectAfterHandshake::default();
+    assert_eq!(
+        SessionEngine::new(identity(1), 1, port.clone(), roots.store())
+            .unwrap()
+            .serve(Cursor::new(input), &mut disconnected)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Frame
+    );
+    let expected_path = roots.store().attachment_path(&attachment);
+    assert_eq!(fs::read(&expected_path).unwrap(), body);
+    for generation in [2, 3] {
+        let input = encode_session(
+            &SessionHello::new(identity(1)),
+            &[(stage("1"), body.clone()), (stage("2"), body.clone())],
+        );
+        let mut output = Vec::new();
+        SessionEngine::new(identity(1), generation, port.clone(), roots.store())
+            .unwrap()
+            .serve(Cursor::new(input), &mut output)
+            .unwrap();
+        let (accepted, responses) = decode_session(output);
+        assert_eq!(accepted.connection_generation, generation);
+        assert_eq!(responses.len(), 2);
+        for (response, bytes) in responses {
+            assert_eq!(response.outcome, ResponseOutcome::Succeeded);
+            assert_eq!(
+                response.metadata,
+                Some(json!({"path": expected_path.to_string_lossy()}))
+            );
+            assert!(bytes.is_empty());
+        }
+    }
+    assert_eq!(fs::read_dir(&roots.inbox).unwrap().count(), 1);
+    assert!(port.0.borrow().sent.is_empty());
+    roots.store().remove_attachment(&attachment).unwrap();
+}
+
+#[test]
+fn attachment_reuse_seals_verified_bytes_and_preserves_unsafe_entries() {
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let attachment = identifier("retained-file");
+    let path = store.attachment_path(&attachment);
+    let body = b"owned bytes";
+    fs::write(&path, body).unwrap();
+    assert!(!fs::metadata(&path).unwrap().permissions().readonly());
+    assert_eq!(
+        store
+            .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+            .unwrap(),
+        path
+    );
+    assert!(fs::metadata(&path).unwrap().permissions().readonly());
+    store.remove_attachment(&attachment).unwrap();
+
+    let outside = roots.root.join("outside");
+    fs::write(&outside, body).unwrap();
+    symlink_file(&outside, &path);
     assert_eq!(
         store
             .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
@@ -589,6 +698,73 @@ fn attachment_paths_are_derived_and_publication_checks_digest_and_collision() {
             .code(),
         SessionErrorCode::File
     );
+    assert!(
+        fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!fs::metadata(&outside).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&outside).unwrap(), body);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert_eq!(
+        store
+            .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+    assert!(path.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn attachment_reuse_rejects_hard_links_and_special_files() {
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let attachment = identifier("linked-file");
+    let path = store.attachment_path(&attachment);
+    let outside = roots.root.join("outside");
+    fs::write(&outside, b"owned bytes").unwrap();
+    fs::hard_link(&outside, &path).unwrap();
+    assert_eq!(
+        store
+            .stage_attachment(&attachment, 11, Digest::of(b"owned bytes"), b"owned bytes")
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+    assert!(!fs::metadata(&outside).unwrap().permissions().readonly());
+    fs::remove_file(&path).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    assert_eq!(
+        store
+            .stage_attachment(&attachment, 0, Digest::of(b""), b"")
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+    assert!(path.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn attachment_staging_rejects_a_replaced_inbox_directory() {
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let retained = roots.root.join("retained-inbox");
+    fs::rename(&roots.inbox, &retained).unwrap();
+    fs::create_dir(&roots.inbox).unwrap();
+    assert_eq!(
+        store
+            .stage_attachment(&identifier("owned"), 5, Digest::of(b"bytes"), b"bytes")
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+    assert_eq!(fs::read_dir(&roots.inbox).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&retained).unwrap().count(), 0);
 }
 
 #[test]

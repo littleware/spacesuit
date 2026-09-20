@@ -417,7 +417,7 @@ mod tests {
         let mut inbound = frame(
             json!({
                 "kind": "session-accepted",
-                "contractVersion": "1.0.0",
+                "contractVersion": spacesuit_agent_session::CONTRACT_VERSION,
                 "identity": identity,
                 "connectionGeneration": 9
             }),
@@ -480,7 +480,7 @@ mod tests {
         for generation in [9, 10] {
             let mut inbound = frame(
                 json!({
-                    "kind":"session-accepted", "contractVersion":"1.0.0",
+                    "kind":"session-accepted", "contractVersion":spacesuit_agent_session::CONTRACT_VERSION,
                     "identity":identity(), "connectionGeneration":generation,
                 }),
                 &[],
@@ -545,7 +545,7 @@ mod tests {
         let mut inbound = frame(
             json!({
                 "kind": "session-accepted",
-                "contractVersion": "1.0.0",
+                "contractVersion": spacesuit_agent_session::CONTRACT_VERSION,
                 "identity": identity,
                 "connectionGeneration": 9
             }),

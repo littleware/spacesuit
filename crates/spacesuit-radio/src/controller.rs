@@ -1638,7 +1638,12 @@ impl<D: CodexDriverPort> RadioController<D> {
             return Ok(vec![presentation]);
         }
         let envelope = self.read_ingress(&job_id, observed_at)?;
-        self.ensure_attachments(&envelope.action)?;
+        if let Err(error) = self.ensure_attachments(&envelope.action) {
+            if error.retryable {
+                return Err(error);
+            }
+            return self.fail_attachment_dispatch(&job_id, &envelope, observed_at);
+        }
         let job = self
             .core
             .job(&job_id)
@@ -1755,6 +1760,59 @@ impl<D: CodexDriverPort> RadioController<D> {
                 Ok(outbound)
             }
         }
+    }
+
+    fn fail_attachment_dispatch(
+        &mut self,
+        job_id: &RadioId,
+        envelope: &ProviderInboundEnvelope,
+        observed_at: &RadioTimestamp,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        let previous = self.core.clone();
+        let outcome = (|| {
+            if self.core.queued_job_ids().next() != Some(job_id)
+                || self.core.take_next_queued().as_ref() != Some(job_id)
+            {
+                return Err(integrity(
+                    "failed attachment job is not the next queued turn",
+                ));
+            }
+            let command_id = stable_id("command", &[job_id.as_str()])?;
+            self.core
+                .assign_driver_command(job_id, command_id.clone())?;
+            self.core.complete_driver_command(job_id, false)?;
+            // Persist the terminal state with its recoverable outbox entry;
+            // never leave a failed job without a durable visible outcome.
+            self.stage_presentation(
+                envelope,
+                Some(command_id),
+                OutboundPresentation::Failure {
+                    text: bounded("The attachment could not be verified safely. This message was not sent to the agent. Attach the file again to retry.")?,
+                },
+                NotificationHint::Attention,
+                observed_at,
+                "attachment-staging-failed",
+            )
+        })();
+        let presentation = match outcome {
+            Ok(presentation) => presentation,
+            Err(error) => {
+                self.core = previous;
+                return Err(error);
+            }
+        };
+        // The rejected environment entry is untrusted. Retire only the Hub's
+        // own retained bytes, leaving that entry untouched for inspection.
+        self.cleanup_host_attachment_refs(
+            &envelope
+                .action
+                .attachments()
+                .iter()
+                .map(|file| file.owned_ref.clone())
+                .collect::<Vec<_>>(),
+        )?;
+        self.release_ingress(job_id)?;
+        Ok(vec![presentation])
     }
 
     fn process_event(
@@ -3386,6 +3444,9 @@ mod tests {
         dispatched: Vec<DriverCommandEnvelope>,
         complete_immediately: bool,
         thread_operation_state: DriverOperationState,
+        staging_error: Option<RadioError>,
+        staged_attachments: usize,
+        removed_attachments: usize,
     }
 
     impl FakeDriver {
@@ -3396,6 +3457,9 @@ mod tests {
                 dispatched: Vec::new(),
                 complete_immediately: true,
                 thread_operation_state: DriverOperationState::Applied,
+                staging_error: None,
+                staged_attachments: 0,
+                removed_attachments: 0,
             }
         }
 
@@ -3406,6 +3470,9 @@ mod tests {
                 dispatched: Vec::new(),
                 complete_immediately: false,
                 thread_operation_state: DriverOperationState::Applied,
+                staging_error: None,
+                staged_attachments: 0,
+                removed_attachments: 0,
             }
         }
 
@@ -3416,6 +3483,9 @@ mod tests {
                 dispatched: Vec::new(),
                 complete_immediately: true,
                 thread_operation_state: state,
+                staging_error: None,
+                staged_attachments: 0,
+                removed_attachments: 0,
             }
         }
 
@@ -3426,6 +3496,9 @@ mod tests {
                 dispatched: Vec::new(),
                 complete_immediately: false,
                 thread_operation_state: state,
+                staging_error: None,
+                staged_attachments: 0,
+                removed_attachments: 0,
             }
         }
     }
@@ -3604,6 +3677,24 @@ mod tests {
 
         fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
             Ok(self.pending.pop_front())
+        }
+
+        fn stage_attachment(
+            &mut self,
+            source: &Path,
+            descriptor: &crate::DriverAttachmentInput,
+        ) -> Result<(), RadioError> {
+            self.staged_attachments += 1;
+            assert_eq!(
+                Digest::of_bytes(&fs::read(source).unwrap()),
+                descriptor.content_digest
+            );
+            self.staging_error.clone().map_or(Ok(()), Err)
+        }
+
+        fn remove_staged_attachment(&mut self, _: &OpaqueRef) -> Result<(), RadioError> {
+            self.removed_attachments += 1;
+            Ok(())
         }
     }
 
@@ -4178,6 +4269,144 @@ mod tests {
             .unwrap();
         input.interaction_correlation_ref = Some(OpaqueRef::new(token.as_str()).unwrap());
         (input, token, digest, revision)
+    }
+
+    fn attachment_controller(
+        root: &TestRoot,
+        keys: &MemoryKeyStore,
+        driver: FakeDriver,
+    ) -> RadioController<FakeDriver> {
+        RadioController::create(
+            crate::RadioCore::new(binding()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+        )
+        .unwrap()
+    }
+
+    fn queued_attachment(
+        controller: &mut RadioController<FakeDriver>,
+    ) -> (ProviderInboundEnvelope, PathBuf) {
+        let owned_ref = opaque(&format!(
+            "radio-attachment-v1.{}.{}",
+            "a".repeat(32),
+            "b".repeat(32)
+        ));
+        let source = controller.attachment_staging.path_for(&owned_ref).unwrap();
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"owned bytes").unwrap();
+        let attachment = crate::InboundAttachment {
+            attachment_id: id("attachment-1"),
+            owned_ref,
+            content_digest: Digest::of_bytes(b"owned bytes"),
+            byte_length: 11,
+            media_class: crate::MediaClass::Text,
+            display_name: "fixture.txt".to_owned(),
+            display_name_untrusted: true,
+        };
+        let input = action_ingress(
+            controller.core.binding(),
+            "attachment",
+            InboundAction::message(
+                Some(BoundedText::new("Read the supplied file").unwrap()),
+                vec![attachment],
+            )
+            .unwrap(),
+        );
+        controller.ingest(input.clone(), timestamp()).unwrap();
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Queued
+        );
+        (input, source)
+    }
+
+    // TC-SEC-RADIO-003: permanent rejection is durable, visible and never text-only.
+    #[test]
+    fn attachment_staging_failure_survives_restart_without_dispatch_or_environment_cleanup() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut driver = FakeDriver::new();
+        driver.staging_error = Some(RadioError::new(
+            crate::RadioErrorCode::DriverEnforcement,
+            false,
+            "fixture rejected",
+        ));
+        let mut controller = attachment_controller(&root, &keys, driver);
+        let (input, source) = queued_attachment(&mut controller);
+        let output = controller.pump(timestamp()).unwrap();
+        assert_eq!(output.len(), 1);
+        assert!(matches!(
+            output[0].presentation,
+            OutboundPresentation::Failure { .. }
+        ));
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Failed
+        );
+        assert!(controller.driver.dispatched.is_empty());
+        assert_eq!(controller.driver.removed_attachments, 0);
+        assert!(!source.exists());
+        drop(controller);
+        let mut restored = RadioController::restore(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            restored.core.job(&input.job_id).unwrap().state,
+            JobState::Failed
+        );
+        assert_eq!(restored.core.pending_outbound().count(), 1);
+        assert_eq!(
+            restored.spool.identities(SpoolScope::Outbox).unwrap().len(),
+            1
+        );
+        assert!(restored.pump(timestamp()).unwrap().is_empty());
+        assert!(restored.driver.dispatched.is_empty());
+        assert_eq!(restored.driver.removed_attachments, 0);
+    }
+
+    #[test]
+    fn attachment_transport_failure_keeps_queued_work_for_recovery() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut driver = FakeDriver::new();
+        driver.staging_error = Some(RadioError::new(
+            crate::RadioErrorCode::DriverSession,
+            true,
+            "fixture transport loss",
+        ));
+        let mut controller = attachment_controller(&root, &keys, driver);
+        let (input, source) = queued_attachment(&mut controller);
+        assert!(controller.pump(timestamp()).unwrap_err().retryable);
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Queued
+        );
+        assert!(controller.core.pending_outbound().next().is_none());
+        assert!(controller.driver.dispatched.is_empty());
+        assert!(source.exists());
+        drop(controller);
+        let mut restored = RadioController::restore(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        restored.pump(timestamp()).unwrap();
+        assert_eq!(
+            restored.core.job(&input.job_id).unwrap().state,
+            JobState::Succeeded
+        );
+        assert_eq!(restored.driver.staged_attachments, 1);
+        assert_eq!(restored.driver.dispatched.len(), 1);
+        assert!(!source.exists());
     }
 
     // TC-ACC-RADIO-003 / TC-SEC-RADIO-004: a lost ACK never replays or reallocates expired ingress.
