@@ -1,12 +1,13 @@
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Component, Path, PathBuf},
 };
 
 use getrandom::getrandom;
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 
 use crate::{
     Digest, Identifier, SessionError,
@@ -38,6 +39,8 @@ pub struct CollectedResult {
 pub struct OwnedFileStore {
     inbox: PathBuf,
     outbox: PathBuf,
+    #[cfg(target_os = "linux")]
+    inbox_directory: std::sync::Arc<File>,
 }
 
 impl OwnedFileStore {
@@ -47,7 +50,52 @@ impl OwnedFileStore {
         if inbox == outbox || inbox.starts_with(&outbox) || outbox.starts_with(&inbox) {
             return Err(file("owned roots must be separate directories"));
         }
-        Ok(Self { inbox, outbox })
+        #[cfg(target_os = "linux")]
+        let inbox_directory = {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            std::sync::Arc::new(
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                    .open(&inbox)
+                    .map_err(|_| file("owned inbox could not be opened directly"))?,
+            )
+        };
+        Ok(Self {
+            inbox,
+            outbox,
+            #[cfg(target_os = "linux")]
+            inbox_directory,
+        })
+    }
+
+    fn inbox_io_root(&self) -> Result<PathBuf, SessionError> {
+        if validate_root(&self.inbox)? != self.inbox {
+            return Err(file("owned inbox path changed"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::{fd::AsRawFd as _, unix::fs::MetadataExt as _};
+            let current =
+                fs::symlink_metadata(&self.inbox).map_err(|_| file("owned inbox disappeared"))?;
+            let pinned = self
+                .inbox_directory
+                .metadata()
+                .map_err(|_| file("owned inbox handle is unavailable"))?;
+            if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+                return Err(file("owned inbox identity changed"));
+            }
+            // The shipped Linux endpoint keeps file operations anchored to the
+            // opened directory even if the namespace changes during a request.
+            Ok(PathBuf::from(format!(
+                "/proc/self/fd/{}",
+                self.inbox_directory.as_raw_fd()
+            )))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Ok(self.inbox.clone())
+        }
     }
 
     #[must_use]
@@ -74,9 +122,19 @@ impl OwnedFileStore {
             return Err(file("attachment digest does not match"));
         }
 
-        let destination = self.attachment_path(attachment_id);
-        reject_existing_path(&destination)?;
-        let (stage_path, mut stage) = create_stage_file(&self.inbox)?;
+        let inbox = self.inbox_io_root()?;
+        let destination = inbox.join(derived_name("attachment", attachment_id));
+        let owner = fs::metadata(&inbox).map_err(|_| file("owned inbox is unavailable"))?;
+        match fs::symlink_metadata(&destination) {
+            Ok(_) => {
+                verify_and_seal_attachment(&destination, &owner, expected_length, expected_digest)?;
+                self.inbox_io_root()?;
+                return Ok(self.attachment_path(attachment_id));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(file("owned destination could not be inspected")),
+        }
+        let (stage_path, mut stage) = create_stage_file(&inbox)?;
         let outcome = (|| {
             stage
                 .write_all(body)
@@ -89,19 +147,16 @@ impl OwnedFileStore {
                 return Err(file("attachment staging file changed"));
             }
             drop(stage);
-            fs::hard_link(&stage_path, &destination)
-                .map_err(|_| file("attachment destination collided"))?;
-            let _ = fs::remove_file(&stage_path);
-            let published = fs::symlink_metadata(&destination)
-                .map_err(|_| file("attachment publication could not be verified"))?;
-            if published.file_type().is_symlink()
-                || !published.file_type().is_file()
-                || published.len() != expected_length
-            {
-                let _ = fs::remove_file(&destination);
-                return Err(file("attachment publication is not a direct regular file"));
+            match fs::hard_link(&stage_path, &destination) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(file("attachment could not be published")),
             }
-            Ok(destination.clone())
+            fs::remove_file(&stage_path)
+                .map_err(|_| file("attachment staging link could not be removed"))?;
+            verify_and_seal_attachment(&destination, &owner, expected_length, expected_digest)?;
+            self.inbox_io_root()?;
+            Ok(self.attachment_path(attachment_id))
         })();
         if outcome.is_err() {
             let _ = fs::remove_file(&stage_path);
@@ -110,8 +165,12 @@ impl OwnedFileStore {
     }
 
     pub fn remove_attachment(&self, attachment_id: &Identifier) -> Result<(), SessionError> {
-        let path = self.attachment_path(attachment_id);
+        let path = self
+            .inbox_io_root()?
+            .join(derived_name("attachment", attachment_id));
         require_direct_file(&path)?;
+        #[cfg(windows)]
+        restore_attachment_write_permission(&path)?;
         fs::remove_file(path).map_err(|_| file("owned attachment could not be removed"))
     }
 
@@ -220,6 +279,133 @@ impl OwnedFileStore {
     }
 }
 
+fn require_owned_attachment(
+    metadata: &fs::Metadata,
+    owner: &fs::Metadata,
+    length: u64,
+) -> Result<(), SessionError> {
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() != length {
+        return Err(file("attachment is not the expected direct regular file"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if metadata.uid() != owner.uid() || metadata.nlink() != 1 {
+            return Err(file("attachment ownership or link count is invalid"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        let _ = owner;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(file("attachment is a reparse point"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_attachment_pass(
+    path: &Path,
+    input: &mut File,
+    owner: &fs::Metadata,
+    length: u64,
+    digest: Digest,
+    after_read: impl FnOnce(),
+) -> Result<(), SessionError> {
+    let before = input
+        .metadata()
+        .map_err(|_| file("attachment metadata is unavailable"))?;
+    let initial_path =
+        fs::symlink_metadata(path).map_err(|_| file("attachment path is unavailable"))?;
+    require_owned_attachment(&before, owner, length)?;
+    require_owned_attachment(&initial_path, owner, length)?;
+    if !same_file_state(&before, &initial_path) {
+        return Err(file("attachment changed before verification"));
+    }
+    input
+        .rewind()
+        .map_err(|_| file("attachment could not be read"))?;
+    let mut bounded = input.take(length + 1);
+    let mut hasher = Sha256::new();
+    let mut total = 0_u64;
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = bounded
+            .read(&mut buffer)
+            .map_err(|_| file("attachment could not be read"))?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        hasher.update(&buffer[..count]);
+    }
+    if total != length || <[u8; 32]>::from(hasher.finalize()) != digest.bytes() {
+        return Err(file("existing attachment content does not match"));
+    }
+    after_read();
+    let after = bounded
+        .get_ref()
+        .metadata()
+        .map_err(|_| file("attachment metadata is unavailable"))?;
+    let final_path = fs::symlink_metadata(path)
+        .map_err(|_| file("attachment disappeared during verification"))?;
+    require_owned_attachment(&final_path, owner, length)?;
+    if !same_file_state(&before, &after) || !same_file_state(&before, &final_path) {
+        return Err(file("attachment changed during verification"));
+    }
+    Ok(())
+}
+
+fn verify_and_seal_attachment(
+    path: &Path,
+    owner: &fs::Metadata,
+    length: u64,
+    digest: Digest,
+) -> Result<(), SessionError> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|_| file("attachment publication could not be verified"))?;
+    require_owned_attachment(&metadata, owner, length)?;
+    let mut input = open_attachment_read(path)?;
+    verify_attachment_pass(path, &mut input, owner, length, digest, || {})?;
+    let metadata = input
+        .metadata()
+        .map_err(|_| file("verified attachment metadata is unavailable"))?;
+    let mut permissions = metadata.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        permissions.set_mode(0o400);
+    }
+    #[cfg(not(unix))]
+    permissions.set_readonly(true);
+    if permissions != metadata.permissions() {
+        input
+            .set_permissions(permissions)
+            .map_err(|_| file("verified attachment could not be made read-only"))?;
+        #[cfg(unix)]
+        input
+            .sync_all()
+            .map_err(|_| file("attachment permissions could not be synced"))?;
+        verify_attachment_pass(path, &mut input, owner, length, digest, || {})?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn restore_attachment_write_permission(path: &Path) -> Result<(), SessionError> {
+    let input = open_attachment_read(path)?;
+    let mut permissions = input
+        .metadata()
+        .map_err(|_| file("owned attachment metadata is unavailable"))?
+        .permissions();
+    permissions.set_readonly(false);
+    input
+        .set_permissions(permissions)
+        .map_err(|_| file("owned attachment cleanup permissions could not be set"))
+}
+
 fn validate_root(path: &Path) -> Result<PathBuf, SessionError> {
     if !path.is_absolute()
         || path
@@ -286,11 +472,34 @@ fn open_direct_read(path: &Path) -> Result<File, SessionError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.custom_flags(0x0020_0000);
     }
     options
         .open(path)
         .map_err(|_| file("result file could not be opened directly"))
+}
+
+#[cfg(windows)]
+fn open_attachment_read(path: &Path) -> Result<File, SessionError> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    // Read data and set attributes on the same verified handle, without
+    // following a final reparse point or admitting concurrent writers.
+    OpenOptions::new()
+        .access_mode(0x8000_0100)
+        .share_mode(0x0000_0001)
+        .custom_flags(0x0020_0000)
+        .open(path)
+        .map_err(|_| file("attachment could not be opened directly"))
+}
+
+#[cfg(not(windows))]
+fn open_attachment_read(path: &Path) -> Result<File, SessionError> {
+    open_direct_read(path)
 }
 
 fn create_private_directory(path: &Path) -> std::io::Result<()> {
@@ -344,14 +553,25 @@ fn same_file_state(left: &fs::Metadata, right: &fs::Metadata) -> bool {
         use std::os::unix::fs::MetadataExt as _;
         left.dev() == right.dev()
             && left.ino() == right.ino()
+            && left.mode() == right.mode()
+            && left.uid() == right.uid()
+            && left.gid() == right.gid()
+            && left.nlink() == right.nlink()
             && left.mtime() == right.mtime()
             && left.mtime_nsec() == right.mtime_nsec()
             && left.ctime() == right.ctime()
             && left.ctime_nsec() == right.ctime_nsec()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        left.modified().ok() == right.modified().ok()
+        use std::os::windows::fs::MetadataExt as _;
+        left.creation_time() == right.creation_time()
+            && left.last_write_time() == right.last_write_time()
+            && left.file_attributes() == right.file_attributes()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        left.created().ok() == right.created().ok() && left.modified().ok() == right.modified().ok()
     }
 }
 
@@ -367,5 +587,46 @@ fn media_class(name: &str) -> &'static str {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => "image",
         "mp3" | "wav" | "ogg" | "m4a" | "flac" => "audio",
         _ => "binary",
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    // TC-CON-ENVIRONMENT-002: equal bytes in a replacement inode do not prove
+    // the originally opened file remained at the owned destination.
+    #[test]
+    fn replacement_during_attachment_verification_is_rejected() {
+        let mut random = [0_u8; 8];
+        getrandom(&mut random).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-session-race-{:x}",
+            u64::from_ne_bytes(random)
+        ));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("attachment");
+        let retained = root.join("retained");
+        fs::write(&path, b"same bytes").unwrap();
+        let owner = fs::metadata(&root).unwrap();
+        let mut input = open_attachment_read(&path).unwrap();
+        let result = verify_attachment_pass(
+            &path,
+            &mut input,
+            &owner,
+            10,
+            Digest::of(b"same bytes"),
+            || {
+                fs::rename(&path, &retained).unwrap();
+                fs::write(&path, b"same bytes").unwrap();
+            },
+        );
+        assert_eq!(result.unwrap_err().code(), crate::SessionErrorCode::File);
+        assert_eq!(fs::read(&path).unwrap(), b"same bytes");
+        assert_eq!(fs::read(&retained).unwrap(), b"same bytes");
+        drop(input);
+        fs::remove_file(path).unwrap();
+        fs::remove_file(retained).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 }

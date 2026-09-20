@@ -1459,6 +1459,39 @@ impl RadioCore {
         Some(job_id)
     }
 
+    /// The controller supplies the expired spool observation. Work that has
+    /// crossed the driver boundary must instead reconcile its actual outcome.
+    pub(crate) fn expire_undispatched_job(
+        &mut self,
+        job_id: &RadioId,
+    ) -> Result<RadioJob, RadioError> {
+        let job = self
+            .jobs
+            .get_mut(job_id)
+            .ok_or_else(|| state_integrity("expired ingress has no durable Radio job"))?;
+        if !matches!(
+            job.state,
+            JobState::AttachmentPending | JobState::Authorized | JobState::Queued
+        ) || job.command_id.is_some()
+            || job.driver_sequence.is_some()
+        {
+            return Err(state_integrity(
+                "dispatched work cannot expire as unused ingress",
+            ));
+        }
+        job.transition(JobState::Expired)?;
+        let expired = job.clone();
+        self.queue.retain(|queued| queued != job_id);
+        if self
+            .pending_native_settings
+            .as_ref()
+            .is_some_and(|stamp| &stamp.job_id == job_id)
+        {
+            self.pending_native_settings = None;
+        }
+        Ok(expired)
+    }
+
     pub(crate) fn terminal_thread_operation_pending(&self) -> bool {
         self.jobs.values().any(|job| {
             matches!(
@@ -2681,6 +2714,15 @@ impl RadioCore {
 
     pub fn queued_job_ids(&self) -> impl Iterator<Item = &RadioId> {
         self.queue.iter()
+    }
+
+    pub(crate) fn undispatched_jobs(&self) -> impl Iterator<Item = &RadioJob> {
+        self.jobs.values().filter(|job| {
+            matches!(
+                job.state,
+                JobState::AttachmentPending | JobState::Authorized | JobState::Queued
+            )
+        })
     }
 
     pub fn next_authorized_driver_job_id(&self) -> Option<&RadioId> {

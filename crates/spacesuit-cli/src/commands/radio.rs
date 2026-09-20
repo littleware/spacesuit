@@ -1185,6 +1185,44 @@ pub(crate) fn unregister_controller_before_local_stop(
     )
 }
 
+/// Retire authority left by an interrupted activation before compute can be
+/// replaced again. A current or newer Hub route requires ordinary process
+/// reconciliation; this path has no recorded process generation to bound it.
+pub(crate) fn unregister_controller_before_replacement(
+    environment_generation: u64,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+) -> Result<(), CommandError> {
+    if resources.private_control_ingress.is_none() {
+        return unregister_controller_before_local_stop(
+            &resources.owner_id,
+            &resources.environment_id,
+            environment_generation,
+            resources,
+        );
+    }
+    with_hub_lifecycle_reconciliation(|system, transport| {
+        let expectation = RetainedRadioRouteExpectation {
+            project_id: RadioId::new(resources.owner_id.as_str())?,
+            environment_id: RadioId::new(resources.environment_id.as_str())?,
+            maximum_environment_generation: environment_generation,
+            maximum_process_generation: None,
+            container_host: RadioId::new(resources.container_name.clone())?,
+        };
+        let route = existing_environment_route_via(system, transport, &expectation.environment_id)?;
+        retained_radio_credential(&expectation, route.as_ref())?;
+        if let Some(route) = &route {
+            mark_environment_route_unavailable(system, transport, route)?;
+        }
+        unregister_controller_environment(
+            system,
+            &resources.owner_id,
+            &resources.environment_id,
+            environment_generation,
+            resources,
+        )
+    })
+}
+
 fn require_route_matches_local_record(
     route: &HubEnvironmentRoute,
     plan_fingerprint: &Digest,

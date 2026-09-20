@@ -8,7 +8,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-08-29'
+updated: '2026-09-19'
 verifies: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-ENVIRONMENT-005-RADIO-SESSION]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -33,6 +33,12 @@ automated_by: []
    links, escapes, changed bytes, malformed/truncated/extra frames, and every
    count/byte limit.
 5. Disconnect during a request and reconnect to the same app-server identity.
+6. Restage an identical attachment with a new request ID and after reconnect,
+   including loss of the original success response. Repeat with a retained
+   writable v1 file, changed same-length content, changed length, links,
+   multiply linked or foreign-owned files, special files and replacement during
+   verification. Exercise competing publication and exact owned cleanup.
+7. Connect mixed-version peers with pending attachment and app-server requests.
 
 ## Expected results
 
@@ -42,6 +48,12 @@ automated_by: []
   upstream or foreign-root mutation.
 - Reconnect exposes the existing app-server state but never replays the
   uncertain request.
+- Stable identical restaging returns the same derived path and exact bytes,
+  read-only, without another file or agent dispatch. A retained v1 file is
+  sealed only after full verification. Unsafe or changed destinations remain
+  intact and produce `SES_FILE`; no arbitrary file is read or changed.
+- Unsupported versions reject before file or app-server effects. Recovery and
+  rollback preserve queued work, workspace and Codex history.
 
 ## Test data
 

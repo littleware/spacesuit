@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::error::{SessionError, frame, limit};
 
-pub const CONTRACT_VERSION: &str = "1.0.0";
+pub const CONTRACT_VERSION: &str = "2.0.0";
 pub const HEADER_MAX: usize = 65_536;
 pub const APP_SERVER_FRAME_MAX: usize = 16 * 1024 * 1024;
 pub const REQUEST_BODY_MAX: usize = 100 * 1024 * 1024;

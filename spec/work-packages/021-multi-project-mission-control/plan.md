@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-18'
+updated: '2026-09-19'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
 requirements_impacted: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
@@ -14,6 +14,23 @@ rollout_strategy: replacement-before-release
 ---
 
 # Implementation plan: Radio control plane and multi-project Mission Control
+
+## Verified attachment restaging
+
+Validate the bounded session v2 amendment before source changes. Amend the
+existing Rust file store, session version and direct Hub call-site fixtures;
+preserve the wire operation set and durable formats. Use bounded reads and
+direct file-handle verification for existing files, enforce read-only
+publication, and retain typed rejection for unsafe or changed entries. Reuse
+the existing Radio job/outbox state for visible permanent staging failures.
+
+Prove same-session and reconnect recovery, lost responses, retained v1 bytes,
+conflicts, link/special-file replacement, exact cleanup and version rejection.
+Build matched local Hub/base images and qualify the pending live Slack file,
+then repeat after Hub recovery with one agent turn and an independent content
+oracle. Follow the IFC's coordinated upgrade/rollback policy and preserve
+unrelated running work. Keep concise evidence in the existing WP-021 report;
+this task adds no service, store, dependency or bulk evidence collection.
 
 ## Hardened-image runtime qualification correction
 

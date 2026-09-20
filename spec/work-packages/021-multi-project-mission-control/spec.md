@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-18'
+updated: '2026-09-19'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
@@ -16,6 +16,7 @@ requirements_impacted:
 - FR-HOST-CONTROL-008-RADIO
 - FR-HOST-CONTROL-009-RUNTIME-CONTROLLER
 - FR-RADIO-002-SLACK-SOCKET
+- FR-RADIO-005-ATTACHMENTS
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
 - FR-RADIO-009-CONCURRENT-AGENTS
@@ -49,6 +50,14 @@ package on 2026-08-29; deferred physical-macOS release proof remains a final
 gate, not an implementation entry condition.
 
 ## Goals and non-goals
+
+The owner's 2026-09-19 release-completion instruction authorizes T015: finish
+inbound attachment staging and recovery. Given a verified attachment already
+present in the exact owned inbox, a fresh stage request with identical content
+must verify and reuse it, including after Hub restart. Changed or unsafe files
+must fail visibly before dispatch without overwriting or deleting the existing
+entry. Implement session v2 and the coordinated migration in its IFC under the
+existing accepted entry gates; retain request replay and runtime authority.
 
 Native qualification includes the installer failure path. Given existing
 running shared services, when verification temporarily stops them for retained
@@ -671,6 +680,11 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- `FR-ENVIRONMENT-005-RADIO-SESSION`, `IFC-ENVIRONMENT-RADIO-SESSION-001`,
+  `SPEC-ENVIRONMENT-005-RADIO-SESSION`, `SPEC-RADIO-001-CORE`,
+  `TC-CON-ENVIRONMENT-002`, `TC-SEC-RADIO-003` and `ADR-022`: verified session
+  v2 attachment restaging, coordinated migration and visible recovery failure.
 
 - FR-RADIO-007-LIFECYCLE: authorize demand discovery from retained routes and jobs.
 

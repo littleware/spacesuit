@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-29'
-updated: '2026-08-29'
+updated: '2026-09-19'
 derived_from: [HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-ENVIRONMENT-001-IMAGES, FR-ENVIRONMENT-003-RUNTIME]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -56,7 +56,17 @@ And it cannot fall back to another environment shell or path
 Given an authenticated session stages an attachment or collects a result
 When the request names only its derived owned path and exact digest and length
 Then direct regular bytes within the frozen limits are transferred atomically
-And links escapes collisions changed bytes and excess counts or sizes fail closed
+And links escapes conflicting destinations changed bytes and excess counts or sizes fail closed
+```
+
+### AC-4: Verified attachment restaging
+
+```gherkin
+Given an attachment already exists at its exact derived owned inbox path
+When a fresh stage request supplies the same length digest and bytes including after reconnect
+Then the endpoint verifies the existing direct regular file and returns the same read-only path
+And an altered unsafe or unstable entry fails without replacement or removal
+And no app-server command is replayed by staging recovery
 ```
 
 ## Data requirements

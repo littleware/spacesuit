@@ -7,7 +7,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-08-30'
+updated: '2026-09-19'
 implements: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-ENVIRONMENT-RADIO-SESSION-001]
@@ -55,7 +55,14 @@ attachment/result operations over one framed byte stream.
    app-server Unix socket. The endpoint does not start a second app-server.
 6. Attachment and result operations accept only controller-derived paths below
    fixed owned roots. Writes are staged, length/digest checked, and atomically
-   published. Results are stable direct regular files within existing limits.
+   published read-only. Session v2 verifies and reuses an identical owned inbox
+   file on a fresh stage request, including after reconnect. Inspect the direct
+   entry and opened file before reading, bound the read, verify the digest and
+   stable identity afterward, and refuse links, foreign ownership, special
+   files and changed destinations without replacing them. A verified retained
+   v1 file may be made read-only through its verified handle and rechecked.
+   A concurrent publication must satisfy the same reuse checks or fail closed.
+   Results are stable direct regular files within existing limits.
 7. Disconnect closes the endpoint process and upstream proxy without changing
    the environment or app-server lifecycle.
 
@@ -76,6 +83,10 @@ app-server polling returns message, idle, or closed explicitly.
 - Transport loss is retryable. Reconnect creates a new transport generation and
   resumes the same app-server/thread state through ordinary driver
   reconciliation; it never replays an uncertain command automatically.
+- Verified restaging reconstructs the Hub's transient attachment mapping from
+  its existing durable intent and staged bytes. Permanent staging rejection
+  must fail the accepted job visibly before any agent dispatch; transport-only
+  failures retain pending work for ordinary connection recovery.
 
 ## Security considerations
 

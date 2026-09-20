@@ -149,6 +149,23 @@ enum DockerRadioCredentialRegistration {
     },
 }
 
+impl DockerRadioCredentialRegistration {
+    fn launch_credential_ref(&self, environment_generation: u64) -> Option<&Id> {
+        match self {
+            Self::Registered {
+                credential_ref,
+                observed_environment_generation,
+            } if *observed_environment_generation == environment_generation => Some(credential_ref),
+            Self::ReplacementPending {
+                next,
+                observed_environment_generation,
+                ..
+            } if *observed_environment_generation <= environment_generation => Some(next),
+            _ => None,
+        }
+    }
+}
+
 fn next_radio_credential_registration(
     recorded: &DockerRadioCredentialRegistration,
     credential_ref: Id,
@@ -785,6 +802,29 @@ pub(crate) fn complete_docker_operation_controller_unregistration(
         *record = next;
     }
     Ok(())
+}
+
+/// A failed image migration may already have replaced compute without retiring
+/// its predecessor's Controller entry. Settle that entry before another image
+/// change can advance beyond the permitted immediate successor. An ordinary
+/// reconnect still discovers its process without consulting the Controller.
+fn retire_interrupted_launch_registration(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    record: &mut DockerOperationRecord,
+    image: &ContainerImage,
+    retire: impl FnOnce(&DockerOperationRecord) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
+    if record.resources.image.digest() == image.digest()
+        || record.app_server_process_generation.is_some()
+        || record.fresh_claim.is_some()
+    {
+        return Ok(());
+    }
+    // The cache may predate a committed import or a lost release reply. Always
+    // ask the Controller to resolve its own exact inventory before proceeding.
+    retire(record)?;
+    complete_docker_operation_controller_unregistration(store, state, record)
 }
 
 fn apply_runtime_controller_observation(
@@ -1672,21 +1712,10 @@ impl ActiveDockerEnvironment {
         self.operation_record.radio_credential_ref()
     }
 
-    pub(crate) fn current_generation_radio_credential_ref(&self) -> Option<&Id> {
-        match &self.operation_record.radio_credential {
-            DockerRadioCredentialRegistration::Registered {
-                credential_ref,
-                observed_environment_generation,
-            } if *observed_environment_generation == self.environment_generation() => {
-                Some(credential_ref)
-            }
-            DockerRadioCredentialRegistration::ReplacementPending {
-                next,
-                observed_environment_generation,
-                ..
-            } if *observed_environment_generation == self.environment_generation() => Some(next),
-            _ => None,
-        }
+    pub(crate) fn launch_radio_credential_ref(&self) -> Option<&Id> {
+        self.operation_record
+            .radio_credential
+            .launch_credential_ref(self.environment_generation())
     }
 
     #[must_use]
@@ -2832,6 +2861,22 @@ fn activate_for_project_with_configuration(
         DockerImageResolver::new(target.clone())
             .resolve_with_refresh(&reference, platform, false)?
     };
+    if fresh.is_none()
+        && let Some(record) = prior_operation_record.as_mut()
+    {
+        let state = prior_state
+            .as_mut()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        retire_interrupted_launch_registration(&store, state, record, &image, |record| {
+            let observed = provider
+                .observe_cleanup_resources(&record.resources)
+                .map_err(provider_failure)?;
+            super::radio::unregister_controller_before_replacement(
+                record.environment_generation(),
+                &observed,
+            )
+        })?;
+    }
     let private_engine_enabled = private_engine_plan.is_some();
     let network_setup = if strong_network_control {
         let authentication_mode = authentication
@@ -5156,6 +5201,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pending_radio_credential_replacement_survives_another_compute_replacement() {
+        let previous = Id::new("environment-environment-1-generation-1").unwrap();
+        let next = Id::new("environment-environment-1-generation-2").unwrap();
+        let registered = next_radio_credential_registration(
+            &DockerRadioCredentialRegistration::Unregistered,
+            previous.clone(),
+            1,
+        )
+        .unwrap();
+        assert!(registered.launch_credential_ref(2).is_none());
+        let pending = next_radio_credential_registration(&registered, next.clone(), 2).unwrap();
+        let recovered: DockerRadioCredentialRegistration =
+            serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
+        assert!(recovered.launch_credential_ref(1).is_none());
+
+        // Rollback replaced compute before the optional Controller accepted
+        // generation 2. Resume that journaled key, keeping the first key until
+        // both registrations settle, rather than starting a third rotation.
+        let selected = recovered.launch_credential_ref(3).cloned();
+        assert_eq!(selected, Some(next.clone()));
+        let advanced =
+            next_radio_credential_registration(&recovered, selected.unwrap(), 3).unwrap();
+        assert_eq!(
+            advanced,
+            DockerRadioCredentialRegistration::ReplacementPending {
+                previous: previous.clone(),
+                next: next.clone(),
+                observed_environment_generation: 3,
+            }
+        );
+        assert!(
+            next_radio_credential_registration(
+                &advanced,
+                Id::new("unrelated-credential").unwrap(),
+                3,
+            )
+            .is_err()
+        );
+        assert!(completed_radio_credential_replacement(&advanced, &next, &previous).is_err());
+        let completed =
+            completed_radio_credential_replacement(&advanced, &previous, &next).unwrap();
+        assert_eq!(completed.launch_credential_ref(3), Some(&next));
+        assert!(completed.launch_credential_ref(4).is_none());
+    }
+
     fn absent_cleanup_fixture() -> (
         std::path::PathBuf,
         OperationsStore,
@@ -5474,6 +5565,18 @@ container: {engine: {host: deny}}
             let mut recovered = load_docker_operation_record(&store, &state).unwrap();
             assert_eq!(&recovered.runtime_controller, &original_registration);
             let before_rejection = state.clone();
+            let next_image = ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+            let retained_image = recovered.resources.image.clone();
+            super::retire_interrupted_launch_registration(
+                &store,
+                &mut state,
+                &mut recovered,
+                &retained_image,
+                |_| panic!("an unchanged image must discover its process independently"),
+            )
+            .unwrap();
+            assert_eq!(state, before_rejection);
+            assert_eq!(recovered, recreated);
             assert!(
                 reconcile_docker_operation_controller_state(
                     &store,
@@ -5490,15 +5593,51 @@ container: {engine: {host: deny}}
                 recreated
             );
 
-            // Commit only after the exact Controller deregistration succeeds.
-            // Repeating its acknowledgement must preserve the same resources.
+            // A refused release, or a committed release whose reply was lost,
+            // must stop activation with the same durable resources and native
+            // generation. Reopen before the next attempt, just as launch does.
             for _ in 0..2 {
-                complete_docker_operation_controller_unregistration(
+                let mut release_requested = false;
+                assert!(
+                    super::retire_interrupted_launch_registration(
+                        &store,
+                        &mut state,
+                        &mut recovered,
+                        &next_image,
+                        |record| {
+                            release_requested = true;
+                            assert_eq!(record.environment_generation(), generation);
+                            assert_eq!(record.resources(), &resources);
+                            Err(HostControlError::backend_failure(true).into())
+                        },
+                    )
+                    .is_err()
+                );
+                assert!(release_requested);
+                assert_eq!(state, before_rejection);
+                recovered = load_docker_operation_record(&store, &state).unwrap();
+                assert_eq!(recovered, recreated);
+            }
+
+            // Commit only after the exact Controller deregistration succeeds.
+            // Even an Unregistered cache must confirm exact remote absence on
+            // retry; it cannot authorize another compute replacement itself.
+            for _ in 0..2 {
+                let mut release_requested = false;
+                super::retire_interrupted_launch_registration(
                     &store,
                     &mut state,
                     &mut recovered,
+                    &next_image,
+                    |record| {
+                        release_requested = true;
+                        assert_eq!(record.environment_generation(), generation);
+                        assert_eq!(record.resources(), &resources);
+                        Ok(())
+                    },
                 )
                 .unwrap();
+                assert!(release_requested);
                 recovered = load_docker_operation_record(&store, &state).unwrap();
                 assert_eq!(recovered.resources(), &resources);
                 assert_eq!(recovered.environment_generation(), generation);
@@ -5613,6 +5752,17 @@ container: {engine: {host: deny}}
     #[test]
     fn remote_generation_and_confirmed_controller_retirement_are_durable_before_local_stop() {
         let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let connected_record = record.clone();
+        let image = ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+        super::retire_interrupted_launch_registration(
+            &store,
+            &mut state,
+            &mut record,
+            &image,
+            |_| panic!("a recorded process must use ordinary client reconciliation"),
+        )
+        .unwrap();
+        assert_eq!(record, connected_record);
         let resources = record.resources.clone();
         let owner_id = resources.owner_id.clone();
         let environment_id = resources.environment_id.clone();
@@ -5765,6 +5915,20 @@ container: {engine: {host: deny}}
             attempt_idempotency_key: Id::new("fresh-registration-key").unwrap(),
             source_ref: None,
         };
+        let mut unfinished = record.clone();
+        unfinished.app_server_process_generation = None;
+        unfinished.fresh_claim = Some(claim.clone());
+        let expected = unfinished.clone();
+        let image = ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+        super::retire_interrupted_launch_registration(
+            &store,
+            &mut state,
+            &mut unfinished,
+            &image,
+            |_| panic!("Fresh recovery must retain its claimed Controller transaction"),
+        )
+        .unwrap();
+        assert_eq!(unfinished, expected);
         let mut journal = store
             .open_or_create_journal(&state.project_id, &state.environment_id)
             .unwrap();

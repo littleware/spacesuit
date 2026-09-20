@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-18'
+updated: '2026-09-20'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -436,6 +436,12 @@ source file and adds no runtime behavior, interface, state, dependency, process
 or test harness. Run the existing lifecycle admission tests on Windows and
 Linux, then the package's workspace, formatting and strict Clippy checks.
 
+The [Slack text-file qualification](../../reports/work-packages/WP-021/result.md#slack-text-file-qualification-2026-09-18)
+records the file-mode normalization correction and successful live acquisition.
+End-to-end attachment dispatch remains blocked by repeated staging of an
+already-published environment file. Its contract/version decision and recovery
+qualification remain outstanding; this result does not complete T007.
+
 ### T008 - Direct Codex Remote pairing and retained phone access
 - Depends on: [T007]
 - Impacts:
@@ -658,3 +664,36 @@ failure are recorded in
   - The approved image passes exact runtime verification and connection
     recovery without admitting arbitrary variables or weakening authority.
     Remaining release failures stay explicit.
+
+### T015 - Recover verified inbound attachment staging
+- Depends on: [T002, T007, T014]
+- Impacts:
+  - Requirements: [FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-005-ATTACHMENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-RADIO-001-CORE]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001]
+  - Tests: [TC-CON-ENVIRONMENT-002, TC-ACC-RADIO-001, TC-SEC-RADIO-003]
+- Steps:
+  1. Validate the owner-authorized session v2 contract and migration amendment.
+  2. Verify and reuse exact owned inbox content across fresh requests and
+     reconnects; reject altered or unsafe files without destructive cleanup.
+  3. Prove visible permanent failure, safe transport recovery and matched-version
+     upgrade/rollback while retaining work and preventing duplicate turns.
+  4. Run complete checks and local image scans, then finish live inbound-file
+     acceptance and record concise evidence before marking PR #106 ready.
+- Definition of done:
+  - A real Slack attachment reaches one agent turn with verified content;
+    repeated staging and Hub recovery preserve that behavior. Unsafe files and
+    incompatible peers fail closed and visibly; broader release gates remain open.
+
+T015's implementation and available local qualification pass. The
+[clean artifact qualification](../../reports/work-packages/WP-021/result.md#clean-artifact-and-live-migration-qualification-2026-09-20-utc)
+records 988 Windows and 1,083 Linux tests, strict Clippy, local image scans,
+visible settlement of the original expired input, and exact live file delivery
+before and after Hub restart. Clean build targets supersede the earlier stale
+shared-target results. Native interrupted-image recovery and coordinated
+matched-peer rollback/re-upgrade preserve the owned workspace, history and
+same-thread continuation without duplicate turns. Public enable passed after
+an observed competing operation released the installation lock; no automatic
+contention-recovery claim is made. PR #106 can proceed to review. Physical
+platforms, the broader lifecycle/client matrix and release-artifact gates
+remain open.

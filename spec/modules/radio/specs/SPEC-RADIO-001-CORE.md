@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-09-19'
 implements:
 - FR-RADIO-001-BINDING
 - FR-RADIO-003-AUTHORITY
@@ -125,6 +125,13 @@ The WP-021 plan defines the complete retained-state and rollback policy.
    installation, conversation, and logical message ID: same digest is a
    duplicate; changed content is a hard conflict. Delivery IDs remain provider
    retry identities only.
+   Before dispatch, restore transient attachment mappings through verified
+   session v2 restaging from the retained descriptors and private bytes.
+   Transport-only failure leaves the job pending for ordinary recovery.
+   Permanent staging rejection records a terminal failed job and its existing
+   durable failure presentation before releasing ingress; it never dispatches
+   text alone or removes the rejected environment entry. A crash cannot leave
+   a terminal failure without a recoverable presentation.
 8. Use one private authenticated agent session for each environment. The Hub
    supplies the trusted expected project/environment/app-server/generation
    identity and uses only bounded app-server frame and attachment/result

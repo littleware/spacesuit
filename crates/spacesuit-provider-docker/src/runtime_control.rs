@@ -473,7 +473,8 @@ fn validate_environment_state(
     }
 }
 
-// Compute may be replaced, but retained data and the ownership lineage may not.
+// Container-local storage follows the proven compute lineage after transfer;
+// independently owned volumes must retain their exact ownership receipts.
 fn retained_resource_lineage_matches(
     current: &DockerResourceSet,
     next: &DockerResourceSet,
@@ -490,10 +491,10 @@ fn retained_resource_lineage_matches(
         && current.network_name == next.network_name
         && current.private_control_ingress == next.private_control_ingress
         && current.private_engine == next.private_engine
-        && require_exact_ownership(current.workspace_ownership(), next.workspace_ownership())
+        && require_same_ownership_lineage(&current.container_ownership, &next.container_ownership)
             .is_ok()
-        && require_exact_ownership(current.codex_home_ownership(), next.codex_home_ownership())
-            .is_ok()
+        && current.volume_ownership == next.volume_ownership
+        && current.codex_session_volume_ownership == next.codex_session_volume_ownership
         && match (&current.network_ownership, &next.network_ownership) {
             (Some(current), Some(next)) => require_exact_ownership(current, next).is_ok(),
             (None, None) => true,
@@ -3750,6 +3751,94 @@ mod tests {
                 .environments
                 .contains_key(&import.resources.environment_id)
         );
+    }
+
+    #[test]
+    fn release_replaced_primary_storage_preserves_lineage_and_exact_volume_fences() {
+        for (workspace_volume, codex_volume) in [(false, false), (false, true), (true, false)] {
+            let mut fixture = FreshFixture::new();
+            let mut import = fixture.imported_resources();
+            if !workspace_volume {
+                import.resources.volume_name = None;
+                import.resources.volume_ownership = None;
+            }
+            if !codex_volume {
+                import.resources.codex_session_volume_name = None;
+                import.resources.codex_session_volume_ownership = None;
+            }
+            import.profile = profile(&target(), &import.resources);
+            import.realization = realization(&target(), &import.resources);
+            fixture.fake.lock().unwrap().environments.insert(
+                import.resources.environment_id.clone(),
+                *import.resources.clone(),
+            );
+            fixture.finish(import.clone()).unwrap();
+            fixture.reopen();
+
+            let mut replacement = *import.resources.clone();
+            replacement.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
+            replacement.container_ownership.receipt_digest = Digest::of_text("replacement-receipt");
+            let release = |service: &mut DockerRuntimeControllerService,
+                           resources: &DockerResourceSet,
+                           generation| {
+                service.release_environment(
+                    &import.profile.runtime_id,
+                    &resources.owner_id,
+                    &resources.environment_id,
+                    generation,
+                    resources,
+                )
+            };
+            assert!(release(&mut fixture.service, &replacement, 1).is_err());
+            assert!(release(&mut fixture.service, &replacement, 3).is_err());
+            for crossing in ["owner", "nonce", "provider", "workspace", "volume"] {
+                let mut foreign = replacement.clone();
+                match crossing {
+                    "owner" => foreign.container_ownership.owner_id = Id::new("foreign").unwrap(),
+                    "nonce" => {
+                        foreign.container_ownership.creation_nonce = Id::new("foreign").unwrap();
+                    }
+                    "provider" => {
+                        foreign.container_ownership.provider_id = Id::new("foreign").unwrap();
+                    }
+                    "workspace" => foreign.workspace_id = Id::new("foreign").unwrap(),
+                    "volume" => {
+                        if let Some(proof) = foreign.volume_ownership.as_mut() {
+                            proof.receipt_digest = Digest::of_text("foreign-volume");
+                        } else if let Some(proof) = foreign.codex_session_volume_ownership.as_mut()
+                        {
+                            proof.receipt_digest = Digest::of_text("foreign-volume");
+                        } else {
+                            foreign.volume_ownership = Some(foreign.container_ownership.clone());
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(
+                    release(&mut fixture.service, &foreign, 2).is_err(),
+                    "{crossing}"
+                );
+            }
+            assert!(release(&mut fixture.service, &replacement, 2).unwrap());
+            fixture.reopen();
+            assert!(!release(&mut fixture.service, &replacement, 2).unwrap());
+            assert!(
+                fixture
+                    .service
+                    .capability_snapshot()
+                    .unwrap()
+                    .environments
+                    .is_empty()
+            );
+            assert!(
+                fixture
+                    .fake
+                    .lock()
+                    .unwrap()
+                    .environments
+                    .contains_key(&replacement.environment_id)
+            );
+        }
     }
 
     #[test]
