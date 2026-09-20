@@ -690,6 +690,10 @@ single WP-021 result.
 
 ## MODIFIED
 
+- `FR-RADIO-004-AGENT-DRIVER`, `SPEC-RADIO-001-CORE` and `TC-INT-RADIO-001`:
+  isolate valid correlated thread recovery rejections while preserving retained
+  work, visible task unavailability and existing environment-session protections.
+
 - `FR-ENVIRONMENT-005-RADIO-SESSION`, `IFC-ENVIRONMENT-RADIO-SESSION-001`,
   `SPEC-ENVIRONMENT-005-RADIO-SESSION`, `SPEC-RADIO-001-CORE`,
   `TC-CON-ENVIRONMENT-002`, `TC-SEC-RADIO-003` and `ADR-022`: verified session
