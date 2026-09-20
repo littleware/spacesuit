@@ -695,6 +695,8 @@ The interrupted-image replacement preflight now retires the prior Controller
 entry before another image change can skip its immediate-successor fence.
 A native interruption followed by selection of the original image returns
 Radio and Controller Ready without manual retirement and preserves the owned
-workspace and history. Full coordinated Hub/environment migration, visible
-expiry settlement and live attachment delivery remain unproved. T015 and
-PR #106 remain incomplete.
+workspace and history. Expired undispatched input now settles durably with a
+visible rejection, including the original retained Slack attachment. The
+matched local image launch still exposes an unavailable Hub route despite
+native Ready, so full coordinated migration and fresh live attachment delivery
+remain unproved. T015 and PR #106 remain incomplete.

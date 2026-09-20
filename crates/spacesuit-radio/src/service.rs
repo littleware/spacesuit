@@ -920,6 +920,53 @@ mod tests {
         .unwrap()
     }
 
+    // TC-ACC-RADIO-001: recovery delivers expiry for queued messages,
+    // authorized controls and pending files before deleting their private input.
+    #[test]
+    fn recovery_delivers_expired_input_without_acquisition_or_driver_work() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore(Mutex::new(None));
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(OpaqueRef::new("codex-thread-expiry").unwrap());
+        let mut controller = RadioController::create(
+            RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            NoopDriver,
+        )
+        .unwrap();
+        controller.ingest(status(&binding), timestamp()).unwrap();
+        controller
+            .ingest(message(&binding, "held", timestamp().as_str()), timestamp())
+            .unwrap();
+        controller
+            .persist_attachment_intent(attachment_intent(&binding, b"held bytes"), timestamp())
+            .unwrap();
+        let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        let mut service = RadioService::new(controller, FakeProvider::default()).unwrap();
+        assert_eq!(service.recover(expired.clone()).unwrap(), 3);
+        assert_eq!(service.recover(expired).unwrap(), 0);
+        let (controller, provider) = service.into_parts();
+        for job_id in ["job-status", "job-held", "job-attachment"] {
+            let job = controller.core().job(&id(job_id)).unwrap();
+            assert_eq!(job.state, crate::JobState::Expired);
+            assert!(job.command_id.is_none());
+        }
+        assert_eq!(provider.presented.len(), 3);
+        assert!(!provider.events.contains(&"acquire"));
+        assert_eq!(controller.core().pending_outbound().count(), 0);
+        assert!(controller.core().active_turn().is_none());
+        for scope in ["ingress", "inbox", "outbox"] {
+            assert_eq!(
+                fs::read_dir(root.path().join("spool").join(scope))
+                    .unwrap()
+                    .count(),
+                0
+            );
+        }
+    }
+
     #[test]
     fn durable_ingress_precedes_ack_and_provider_delivery_is_recorded() {
         let root = TestRoot::new();

@@ -2024,3 +2024,44 @@ This proves the interrupted image-replacement/rollback cell before app-server
 startup. It does not prove complete coordinated Hub/session-v2 migration,
 expired-job settlement, live inbound-file delivery or release-artifact
 rollback. Those cells and PR #106 remain open; no release gate is accepted.
+
+### Expired undispatched input recovery (2026-09-20 UTC)
+
+The retained attachment had exceeded its original 24-hour spool expiry while
+remaining Queued. Recovery previously rejected its changed authorization plan
+before settling expiry; ordinary pumping returned an expiry error without
+removing the queued job. New regressions reproduced both failures.
+
+The controller now settles expired AttachmentPending, Authorized and Queued
+input under its original route before runtime rebasing. It durably stages the
+existing pre-dispatch Rejection without a command identity, commits Expired
+with the pending presentation, and then removes owned input. Dispatched work
+still requires outcome reconciliation. Unexpired work still prevents an
+authorization change, and native Settings retains its specific expiry result.
+No interface, durable field, process or dependency was added.
+
+- Five regressions cover delivery and repeated recovery, the outbox/core crash
+  boundary, failed output persistence, retention of an active turn, and refusal
+  to rebase while another unexpired input waits. Full Radio unit tests passed
+  372 runnable tests with one existing ignore.
+- `cargo test --locked --workspace --all-targets --all-features --quiet` passed
+  985 Windows tests and 1,077 Linux tests; each retained 16 existing runtime
+  ignores. Strict workspace Clippy passed on both platforms. Linux used
+  `--offline --target-dir /src/target` in the existing build container.
+- A local development Hub image containing the tested correction,
+  `spacesuit-radio-hub:wp021-expired-ingress-amd64`, has identity
+  `sha256:5e3658ae350665850b027e73d9387e6b56bafdb5fad717ffa15bd27c69166e1a`.
+  The original queued Slack attachment became Expired with no command, an
+  empty queue and no active turn. Slack Web displayed its rejection and the
+  instruction to submit the input again. Its expiry was not extended.
+- Matched local Hub/base activation exited zero in 50.30 seconds, reporting
+  native, Radio and remote lifecycle Ready at environment generation 11 and
+  app-server generation 12. The workspace sentinel retained its original
+  15 bytes and SHA-256. However, the Hub subsequently fenced the route
+  unavailable and a fresh synthetic Slack file did not reach an agent turn.
+  A repeated native launch also reported Ready without recovering that route.
+  Authenticated session v2 and app-server initialization succeeded independently;
+  the remaining retained-thread recovery failure is under investigation.
+
+The expiry cell is proved. Fresh inbound-file delivery, complete coordinated
+upgrade/rollback and PR #106 remain incomplete; no release gate is accepted.

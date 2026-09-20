@@ -350,11 +350,11 @@ impl<D: CodexDriverPort> RadioController<D> {
         state_store: RadioStateStore,
         spool: crate::EncryptedSpool,
         attachment_staging_root: impl Into<PathBuf>,
-        mut driver: D,
+        driver: D,
         expected_binding: &RadioBinding,
         observed_at: &RadioTimestamp,
     ) -> Result<(Self, Vec<ProviderOutboundEnvelope>), RadioError> {
-        let mut core = state_store.read()?.ok_or_else(|| {
+        let core = state_store.read()?.ok_or_else(|| {
             RadioError::new(
                 RadioErrorCode::Storage,
                 false,
@@ -400,6 +400,20 @@ impl<D: CodexDriverPort> RadioController<D> {
             ));
         }
 
+        let mut controller = Self {
+            core,
+            state_store,
+            spool,
+            attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
+            driver,
+            statusline: None,
+            provider_capabilities: None,
+        };
+        // Settle expired input under its original route before testing whether
+        // any still-admitted work prevents an authorization change. Each expiry
+        // commits with its own recoverable presentation, without driver work.
+        let mut attention = controller.expire_pending_ingress(observed_at)?;
+        let core = &mut controller.core;
         let runtime_advanced = replacement != current;
         let persisted_active = core.active_turn().cloned();
         let owned_active = persisted_active
@@ -442,24 +456,15 @@ impl<D: CodexDriverPort> RadioController<D> {
         } else {
             Vec::new()
         };
-        validate_controller_route(&core, &route)?;
+        validate_controller_route(core, &route)?;
 
         if core.thread_lifecycle().is_terminal() {
-            let controller = Self {
-                core,
-                state_store,
-                spool,
-                attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
-                driver,
-                statusline: None,
-                provider_capabilities: None,
-            };
             controller.state_store.write(&controller.core)?;
-            return Ok((controller, Vec::new()));
+            return Ok((controller, attention));
         }
 
         let thread_ref = core.binding().codex_thread_ref.clone();
-        let retained = driver.restore_after_app_server_restart(
+        let retained = controller.driver.restore_after_app_server_restart(
             thread_ref.as_ref(),
             core.thread_generation(),
             recovery_command_id.as_ref(),
@@ -473,16 +478,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             }
         }
 
-        let mut controller = Self {
-            core,
-            state_store,
-            spool,
-            attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
-            driver,
-            statusline: None,
-            provider_capabilities: None,
-        };
-        let mut attention = Vec::with_capacity(interrupted.len());
+        attention.reserve(interrupted.len());
         // Publishing any recovery output writes the entire core. Publish the
         // native selection's required failure before another job can persist
         // its cleared admission stamp.
@@ -534,9 +530,9 @@ impl<D: CodexDriverPort> RadioController<D> {
             )?);
             controller.release_ingress(&job.job_id)?;
         }
-        if attention.is_empty() {
-            controller.state_store.write(&controller.core)?;
-        }
+        // Expiry output was saved before rebasing. Persist the recovered target
+        // even when no later presentation happened to write that new binding.
+        controller.state_store.write(&controller.core)?;
         Ok((controller, attention))
     }
 
@@ -936,6 +932,7 @@ impl<D: CodexDriverPort> RadioController<D> {
     /// A pre-ack crash record with no matching job remains for redelivery; an
     /// expired orphan is no longer admissible and is removed.
     pub fn reconcile_ingress(&mut self, observed_at: &RadioTimestamp) -> Result<(), RadioError> {
+        self.expire_pending_ingress(observed_at)?;
         let installation_id = self.core.binding().provider.installation_id.clone();
         let binding_id = self.core.binding().binding_id.clone();
         for identity in self.spool.identities(SpoolScope::Ingress)? {
@@ -967,6 +964,60 @@ impl<D: CodexDriverPort> RadioController<D> {
             }
         }
         Ok(())
+    }
+
+    fn expire_pending_ingress(
+        &mut self,
+        observed_at: &RadioTimestamp,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        let jobs = self.core.undispatched_jobs().cloned().collect::<Vec<_>>();
+        let mut output = Vec::new();
+        for job in jobs {
+            let (scope, identity) = if job.state == JobState::AttachmentPending {
+                (SpoolScope::Inbox, self.inbox_identity(&job.job_id))
+            } else {
+                (SpoolScope::Ingress, self.ingress_identity(&job.job_id))
+            };
+            match self.spool.read(scope, &identity, observed_at) {
+                Ok(_) => continue,
+                Err(error) if error.code == RadioErrorCode::Expired => {}
+                Err(error) => return Err(error),
+            }
+            if let Some(stamp) = self.core.pending_native_settings()
+                && stamp.job_id == job.job_id
+                && !settings_token_current(&stamp.native_token, observed_at)?
+            {
+                // Native Settings owns a more specific expiry outcome. Its
+                // expired-token branch cannot call the driver or read input.
+                output.extend(self.dispatch_job(job.job_id, observed_at)?);
+                continue;
+            }
+            let previous = self.core.clone();
+            let result = (|| {
+                let expired = self.core.expire_undispatched_job(&job.job_id)?;
+                self.stage_job_presentation(
+                    &expired,
+                    None,
+                    OutboundPresentation::Rejection {
+                        text: bounded("This input expired before it could be sent to the agent. Please submit it again.")?,
+                    },
+                    NotificationHint::Attention,
+                    observed_at,
+                    "ingress-expired-before-dispatch-v1",
+                )
+            })();
+            let presentation = match result {
+                Ok(presentation) => presentation,
+                Err(error) => {
+                    self.core = previous;
+                    return Err(error);
+                }
+            };
+            self.cleanup_host_attachment_refs(&job.attachment_refs)?;
+            self.spool.delete(scope, &identity)?;
+            output.push(presentation);
+        }
+        Ok(output)
     }
 
     /// Persist authenticated attachment intent and controller-selected random
@@ -1288,7 +1339,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         &mut self,
         observed_at: RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
-        let mut outbound = Vec::new();
+        let mut outbound = self.expire_pending_ingress(&observed_at)?;
         while let Some(event) = self.driver.poll_event()? {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
@@ -4321,6 +4372,200 @@ mod tests {
             JobState::Queued
         );
         (input, source)
+    }
+
+    // TC-ACC-RADIO-001 / TC-SEC-RADIO-003: expired input never reaches the
+    // agent, and its terminal state cannot outlive its visible failure.
+    #[test]
+    fn expired_attachment_is_visible_and_durable_without_dispatch() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = attachment_controller(&root, &keys, FakeDriver::new());
+        let (input, source) = queued_attachment(&mut controller);
+        let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        let before = controller.core.clone();
+        let output = controller.pump(expired.clone()).unwrap();
+        assert!(matches!(
+            &output[..],
+            [ProviderOutboundEnvelope {
+                command_id: None,
+                presentation: OutboundPresentation::Rejection { text },
+                notification_hint: NotificationHint::Attention,
+                ..
+            }] if text.as_str().contains("expired")
+        ));
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Expired
+        );
+        assert!(controller.driver.dispatched.is_empty());
+        assert_eq!(controller.driver.removed_attachments, 0);
+        assert!(!source.exists());
+        // Reopen with the pre-commit core and the durable outbox to replay a
+        // crash after output staging but before the terminal state was saved.
+        controller.state_store.write(&before).unwrap();
+        drop(controller);
+        let mut restored = RadioController::restore(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, false).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        // Restore the expired ingress too: cleanup happens only after the
+        // terminal state commits, so it still exists at this crash boundary.
+        restored
+            .spool
+            .put(
+                SpoolScope::Ingress,
+                &restored.ingress_identity(&input.job_id),
+                expired.clone(),
+                &serde_json::to_vec(&input).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(restored.pump(expired.clone()).unwrap(), output);
+        assert!(restored.pump(expired).unwrap().is_empty());
+        assert_eq!(
+            restored.core.job(&input.job_id).unwrap().state,
+            JobState::Expired
+        );
+        assert_eq!(restored.core.pending_outbound().count(), 1);
+        assert_eq!(
+            restored.spool.identities(SpoolScope::Outbox).unwrap().len(),
+            1
+        );
+        assert!(restored.driver.dispatched.is_empty());
+    }
+
+    #[test]
+    fn expired_attachment_is_settled_before_runtime_authorization_recovery() {
+        for retain_unexpired in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = attachment_controller(&root, &keys, FakeDriver::new());
+            let (input, _) = queued_attachment(&mut controller);
+            let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+            if retain_unexpired {
+                let fresh = action_ingress(
+                    controller.core.binding(),
+                    "still-current",
+                    InboundAction::message(
+                        Some(BoundedText::new("unexpired input").unwrap()),
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                );
+                controller.ingest(fresh, expired.clone()).unwrap();
+            }
+            let mut replacement = controller.core.binding().clone();
+            replacement.target.environment_generation = 2;
+            replacement.target.app_server_process_generation = 2;
+            replacement.target.plan_fingerprint = Digest::of_text("new-plan");
+            replacement.target.driver_compatibility_key = Digest::of_text("new-driver");
+            drop(controller);
+            let mut route = replacement_driver_route(2, 2, 2);
+            route.plan_fingerprint = replacement.target.plan_fingerprint.clone();
+            route.driver_compatibility_digest = replacement.target.driver_compatibility_key.clone();
+            let (driver, calls) = RestartDriver::new(route, false);
+            let result = RadioController::restore_after_app_server_restart(
+                RadioStateStore::open(root.path().join("state")).unwrap(),
+                EncryptedSpool::open(root.path().join("spool"), &keys, false).unwrap(),
+                root.path().join("staging"),
+                driver,
+                &replacement,
+                &expired,
+            );
+            if retain_unexpired {
+                let error = match result {
+                    Ok(_) => panic!("current input must retain its original authorization"),
+                    Err(error) => error,
+                };
+                assert_eq!(error.code, RadioErrorCode::PlanDrift);
+                assert!(calls.lock().unwrap().is_empty());
+            } else {
+                let (restored, attention) = result.unwrap();
+                assert_eq!(attention.len(), 1);
+                assert_eq!(restored.core.binding().target, replacement.target);
+                assert_eq!(calls.lock().unwrap().len(), 1);
+                assert!(calls.lock().unwrap()[0].recovery_command_id.is_none());
+                assert!(restored.core.active_turn().is_none());
+            }
+            let persisted = RadioStateStore::open(root.path().join("state"))
+                .unwrap()
+                .read()
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                persisted.job(&input.job_id).unwrap().state,
+                JobState::Expired
+            );
+            assert!(persisted.job(&input.job_id).unwrap().command_id.is_none());
+            assert_eq!(persisted.pending_outbound().count(), 1);
+            if retain_unexpired {
+                assert_eq!(
+                    persisted.job(&id("job-still-current")).unwrap().state,
+                    JobState::Queued
+                );
+                assert_ne!(persisted.binding().target, replacement.target);
+            } else {
+                assert_eq!(persisted.binding().target, replacement.target);
+            }
+        }
+    }
+
+    #[test]
+    fn expired_attachment_cannot_commit_without_its_presentation() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = attachment_controller(&root, &keys, FakeDriver::new());
+        let (input, source) = queued_attachment(&mut controller);
+        let before = controller.core.snapshot_bytes().unwrap();
+        let outbox = root.path().join("spool/outbox");
+        fs::remove_dir(&outbox).unwrap();
+        fs::write(&outbox, b"test-owned storage fault").unwrap();
+        let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        assert!(controller.pump(expired.clone()).is_err());
+        assert_eq!(controller.core.snapshot_bytes().unwrap(), before);
+        assert_eq!(
+            controller
+                .state_store
+                .read()
+                .unwrap()
+                .unwrap()
+                .snapshot_bytes()
+                .unwrap(),
+            before
+        );
+        assert!(source.exists());
+        assert!(controller.driver.dispatched.is_empty());
+        fs::remove_file(&outbox).unwrap();
+        fs::create_dir(&outbox).unwrap();
+        assert_eq!(controller.pump(expired).unwrap().len(), 1);
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Expired
+        );
+    }
+
+    #[test]
+    fn expired_attachment_preserves_an_already_dispatched_turn() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = attachment_controller(&root, &keys, FakeDriver::active());
+        controller.ingest(ingress(&binding()), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+        let active = controller.core.active_turn().cloned();
+        assert!(active.is_some());
+        let commands = controller.driver.dispatched.len();
+        let (input, _) = queued_attachment(&mut controller);
+        let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        assert_eq!(controller.pump(expired).unwrap().len(), 1);
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Expired
+        );
+        assert_eq!(controller.core.active_turn(), active.as_ref());
+        assert_eq!(controller.driver.dispatched.len(), commands);
     }
 
     // TC-SEC-RADIO-003: permanent rejection is durable, visible and never text-only.
