@@ -1813,3 +1813,42 @@ Matched-image installation alone therefore does not establish successful
 rollback. Other user container IDs/images and the Runtime Controller container
 remained unchanged. These failures require completion before live attachment
 acceptance or deployment readiness can be claimed.
+
+### Pending credential recovery after rollback (2026-09-20 UTC)
+
+The native rollback failure was reproduced in a regression: registration had
+left the generation-2 credential replacement pending when rollback advanced
+compute to generation 3. Launch ignored that recorded successor because its
+observed generation was older, then attempted a third replacement. The durable
+transition correctly rejected that conflicting rotation.
+
+Launch now resumes the exact recorded pending successor across a later compute
+generation. It installs that key with the current generation and retains the
+previous key until both Hub and optional Controller registration settle. An
+ordinary completed credential is still selected only for its recorded
+generation; unrelated replacements and crossed retirement remain rejected.
+This uses the existing operation record and accepted launch recovery contract;
+there is no new field, protocol, dependency or authority.
+
+- `cargo test --locked --package spacesuit-cli radio_credential -- --nocapture`:
+  four passed. The new regression failed before the correction and now proves
+  serialized recovery, exact successor selection, generation advancement and
+  exact retirement after an interrupted replacement followed by rollback.
+- `cargo fmt --all -- --check`, strict workspace Clippy and
+  `cargo test --locked --workspace --all-features --quiet` passed: 980 tests
+  passed, zero failed, 16 external-runtime tests ignored.
+- `cargo build --locked --package spacesuit-cli --bin spacesuit` passed. A
+  separate task-owned copy of this native debug candidate ran
+  `launch --project <qualification-fixture> --format json` against the restored
+  local v1 images. It exited zero and reported environment and Radio Ready,
+  retaining environment generation 3 and app-server process generation 5.
+  The 15-byte workspace sentinel retained its previously recorded SHA-256.
+
+Remote lifecycle still reports `OPS_PROVIDER_CONTRACT_MISMATCH`. A read-only
+Controller inspection confirms the previously reported Fresh creation remains
+pending at attempt 3 with an Uncertain, non-retryable receipt. The Controller's
+existing pending-mutation guard rejects ordinary profile registration in this
+state. The prior key therefore remains retained, as required. No pending record,
+retry limit or generation fence was changed. The original attachment is still
+queued without a driver command or active turn; authorization-plan migration,
+Fresh reconciliation and full matched-image recovery remain unproved.

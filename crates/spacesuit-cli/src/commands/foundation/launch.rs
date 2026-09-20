@@ -715,10 +715,11 @@ pub(super) fn activate_environment_clients(
     let mut radio_preparation = match radio_configuration.as_ref() {
         None => RadioPreparation::Disabled,
         Some(configuration) => {
-            // A pending repair is ahead of the old Hub route. Continue that
-            // exact replacement after a crash instead of restoring its old key.
+            // Finish the journaled replacement even if rollback replaced
+            // compute again before registration settled. Its public key is
+            // installed with the current environment generation below.
             let pending_credential = active
-                .current_generation_radio_credential_ref()
+                .launch_radio_credential_ref()
                 .map(|id| spacesuit_radio::RadioId::new(id.as_str().to_owned()))
                 .transpose()?;
             let credential_ref = radio::owned_environment_credential_ref(

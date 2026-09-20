@@ -149,6 +149,23 @@ enum DockerRadioCredentialRegistration {
     },
 }
 
+impl DockerRadioCredentialRegistration {
+    fn launch_credential_ref(&self, environment_generation: u64) -> Option<&Id> {
+        match self {
+            Self::Registered {
+                credential_ref,
+                observed_environment_generation,
+            } if *observed_environment_generation == environment_generation => Some(credential_ref),
+            Self::ReplacementPending {
+                next,
+                observed_environment_generation,
+                ..
+            } if *observed_environment_generation <= environment_generation => Some(next),
+            _ => None,
+        }
+    }
+}
+
 fn next_radio_credential_registration(
     recorded: &DockerRadioCredentialRegistration,
     credential_ref: Id,
@@ -1672,21 +1689,10 @@ impl ActiveDockerEnvironment {
         self.operation_record.radio_credential_ref()
     }
 
-    pub(crate) fn current_generation_radio_credential_ref(&self) -> Option<&Id> {
-        match &self.operation_record.radio_credential {
-            DockerRadioCredentialRegistration::Registered {
-                credential_ref,
-                observed_environment_generation,
-            } if *observed_environment_generation == self.environment_generation() => {
-                Some(credential_ref)
-            }
-            DockerRadioCredentialRegistration::ReplacementPending {
-                next,
-                observed_environment_generation,
-                ..
-            } if *observed_environment_generation == self.environment_generation() => Some(next),
-            _ => None,
-        }
+    pub(crate) fn launch_radio_credential_ref(&self) -> Option<&Id> {
+        self.operation_record
+            .radio_credential
+            .launch_credential_ref(self.environment_generation())
     }
 
     #[must_use]
@@ -5116,6 +5122,52 @@ mod tests {
                 observed_environment_generation: 2,
             }
         );
+    }
+
+    #[test]
+    fn pending_radio_credential_replacement_survives_another_compute_replacement() {
+        let previous = Id::new("environment-environment-1-generation-1").unwrap();
+        let next = Id::new("environment-environment-1-generation-2").unwrap();
+        let registered = next_radio_credential_registration(
+            &DockerRadioCredentialRegistration::Unregistered,
+            previous.clone(),
+            1,
+        )
+        .unwrap();
+        assert!(registered.launch_credential_ref(2).is_none());
+        let pending = next_radio_credential_registration(&registered, next.clone(), 2).unwrap();
+        let recovered: DockerRadioCredentialRegistration =
+            serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
+        assert!(recovered.launch_credential_ref(1).is_none());
+
+        // Rollback replaced compute before the optional Controller accepted
+        // generation 2. Resume that journaled key, keeping the first key until
+        // both registrations settle, rather than starting a third rotation.
+        let selected = recovered.launch_credential_ref(3).cloned();
+        assert_eq!(selected, Some(next.clone()));
+        let advanced =
+            next_radio_credential_registration(&recovered, selected.unwrap(), 3).unwrap();
+        assert_eq!(
+            advanced,
+            DockerRadioCredentialRegistration::ReplacementPending {
+                previous: previous.clone(),
+                next: next.clone(),
+                observed_environment_generation: 3,
+            }
+        );
+        assert!(
+            next_radio_credential_registration(
+                &advanced,
+                Id::new("unrelated-credential").unwrap(),
+                3,
+            )
+            .is_err()
+        );
+        assert!(completed_radio_credential_replacement(&advanced, &next, &previous).is_err());
+        let completed =
+            completed_radio_credential_replacement(&advanced, &previous, &next).unwrap();
+        assert_eq!(completed.launch_credential_ref(3), Some(&next));
+        assert!(completed.launch_credential_ref(4).is_none());
     }
 
     fn absent_cleanup_fixture() -> (
