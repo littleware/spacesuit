@@ -681,6 +681,11 @@ single WP-021 result.
 
 ## MODIFIED
 
+- `FR-ENVIRONMENT-005-RADIO-SESSION`, `IFC-ENVIRONMENT-RADIO-SESSION-001`,
+  `SPEC-ENVIRONMENT-005-RADIO-SESSION`, `SPEC-RADIO-001-CORE`,
+  `TC-CON-ENVIRONMENT-002`, `TC-SEC-RADIO-003` and `ADR-022`: verified session
+  v2 attachment restaging, coordinated migration and visible recovery failure.
+
 - FR-RADIO-007-LIFECYCLE: authorize demand discovery from retained routes and jobs.
 
 - ADR-022, ARC-SYS-0001, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER,
