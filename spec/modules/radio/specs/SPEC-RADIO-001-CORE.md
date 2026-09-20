@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-19'
+updated: '2026-09-20'
 implements:
 - FR-RADIO-001-BINDING
 - FR-RADIO-003-AUTHORITY
@@ -220,6 +220,16 @@ The WP-021 plan defines the complete retained-state and rollback policy.
     admission for the affected route and permit only bounded truthful status.
     One provider, project, session, environment, or route failure never weakens
     another environment or blocks ordinary official-client operation.
+    A valid correlated upstream error for exact `thread/read` or
+    `thread/resume` is a conversation recovery failure, not evidence that the
+    shared environment session is unreachable. Retain `RAD_DRIVER_SESSION`
+    and keep its bounded failure scope inside the Hub; preserve the task's
+    reference, journal and uncertainty, report its unavailability on owner
+    inspection/use, and leave other tasks/new work eligible. Do not reconstruct
+    missing history, substitute a thread, or infer failure scope from upstream
+    message text. Only a structurally valid error for the exact request receives
+    this scope. Malformed responses, transport loss and runtime identity or
+    enforcement failures keep their current protections.
 21. Retained stop first commits exact project/environment/route-generation
     unavailability. The live worker observes that revision and proves actual
     route quiescence before local host control or the Runtime Controller may

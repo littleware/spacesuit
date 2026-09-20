@@ -697,3 +697,30 @@ an observed competing operation released the installation lock; no automatic
 contention-recovery claim is made. PR #106 can proceed to review. Physical
 platforms, the broader lifecycle/client matrix and release-artifact gates
 remain open.
+
+### T016 - Isolate unavailable conversation recovery
+- Depends on: [T002, T007, T015]
+- Impacts:
+  - Requirements: [FR-RADIO-004-AGENT-DRIVER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
+  - Specs: [SPEC-RADIO-001-CORE]
+  - Interfaces: [IFC-RADIO-AGENT-DRIVER-001]
+  - Tests: [TC-INT-RADIO-001, TC-ACC-RADIO-001]
+- Steps:
+  1. Validate the bounded failure-isolation amendment before source changes.
+  2. Retain conversation failure context for exact valid read/resume rejections
+     without changing the public error code or weakening session protections.
+  3. Prove failed-task retention, visible unavailability and successful other/new
+     work, including Hub recovery and malformed/uncorrelated-response cases.
+  4. Run complete package checks and matched local live qualification; record
+     the missing historical rollout and other unproved release cells honestly.
+- Definition of done:
+  - An unavailable conversation cannot make a healthy environment unreachable;
+    its original identity and work remain preserved and visibly unavailable.
+    Other/new conversations complete real work without replay or replacement.
+
+**Status (2026-09-20):** Implementation, complete Windows/Linux automated checks
+and live Slack isolation before/after Hub restart pass for the local development
+candidate. Restoring the original history and prior matched peers preserves
+the retained data and native readiness. The existing result report records
+the exact source revisions and evidence. Canonical review validation and PR
+completion remain pending; broader package and release gates remain open.
