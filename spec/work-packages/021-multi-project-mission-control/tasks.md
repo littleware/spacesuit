@@ -685,18 +685,15 @@ failure are recorded in
     repeated staging and Hub recovery preserve that behavior. Unsafe files and
     incompatible peers fail closed and visibly; broader release gates remain open.
 
-T015's implementation and automated Windows/Linux checks pass. The
-[migration qualification](../../reports/work-packages/WP-021/result.md#verified-attachment-restaging-and-migration-2026-09-20-utc)
-records local image scans and the still-failing native pending-file recovery
-and full rollback checks. The pending-key and merged Fresh corrections remove
-their earlier registration failures. The primary-storage ownership correction
-also restores native, Hub and Controller readiness after one image replacement.
-The interrupted-image replacement preflight now retires the prior Controller
-entry before another image change can skip its immediate-successor fence.
-A native interruption followed by selection of the original image returns
-Radio and Controller Ready without manual retirement and preserves the owned
-workspace and history. Expired undispatched input now settles durably with a
-visible rejection, including the original retained Slack attachment. The
-matched local image launch still exposes an unavailable Hub route despite
-native Ready, so full coordinated migration and fresh live attachment delivery
-remain unproved. T015 and PR #106 remain incomplete.
+T015's implementation and available local qualification pass. The
+[clean artifact qualification](../../reports/work-packages/WP-021/result.md#clean-artifact-and-live-migration-qualification-2026-09-20-utc)
+records 988 Windows and 1,083 Linux tests, strict Clippy, local image scans,
+visible settlement of the original expired input, and exact live file delivery
+before and after Hub restart. Clean build targets supersede the earlier stale
+shared-target results. Native interrupted-image recovery and coordinated
+matched-peer rollback/re-upgrade preserve the owned workspace, history and
+same-thread continuation without duplicate turns. Public enable passed after
+an observed competing operation released the installation lock; no automatic
+contention-recovery claim is made. PR #106 can proceed to review. Physical
+platforms, the broader lifecycle/client matrix and release-artifact gates
+remain open.

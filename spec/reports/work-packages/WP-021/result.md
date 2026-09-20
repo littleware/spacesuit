@@ -1752,9 +1752,11 @@ are recorded below.
 
 ## Verified attachment restaging and migration (2026-09-20 UTC)
 
-Result: the session v2 implementation passes automated Windows and Linux
-checks. Live pending-file recovery and native upgrade/rollback remain failed
-qualification cells; PR #106 stays draft. No G8R, G10 or G9 acceptance is claimed.
+Result: clean Windows/Linux builds, live inbound files before and after Hub
+restart, and coordinated local AMD64 rollback/re-upgrade now pass. The clean
+artifact qualification below supersedes the earlier failed attempts and shared
+Cargo-target counts recorded in this section. T015's available local checks are
+complete; no G8R, G10 or G9 acceptance is claimed.
 
 The canonical amendment passed full trusted validation at
 `ca560a776f22061e09562e17d409217b9629bda1`, against
@@ -2044,10 +2046,10 @@ No interface, durable field, process or dependency was added.
   boundary, failed output persistence, retention of an active turn, and refusal
   to rebase while another unexpired input waits. Full Radio unit tests passed
   372 runnable tests with one existing ignore.
-- `cargo test --locked --workspace --all-targets --all-features --quiet` passed
-  985 Windows tests and 1,077 Linux tests; each retained 16 existing runtime
-  ignores. Strict workspace Clippy passed on both platforms. Linux used
-  `--offline --target-dir /src/target` in the existing build container.
+- The initial shared-target runs reported 985 Windows tests and 1,077 Linux
+  tests with 16 existing runtime ignores each. They did not establish the
+  current source candidate: the clean builds below supersede those totals and
+  the associated shared-target Clippy results.
 - A local development Hub image containing the tested correction,
   `spacesuit-radio-hub:wp021-expired-ingress-amd64`, has identity
   `sha256:5e3658ae350665850b027e73d9387e6b56bafdb5fad717ffa15bd27c69166e1a`.
@@ -2060,8 +2062,84 @@ No interface, durable field, process or dependency was added.
   15 bytes and SHA-256. However, the Hub subsequently fenced the route
   unavailable and a fresh synthetic Slack file did not reach an agent turn.
   A repeated native launch also reported Ready without recovering that route.
-  Authenticated session v2 and app-server initialization succeeded independently;
-  the remaining retained-thread recovery failure is under investigation.
+  The later diagnostic build identified a stale v1 client dependency in the
+  locally overlaid Hub binary even though its source declared session v2.
+  The environment correctly refused that incompatible peer. The clean build
+  and successful retained-thread recovery below supersede this failed attempt.
 
-The expiry cell is proved. Fresh inbound-file delivery, complete coordinated
-upgrade/rollback and PR #106 remain incomplete; no release gate is accepted.
+The expiry cell is proved without extending the input's lifetime. Its later
+fresh-file and migration checks are recorded next; no release gate is accepted.
+
+### Clean artifact and live migration qualification (2026-09-20 UTC)
+
+Source candidate: `7be6475041d93b6bf833a2fafb715919a5eef5d2`, based on merged main
+`94f2e7127b982ba89f6fa20322bfd432bc1be322`. Full trusted canonical validation
+passed for that exact pair (367,227 ms). Formatting and diff checks passed.
+
+The reused local Cargo targets had retained older dependency/test artifacts.
+A diagnostic Hub announced session 1.0.0 while its source declared 2.0.0.
+Fresh source and target directories produced the current test inventory and a
+working v2 Hub. Earlier shared-target totals in this migration section are
+historical observations, not complete checks of their purported candidate.
+The production Dockerfiles do not use this local shared-target overlay method.
+
+- Windows, with fresh `CARGO_TARGET_DIR=target/qualification/session-v2/windows-clean-7be6475`:
+  `cargo test --offline --locked --workspace --all-targets --all-features --quiet`
+  passed **988** tests with 16 existing external-runtime ignores.
+  `cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings`
+  and `cargo build --offline --locked --package spacesuit-cli --bin spacesuit`
+  passed. Native checks used a separate copy of that executable.
+- Linux, from an archive of the exact candidate and fresh
+  `--target-dir /src/target/expiry-clean-build-7be6475`: the same full offline,
+  locked test command passed **1,083** tests with 16 existing external-runtime
+  ignores. Strict workspace Clippy and the `spacesuit-radio-hub` build passed
+  with that target directory. These results verify all cumulative corrections.
+- The clean development Hub image is
+  `spacesuit-radio-hub:wp021-expiry-clean-amd64`, identity
+  `sha256:419785a53312d4e9d9f304e94585d942e69ddbbeca195564738cf8f2598cb9d3`.
+  With a freshly updated database, Trivy 0.70.0
+  `image --image-src docker --scanners vuln,secret --severity HIGH,CRITICAL`
+  reported zero high/critical findings and zero secrets. This scan of the
+  compiled image does not complete Rust dependency or license qualification.
+
+Slack Web supplied a new text file after the original input expired. Recovery
+admitted it exactly once; the agent returned its exact 65 bytes and SHA-256
+`070ef2070ecc03f72ac7da74b07ac55ab23d9eea1f568d0397218b117466d919`.
+After native `radio stop` and `radio ensure --image` restarted the clean Hub,
+the completed job remained unchanged. A second real Slack file returned its
+exact 62 bytes and SHA-256
+`a18ac8c20f0b9c602d4cc42225ef4dfbcad420ee6551de0ab1fcc58d14e677c4`.
+Both visible results matched independent local byte/hash oracles. Each file
+produced one successful job/command; acquisition and dispatch restaged the
+same verified file. Restart did not replay the first turn or expired input.
+
+Coordinated migration paused Radio, installed matching Hub/base peers, resumed
+locally and ran ordinary native `launch --project <qualification-fixture>
+--format json`. Launch while intentionally paused reported `RAD_DISABLED`.
+Matched v1 rollback reached environment/process generations 12/13; clean v2
+re-upgrade reached 13/14. Both reported native, Radio and remote lifecycle
+Ready. The original Slack conversation completed one read-only turn after
+each transition on the same Codex thread. Its eight jobs ended as seven
+Succeeded and the one original Expired input, with no active turn or replay.
+
+The 15-byte workspace sentinel and its SHA-256 remained unchanged. The original
+129,443-byte Codex history prefix retained SHA-256
+`7d75e1ac223de662ec27e543bfd30fd60f47fa138d66524ac4de5fe2eb3e9652`;
+new turns appended to that history. Five other containers, including the
+Controller, retained their identities and images. No manual Controller
+retirement, authorization edit, history reset or generation bypass was used.
+
+The first rollback resumed through the existing local Hub administration
+operation after public `radio enable` failed. Re-upgrade reproduced
+`OPS_INVALID_REQUEST` from the installation lock; a contemporaneous Windows
+snapshot found another qualification executable using that lock. After the
+competing operation released it, the unchanged public `radio enable --image`
+command succeeded and ordinary launch completed. This is bounded evidence of
+current contention, not an explanation of closed issue #93 or a claim of
+automatic contention recovery. The earlier native-enable failure is not
+counted as a successful command.
+
+These are local development artifacts on Windows/Docker Desktop AMD64. ARM64,
+physical Macs, the remaining lifecycle/client matrix, signed packages, license
+notices, public distribution and frozen release-artifact qualification remain
+open. This result does not accept G8R, G10 or G9.
