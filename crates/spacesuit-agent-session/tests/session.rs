@@ -737,7 +737,9 @@ fn attachment_reuse_rejects_hard_links_and_special_files() {
     );
     assert!(!fs::metadata(&outside).unwrap().permissions().readonly());
     fs::remove_file(&path).unwrap();
-    let _socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let socket_path = roots.root.join("socket");
+    let _socket = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+    fs::rename(&socket_path, &path).unwrap();
     assert_eq!(
         store
             .stage_attachment(&attachment, 0, Digest::of(b""), b"")
