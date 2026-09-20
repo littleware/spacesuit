@@ -2143,3 +2143,60 @@ These are local development artifacts on Windows/Docker Desktop AMD64. ARM64,
 physical Macs, the remaining lifecycle/client matrix, signed packages, license
 notices, public distribution and frozen release-artifact qualification remain
 open. This result does not accept G8R, G10 or G9.
+
+### Unavailable conversation isolation (2026-09-20 UTC)
+
+The primary environment accepted session authentication, initialization and
+configuration reads, but rejected reads/resume of one retained conversation
+whose original rollout was absent. The historical cause remains unknown. A
+valid rejection of that exact conversation now retains its failure context
+inside the existing `RAD_DRIVER_SESSION` error instead of fencing the whole
+environment. Malformed or uncorrelated replies, initialization, identity and
+transport failures retain their existing protections. No replacement thread,
+history reconstruction, public interface or persistent format was added.
+
+- Trusted full canonical validation passed before implementation at
+  `b7d914afaca3ce691c5be6e84f38989f5fb8e1e5`, against main
+  `c28d186e4b043447922f28fbd45d15071080599f` (372,096 ms).
+- `cargo test --offline --locked --workspace --all-targets --all-features`
+  passed 993 Windows tests at `d40e2ef055fc4a96711d4a33af2d6e01a358d7b7`
+  and 1,089 Linux tests at `70cb835d4e84f761fa8f1f034e59169c159e2826`,
+  with 16 existing external-runtime ignores each. The latter changes only
+  the Unix test's default-environment setup. Strict workspace/all-target/
+  all-feature Clippy passed on both platforms; formatting and diff checks
+  passed. Regressions cover redaction, response correlation, malformed replies,
+  transport failures, exact retained active/queued work and admission after
+  Hub recovery.
+- The local development Hub built from `70cb835` has image identity
+  `sha256:9aac34e4ce68601a38077004a93611714394845d74972c8711e1e956a4e21677`.
+  Trivy 0.70.0 `image --image-src docker --scanners vuln,secret --severity
+  HIGH,CRITICAL` reported zero high/critical findings and zero secrets.
+- Live Slack qualification used the existing owned project and matching v2
+  peers. One test conversation's 70,477-byte rollout was temporarily moved
+  without changing its bytes. Native `stop --environment <fixture-id> --format
+  json` and `launch --project <fixture> --format json` restarted compute at
+  environment/process generations 15/17. Mission Control showed that task as
+  Unavailable while the environment remained Ready. Its original thread and
+  completed job remained present, without a replacement or replay.
+- A new conversation completed a real workspace read while the first history
+  remained absent. After public `radio stop` and `radio ensure --image
+  <candidate>` restarted the Hub, that second conversation completed another
+  read on the same thread. Both visible Slack replies returned the existing
+  15-byte sentinel and SHA-256 recorded above; its two jobs were Succeeded,
+  with no active or queued work. The first task remained visibly Unavailable.
+- The moved history was restored exactly, retaining SHA-256
+  `944c20774ecee1a0755710a9461bd380f0ecce564db7a79e2cbb0027d9a18783`.
+  Restoring the prior matched image pair preserved that history prefix and
+  the workspace sentinel, and native launch reported all readiness states at
+  generations 16/18. The fixture Compose file was restored byte for byte.
+  Primary, Fresh and Controller containers retained their identities/images;
+  exact local re-registration restored the unchanged Fresh route after its
+  deliberate mixed-version exclusion. The original unavailable-route set was
+  restored, including the absent removed environment.
+
+Public enable encountered `OPS_INVALID_REQUEST` while an observed background
+SSH reconnect held the installation lock; it succeeded after that operation
+ended. This does not establish automatic contention recovery or explain closed
+issue #93. The missing primary historical rollout remains unresolved. This
+bounded local qualification does not close the remaining lifecycle/client,
+physical-platform, supply-chain or frozen-release gates.

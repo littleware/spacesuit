@@ -717,3 +717,10 @@ remain open.
   - An unavailable conversation cannot make a healthy environment unreachable;
     its original identity and work remain preserved and visibly unavailable.
     Other/new conversations complete real work without replay or replacement.
+
+**Status (2026-09-20):** Implementation, complete Windows/Linux automated checks
+and live Slack isolation before/after Hub restart pass for the local development
+candidate. Restoring the original history and prior matched peers preserves
+the retained data and native readiness. The existing result report records
+the exact source revisions and evidence. Canonical review validation and PR
+completion remain pending; broader package and release gates remain open.
