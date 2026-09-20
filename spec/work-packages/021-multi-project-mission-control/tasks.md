@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-19'
+updated: '2026-09-20'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -687,8 +687,10 @@ failure are recorded in
 
 T015's implementation and automated Windows/Linux checks pass. The
 [migration qualification](../../reports/work-packages/WP-021/result.md#verified-attachment-restaging-and-migration-2026-09-20-utc)
-records local image scans and the still-failing native pending-file recovery,
-Controller registration and full rollback checks. The subsequent pending-key
-correction restores native environment and Radio readiness after rollback;
-the existing uncertain Fresh creation still prevents Controller registration.
-T015 and PR #106 remain incomplete.
+records local image scans and the still-failing native pending-file recovery
+and full rollback checks. The pending-key and merged Fresh corrections remove
+their earlier registration failures. The primary-storage ownership correction
+also restores native, Hub and Controller readiness after one image replacement.
+Repeated replacements that advance beyond the Controller's immediate successor
+still fail, and live attachment delivery remains unproved. T015 and PR #106
+remain incomplete.

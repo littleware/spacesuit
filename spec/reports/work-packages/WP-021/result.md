@@ -1918,3 +1918,60 @@ Validation:
 This increment does not accept G8R, G10 or G9. The remaining interruption and
 deletion cells, client handover, physical platform matrix and release gates
 remain open.
+
+### Primary-storage image replacement recovery (2026-09-20 UTC)
+
+The session-v2 candidate passed image-owned Codex 0.155.0 inspection. Native
+launch failed later while retiring the previous Controller registration:
+`retained_resource_lineage_matches` required the old primary's exact receipt
+for container-local workspace and Codex storage. Image replacement changes
+that receipt even when the provider preserves the environment's ownership
+lineage and transfers its data.
+
+The existing predicate now checks the compute lineage and compares optional
+independent volume proofs exactly. Project, environment, workspace, nonce,
+provider, target, network, ingress and consecutive-generation fences remain
+enforced. No interface, durable field, process or dependency was added.
+
+- The new provider regression first failed at exact registration retirement,
+  then passed for primary-only storage and both mixed primary/volume modes.
+  It rejects crossed owners, nonces, providers, workspace identities and
+  volume proofs, as well as the current or a skipped generation. Reopening
+  after retirement proves idempotent absence without deleting compute.
+- Windows `cargo test --locked --package spacesuit-provider-docker --lib
+  --quiet`: 174 passed, one existing ignore. Full `cargo test --locked
+  --workspace --all-targets --all-features --quiet`: 980 passed, 16 existing
+  external-runtime ignores. Strict workspace Clippy, formatting and diff
+  checks passed.
+- The same full test command with `--offline --target-dir /src/target` in
+  the existing Linux test container passed 1,072 tests with 16 existing
+  external-runtime ignores. Strict Linux workspace Clippy also passed.
+- A local AMD64 development Controller image containing this correction,
+  `spacesuit-runtime-controller:wp021-primary-storage-recovery-amd64`, has
+  image identity
+  `sha256:45ac52c295c1ae84f19db0721bc1e4db63287c0805f5a11d7143b359e67b9027`.
+  Native `radio remote-lifecycle enable --image` completed with no active
+  Radio turns or pending Controller mutation. This is a development test
+  artifact, not a frozen release package.
+- Native `launch --project $qualificationProject --format json` then exited
+  zero with Radio and remote lifecycle Ready, environment generation 4 and
+  app-server generation 6. Both credential and Controller registration were
+  confirmed. The original 15-byte workspace sentinel retained SHA-256
+  `d3f12501d1afb47c000025de95b3d7bd4797a5478df8dea75ee3d7d3f44fbaaf`.
+  Every other environment container retained its identity and image.
+
+Full rollback is still failed qualification. Two qualification checkouts shared
+one project identity; subsequent replacements advanced native state to
+generation 7 while the Controller retained generation 5. The existing strict
+successor fence correctly refused that request. The prior Hub image was
+restored, and the exact generation-5 Controller registration was retired
+through its existing local administration operation to recover the task-owned
+fixture. This manual recovery does not establish automatic rollback. The
+original Codex rollout remained present at its previously recorded 93,871
+bytes, and the workspace sentinel remained intact.
+
+The original attachment is beyond its fixed 24-hour expiry and remains queued
+under its earlier authorization plan. Its expiry and authorization were not
+changed to obtain a pass. Visible settlement of that retained job, a fresh live
+attachment, repeated staging and complete upgrade/rollback remain open.
+PR #106 stays draft; no G8R, G10 or G9 acceptance is claimed.
