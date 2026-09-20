@@ -16888,7 +16888,11 @@ mod tests {
         let test_name = "rejected-thread-recovery-isolation";
         let config = config(test_name);
         let mut runtime = HubRuntime::open(&config).unwrap();
-        let (state, mut core, binding, attachment_id, thread_id) = active_mission_control_context();
+        let (mut state, mut core, binding, attachment_id, thread_id) =
+            active_mission_control_context();
+        state
+            .set_default_environment(&binding.target.project_id, &binding.target.environment_id)
+            .unwrap();
         core.ingest(restart_probe_ingress(
             &binding,
             "recovery-queued",
