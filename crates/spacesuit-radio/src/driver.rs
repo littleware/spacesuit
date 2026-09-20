@@ -4548,8 +4548,26 @@ impl NativeCodexDriver {
                 WirePoll::Message(value)
                     if value.get("id").and_then(Value::as_str) == Some(id.as_str()) =>
                 {
-                    if let Some(result) = value.get("result") {
+                    let valid_response_envelope = value.get("method").is_none()
+                        && value.get("params").is_none()
+                        && value
+                            .get("jsonrpc")
+                            .is_none_or(|version| version.as_str() == Some("2.0"));
+                    if valid_response_envelope
+                        && value.get("error").is_none()
+                        && let Some(result) = value.get("result")
+                    {
                         return Ok(result.clone());
+                    }
+                    if valid_response_envelope
+                        && matches!(method, "thread/read" | "thread/resume")
+                        && value.get("result").is_none()
+                        && value.get("error").is_some_and(|error| {
+                            error.get("code").and_then(Value::as_i64).is_some()
+                                && error.get("message").and_then(Value::as_str).is_some()
+                        })
+                    {
+                        return Err(RadioError::rejected_thread_request());
                     }
                     return Err(driver_error(
                         RadioErrorCode::DriverSession,
@@ -5186,6 +5204,122 @@ mod tests {
             Box::<MappedAttachmentResolver>::default() as Box<dyn StagedAttachmentResolver>,
         );
         (driver, state, binding)
+    }
+
+    // TC-INT-RADIO-001 / FR-RADIO-004-AGENT-DRIVER: only an exact valid
+    // thread rejection has conversation scope; never retain upstream text.
+    #[test]
+    fn thread_rejections_are_correlated_scoped_and_redacted() {
+        for method in ["thread/read", "thread/resume"] {
+            for explicit_version in [false, true] {
+                let mut reply = json!({
+                    "id":"spacesuit-radio-1",
+                    "error":{"code":-32600,"message":"private upstream text",
+                        "data":{"detail":"private upstream data"}}
+                });
+                if explicit_version {
+                    reply["jsonrpc"] = json!("2.0");
+                }
+                let (mut driver, state, _) = driver(vec![reply]);
+                let error = driver
+                    .request(method, json!({"threadId":"retained-thread"}))
+                    .unwrap_err();
+                assert_eq!(error.code, RadioErrorCode::DriverSession);
+                assert!(!error.retryable);
+                assert!(error.is_thread_request_rejected());
+                assert!(!format!("{error} {error:?}").contains("private upstream"));
+                assert_eq!(state.lock().unwrap().outbound.len(), 1);
+                assert!(driver.active.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_thread_rejections_keep_session_failure_scope() {
+        let valid = json!({
+            "id":"spacesuit-radio-1",
+            "error":{"code":-32600,"message":"private upstream text"}
+        });
+        let mut replies = vec![];
+        for error in [
+            Value::Null,
+            json!("invalid error"),
+            json!({"message":"missing code"}),
+            json!({"code":"-32600","message":"string code"}),
+            json!({"code":-32600.5,"message":"fractional code"}),
+            json!({"code":-32600}),
+            json!({"code":-32600,"message":42}),
+        ] {
+            let mut reply = valid.clone();
+            reply["error"] = error;
+            replies.push(reply);
+        }
+        for (field, value) in [
+            ("result", json!({})),
+            ("method", json!("thread/read")),
+            ("params", json!({})),
+            ("jsonrpc", json!("1.0")),
+            ("jsonrpc", Value::Null),
+        ] {
+            let mut reply = valid.clone();
+            reply[field] = value;
+            replies.push(reply);
+        }
+        for method in ["thread/read", "thread/resume"] {
+            for reply in &replies {
+                let (mut driver, _, _) = driver(vec![reply.clone()]);
+                let error = driver.request(method, json!({})).unwrap_err();
+                assert_eq!(error.code, RadioErrorCode::DriverSession);
+                assert!(!error.is_thread_request_rejected());
+                assert!(!format!("{error} {error:?}").contains("private upstream"));
+            }
+        }
+    }
+
+    #[test]
+    fn uncorrelated_thread_rejections_cannot_fail_a_different_request() {
+        for response_id in [json!("unrelated-response"), json!(1), Value::Null] {
+            for matching_result in [false, true] {
+                let mut replies = vec![json!({
+                    "id":response_id,
+                    "error":{"code":-32600,"message":"unrelated rejection"}
+                })];
+                if matching_result {
+                    replies.push(json!({"id":"spacesuit-radio-1","result":{"exact":true}}));
+                }
+                let (mut driver, state, _) = driver(replies);
+                state.lock().unwrap().closed = true;
+                let result = driver.request("thread/read", json!({"threadId":"retained-thread"}));
+                if matching_result {
+                    assert_eq!(result.unwrap(), json!({"exact":true}));
+                } else {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.code, RadioErrorCode::DriverSession);
+                    assert!(error.retryable);
+                    assert!(!error.is_thread_request_rejected());
+                }
+                assert_eq!(state.lock().unwrap().outbound.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn non_thread_rejections_and_closed_transports_keep_session_failure_scope() {
+        for method in ["initialize", "config/read", "thread/start", "turn/start"] {
+            let (mut driver, _, _) = driver(vec![json!({
+                "id":"spacesuit-radio-1",
+                "error":{"code":-32600,"message":"private upstream text"}
+            })]);
+            let error = driver.request(method, json!({})).unwrap_err();
+            assert_eq!(error.code, RadioErrorCode::DriverSession);
+            assert!(!error.is_thread_request_rejected());
+        }
+        let (mut driver, state, _) = driver(vec![]);
+        state.lock().unwrap().closed = true;
+        let error = driver.request("thread/read", json!({})).unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::DriverSession);
+        assert!(error.retryable);
+        assert!(!error.is_thread_request_rejected());
     }
 
     #[test]
@@ -8451,6 +8585,61 @@ mod tests {
         assert!(driver.attached_thread.is_none());
         assert!(driver.active.is_none());
         assert!(state.lock().unwrap().outbound.is_empty());
+    }
+
+    #[test]
+    fn restart_recovery_rejection_preserves_exact_thread_without_replay() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        for rejected_method in ["thread/read", "thread/resume"] {
+            let mut inbound = vec![];
+            let response_id = if rejected_method == "thread/resume" {
+                inbound.push(json!({"id":"spacesuit-radio-1","result":{"thread":{
+                    "id":thread,"status":{"type":"active","activeFlags":[]},
+                    "turns":[{"id":turn,"status":"inProgress"}]
+                }}}));
+                "spacesuit-radio-2"
+            } else {
+                "spacesuit-radio-1"
+            };
+            inbound.push(json!({"id":response_id,
+                "error":{"code":-32600,"message":"retained thread unavailable"}
+            }));
+            let (mut driver, state, _) = driver(inbound);
+            let thread_ref = OpaqueRef::new(thread).unwrap();
+            let target = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 1).unwrap();
+            let error = driver
+                .restore_after_app_server_restart(
+                    Some(&thread_ref),
+                    1,
+                    Some(&id("command-recovery")),
+                    Some(&target),
+                    true,
+                )
+                .unwrap_err();
+            assert!(error.is_thread_request_rejected());
+            assert_eq!(driver.attached_thread, Some((thread_ref, 1)));
+            assert_eq!(driver.active.as_ref().unwrap().target, target);
+            let state = state.lock().unwrap();
+            assert_eq!(
+                state
+                    .outbound
+                    .iter()
+                    .map(|request| request["method"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                if rejected_method == "thread/read" {
+                    vec!["thread/read"]
+                } else {
+                    vec!["thread/read", "thread/resume"]
+                }
+            );
+            assert!(
+                state
+                    .outbound
+                    .iter()
+                    .all(|request| request["params"]["threadId"] == thread)
+            );
+        }
     }
 
     #[test]

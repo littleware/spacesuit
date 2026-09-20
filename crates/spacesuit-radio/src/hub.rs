@@ -7443,7 +7443,7 @@ fn schedule_or_fence_failed_service(
     error: &RadioError,
 ) -> bool {
     let now = Instant::now();
-    if error.code == RadioErrorCode::DriverSession {
+    if error.code == RadioErrorCode::DriverSession && !error.is_thread_request_rejected() {
         let retry_started = retry_started_at
             .entry(binding.binding_id.clone())
             .or_insert(now);
@@ -16879,6 +16879,114 @@ mod tests {
         );
         assert_eq!(state.outbox_count(), 0);
         assert_eq!(state.thread_count(), 1);
+    }
+
+    // TC-INT-RADIO-001: a rejected retained thread preserves its journal and
+    // visible failure while another conversation remains eligible after restart.
+    #[test]
+    fn rejected_thread_recovery_preserves_durable_work_and_other_admission() {
+        let test_name = "rejected-thread-recovery-isolation";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let (state, mut core, binding, attachment_id, thread_id) = active_mission_control_context();
+        core.ingest(restart_probe_ingress(
+            &binding,
+            "recovery-queued",
+            "2026-08-30T01:00:01Z",
+        ))
+        .unwrap();
+        assert!(core.active_turn().is_some());
+        assert_eq!(core.queued_job_ids().count(), 1);
+        let saved_core = core.snapshot_bytes().unwrap();
+        let radio_store = RadioStateStore::open(
+            config
+                .state_root
+                .join("controllers")
+                .join(attachment_id.as_str())
+                .join("state"),
+        )
+        .unwrap();
+        radio_store.write(&core).unwrap();
+        runtime.commit(state).unwrap();
+        let key = MissionControlCorrelationKey::from_bytes([17_u8; 32]);
+        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+
+        for attempt in 0..2 {
+            let before_failure = serde_json::to_vec(&runtime.state).unwrap();
+            let mut retry_after = BTreeMap::new();
+            let mut retry_started_at = BTreeMap::from([(
+                attachment_id.clone(),
+                Instant::now() - ENVIRONMENT_SESSION_RECOVERY_WINDOW,
+            )]);
+            assert!(!schedule_or_fence_failed_service(
+                &mut runtime,
+                &mut retry_after,
+                &mut retry_started_at,
+                &binding,
+                &RadioError::rejected_thread_request(),
+            ));
+            assert_eq!(serde_json::to_vec(&runtime.state).unwrap(), before_failure);
+            assert!(
+                runtime
+                    .state
+                    .environment_ready(&binding.target.environment_id)
+            );
+            assert!(retry_after.contains_key(&attachment_id));
+            assert!(retry_started_at.is_empty());
+            assert_eq!(
+                radio_store
+                    .read()
+                    .unwrap()
+                    .unwrap()
+                    .snapshot_bytes()
+                    .unwrap(),
+                saved_core
+            );
+
+            let snapshot = mission_control_snapshot(
+                &runtime.state,
+                &BTreeMap::new(),
+                &key,
+                &provider().provider_registration_id,
+                &binding.owner_user_id,
+                &observed_at,
+                None,
+            )
+            .unwrap();
+            let failed = snapshot.projects[0]
+                .agents
+                .iter()
+                .find(|agent| agent.codex_thread_id == thread_id)
+                .unwrap();
+            assert_eq!(failed.state, MissionControlAgentState::Unavailable);
+            let retained = persisted_attachment_binding(
+                &runtime.state,
+                runtime.state.provider_attachment(&attachment_id).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(retained.codex_thread_ref, binding.codex_thread_ref);
+
+            let next = select_provider_binding_with_store(
+                &mut runtime.state,
+                &runtime.store,
+                &candidate("owner-1", &format!("other-conversation-{attempt}"), true),
+            )
+            .unwrap();
+            assert_eq!(next.target.environment_id, binding.target.environment_id);
+            assert_ne!(next.binding_id, attachment_id);
+            assert!(next.codex_thread_ref.is_none());
+            let existing = select_provider_binding_with_store(
+                &mut runtime.state,
+                &runtime.store,
+                &candidate("owner-1", &format!("other-conversation-{attempt}"), false),
+            )
+            .unwrap();
+            assert_eq!(existing, next);
+            drop(runtime);
+            runtime = HubRuntime::open(&config).unwrap();
+        }
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     #[test]
