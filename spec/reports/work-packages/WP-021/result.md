@@ -1746,6 +1746,70 @@ already-existing destination, including identical bytes; its collision test
 explicitly asserts that behavior. The second staging therefore cannot complete
 under the current endpoint behavior. A Hub restart also loses its in-memory
 attachment mapping, so merely skipping a known mapping does not establish
-recovery. The owner has been asked about verified restaging and the major
-version/migration required by the current session contract's versioning policy.
-No session semantics or version have been changed pending that direction.
+recovery. The owner subsequently authorized verified restaging and the required
+session version migration. The implementation and remaining native failures
+are recorded below.
+
+## Verified attachment restaging and migration (2026-09-20 UTC)
+
+Result: the session v2 implementation passes automated Windows and Linux
+checks. Live pending-file recovery and native upgrade/rollback remain failed
+qualification cells; PR #106 stays draft. No G8R, G10 or G9 acceptance is claimed.
+
+The canonical amendment passed full trusted validation at
+`ca560a776f22061e09562e17d409217b9629bda1`, against
+`c57d67785bde3a5e5fe23011f8924edd73161364`, before implementation (exit zero,
+381312 ms). Production implementation is `ba6e1c0f80118f29ee04d491a17f2129db176863`;
+`1f9fc42da9bac3441a521a95672926f25437520a` only shortens the Linux special-file
+test fixture's initial Unix socket path before renaming it to the tested path.
+
+- `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+  and `cargo test --locked --workspace --all-features --quiet` passed on
+  Windows: 979 tests passed, zero failed, 16 external-runtime tests ignored.
+- Linux `cargo test --locked --package spacesuit-agent-session` and
+  `cargo test --locked --package spacesuit-radio --lib` passed in the existing
+  official Rust 1.94.1 image: 487 passed, zero failed, one external-runtime test
+  ignored. The exact owned test container was removed after successful exit.
+- Tests cover fresh request IDs and reconnects after lost staging responses,
+  verified reuse and read-only sealing, retained writable files, byte changes,
+  links, special files, directory replacement, concurrent file replacement,
+  wrong session versions, durable visible failure and transport recovery with
+  one eventual agent dispatch. No app-server request is replayed by staging.
+- Local `docker --context desktop-linux buildx build --load --pull=false
+  --platform linux/amd64 --provenance=false` builds passed for both Dockerfiles
+  at `1f9fc42`; the base selected `CODEX_RELEASE=tags/rust-v0.155.0`.
+  Local image IDs are
+  `sha256:657cc06f1c2273decdfcbe38377cef2fe29c7c27526423033ba2d89df8f64b8f`
+  (base) and
+  `sha256:ef2f7cb8f06c85adf910f0494086c32a750442b82f94ab3cc09a146223d17320`
+  (Hub). These are local AMD64 results, not published or ARM64 qualification.
+- Trivy 0.70.0 with `--image-src docker --scanners vuln,secret,license
+  --severity HIGH,CRITICAL --ignore-unfixed=false --exit-code 1` reported zero
+  high/critical vulnerabilities and zero secrets in both images. Both combined
+  scans exited one because the license scanner classifies included GPL/LGPL
+  packages as restricted. Complete license review and notices remain open.
+
+Native `spacesuit radio ensure --image spacesuit-radio-hub:wp021-session-v2-amd64`
+and the task-owned project's `spacesuit launch --rebuild --format json`
+completed. The existing workspace sentinel retained its exact SHA-256, and the
+original Codex rollout remained present with the same byte count. The original
+64-byte Slack attachment job and descriptor remained queued with no driver
+command or duplicated turn; Slack Web still showed no corresponding reply.
+
+The native launch reported `OPS_PROVIDER_CONTRACT_MISMATCH` for remote lifecycle.
+The queued Radio core retained its earlier plan fingerprint while the registered
+environment had a different fingerprint. `RadioCore::rebase_runtime_target`
+rejects authorization changes while admitted work is waiting. Returning the
+build preference to its original value did not restore that original fingerprint
+or resume the job. No persisted state, generation fence or queued authorization
+was edited to bypass this check.
+
+The previous Hub image was restored through `radio ensure`. A native rollback
+launch selected the original base image and preserved the workspace sentinel and
+Codex rollout, but exited with `OPS_PROVIDER_CONTRACT_MISMATCH` before complete
+runtime readiness. `recover inspect` reported no pending recovery actions.
+Matched-image installation alone therefore does not establish successful
+rollback. Other user container IDs/images and the Runtime Controller container
+remained unchanged. These failures require completion before live attachment
+acceptance or deployment readiness can be claimed.

@@ -679,3 +679,8 @@ failure are recorded in
   - A real Slack attachment reaches one agent turn with verified content;
     repeated staging and Hub recovery preserve that behavior. Unsafe files and
     incompatible peers fail closed and visibly; broader release gates remain open.
+
+T015's implementation and automated Windows/Linux checks pass. The
+[migration qualification](../../reports/work-packages/WP-021/result.md#verified-attachment-restaging-and-migration-2026-09-20-utc)
+records local image scans and the still-failing native pending-file recovery,
+Controller registration and rollback checks. T015 and PR #106 remain incomplete.
