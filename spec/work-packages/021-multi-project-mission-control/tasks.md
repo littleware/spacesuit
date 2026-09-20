@@ -510,6 +510,11 @@ qualification remain outstanding; this result does not complete T007.
     environment without Controller authority. Every required acceptance cell
     has direct evidence, with no hidden prompt buffer or unproved fallback.
 
+The 2026-09-20 interrupted-creation increment in
+`spec/reports/work-packages/WP-021/result.md` records checkpoint and attempt
+recovery, native Windows completion, and Slack Web Ready/first-input behavior.
+The complete T009 acceptance matrix remains open.
+
 ### T010 - Separately confirmed selected-environment Delete
 - Depends on: [T005]
 - Impacts:

@@ -589,6 +589,54 @@ pub(crate) struct FreshOperation {
 }
 
 impl FreshOperation {
+    /// An explicit local launch may finish the original retained creation.
+    /// Its latest journaled attempt remains the only completion fence; this
+    /// does not request a retry or allocate another Fresh identity.
+    pub(crate) fn local_recovery_claim(
+        previous: &FreshClaim,
+        target: &Digest,
+    ) -> Result<FreshClaim, CommandError> {
+        let operation = Self::load(
+            previous.project_id.as_str(),
+            &previous.environment_instance_id,
+            &previous.operation_id,
+        )?;
+        operation.validate_local_recovery(
+            &read_registration()?.ok_or_else(invalid)?,
+            previous,
+            target,
+        )?;
+        Ok(operation.claim)
+    }
+
+    fn validate_local_recovery(
+        &self,
+        registration: &Registration,
+        previous: &FreshClaim,
+        target: &Digest,
+    ) -> Result<(), CommandError> {
+        if !self.launch_started
+            || &self.target != target
+            || !(1..=3).contains(&previous.attempt)
+            || !(1..=3).contains(&self.claim.attempt)
+            || previous.attempt > self.claim.attempt
+            || (previous.attempt == self.claim.attempt)
+                != (previous.attempt_idempotency_key == self.claim.attempt_idempotency_key)
+            || previous.cancellation_requested
+                && (!self.claim.cancellation_requested || previous.attempt != self.claim.attempt)
+        {
+            return Err(invalid());
+        }
+        let mut expected = self.claim.clone();
+        expected.attempt = previous.attempt;
+        expected.attempt_idempotency_key = previous.attempt_idempotency_key.clone();
+        expected.cancellation_requested = previous.cancellation_requested;
+        if expected != *previous {
+            return Err(invalid());
+        }
+        self.validate_mapping(registration)
+    }
+
     fn recover_registration(&self) -> Result<bool, CommandError> {
         self.validate_mapping(&read_registration()?.ok_or_else(invalid)?)?;
         self.check_claim(true)?;
@@ -1018,6 +1066,64 @@ mod tests {
                 "{dimension}"
             );
         }
+    }
+
+    #[test]
+    fn local_fresh_recovery_uses_the_latest_journaled_attempt_without_a_retry() {
+        let project = ProjectDirectory::new();
+        let (registration, mut operation) = project.registered();
+        let previous = operation.claim.clone();
+        operation.launch_started = true;
+        operation.claim.attempt = 3;
+        operation.claim.attempt_idempotency_key = Id::new("third-attempt").unwrap();
+        let recovered: FreshOperation =
+            serde_json::from_slice(&serde_json::to_vec(&operation).unwrap()).unwrap();
+        recovered
+            .validate_local_recovery(&registration, &previous, &operation.target)
+            .unwrap();
+        assert_eq!(recovered.claim.attempt, 3);
+        assert_eq!(recovered.claim.operation_id, previous.operation_id);
+        assert_eq!(recovered.claim.environment_id, previous.environment_id);
+        assert_eq!(
+            recovered.claim.environment_instance_id,
+            previous.environment_instance_id
+        );
+        assert_eq!(recovered.claim.source_ref, previous.source_ref);
+        for dimension in [
+            "operation",
+            "request",
+            "source",
+            "environment",
+            "host",
+            "attempt",
+            "target",
+        ] {
+            let mut crossed = previous.clone();
+            let mut target = operation.target.clone();
+            match dimension {
+                "operation" => crossed.operation_id = Id::new("other-operation").unwrap(),
+                "request" => crossed.request_digest = Digest::of_text("other-request"),
+                "source" => crossed.source_ref = Some(parse_ref("branch:other").unwrap()),
+                "environment" => crossed.environment_id = Id::new("other-environment").unwrap(),
+                "host" => crossed.host_generation += 1,
+                "attempt" => crossed.attempt = 4,
+                "target" => target = Digest::of_text("other-target"),
+                _ => unreachable!(),
+            }
+            assert!(
+                recovered
+                    .validate_local_recovery(&registration, &crossed, &target)
+                    .is_err(),
+                "{dimension}"
+            );
+        }
+        let mut changed_key = recovered.claim.clone();
+        changed_key.attempt_idempotency_key = Id::new("different-third-attempt").unwrap();
+        assert!(
+            recovered
+                .validate_local_recovery(&registration, &changed_key, &operation.target)
+                .is_err()
+        );
     }
 
     #[test]
