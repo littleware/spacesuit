@@ -15,6 +15,34 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## Unchanged native launch and active client continuity
+
+Apply the existing T013 and TC-ACC-RADIO-003 client contract to the default-allow
+native path. Under the existing environment-set lock, verify the ready owned
+container, selected Docker target and local image, current configuration and
+projection sources, unchanged control ingress, image runtime and running
+app-server. Reuse that accepted realization and its plan for connection; do not
+publish a freshly compiled observation as a replacement runtime. Keep fresh
+projection verification and normal activation for rebuild, changed or absent
+inputs, incomplete recovery and missing processes. Strong-network launch retains
+its existing controller and admission path. Do not weaken plan compilation,
+Radio fences, replacement recovery, lifecycle authorization or ownership checks.
+
+For native compatibility recording, acquire the existing lock and reread current
+state. Allow only compatibility metadata and its update timestamp to differ
+from the client's snapshot; verify the complete operation record and remaining
+state before merging the new observation. Keep the general unchanged-state
+guard strict for lifecycle and authentication operations.
+
+Expected footprint is the existing native runtime, launch, native-client and
+controller call sites with colocated regression tests, approximately 150-250
+production lines. No process, store, schema, dependency, public interface or
+evidence corpus is added. Validate this amendment before implementation. Prove
+changed-input/ownership rejection and concurrent metadata preservation, run the
+package checks, then connect additional official clients during a real Slack
+turn and verify completion, unchanged runtime/route identities and clean exits.
+Record the original failure and bounded results in the existing package report.
+
 ## Conversation recovery failure isolation
 
 Validate the bounded FR-RADIO-004/SPEC-RADIO-001/TC-INT-RADIO-001 and package

@@ -624,6 +624,16 @@ records the migration, recovery and direct API connection evidence. The
 now passes first/repeated launch; broader release gates are not accepted by
 these tests.
 
+**Active-client qualification correction (2026-09-20):** A second native
+`launch --connect` interrupted a running Radio turn without replacing compute
+or its app-server. An idle repeated launch also changed only the plan fingerprint
+and Radio route revision. The older client then failed its clean exit because
+compatibility recording required an unchanged full state snapshot. Validate the
+bounded package/test-intent amendment, reuse only a freshly verified unchanged
+realization, and merge compatibility evidence only into matching current state.
+Prove genuine input/lifecycle changes still take the guarded path. Complete the
+same active-turn and overlapping-client replay before claiming this cell passed.
+
 The 2026-09-18 native run passed MSVC compilation and Hub installation, then
 failed at the native installation lock before Controller installation or either
 launch. Its verification tooling correction is complete under the existing
