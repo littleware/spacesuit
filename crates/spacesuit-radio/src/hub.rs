@@ -5289,10 +5289,13 @@ impl HubLiveSlack {
             }
             return Ok(());
         }
+        // Host reconciliation can finish an uncertain attempt after retries
+        // are exhausted. Observe its existing request/key without a new Retry.
         if matches!(
             job.progress,
             HubCreationProgress::Queued
                 | HubCreationProgress::Preparing
+                | HubCreationProgress::Uncertain
                 | HubCreationProgress::CancelPending
         ) && self.runtime_controller_job_in_flight.is_none()
             && !self.runtime_controller_probe_in_flight
@@ -20090,6 +20093,201 @@ mod tests {
         assert!(project_view(&state, &selection, Some(&next)).is_err());
         let refreshed = project_view(&state, &selection, None).unwrap();
         assert_eq!(refreshed.shared_page_label, "Tasks 1–8 of 18");
+    }
+
+    #[test]
+    fn uncertain_fresh_observation_recovers_completion_without_another_attempt() {
+        use spacesuit_core::runtime_control::{FreshOutcome, FreshReceipt, FreshReceiptOperation};
+
+        let test_name = "uncertain-fresh-completion";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let registration = provider();
+        let project = project();
+        let observed = current_radio_timestamp().unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(registration.clone()).unwrap();
+        state.register_project(project.clone()).unwrap();
+        let job = HubCreationJob {
+            job_id: RadioId::new("uncertain-fresh").unwrap(),
+            content_digest: Digest::of_text("blank Fresh task"),
+            provider_registration_id: registration.provider_registration_id.clone(),
+            provider: ProviderIdentity::slack(
+                registration.installation_id.clone(),
+                registration.tenant_id.clone(),
+                registration.application_id.clone(),
+            ),
+            principal_id: registration.owner_user_id.clone(),
+            project_id: project.project_id.clone(),
+            project_channel_registration_id: project.project_channel_registration_id.clone(),
+            conversation_id: project.conversation_id.clone(),
+            admitted_at: observed.clone(),
+            target: HubCreationTarget::Fresh {
+                request: Box::new(CreateFreshRequest {
+                    contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                    operation: CreateFreshOperation::CreateFreshEnvironment,
+                    runtime_id: HostControlId::new("local-runtime").unwrap(),
+                    host_id: HostControlId::new("host-1").unwrap(),
+                    host_generation: 1,
+                    project_id: HostControlId::new(project.project_id.as_str()).unwrap(),
+                    template_id: HostControlId::new("template-1").unwrap(),
+                    template_revision: Digest::of_text("template"),
+                    idempotency_key: HostControlId::new("original-creation").unwrap(),
+                    source_ref: None,
+                }),
+            },
+            progress: HubCreationProgress::Admitted,
+            provider_thread_id: None,
+            environment_id: None,
+            provider_attachment_id: None,
+            retry_key: None,
+            cancel_key: None,
+            cancel_confirmed: false,
+            receipt: None,
+            client_failure: None,
+            presented_revision: None,
+            ready_delivery: None,
+        };
+        state.admit_creation(job.clone()).unwrap();
+        state
+            .record_creation_root(&job.job_id, RadioId::new("1700000000.000001").unwrap())
+            .unwrap();
+        state.mark_creation_dispatched(&job.job_id).unwrap();
+        let mut receipt = FreshReceipt {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: FreshReceiptOperation::Create,
+            idempotency_key: HostControlId::new("original-creation").unwrap(),
+            runtime_id: HostControlId::new("local-runtime").unwrap(),
+            project_id: HostControlId::new(project.project_id.as_str()).unwrap(),
+            outcome: FreshOutcome::Uncertain,
+            creation_idempotency_key: HostControlId::new("original-creation").unwrap(),
+            operation_id: Some(HostControlId::new("original-operation").unwrap()),
+            environment_id: Some(HostControlId::new("original-environment").unwrap()),
+            profile_id: None,
+            profile_generation: None,
+            environment_generation: None,
+            app_server_process_generation: None,
+            ownership_fingerprint: None,
+            cancellation_requested: Some(false),
+            error_code: Some(RuntimeControllerErrorCode::Uncertain),
+            retryable: Some(true),
+            attempt: Some(1),
+        };
+        for attempt in 1..=3 {
+            let request = state
+                .creation_job(&job.job_id)
+                .unwrap()
+                .controller_request()
+                .unwrap();
+            receipt.idempotency_key = request.idempotency_key().clone();
+            receipt.operation = if attempt == 1 {
+                FreshReceiptOperation::Create
+            } else {
+                FreshReceiptOperation::Retry
+            };
+            receipt.attempt = Some(attempt);
+            receipt.retryable = Some(attempt < 3);
+            state
+                .record_creation_result(
+                    &job.job_id,
+                    &request,
+                    RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+                )
+                .unwrap();
+            if attempt < 3 {
+                state
+                    .request_creation_retry(
+                        &job.job_id,
+                        HostControlId::new(format!("retry-{}", attempt + 1)).unwrap(),
+                    )
+                    .unwrap();
+            }
+        }
+        let pending = state.creation_job(&job.job_id).unwrap();
+        assert!(!pending.can_retry());
+        let expected_request = pending.controller_request().unwrap();
+        let revision = pending.presentation_revision().unwrap();
+        state
+            .record_creation_presentation(&job.job_id, revision)
+            .unwrap();
+        runtime.commit(state).unwrap();
+        drop(runtime);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (_server, _) = socket.accept().unwrap();
+        let (sender, requests) = mpsc::sync_channel(1);
+        let (results, receiver) = mpsc::channel();
+        let mut live = HubLiveSlack {
+            provider_registration_id: registration.provider_registration_id,
+            router: HubSlackRouter::new(SlackConnection::local_test_connection(
+                client,
+                socket.local_addr().unwrap(),
+                slack_identity(),
+                RadioId::new("application-1").unwrap(),
+            )),
+            runtime_controller: RuntimeControllerWorker {
+                requests: Some(sender),
+                results: receiver,
+                worker: None,
+            },
+            services: BTreeMap::new(),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
+            runtime_controller_capability: None,
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            delete_observation: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            conversation_link: MissionControlConversationLink::default(),
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        live.drive_one_creation(&mut runtime, &config, &observed)
+            .unwrap();
+        let RuntimeControllerWorkerRequest::Fresh { job_id, request } = requests
+            .try_recv()
+            .expect("observe the existing uncertain attempt")
+        else {
+            panic!("expected Fresh observation")
+        };
+        assert_eq!(request, expected_request);
+        assert_eq!(job_id, job.job_id);
+        receipt.outcome = FreshOutcome::Created;
+        receipt.error_code = None;
+        receipt.retryable = None;
+        receipt.profile_id = Some(HostControlId::new("original-profile").unwrap());
+        receipt.profile_generation = Some(1);
+        receipt.environment_generation = Some(1);
+        receipt.app_server_process_generation = Some(1);
+        receipt.ownership_fingerprint = Some(Digest::of_text("original-resources"));
+        results
+            .send(RuntimeControllerWorkerResult::Fresh {
+                job_id,
+                request,
+                result: Box::new(Ok(RuntimeControllerRemoteReceipt::Fresh(receipt))),
+            })
+            .unwrap();
+        live.drain_runtime_controller_results(&mut runtime).unwrap();
+        let recovered = runtime.state.creation_job(&job.job_id).unwrap();
+        assert_eq!(recovered.progress, HubCreationProgress::Connecting);
+        assert_eq!(recovered.controller_request(), Some(expected_request));
+        assert_eq!(
+            recovered.environment_id.as_ref().unwrap().as_str(),
+            "original-environment"
+        );
+        assert_eq!(runtime.state.creation_jobs().count(), 1);
+        assert_eq!(runtime.state.attachment_count(), 0);
+        assert_eq!(runtime.state.thread_count(), 0);
+        assert!(live.services.is_empty());
+        assert!(requests.try_recv().is_err());
+        drop(live);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     #[test]

@@ -1468,25 +1468,80 @@ impl DockerFoundationProvider {
         &self.target
     }
 
-    /// Resolve once before persistent workspace effects. The native operation
-    /// owner persists the returned existing workspace plan before invoking ensure.
+    /// Resolve once before persistent workspace effects, or recover the exact
+    /// plan already recorded by this native operation or its owned workspace.
+    /// The owner persists the returned plan before invoking ensure.
     pub fn resolve_workspace_checkpoint(
         &mut self,
         request: &ProviderRequest<EnsureWorkspaceRequest>,
+        recorded: Option<&WorkspacePlan>,
         networked: bool,
     ) -> Result<WorkspacePlan, ProviderFailure> {
+        if let Some(recorded) = recorded {
+            if self
+                .workspace_checkpoint
+                .as_ref()
+                .is_some_and(|current| current != recorded)
+            {
+                return Err(provider_contract());
+            }
+            self.workspace_checkpoint = Some(recorded.clone());
+        }
         let metadata = RequestMetadata {
             operation_id: request.operation_id.clone(),
             idempotency_key: request.idempotency_key.clone(),
             intent_digest: request.intent_digest.clone(),
         };
-        match self.prepare_workspace_for_ensure(&metadata, &request.payload, networked)? {
-            WorkspacePreparation::Ready { plan, .. } if !plan.creation().is_local_only() => {
-                self.workspace_checkpoint = Some(plan.clone());
-                Ok(plan)
-            }
-            _ => Err(provider_contract()),
+        let plan =
+            match self.prepare_workspace_for_ensure(&metadata, &request.payload, networked)? {
+                WorkspacePreparation::Ready { plan, .. } if !plan.creation().is_local_only() => {
+                    plan
+                }
+                WorkspacePreparation::Retained {
+                    workspace_id,
+                    plan_digest,
+                    resolution: Some(resolution),
+                } => {
+                    // Ownership was re-observed above. Recover only the exact plan
+                    // bound into those owned resources, without resolving a moved
+                    // branch or substituting current acquisition settings.
+                    let intent = request
+                        .payload
+                        .workspace
+                        .remote_intent()
+                        .ok_or_else(provider_contract)?;
+                    let source = if intent.requested_ref().is_some() {
+                        RefSource::Authored
+                    } else {
+                        RefSource::AdvertisedDefault
+                    };
+                    let resolution = RemoteRefResolution::new(
+                        resolution.selected().clone(),
+                        resolution.commit(),
+                        source,
+                    )
+                    .map_err(|_| provider_contract())?;
+                    let plan = intent
+                        .resolve(resolution)
+                        .map_err(|_| provider_contract())?;
+                    if plan.workspace_id() != workspace_id.as_str()
+                        || digest_json(&plan)? != plan_digest
+                    {
+                        return Err(provider_contract());
+                    }
+                    plan
+                }
+                _ => return Err(provider_contract()),
+            };
+        if self
+            .workspace_checkpoint
+            .as_ref()
+            .is_some_and(|recorded| recorded != &plan)
+        {
+            return Err(provider_contract());
         }
+        self.workspace_checkpoint = Some(plan.clone());
+        Ok(plan)
     }
 
     /// Bind one opaque HTTPS token to one exact workspace credential handle
@@ -4193,9 +4248,7 @@ done
     ) -> Result<WorkspacePreparation, ProviderFailure> {
         // Acquisition settings describe the next checkout. A surviving exact
         // workspace keeps its original acquisition binding and contents.
-        if self.workspace_checkpoint.is_none()
-            && let Some(prior) = &request.prior_resources
-        {
+        if let Some(prior) = &request.prior_resources {
             if prior.owner_id != request.owner_id
                 || prior.environment_id != request.environment_id
                 || prior.environment_instance_id != request.environment_instance_id
@@ -18010,15 +18063,175 @@ mod tests {
     }
 
     #[test]
-    fn fresh_workspace_resolution_is_cached_within_one_launch_and_new_launch_reads_its_source() {
+    // TC-CON-HOST-CONTROL-002: interrupted Fresh reuses the exact owned checkout.
+    fn fresh_checkpoint_recovers_retained_compute_or_workspace_without_acquisition() {
+        struct Observations {
+            container: Option<serde_json::Value>,
+            volume: serde_json::Value,
+        }
+        impl CommandRunner for Observations {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                let container = arguments.iter().any(|argument| argument == "container");
+                assert!(container || arguments.iter().any(|argument| argument == "volume"));
+                let observed = if container {
+                    self.container.as_ref()
+                } else {
+                    Some(&self.volume)
+                };
+                let stdout = if arguments.iter().any(|argument| argument == "ls") {
+                    match observed {
+                        Some(_) => {
+                            let name = arguments
+                                .iter()
+                                .find_map(|argument| {
+                                    argument
+                                        .strip_prefix("name=^/")
+                                        .or_else(|| argument.strip_prefix("name=^"))
+                                        .and_then(|name| name.strip_suffix('$'))
+                                })
+                                .unwrap();
+                            serde_json::to_vec(name).unwrap()
+                        }
+                        None => Vec::new(),
+                    }
+                } else {
+                    assert!(arguments.iter().any(|argument| argument == "inspect"));
+                    serde_json::to_vec(observed.unwrap()).unwrap()
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        for authored in [false, true] {
+            let reference = WorkspaceRef::new(WorkspaceRefKind::Branch, "main").unwrap();
+            let intent = RemoteWorkspaceIntent::new(
+                "workspace-1",
+                GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git")
+                    .unwrap(),
+                None,
+                authored.then(|| reference.clone()),
+                false,
+                false,
+            )
+            .unwrap();
+            let commit = "0123456789abcdef0123456789abcdef01234567";
+            let plan = intent
+                .resolve(
+                    super::RemoteRefResolution::new(
+                        reference.clone(),
+                        commit,
+                        if authored {
+                            super::RefSource::Authored
+                        } else {
+                            super::RefSource::AdvertisedDefault
+                        },
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            for (compute_present, recorded) in
+                [(true, false), (true, true), (false, false), (false, true)]
+            {
+                for case in ["exact", "changed-source", "changed-plan", "crossed-owner"] {
+                    let (mut resources, volume, _, container, _) = recorded_resources();
+                    let mut container: serde_json::Value =
+                        serde_json::from_slice(&container).unwrap();
+                    let mut volume: serde_json::Value = serde_json::from_slice(&volume).unwrap();
+                    for labels in [&mut container["Config"]["Labels"], &mut volume["Labels"]] {
+                        labels[super::LABEL_PLAN] = json!(if case == "changed-plan" {
+                            Digest::of_text("another-workspace-plan")
+                        } else {
+                            super::digest_json(&plan).unwrap()
+                        });
+                        labels[super::LABEL_REMOTE_REF] =
+                            json!(serde_json::to_string(&reference).unwrap());
+                        labels[super::LABEL_REMOTE_COMMIT] = json!(commit);
+                    }
+                    resources.container_ownership = super::ownership_proof(
+                        &resources.container_ownership.provider_id,
+                        &resources.container_name,
+                        &serde_json::from_value(container["Config"]["Labels"].clone()).unwrap(),
+                    );
+                    resources.volume_ownership = Some(super::ownership_proof(
+                        &resources.container_ownership.provider_id,
+                        resources.volume_name.as_ref().unwrap(),
+                        &serde_json::from_value(volume["Labels"].clone()).unwrap(),
+                    ));
+                    if case == "crossed-owner" {
+                        container["Config"]["Labels"][super::LABEL_OWNER] = json!("other-owner");
+                        volume["Labels"][super::LABEL_OWNER] = json!("other-owner");
+                    }
+                    let selected = if case == "changed-source" {
+                        RemoteWorkspaceIntent::new(
+                            "workspace-1",
+                            GitRemote::parse(
+                                GitRemoteKind::Https,
+                                "https://example.test/other/repo.git",
+                            )
+                            .unwrap(),
+                            None,
+                            authored.then(|| reference.clone()),
+                            false,
+                            false,
+                        )
+                        .unwrap()
+                    } else {
+                        intent.clone()
+                    };
+                    let request = ProviderRequest {
+                        operation_id: Id::new("fresh-operation").unwrap(),
+                        idempotency_key: Id::new("fresh-key").unwrap(),
+                        intent_digest: Digest::of_text("fresh"),
+                        payload: ensure_request(PreparedWorkspace::Remote(selected))
+                            .with_prior_resources(resources),
+                    };
+                    let mut provider = DockerFoundationProvider::with_runner(
+                        target(),
+                        Box::new(Observations {
+                            container: compute_present.then_some(container),
+                            volume,
+                        }),
+                    );
+                    let result = provider.resolve_workspace_checkpoint(
+                        &request,
+                        recorded.then_some(&plan),
+                        false,
+                    );
+                    if case == "exact" {
+                        assert_eq!(result.unwrap(), plan);
+                    } else {
+                        let rejected = result.unwrap_err();
+                        assert!(!rejected.may_have_mutated, "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_checkpoint_survives_worker_restart_and_new_launch_reads_current_source() {
         struct Resolver(Arc<Mutex<Vec<Vec<String>>>>);
         impl CommandRunner for Resolver {
             fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
                 self.0.lock().unwrap().push(arguments.to_vec());
                 let stdout = if arguments.iter().any(|arg| arg == "ls-remote") {
                     let reference = arguments.last().unwrap();
-                    if reference == "HEAD" {
+                    let resolutions = self
+                        .0
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|call| call.iter().any(|arg| arg == "ls-remote"))
+                        .count();
+                    if reference == "HEAD" && resolutions == 1 {
                         b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n".to_vec()
+                    } else if reference == "HEAD" {
+                        format!("ref: refs/heads/main\tHEAD\n{}\tHEAD\n", "b".repeat(40))
+                            .into_bytes()
                     } else {
                         format!("{}\t{reference}\n", "b".repeat(40)).into_bytes()
                     }
@@ -18058,13 +18271,34 @@ mod tests {
         let original = remote_plan();
         assert_eq!(
             provider
-                .resolve_workspace_checkpoint(&request, false)
+                .resolve_workspace_checkpoint(&request, None, false)
                 .unwrap(),
             original
         );
         assert_eq!(
             provider
-                .resolve_workspace_checkpoint(&request, false)
+                .resolve_workspace_checkpoint(&request, None, false)
+                .unwrap(),
+            original
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "ls-remote"))
+                .count(),
+            1
+        );
+        // The worker persisted this plan before effects. A reopened provider
+        // must use that exact commit even after the remote branch advances.
+        let recovered: WorkspacePlan =
+            serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+        let mut restarted =
+            DockerFoundationProvider::with_runner(target(), Box::new(Resolver(Arc::clone(&calls))));
+        assert_eq!(
+            restarted
+                .resolve_workspace_checkpoint(&request, Some(&recovered), false)
                 .unwrap(),
             original
         );
@@ -18092,13 +18326,13 @@ mod tests {
         };
         assert!(
             provider
-                .resolve_workspace_checkpoint(&changed_request, false)
+                .resolve_workspace_checkpoint(&changed_request, None, false)
                 .is_err()
         );
         let mut new_launch =
             DockerFoundationProvider::with_runner(target(), Box::new(Resolver(Arc::clone(&calls))));
         let updated = new_launch
-            .resolve_workspace_checkpoint(&changed_request, false)
+            .resolve_workspace_checkpoint(&changed_request, None, false)
             .unwrap();
         let spacesuit_core::workspace::ResolvedWorkspaceCreation::Remote { resolved_ref, .. } =
             updated.creation()
