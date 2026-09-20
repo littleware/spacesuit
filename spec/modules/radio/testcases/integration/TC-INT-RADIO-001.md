@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-02'
+updated: '2026-09-20'
 level: integration
 verifies: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-006-DELIVERY, FR-RADIO-007-LIFECYCLE, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -72,6 +72,15 @@ automated_by: []
    relaunch and exact-register/revalidate one route.
 
 ## Expected results
+
+- On a ready shared environment, make a retained thread read/resume return a
+  valid correlated upstream rejection while another task remains usable.
+  Preserve its reference, queued/uncertain work and existing error code; prove
+  visible task unavailability, a successful other/new conversation and no
+  environment-unavailable transition. Repeat after Hub recovery. Never create
+  a replacement thread or recover content from provider history. Include wrong
+  response IDs, malformed errors, transport closure and initialization failure
+  to prove that only the exact valid conversation rejection receives this scope.
 
 - One provider event creates at most one agent-side turn, one Codex thread holds
   one active Radio lease, and ordinary turns dispatch in provider order.

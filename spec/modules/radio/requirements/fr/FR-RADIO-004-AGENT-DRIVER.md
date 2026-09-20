@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-08-31'
+updated: '2026-09-20'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-007]
 depends_on: [FR-RADIO-003-AUTHORITY, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
@@ -59,6 +59,14 @@ remaining Hub interaction for that request. The Radio lease governs only
 Radio-local commands, events, and interactions. Client presence is not a
 conflict; stale project, environment generation, app-server process, thread,
 turn, request, or signed-correlation identity is.
+
+A valid correlated app-server rejection of an exact thread read or resume
+SHALL fail that conversation without treating the healthy shared environment
+session as unreachable. The retained thread reference and unresolved work
+SHALL remain intact, and owner inspection or use SHALL report that task's
+unavailability. Other conversations and new work in the same ready environment
+SHALL remain usable. Transport loss, malformed responses and unverifiable
+runtime identity SHALL retain their existing failure protections.
 
 ## Scenarios / acceptance criteria (source of truth)
 
@@ -130,6 +138,17 @@ Then the Hub invokes the documented Codex status operation through that environm
 And presents the exact Codex status for that thread
 And performs no Docker exec attach engine or Runtime Controller operation
 And does not substitute Hub provider session Controller or enforcement health
+```
+
+### AC-7: Isolate rejected conversation recovery
+
+```gherkin
+Given a ready environment has a retained conversation and another usable conversation
+When its authenticated app-server rejects reading or resuming the retained thread with a valid correlated error response
+Then that conversation remains unavailable with its original reference and work preserved
+And owner inspection or use reports its unavailability
+And the environment and other conversations remain usable without replacing or reconstructing the missing thread
+And transport loss or malformed responses retain the existing environment-session recovery protections
 ```
 
 ## Data requirements

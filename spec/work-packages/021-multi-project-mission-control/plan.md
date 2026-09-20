@@ -5,15 +5,35 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-19'
+updated: '2026-09-20'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
-requirements_impacted: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+requirements_impacted: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
 risk_level: high
 rollout_strategy: replacement-before-release
 ---
 
 # Implementation plan: Radio control plane and multi-project Mission Control
+
+## Conversation recovery failure isolation
+
+Validate the bounded FR-RADIO-004/SPEC-RADIO-001/TC-INT-RADIO-001 and package
+amendment before source edits. In the existing Radio error, native driver and
+Hub recovery code, distinguish a structurally valid correlated rejection of
+`thread/read` or `thread/resume` from environment-session failure. Preserve
+the public `RAD_DRIVER_SESSION` code and carry the distinction only as bounded
+in-memory failure context. Do not classify by upstream message text or retain
+that text. Existing malformed-response, identity, transport and enforcement
+protections remain unchanged.
+
+Use colocated driver/Hub regressions to prove response correlation, failed-task
+retention and another usable conversation, including Hub recovery. Prove the
+owner-visible failure and successful other/new work through the live Slack
+client using matched local artifacts. Expected production footprint is three
+existing Rust files plus their tests; no new interface, dependency, process,
+store, durable field, history reconstruction or bulk evidence is introduced.
+Keep the missing historical rollout as an explicit unavailable task unless
+its original authoritative data is independently recovered.
 
 ## Verified attachment restaging
 

@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-19'
+updated: '2026-09-20'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
@@ -16,6 +16,7 @@ requirements_impacted:
 - FR-HOST-CONTROL-008-RADIO
 - FR-HOST-CONTROL-009-RUNTIME-CONTROLLER
 - FR-RADIO-002-SLACK-SOCKET
+- FR-RADIO-004-AGENT-DRIVER
 - FR-RADIO-005-ATTACHMENTS
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
@@ -50,6 +51,14 @@ package on 2026-08-29; deferred physical-macOS release proof remains a final
 gate, not an implementation entry condition.
 
 ## Goals and non-goals
+
+The remaining release recovery qualification includes T016: a retained
+conversation can be unavailable while its environment and other conversations
+are healthy. Given a valid correlated upstream rejection of an exact thread
+read/resume, preserve that conversation's reference and work, report its
+unavailability, and keep other/new work usable. Keep the existing public error
+code, transport/identity protections and data of record. This bounded correction
+adds no public operation, persistent format, process, dependency or store.
 
 The owner's 2026-09-19 release-completion instruction authorizes T015: finish
 inbound attachment staging and recovery. Given a verified attachment already
