@@ -2749,6 +2749,41 @@ fn activate_for_project_with_configuration(
     let store = OperationsStore::for_current_user()?;
     let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
     let mut prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
+    let local_fresh_claim = if fresh.is_none() {
+        prior_operation_record
+            .as_ref()
+            .and_then(|record| record.fresh_claim.as_ref())
+            .map(|claim| {
+                super::fresh::FreshOperation::local_recovery_claim(claim, target.fingerprint())
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    if let Some(claim) = &local_fresh_claim {
+        // Local completion after exhausted remote retries is limited to the
+        // original retained realization. Observe it before provisioning; an
+        // absent or changed owned scope requires separate reconciliation.
+        let prior = prior_operation_record
+            .as_ref()
+            .expect("claim came from the prior record");
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: claim.operation_id.clone(),
+                idempotency_key: claim.creation_idempotency_key.clone(),
+                intent_digest: claim.request_digest.clone(),
+                payload: DockerFoundationRequest::Inspect(prior.resources.clone()),
+            })
+            .map_err(provider_failure)?;
+        let observed = workspace_response(accept_foundation_response(response)?)?;
+        if !compute_instance_was_reused(&prior.resources, &observed)
+            || !codex_state_was_reused(&prior.resources, &observed)
+            || prior.resources.workspace_id != observed.workspace_id
+            || prior.resources.volume_ownership != observed.volume_ownership
+        {
+            return Err(HostControlError::destructive_refused().into());
+        }
+    }
     if let Some(record) = prior_operation_record.as_mut()
         && record.resources.pending_storage_predecessor.is_some()
     {
@@ -2918,6 +2953,7 @@ fn activate_for_project_with_configuration(
                 intent_digest: operation.claim.request_digest.clone(),
                 payload: ensure.clone(),
             },
+            operation.workspace.as_ref(),
             strong_network_control,
         ) {
             Ok(pinned) => pinned,
@@ -3127,6 +3163,8 @@ fn activate_for_project_with_configuration(
     }
     if let Some(fresh) = fresh {
         operation_record.fresh_claim = Some(fresh.claim);
+    } else if let Some(claim) = local_fresh_claim {
+        operation_record.fresh_claim = Some(claim);
     }
     if !prior_state.as_ref().is_some_and(|state| {
         state

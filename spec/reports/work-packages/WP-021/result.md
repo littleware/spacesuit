@@ -1703,3 +1703,69 @@ the verified build source exactly. The tracked worktree remains clean, the
 canonical amendment and evidence remain local/ignored, and the verified
 task-owned Linux test container was stopped and removed with its host source
 bind retained. No manual step remains for this native recovery fix.
+
+### Interrupted Fresh creation recovery (2026-09-20 UTC)
+
+The Windows qualification creation retained its exact compute and workspace,
+but native checkpoint resolution rejected retained resources. Reopening a
+provider also lost the previously recorded source checkpoint. Native recovery
+now restores that plan, verifies retained ownership and the original plan
+digest, and preserves the recorded commit when the remote branch moves.
+
+The environment record still named attempt 1 while the protected operation
+journal named attempt 3. An explicit local launch now uses the latest matching
+journaled claim after observing the original compute, workspace and Codex
+storage. It allocates neither a new creation nor another remote retry. Crossed
+source, request, operation, host, target, ownership and attempt identities are
+rejected. No wire contract, persistent field, dependency or process was added.
+
+The candidate's native `spacesuit launch --project $registeredProject --session
+fresh-890aa5c60705405768e154a48ed69aa8 --format json` exited 0. The Controller's
+receipt for the current attempt records `created`, attempt 3; claimed attempts
+remain exactly `[1, 2, 3]`. Its pending mutation is clear and native registration
+is confirmed. The original container and image were retained at environment
+generation 1, and the app server started at process generation 1. Workspace
+HEAD and a 42-byte task-owned sentinel remained unchanged. Every other running
+container retained its original identity and image. The installed normal CLI
+was not replaced by this isolated development candidate.
+
+Slack Web then exposed a separate presentation gap: the Hub stopped observing
+an uncertain creation after retries were exhausted. Its coordinator now polls
+the same saved request and idempotency key. A persisted third-attempt regression
+fails before this change and passes after it: a later exact `created` receipt
+advances the same job to Connecting without another attempt, attachment,
+Codex thread or model turn.
+
+A local AMD64 development Hub image, built from this source over the existing
+Wolfi runtime image, then changed the original Slack Web conversation from
+uncertain to Ready. Before ordinary input, it had one blank attachment and no
+Codex thread. The first subsequent message read only the retained sentinel;
+Slack returned its exact text, 42-byte count and independently matching SHA-256.
+The same creation produced one Codex thread and one succeeded job, with no
+active turn or remaining creation job. The sentinel and every environment
+container remained unchanged. The previous Hub image was restored after this
+test. The local development image is not a frozen release artifact.
+
+Validation:
+
+- `cargo test --locked --package spacesuit-cli fresh -- --nocapture`:
+  9 passed. `cargo test --locked --package spacesuit-provider-docker --lib
+  --quiet`: 173 passed, one existing ignore. Both checkpoint regressions and
+  the latest-journaled-attempt regression were first observed failing.
+- `cargo test --locked --workspace --all-targets --all-features --quiet`:
+  Windows 976 passed, 16 existing ignores. The same command with `--offline
+  --target-dir /src/target` in the existing Linux test container passed 1,068
+  tests with 16 existing ignores.
+- `cargo clippy --locked --workspace --all-targets --all-features -- -D
+  warnings` passed on Windows and, with the same offline/target arguments,
+  Linux. `cargo fmt --all --check` and `git diff --check` passed.
+- Linux `cargo test --offline --locked --target-dir /src/target --package
+  spacesuit-radio --lib uncertain_fresh_observation -- --nocapture`: failed
+  because no observation was queued before the fix; passed after it.
+- Full trusted preimplementation validation passed at base `ac61b54`
+  (371,471 ms). The PR records final canonical validation against its immutable
+  head. Release artifact qualification remains separate.
+
+This increment does not accept G8R, G10 or G9. The remaining interruption and
+deletion cells, client handover, physical platform matrix and release gates
+remain open.
