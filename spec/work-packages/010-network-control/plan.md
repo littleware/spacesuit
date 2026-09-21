@@ -165,6 +165,12 @@ interface contract. Advance
 the existing private native controller version to 1.7 for managed replacement
 of old resident code.
 
+The existing admission heartbeat schedules at most one read-only inspection
+every 30 seconds and revokes admission on mismatch, failure or an inspection
+that exceeds 30 seconds. Run that inspection on a joined worker thread so a
+Docker call cannot starve the existing three-second heartbeat lease. Reuse the
+same namespace and kernel inspectors, with no new resident process or store.
+
 Expected footprint is four existing production Rust files (Docker provider,
 network contract/verification, native foundation/controller), their existing
 test surfaces and the network guide, roughly 250-400 production lines changed.

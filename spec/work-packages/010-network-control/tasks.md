@@ -116,3 +116,4 @@ plan_ref: spec/work-packages/010-network-control/plan.md
   4. Prove valid runtime variation, invalid paths, current evidence and mismatch rejection; run live owned strong-mode checks and all package commands, then commit, validate and merge the focused correction.
 - Definition of done:
   - Default-deny admission accepts valid discovered runtime layouts and still rejects an ungoverned or changed path. No fixed interface name/count, new public receipt field, service, store or dependency is introduced; physical Mac replay remains explicitly unproven here.
+- Result: Source correction, focused cases, Windows live strong-mode replay, workspace tests and strict Clippy pass on 2026-09-21. Committed-source validation and the focused merge follow; consolidated native installation and physical Mac replay remain separate. See spec/reports/work-packages/WP-010/result.md.

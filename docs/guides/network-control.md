@@ -48,6 +48,13 @@ Spacesuit does not add a persistent policy sidecar or weaken the denial. Loss
 of the controller, resolver, gateway, inspector, or health path leaves the
 kernel or provider data plane default-deny or removes connectivity.
 
+Spacesuit discovers the runtime's interfaces and IPv4/IPv6 routes. It identifies
+loopback by its kernel type and the project interface by its owned Docker
+endpoint, so interface names and counts may differ across machines. Extra
+interfaces are allowed only while down, without addresses or routes. Admission
+records the actual inventory and checks it again before work starts and during
+monitoring; a meaningful change requires fresh admission.
+
 ## Declare the route, not just the hostname
 
 An egress route names one destination, one or more protocols, and the exact

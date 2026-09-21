@@ -1072,6 +1072,7 @@ impl NetworkPolicyPlan {
     pub fn enforcement_program_digest(&self) -> Result<Digest, NetworkError> {
         Digest::of_json(&serde_json::json!({
             "policyId": &self.policy_id,
+            "interfaceInventoryDigest": &self.interface_inventory_digest,
             "rules": &self.rules,
             "privateControlIngress": &self.private_control_ingress,
             "enforcementPlacement": self.enforcement_placement,

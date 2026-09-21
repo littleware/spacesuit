@@ -2638,6 +2638,16 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     ));
     cleanup.track(&networked.resources);
     networked.receipt.validate_for(&policy).unwrap();
+    assert_ne!(
+        networked.receipt.observed_interface_inventory_digest,
+        policy.interface_inventory_digest
+    );
+    let mut changed_policy = policy.clone();
+    changed_policy.interface_inventory_digest = Digest::of_text("different-interface-policy");
+    assert!(networked.receipt.validate_for(&changed_policy).is_err());
+    let mut old_receipt = networked.receipt.clone();
+    old_receipt.observed_rule_digest = Digest::of_text("previous-enforcement-program");
+    assert!(old_receipt.validate_for(&policy).is_err());
     assert_eq!(networked.receipt.realized_private_control_ingress.len(), 1);
     assert_eq!(
         network_member_names(
@@ -2758,6 +2768,22 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     assert_eq!(before_admission.status, ProviderStatus::Failed);
 
     let mut admission = AdmissionSupervisor::from_journal(journal.records());
+    let mut crossed_inventory = networked.clone();
+    crossed_inventory
+        .receipt
+        .observed_interface_inventory_digest = Digest::of_text("another-namespace-inventory");
+    assert!(
+        provider
+            .open_operational_network_admission(
+                Id::new("reject-crossed-inventory").unwrap(),
+                &crossed_inventory,
+                services.health_handle(),
+                &mut admission,
+                &mut journal,
+            )
+            .is_err()
+    );
+    assert!(!admission.allows(WorkloadGate::Codex));
     provider
         .open_operational_network_admission(
             Id::new("open-wp010-admission").unwrap(),
@@ -3174,8 +3200,50 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     cleanup_b.finish();
 
     hub_identity_a.finish();
-    drop(services);
-    let stopped_deadline = Instant::now() + Duration::from_secs(6);
+    let changed_inventory = Command::new("docker")
+        .args([
+            "--context",
+            &cleanup.context,
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--name",
+            &format!("spacesuit-wp010-inventory-change-{serial}"),
+            "--label",
+            &format!("dev.spacesuit.owner={}", cleanup.owner),
+            "--label",
+            &format!("dev.spacesuit.creation-nonce={}", cleanup.nonce),
+            "--network",
+            &format!("container:{}", networked.resources.container_name),
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "NET_ADMIN",
+            "--security-opt",
+            "no-new-privileges",
+            "--memory",
+            "128m",
+            "--pids-limit",
+            "64",
+            "--user",
+            "0",
+            "--read-only",
+            "--entrypoint",
+            "/bin/sh",
+            image.as_str(),
+            "-eu",
+            "-c",
+            "ip link add spacesuit-test type dummy; ip link set spacesuit-test up",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        changed_inventory.status.success(),
+        "{}",
+        String::from_utf8_lossy(&changed_inventory.stderr)
+    );
+    let stopped_deadline = Instant::now() + Duration::from_secs(65);
     while Instant::now() < stopped_deadline
         && docker_container_running(&cleanup.context, &networked.resources.container_name)
     {
@@ -3198,6 +3266,8 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         ));
     }
     assert!(!admission.allows(WorkloadGate::Codex));
+    assert!(services.is_healthy());
+    drop(services);
     let mut scopes = vec![
         DockerCleanupScope::Compute,
         DockerCleanupScope::Workspace,
@@ -3634,7 +3704,7 @@ fn connect_agent_session_from_hub(
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()
         .expect("Hub environment SSH starts");
     let reader = child.stdout.take().expect("Hub SSH stdout is piped");

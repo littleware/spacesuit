@@ -411,7 +411,6 @@ impl NetworkReceipt {
         let exact = self.policy_id == policy.policy_id
             && self.provider == policy.provider
             && self.observed_rule_digest == policy.enforcement_program_digest()?
-            && self.observed_interface_inventory_digest == policy.interface_inventory_digest
             && self.observed_topology == policy.topology
             && self.topology_digest == policy.topology_digest()?
             && self.admission_binding.gate_state == AdmissionGateState::Closed
@@ -562,9 +561,6 @@ pub fn verify_network_containment(
     if inputs.receipt.validate_for(policy).is_err() {
         blocking.insert(ContainmentBlockingReason::RealizationMismatch);
     }
-    if inputs.receipt.observed_interface_inventory_digest != policy.interface_inventory_digest {
-        blocking.insert(ContainmentBlockingReason::InterfaceInventoryIncomplete);
-    }
     if inputs.receipt.observed_topology != policy.topology {
         blocking.insert(ContainmentBlockingReason::ControlPlaneTopologyMismatch);
     }
@@ -687,7 +683,7 @@ pub fn verify_network_containment(
         component_set_digest: inputs.component_set_digest,
         authority_report_digest: eligibility.authority_report_digest.clone(),
         origin_inventory_digest: policy.origin_inventory_digest()?,
-        interface_inventory_digest: policy.interface_inventory_digest.clone(),
+        interface_inventory_digest: inputs.receipt.observed_interface_inventory_digest.clone(),
         enforcement_program_digest: policy.enforcement_program_digest()?,
         topology_digest: policy.topology_digest()?,
         network_namespace_identity_digest: binding.network_namespace_identity_digest.clone(),
@@ -801,7 +797,8 @@ impl NetworkVerification {
             && containment.authority_report_digest
                 == policy.input.containment_eligibility.authority_report_digest
             && containment.origin_inventory_digest == policy.origin_inventory_digest()?
-            && containment.interface_inventory_digest == policy.interface_inventory_digest
+            && containment.interface_inventory_digest
+                == receipt.observed_interface_inventory_digest
             && containment.enforcement_program_digest == policy.enforcement_program_digest()?
             && containment.topology_digest == receipt.topology_digest
             && containment.network_namespace_identity_digest
