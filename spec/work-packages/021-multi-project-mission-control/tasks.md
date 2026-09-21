@@ -26,6 +26,15 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
   - The package is eligible and every new authority seam has one provider, contract, and test intent.
 
 ### T002 - Implement the authenticated agent-session boundary
+
+Issue 113's owner-authorized correction retains an explicitly offered one-time
+command approval when the native request also offers an optional persistent
+execution rule. Send only `accept` for the exact pending request. Preserve
+additional-permission/network-expansion denial, unchanged outer authority and
+single-use resolution. TC-CON-RADIO-001 and TC-SEC-RADIO-001 cover acceptance,
+rule-only denial and consumed-request replay; the physical result is recorded
+in the WP-014 issue 113 report without claiming a newly qualified runtime cell.
+
 - Depends on: [T001]
 - Impacts:
   - Requirements: [FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS]
@@ -411,6 +420,17 @@ Fresh has its own bounded preparation and settlement below.
   - Failure and strong-network journeys preserve their declared capability and blast-radius invariants.
 
 ### T007 - Qualify the complete control plane and submit gates
+
+The owner-directed PR 119 review integrates the physically exercised OrbStack
+discovery and T002 approval corrections under this existing control-plane
+qualification. TC-ACC-BACKEND-DOCKER-001 checks the selected runtime using the
+corroborated community-engine/OrbStack identity and still rejects mismatched
+products. The changes remain in the existing provider/driver functions and add
+no component, dependency, interface or durable state. Validate the integrated
+head before merge and retain the historical Mac evidence in the WP-014 issue
+113 report; do not treat that evidence as a replay of later main changes or as
+closure of the remaining Mac failures and manual cells.
+
 - Depends on: [T006]
 - Impacts:
   - Requirements: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]

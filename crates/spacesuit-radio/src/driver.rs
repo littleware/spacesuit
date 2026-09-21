@@ -4137,10 +4137,17 @@ impl NativeCodexDriver {
         }
         let event = match method {
             "item/commandExecution/requestApproval" => {
+                // A proposed rule is an optional alternative to accepting this command once.
+                // Radio only sends `accept`, never an execution-policy amendment.
+                let accepts_once = params
+                    .get("availableDecisions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|decisions| decisions.iter().any(|decision| decision == "accept"));
                 if params.get("additionalPermissions").is_some_and(not_null)
-                    || params
+                    || (params
                         .get("proposedExecpolicyAmendment")
                         .is_some_and(not_null)
+                        && !accepts_once)
                     || params
                         .get("proposedNetworkPolicyAmendments")
                         .is_some_and(not_null)
@@ -7659,6 +7666,97 @@ mod tests {
         };
         assert_eq!(emitted.as_str(), text);
         request_ref
+    }
+
+    // FR-RADIO-004-AGENT-DRIVER / TC-CON-RADIO-001: a one-time decision must
+    // not adopt the optional execution rule advertised by a native approval request.
+    #[test]
+    fn command_approval_accepts_once_without_adopting_a_proposed_rule() {
+        let (mut driver, state, target) = home_pending_driver();
+        let mut request = home_approval_request(1, "Run the verification command once?");
+        request["params"]["proposedExecpolicyAmendment"] = json!(["/workspace/verify"]);
+        request["params"]["availableDecisions"] = json!([
+            "accept",
+            {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["/workspace/verify"]}},
+            "decline"
+        ]);
+        let event = driver.process_server_request(request).unwrap().unwrap();
+        let DriverEvent::InnerApprovalRequest { request_ref, .. } = event.event else {
+            panic!("expected an eligible one-time approval");
+        };
+        assert!(state.lock().unwrap().outbound.is_empty());
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_some()
+        );
+        driver
+            .resolve_approval(
+                &id("approve-command-once"),
+                &target,
+                &request_ref,
+                crate::ApprovalDecision::ApproveWithinFrozenPlan,
+            )
+            .unwrap();
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![json!({"id":1,"result":{"decision":"accept"}})]
+        );
+        let replay = driver
+            .resolve_approval(
+                &id("replay-command-approval"),
+                &target,
+                &request_ref,
+                crate::ApprovalDecision::ApproveWithinFrozenPlan,
+            )
+            .unwrap();
+        assert!(matches!(
+            replay.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Stale,
+                ..
+            }
+        ));
+        assert_eq!(state.lock().unwrap().outbound.len(), 1);
+    }
+
+    // TC-SEC-RADIO-001: an optional rule never authorizes additional grants,
+    // and Radio cannot substitute a persistent-rule decision for `accept`.
+    #[test]
+    fn command_approval_keeps_rule_and_permission_expansions_closed() {
+        for fields in [
+            json!({}),
+            json!({"availableDecisions": null}),
+            json!({"availableDecisions": ["acceptForSession", "decline"]}),
+            json!({"availableDecisions": [{"acceptWithExecpolicyAmendment": {
+                "execpolicy_amendment": ["/workspace/verify"]
+            }}, "decline"]}),
+            json!({"availableDecisions": ["accept", "decline"],
+                "additionalPermissions": {"network": true}}),
+            json!({"availableDecisions": ["accept", "decline"],
+                "proposedNetworkPolicyAmendments": [{"action": "allow", "host": "example.test"}]}),
+        ] {
+            let (mut driver, state, _) = home_pending_driver();
+            let mut request = home_approval_request(1, "Review this command");
+            request["params"]["proposedExecpolicyAmendment"] = json!(["/workspace/verify"]);
+            request["params"]
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let event = driver.process_server_request(request).unwrap().unwrap();
+            assert!(matches!(
+                event.event,
+                DriverEvent::ServerRequestResult {
+                    state: crate::DriverServerRequestState::Denied,
+                    ..
+                }
+            ));
+            assert!(driver.pending.is_empty());
+            assert_eq!(
+                state.lock().unwrap().outbound,
+                vec![json!({"id":1,"result":{"decision":"decline"}})]
+            );
+        }
     }
 
     fn quiescence_reply(request: u64, status: Value, turns: Value) -> Value {

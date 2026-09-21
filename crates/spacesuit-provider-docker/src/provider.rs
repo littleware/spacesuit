@@ -4180,7 +4180,11 @@ done
             || !ordinary_fact(&info.os_type)
             || !ordinary_fact(&info.architecture)
             || !ordinary_fact(&info.driver)
-            || !target_product_matches(self.target.product(), &version.platform.name)
+            || !target_product_matches(
+                self.target.product(),
+                &version.platform.name,
+                &info.operating_system,
+            )
             || version.version != info.server_version
             || !same_engine_platform(
                 &version.operating_system,
@@ -14570,11 +14574,19 @@ fn native_host_cell() -> Result<(DockerHostOperatingSystem, DockerHostArchitectu
     Ok((operating_system, architecture))
 }
 
-fn target_product_matches(product: crate::DockerProduct, platform_name: &str) -> bool {
+fn target_product_matches(
+    product: crate::DockerProduct,
+    platform_name: &str,
+    operating_system: &str,
+) -> bool {
     let platform_name = platform_name.to_ascii_lowercase();
     match product {
         crate::DockerProduct::DockerDesktop => platform_name.contains("docker desktop"),
-        crate::DockerProduct::OrbStack => platform_name.contains("orbstack"),
+        crate::DockerProduct::OrbStack => {
+            platform_name.contains("orbstack")
+                || (platform_name == "docker engine - community"
+                    && operating_system.eq_ignore_ascii_case("OrbStack"))
+        }
     }
 }
 
@@ -15372,7 +15384,7 @@ mod tests {
         parse_default_remote_resolution, parse_explicit_remote_resolution, parse_result_file_stat,
         parse_result_names, parse_snapshotter, radio_result_child_path, radio_result_path,
         recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
-        same_engine_platform, shortest_environment_container_name,
+        same_engine_platform, shortest_environment_container_name, target_product_matches,
     };
 
     #[test]
@@ -19698,6 +19710,52 @@ mod tests {
         assert!(same_engine_platform("linux", "arm64", "linux", "aarch64"));
         assert!(!same_engine_platform("linux", "amd64", "windows", "x86_64"));
         assert!(!same_engine_platform("linux", "amd64", "linux", "mips64"));
+    }
+
+    #[test]
+    // TC-ACC-BACKEND-DOCKER-001: discovery requires evidence for the explicitly
+    // selected runtime; a generic community engine alone cannot select OrbStack.
+    fn runtime_discovery_requires_selected_product_evidence() {
+        for (product, platform, operating_system, expected) in [
+            (DockerProduct::OrbStack, "OrbStack", "OrbStack", true),
+            (
+                DockerProduct::OrbStack,
+                "Docker Engine - Community",
+                "OrbStack",
+                true,
+            ),
+            (
+                DockerProduct::OrbStack,
+                "Docker Engine - Community",
+                "Ubuntu 24.04",
+                false,
+            ),
+            (DockerProduct::OrbStack, "unknown", "OrbStack", false),
+            (
+                DockerProduct::OrbStack,
+                "Docker Desktop 4.91.0",
+                "OrbStack",
+                false,
+            ),
+            (
+                DockerProduct::DockerDesktop,
+                "Docker Desktop 4.91.0",
+                "Docker Desktop",
+                true,
+            ),
+            (
+                DockerProduct::DockerDesktop,
+                "Docker Engine - Community",
+                "OrbStack",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                target_product_matches(product, platform, operating_system),
+                expected,
+                "{product:?}: {platform}, {operating_system}",
+            );
+        }
     }
 
     #[test]
