@@ -31,9 +31,8 @@ use super::{
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
-// Older residents reconcile the removed Hub profile registry. The existing
-// managed upgrade path must replace them before delegating Radio activation.
-const CONTROLLER_CONTRACT_VERSION: &str = "1.6.0";
+// Replace residents that cannot bind admission to the actual interface inventory.
+const CONTROLLER_CONTRACT_VERSION: &str = "1.7.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);

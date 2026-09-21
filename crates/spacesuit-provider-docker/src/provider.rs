@@ -155,6 +155,7 @@ const CODEX_MANAGED_REQUIREMENTS_STATE: &str = "/var/lib/spacesuit/codex-require
 const MAX_CODEX_MANAGED_REQUIREMENTS_BYTES: usize = 64 * 1024;
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
 const ADMISSION_HEARTBEAT: Duration = Duration::from_millis(500);
+const ADMISSION_INSPECTION_INTERVAL: Duration = Duration::from_secs(30);
 const ADMISSION_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn bounded_lifecycle_observation<T, E>(
@@ -1335,20 +1336,21 @@ fn declared_dns_destination(policy: &NetworkPolicyPlan, destination: &DnsName) -
 }
 
 fn start_admission_heartbeat(
+    target: DockerTarget,
     execution_context: &str,
-    container_name: &str,
-    private_engine_name: Option<&str>,
-    epoch: &str,
+    pending: PendingNetworkAdmission,
     permit: AdmissionPermit,
     service_health: HostPolicyServiceHealth,
 ) -> Result<ActiveNetworkAdmission, ProviderFailure> {
+    let container_name = &pending.workspace.resources.container_name;
+    let epoch = pending.request.admission.admission_nonce_digest.to_string();
     let arguments = strings([
         "--context",
         execution_context,
         "container",
         "attach",
         "--sig-proxy=false",
-        container_name,
+        container_name.as_str(),
     ]);
     let mut child = native_docker_command(&arguments)
         .map_err(|_| provider_contract())?
@@ -1365,12 +1367,21 @@ fn start_admission_heartbeat(
     let worker_healthy = Arc::clone(&healthy);
     let worker_stopping = Arc::clone(&stopping);
     let worker_permit = permit.clone();
-    let worker_epoch = epoch.to_owned();
-    let private_engine_name = private_engine_name.map(str::to_owned);
+    let worker_epoch = epoch.clone();
+    let private_engine_name = pending
+        .workspace
+        .resources
+        .private_engine
+        .as_ref()
+        .map(|engine| engine.container_name.clone());
     let execution_context = execution_context.to_owned();
     let worker = thread::spawn(move || {
         let stdout_reader = drain_admission_output(stdout);
         let stderr_reader = drain_admission_output(stderr);
+        // Inspect off the heartbeat thread: Docker latency must not starve the
+        // three-second lease. At most one bounded inspection is in flight.
+        let mut inspection: Option<thread::JoinHandle<Result<(), ProviderFailure>>> = None;
+        let mut inspection_deadline = Instant::now() + ADMISSION_INSPECTION_INTERVAL;
         let mut connected = write_admission_line(&mut stdin, "open", &worker_epoch).is_ok();
         while connected
             && !worker_stopping.load(Ordering::Acquire)
@@ -1380,10 +1391,32 @@ fn start_admission_heartbeat(
             thread::sleep(ADMISSION_HEARTBEAT);
             connected = child.try_wait().is_ok_and(|status| status.is_none())
                 && write_admission_line(&mut stdin, "heartbeat", &worker_epoch).is_ok();
+            if inspection.as_ref().is_some_and(|job| job.is_finished()) {
+                connected &= inspection
+                    .take()
+                    .unwrap()
+                    .join()
+                    .is_ok_and(|result| result.is_ok());
+                inspection_deadline = Instant::now() + ADMISSION_INSPECTION_INTERVAL;
+            } else if Instant::now() >= inspection_deadline {
+                if inspection.is_some() {
+                    connected = false;
+                } else {
+                    let mut inspector = DockerFoundationProvider::new(target.clone());
+                    inspector.execution_context = Id::new(execution_context.clone()).unwrap();
+                    let pending = pending.clone();
+                    inspection = Some(thread::spawn(move || {
+                        inspector.verify_active_network_inventory(&pending)
+                    }));
+                    inspection_deadline = Instant::now() + ADMISSION_INSPECTION_INTERVAL;
+                }
+            }
         }
-        if connected {
+        if child.try_wait().is_ok_and(|status| status.is_none()) {
             let _ = write_admission_line(&mut stdin, "close", &worker_epoch);
         }
+        worker_permit.revoke();
+        worker_healthy.store(false, Ordering::Release);
         drop(stdin);
         let deadline = Instant::now() + Duration::from_secs(1);
         while Instant::now() < deadline {
@@ -1413,12 +1446,13 @@ fn start_admission_heartbeat(
                 let _ = command.run();
             }
         }
-        worker_permit.revoke();
-        worker_healthy.store(false, Ordering::Release);
+        if let Some(inspection) = inspection {
+            let _ = inspection.join();
+        }
     });
     Ok(ActiveNetworkAdmission {
         permit,
-        epoch: epoch.to_owned(),
+        epoch,
         healthy,
         stopping,
         worker: Some(worker),
@@ -1869,6 +1903,34 @@ impl DockerFoundationProvider {
         Ok(observed)
     }
 
+    fn verify_active_network_inventory(
+        &mut self,
+        pending: &PendingNetworkAdmission,
+    ) -> Result<(), ProviderFailure> {
+        let (namespace, interfaces) =
+            self.inspect_network_namespace(&pending.expected, &pending.request)?;
+        let receipt = &pending.workspace.receipt;
+        if namespace != receipt.admission_binding.network_namespace_identity_digest
+            || interfaces != receipt.observed_interface_inventory_digest
+        {
+            return Err(provider_contract());
+        }
+        let output = self.run_network_helper(
+            &pending.expected,
+            &pending.request,
+            "inspector",
+            true,
+            "/usr/sbin/nft",
+            &["--json", "list", "ruleset"],
+        )?;
+        let ruleset: serde_json::Value =
+            serde_json::from_slice(&output.stdout).map_err(|_| provider_contract())?;
+        if digest_json(&ruleset)? != receipt.admission_binding.kernel_program_digest {
+            return Err(provider_contract());
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn activate_network_admission(
         &mut self,
@@ -1908,13 +1970,12 @@ impl DockerFoundationProvider {
             .open(operation_id, now.to_string(), &current, &evidence, journal)
             .map_err(|_| provider_contract())?;
         let active = start_admission_heartbeat(
+            self.target.clone(),
             self.execution_context.as_str(),
-            &observed.container_name,
-            observed
-                .private_engine
-                .as_ref()
-                .map(|engine| engine.container_name.as_str()),
-            binding.admission_nonce_digest.as_str(),
+            self.pending_network_admissions
+                .get(&observed.container_name)
+                .cloned()
+                .ok_or_else(provider_contract)?,
             permit,
             service_health,
         )?;
@@ -8306,51 +8367,56 @@ done
         expected: &ExpectedWorkspace,
         request: &EnsureNetworkedWorkspaceRequest,
     ) -> Result<(Digest, Digest), ProviderFailure> {
-        let namespace = self.run_read_only_network_helper(
+        let primary = self
+            .observe_container(&expected.container_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .filter(|primary| primary.state.running && expected.container_matches(primary, false))
+            .ok_or_else(provider_contract)?;
+        let network = expected.network.as_ref().ok_or_else(provider_contract)?;
+        let endpoint = primary
+            .network_settings
+            .networks
+            .get(&network.name)
+            .ok_or_else(provider_contract)?;
+        let inventory = self.run_read_only_network_helper(
             expected,
             request,
-            "namespace",
-            "/usr/bin/readlink",
-            &["/proc/self/ns/net"],
+            "inventory",
+            "/bin/sh",
+            &[
+                "-eu",
+                "-c",
+                concat!(
+                    "/usr/bin/readlink /proc/self/ns/net\n",
+                    "/usr/sbin/ip -json address show\n",
+                    "/usr/sbin/ip -4 -json route show table all\n",
+                    "/usr/sbin/ip -6 -json route show table all\n",
+                ),
+            ],
         )?;
-        let namespace = std::str::from_utf8(&namespace.stdout)
-            .map_err(|_| provider_contract())?
-            .trim();
-        if !namespace.starts_with("net:[")
-            || !namespace.ends_with(']')
-            || !namespace[5..namespace.len() - 1]
-                .bytes()
-                .all(|byte| byte.is_ascii_digit())
+        let output = std::str::from_utf8(&inventory.stdout).map_err(|_| provider_contract())?;
+        let (namespace, observations) = output.split_once('\n').ok_or_else(provider_contract)?;
+        if namespace
+            .strip_prefix("net:[")
+            .and_then(|value| value.strip_suffix(']'))
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_none_or(|inode| inode == 0)
         {
             return Err(provider_contract());
         }
-        let interfaces = self.run_read_only_network_helper(
-            expected,
-            request,
-            "interfaces",
-            "/usr/sbin/ip",
-            &["-json", "address", "show"],
-        )?;
-        let routes = self.run_read_only_network_helper(
-            expected,
-            request,
-            "routes",
-            "/usr/sbin/ip",
-            &["-json", "route", "show", "table", "all"],
-        )?;
-        let interfaces: serde_json::Value =
-            serde_json::from_slice(&interfaces.stdout).map_err(|_| provider_contract())?;
-        let routes: serde_json::Value =
-            serde_json::from_slice(&routes.stdout).map_err(|_| provider_contract())?;
-        validate_interface_inventory(&interfaces, &routes)?;
-        let _raw_observation_digest = Digest::of_json(&json!({
-            "interfaces": interfaces,
-            "routes": routes,
-        }))
-        .map_err(|_| provider_contract())?;
+        let observations = serde_json::Deserializer::from_str(observations)
+            .into_iter::<serde_json::Value>()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| provider_contract())?;
+        let [interfaces, ipv4_routes, ipv6_routes] = observations.as_slice() else {
+            return Err(provider_contract());
+        };
         Ok((
             Digest::of_text(namespace),
-            local_interface_inventory_digest(),
+            observed_interface_inventory_digest(interfaces, ipv4_routes, ipv6_routes, endpoint)?,
         ))
     }
 
@@ -10468,9 +10534,9 @@ fn compile_nftables_program(
         .expect("writing a string cannot fail");
     }
     for declaration in [
-        "add rule inet spacesuit input_filter iifname \"lo\" accept",
+        "add rule inet spacesuit input_filter meta iiftype loopback accept",
         "add rule inet spacesuit input_filter ct state established,related accept",
-        "add rule inet spacesuit output_filter oifname \"lo\" accept",
+        "add rule inet spacesuit output_filter meta oiftype loopback accept",
         "add rule inet spacesuit output_filter ct state established,related accept",
     ] {
         writeln!(program, "{declaration}").expect("writing a string cannot fail");
@@ -10693,30 +10759,200 @@ fn validate_observed_ruleset(
     }
 }
 
-fn validate_interface_inventory(
+fn observed_interface_inventory_digest(
     interfaces: &serde_json::Value,
-    routes: &serde_json::Value,
-) -> Result<(), ProviderFailure> {
+    ipv4_routes: &serde_json::Value,
+    ipv6_routes: &serde_json::Value,
+    endpoint: &ContainerNetworkEndpoint,
+) -> Result<Digest, ProviderFailure> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let primary_ipv4 = endpoint
+        .ip_address
+        .parse::<Ipv4Addr>()
+        .map_err(|_| provider_contract())?;
+    let primary_ipv6 = (!endpoint.global_ipv6_address.is_empty())
+        .then(|| {
+            endpoint
+                .global_ipv6_address
+                .parse::<Ipv6Addr>()
+                .map_err(|_| provider_contract())
+        })
+        .transpose()?;
+    let mac_parts: Vec<_> = endpoint.mac_address.split(':').collect();
+    if endpoint.network_id.is_empty()
+        || endpoint.endpoint_id.is_empty()
+        || mac_parts.len() != 6
+        || mac_parts
+            .iter()
+            .any(|part| part.len() != 2 || !part.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(provider_contract());
+    }
     let interfaces = interfaces.as_array().ok_or_else(provider_contract)?;
-    let routes = routes.as_array().ok_or_else(provider_contract)?;
-    let names: std::collections::BTreeSet<_> = interfaces
-        .iter()
-        .filter_map(|interface| interface.get("ifname").and_then(serde_json::Value::as_str))
-        .collect();
-    let valid = interfaces.len() == 2
-        && names.len() == 2
-        && names.contains("lo")
-        && names.iter().any(|name| *name != "lo")
-        && !routes.is_empty();
-    if valid {
-        Ok(())
-    } else {
-        Err(provider_contract())
+    let mut names = BTreeSet::new();
+    let mut indexes = BTreeSet::new();
+    let mut governed = BTreeSet::new();
+    let (mut loopbacks, mut primaries) = (0, 0);
+    for interface in interfaces {
+        let name = interface
+            .get("ifname")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(provider_contract)?;
+        let index = interface
+            .get("ifindex")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|index| *index > 0)
+            .ok_or_else(provider_contract)?;
+        if !names.insert(name) || !indexes.insert(index) {
+            return Err(provider_contract());
+        }
+        let flags = interface
+            .get("flags")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(provider_contract)?
+            .iter()
+            .map(|flag| flag.as_str().ok_or_else(provider_contract))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let link_type = interface
+            .get("link_type")
+            .and_then(serde_json::Value::as_str)
+            .filter(|kind| !kind.is_empty())
+            .ok_or_else(provider_contract)?;
+        let addresses = interface
+            .get("addr_info")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(provider_contract)?;
+        let parsed = addresses
+            .iter()
+            .map(|address| {
+                let ip = address
+                    .get("local")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|address| address.parse::<IpAddr>().ok())
+                    .ok_or_else(provider_contract)?;
+                let bits = match (
+                    address.get("family").and_then(serde_json::Value::as_str),
+                    ip,
+                ) {
+                    (Some("inet"), IpAddr::V4(_)) => 32,
+                    (Some("inet6"), IpAddr::V6(_)) => 128,
+                    _ => return Err(provider_contract()),
+                };
+                if address
+                    .get("prefixlen")
+                    .and_then(serde_json::Value::as_u64)
+                    .is_none_or(|prefix| prefix > bits)
+                {
+                    return Err(provider_contract());
+                }
+                Ok(ip)
+            })
+            .collect::<Result<BTreeSet<_>, ProviderFailure>>()?;
+        if parsed.len() != addresses.len()
+            || flags.contains("LOOPBACK") != (link_type == "loopback")
+        {
+            return Err(provider_contract());
+        }
+        if link_type == "loopback" {
+            if !flags.contains("UP")
+                || parsed.is_empty()
+                || parsed.iter().any(|ip| !ip.is_loopback())
+            {
+                return Err(provider_contract());
+            }
+            loopbacks += 1;
+            governed.insert(name);
+        } else if link_type == "ether"
+            && interface
+                .get("address")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|mac| mac.eq_ignore_ascii_case(&endpoint.mac_address))
+        {
+            if !flags.contains("UP")
+                || !parsed.contains(&IpAddr::V4(primary_ipv4))
+                || primary_ipv6.is_some_and(|ip| !parsed.contains(&IpAddr::V6(ip)))
+                || parsed.iter().any(|ip| match ip {
+                    IpAddr::V4(ip) => *ip != primary_ipv4,
+                    IpAddr::V6(ip) => Some(*ip) != primary_ipv6 && !ip.is_unicast_link_local(),
+                })
+            {
+                return Err(provider_contract());
+            }
+            primaries += 1;
+            governed.insert(name);
+        } else if flags.contains("UP") || !parsed.is_empty() {
+            return Err(provider_contract());
+        }
+    }
+    let ipv4_routes = ipv4_routes.as_array().ok_or_else(provider_contract)?;
+    let ipv6_routes = ipv6_routes.as_array().ok_or_else(provider_contract)?;
+    if loopbacks != 1
+        || primaries != 1
+        || ipv4_routes.is_empty()
+        || ipv4_routes
+            .iter()
+            .chain(ipv6_routes)
+            .any(|route| !route_uses_governed_links(route, &governed))
+    {
+        return Err(provider_contract());
+    }
+    let mut inventory = json!({
+        "network": endpoint.network_id, "endpoint": endpoint.endpoint_id,
+        "interfaces": interfaces, "ipv4Routes": ipv4_routes, "ipv6Routes": ipv6_routes,
+    });
+    normalize_network_inventory(&mut inventory);
+    Digest::of_json(&inventory).map_err(|_| provider_contract())
+}
+
+fn route_uses_governed_links(route: &serde_json::Value, governed: &BTreeSet<&str>) -> bool {
+    if !route.is_object() {
+        return false;
+    }
+    let device = route
+        .get("dev")
+        .map(|dev| dev.as_str().is_some_and(|name| governed.contains(name)));
+    let nexthops = route.get("nexthops").map(|hops| {
+        hops.as_array().is_some_and(|hops| {
+            !hops.is_empty()
+                && hops
+                    .iter()
+                    .all(|hop| route_uses_governed_links(hop, governed))
+        })
+    });
+    device != Some(false)
+        && nexthops != Some(false)
+        && (device == Some(true)
+            || nexthops == Some(true)
+            || matches!(
+                route.get("type").and_then(serde_json::Value::as_str),
+                Some("unreachable" | "blackhole" | "prohibit" | "throw")
+            ))
+}
+
+fn normalize_network_inventory(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(object) => {
+            for countdown in ["valid_life_time", "preferred_life_time", "expires"] {
+                object.remove(countdown);
+            }
+            for value in object.values_mut() {
+                normalize_network_inventory(value);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values.iter_mut() {
+                normalize_network_inventory(value);
+            }
+            values.sort_by_cached_key(serde_json::Value::to_string);
+        }
+        _ => {}
     }
 }
 
 #[must_use]
 pub fn local_interface_inventory_digest() -> Digest {
+    // Allowed functional roles, independently of the runtime's observed links.
     Digest::of_json(&json!({
         "provider": "docker",
         "topology": "one-owned-bridge",
@@ -10805,9 +11041,6 @@ fn network_receipt(
     realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
 ) -> Result<NetworkReceipt, ProviderFailure> {
     let policy = &request.plans.policy;
-    if observed_interface_inventory_digest != policy.interface_inventory_digest {
-        return Err(provider_contract());
-    }
     let topology_digest = policy.topology_digest().map_err(|_| provider_contract())?;
     let binding_digest = Digest::of_json(&json!({
         "policy": policy.policy_id,
@@ -10817,6 +11050,7 @@ fn network_receipt(
         "gateway": request.services.gateway_identity_digest,
         "resolver": request.services.resolver_identity_digest,
         "installer": installer_receipt_id,
+        "interfaceInventory": observed_interface_inventory_digest,
     }))
     .map_err(|_| provider_contract())?;
     let binding = NetworkNamespaceAdmissionBinding {
@@ -15213,6 +15447,8 @@ struct ContainerNetworkEndpoint {
     #[serde(rename = "GlobalIPv6Address")]
     global_ipv6_address: String,
     #[serde(default)]
+    mac_address: String,
+    #[serde(default)]
     gw_priority: i32,
     #[serde(default, deserialize_with = "null_default")]
     aliases: Vec<String>,
@@ -16486,6 +16722,7 @@ mod tests {
                         endpoint_id: "primary-endpoint-id".to_owned(),
                         ip_address: "198.18.0.2".to_owned(),
                         global_ipv6_address: String::new(),
+                        mac_address: "02:00:00:00:00:02".to_owned(),
                         gw_priority: 0,
                         aliases: vec![expected.container_name.clone()],
                     },
@@ -16594,6 +16831,166 @@ mod tests {
             container_output,
             network_output,
         )
+    }
+
+    fn interface_inventory_fixture() -> (
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+        ContainerNetworkEndpoint,
+    ) {
+        (
+            json!([
+                {"ifindex": 1, "ifname": "lo", "flags": ["LOOPBACK", "UP", "LOWER_UP"],
+                 "link_type": "loopback", "mtu": 65536,
+                 "addr_info": [{"family": "inet", "local": "127.0.0.1", "prefixlen": 8},
+                               {"family": "inet6", "local": "::1", "prefixlen": 128}]},
+                {"ifindex": 5, "ifname": "eth0", "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+                 "link_type": "ether", "address": "02:00:00:00:00:02", "mtu": 1500,
+                 "addr_info": [{"family": "inet", "local": "198.18.0.2", "prefixlen": 28,
+                                "valid_life_time": 3600, "preferred_life_time": 1800}]},
+                {"ifindex": 2, "ifname": "tunl0", "flags": ["NOARP"], "link_type": "ipip", "addr_info": []},
+                {"ifindex": 3, "ifname": "sit0", "flags": ["NOARP"], "link_type": "sit", "addr_info": []},
+                {"ifindex": 4, "ifname": "ip6tnl0", "flags": ["NOARP"], "link_type": "tunnel6", "addr_info": []}
+            ]),
+            json!([{"dst": "default", "gateway": "198.18.0.1", "dev": "eth0"},
+                   {"type": "local", "dst": "127.0.0.1", "dev": "lo", "table": "local"}]),
+            json!([{"type": "local", "dst": "::1", "dev": "lo", "table": "local"}]),
+            ContainerNetworkEndpoint {
+                network_id: "owned-network".to_owned(),
+                endpoint_id: "owned-endpoint".to_owned(),
+                ip_address: "198.18.0.2".to_owned(),
+                global_ipv6_address: String::new(),
+                mac_address: "02:00:00:00:00:02".to_owned(),
+                gw_priority: 0,
+                aliases: Vec::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn interface_inventory_discovers_roles_and_allows_inactive_runtime_links() {
+        let (mut interfaces, mut v4, mut v6, endpoint) = interface_inventory_fixture();
+        let original =
+            super::observed_interface_inventory_digest(&interfaces, &v4, &v6, &endpoint).unwrap();
+        assert_ne!(original, super::local_interface_inventory_digest());
+        for (old, new) in [("lo", "local0"), ("eth0", "project0")] {
+            for interface in interfaces.as_array_mut().unwrap() {
+                if interface["ifname"] == old {
+                    interface["ifname"] = json!(new);
+                }
+            }
+            for route in v4
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .chain(v6.as_array_mut().unwrap())
+            {
+                if route["dev"] == old {
+                    route["dev"] = json!(new);
+                }
+            }
+        }
+        assert!(
+            super::observed_interface_inventory_digest(&interfaces, &v4, &v6, &endpoint).is_ok()
+        );
+        interfaces.as_array_mut().unwrap().truncate(2);
+        assert!(
+            super::observed_interface_inventory_digest(&interfaces, &v4, &v6, &endpoint).is_ok()
+        );
+    }
+
+    #[test]
+    fn interface_inventory_rejects_ungoverned_or_inconsistent_paths() {
+        type Change = fn(
+            &mut serde_json::Value,
+            &mut serde_json::Value,
+            &mut serde_json::Value,
+            &mut ContainerNetworkEndpoint,
+        );
+        let cases: [Change; 13] = [
+            |links, _, _, _| links[2]["flags"] = json!(["UP"]),
+            |links, _, _, _| {
+                links[2]["addr_info"] =
+                    json!([{"family": "inet6", "local": "fe80::2", "prefixlen": 64}])
+            },
+            |_, routes, _, _| {
+                routes
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"dst": "default", "dev": "tunl0"}))
+            },
+            |_, _, routes, _| {
+                routes
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"dst": "default", "dev": "sit0"}))
+            },
+            |_, _, routes, _| {
+                routes
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"dst": "default", "nexthops": [{"dev": "ip6tnl0"}]}))
+            },
+            |links, _, _, _| links[2]["ifindex"] = json!(1),
+            |links, _, _, _| links[2]["ifname"] = json!("eth0"),
+            |links, _, _, _| links[1]["flags"] = json!(["UP", false]),
+            |links, _, _, _| links[1]["addr_info"][0]["family"] = json!("inet6"),
+            |links, _, _, _| links[1]["addr_info"][0]["prefixlen"] = json!(33),
+            |_, _, _, endpoint| endpoint.mac_address = "02:00:00:00:00:09".to_owned(),
+            |_, _, _, endpoint| endpoint.ip_address = "198.18.0.3".to_owned(),
+            |_, _, _, endpoint| endpoint.global_ipv6_address = "2001:db8::2".to_owned(),
+        ];
+        for (index, change) in cases.into_iter().enumerate() {
+            let (mut links, mut v4, mut v6, mut endpoint) = interface_inventory_fixture();
+            change(&mut links, &mut v4, &mut v6, &mut endpoint);
+            assert!(
+                super::observed_interface_inventory_digest(&links, &v4, &v6, &endpoint).is_err(),
+                "case {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn interface_inventory_hash_ignores_order_and_countdowns_but_binds_real_changes() {
+        let (mut links, mut v4, v6, mut endpoint) = interface_inventory_fixture();
+        let original =
+            super::observed_interface_inventory_digest(&links, &v4, &v6, &endpoint).unwrap();
+        links[1]["addr_info"][0]["valid_life_time"] = json!(3590);
+        links[1]["addr_info"][0]["preferred_life_time"] = json!(1790);
+        links[1]["flags"].as_array_mut().unwrap().reverse();
+        links.as_array_mut().unwrap().reverse();
+        v4.as_array_mut().unwrap().reverse();
+        assert_eq!(
+            original,
+            super::observed_interface_inventory_digest(&links, &v4, &v6, &endpoint).unwrap()
+        );
+        let baseline = links.clone();
+        links[3]["mtu"] = json!(1400);
+        assert_ne!(
+            original,
+            super::observed_interface_inventory_digest(&links, &v4, &v6, &endpoint).unwrap()
+        );
+        links = baseline;
+        v4[1]["gateway"] = json!("198.18.0.4");
+        assert_ne!(
+            original,
+            super::observed_interface_inventory_digest(&links, &v4, &v6, &endpoint).unwrap()
+        );
+        v4[1]["gateway"] = json!("198.18.0.1");
+        endpoint.endpoint_id = "replacement-endpoint".to_owned();
+        assert_ne!(
+            original,
+            super::observed_interface_inventory_digest(&links, &v4, &v6, &endpoint).unwrap()
+        );
+    }
+
+    #[test]
+    fn enforcement_program_binds_the_allowed_interface_policy() {
+        let mut policy = restart_policy();
+        let original = policy.enforcement_program_digest().unwrap();
+        policy.interface_inventory_digest = Digest::of_text("different-allowed-roles");
+        assert_ne!(original, policy.enforcement_program_digest().unwrap());
     }
 
     fn restart_policy() -> spacesuit_core::network_control::NetworkPolicyPlan {
@@ -17247,6 +17644,7 @@ mod tests {
                         endpoint_id: "radio-hub-endpoint-id".to_owned(),
                         ip_address: ipv4.to_string(),
                         global_ipv6_address: String::new(),
+                        mac_address: "02:00:00:00:00:03".to_owned(),
                         gw_priority: -1,
                         aliases: vec![alias.clone()],
                     },

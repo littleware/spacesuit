@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 level: contract
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, IFC-NETWORK-CONTROL-ENFORCEMENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -71,6 +71,18 @@ automated_by: []
    foreign members, subnet mismatch, or a restricted-policy label is rejected.
    Current compute and durable-volume contracts remain checked separately. Fresh creation
    remains exact and strong-mode binding/admission checks are unchanged.
+
+10. Discover runtime inventories containing the reported loopback, three down
+    tunnel links and primary link, as well as renamed loopback/primary links.
+    Prove kernel identity and the owned Docker endpoint determine roles.
+    Down unaddressed/unrouted extras pass; malformed, duplicate, active,
+    addressed, routed or unowned links fail. Include IPv4 and IPv6 routes.
+    Reordering and lifetime countdown changes preserve the observed digest;
+    meaningful link/address/route changes alter it. Prove the policy digest
+    changes enforcement identity, receipt identity binds the actual inventory,
+    containment verification binds that same observed digest, and old or
+    mismatched evidence cannot open admission. Match loopback firewall rules by
+    kernel type. Report the native Windows replay and Mac replay independently.
 
 ## Expected results
 

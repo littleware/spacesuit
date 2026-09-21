@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 implements: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-001]
 interfaces:
   provides: [IFC-NETWORK-CONTROL-ENFORCEMENT-001]
@@ -97,6 +97,14 @@ policy gateway and resolver processes.
    can never support `verified` containment.
 7. Discover and bind the provider-observed network-namespace identity,
    interfaces, attachments, routes, provider gateway, and resolver state.
+   Discover loopback by kernel type/flags and the primary link by the verified
+   owned Docker endpoint MAC/IP, never by fixed interface names or count. Permit
+   other links only when administratively down, address-free and route-free.
+   Inspect all IPv4/IPv6 route tables. Bind normalized actual inventory in the
+   receipt and verification, independently of the policy's allowed-role digest;
+   that policy digest is bound by the enforcement-program digest. Loopback
+   firewall rules match kernel interface type. Reinspect actual inventory before
+   admission and during monitoring; changed or unverifiable paths close the gate.
    Launch one digest-pinned short-lived setup container from the already
    selected project image with no workspace, secret,
    engine endpoint, device, or host namespace and only the required

@@ -260,3 +260,46 @@ or diagnostic helper remains. The small client check is ordinary saved Codex
 history, not retained evidence. Packaging outputs and the prior executable
 backup remain disposable local build/install artifacts. This correction does
 not extend G9, physical-macOS, or hostile-runtime qualification.
+
+## Issue 113 runtime interface correction (2026-09-21)
+
+Admission now discovers kernel loopback and the verified Docker endpoint
+without fixed interface names or counts. Extra links must be down, unaddressed
+and unrouted across both IP families. The existing v4 receipt binds the actual
+normalized inventory; allowed roles remain part of the compiled policy.
+Ordering and lifetime countdowns do not change identity. The existing
+heartbeat schedules one bounded background inspection at a time and revokes
+admission on changed or unverifiable namespace, interface or kernel state.
+There is no new resident process, store, dependency or public receipt field.
+
+Validation:
+
+- Full trusted pre-implementation validation passed at
+  `b2985d7b14141e002245e2c0d060b612794939ae`, base
+  `97d5e6d901e098bd70e3faeddce284b27ef97f58`, anchor generation 1,
+  enforcement root
+  `sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`;
+  exit 0, 361107 ms. Final committed-source validation is recorded in the PR.
+- `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`
+  passed. `cargo test --workspace --all-features --locked -j 2 --quiet`:
+  1,014 passed, zero failed, 16 existing external/opt-in cells ignored.
+- The new unit cases cover the reported OrbStack links, renamed loopback and
+  primary, inactive extras, IPv4/IPv6 routes including multipath, invalid
+  observations, mismatched Docker endpoints, normalization and real changes.
+- `cargo test -p spacesuit-provider-docker --test docker_foundation_smoke --locked -j 2 native_docker_enforces_the_network_policy_in_the_primary_namespace -- --ignored --exact --nocapture`
+  passed in 212.69 seconds on Docker Desktop `desktop-linux`. It proves repeat
+  admission, stop/start, policy/inventory mismatch rejection, current Radio SSH
+  sessions, allowed routes and DNS/IP/peer denials, service-loss shutdown,
+  shutdown after an extra interface is activated, and exact resource removal.
+- The live test used the fresh local Chainguard base built from this checkout
+  with `docker build --file images/base/Dockerfile --build-arg CODEX_RELEASE=tags/rust-v0.153.2 --tag spacesuit-base:issue113-network-20260921 --progress plain .`:
+  `sha256:3553e3305334b178251eb7f3347704b213583d7d718cca83a72b2c49a0245c97`.
+  Earlier cached-image attempts passed network admission but failed the Radio
+  handshake with obsolete session protocol code; their resources were removed
+  and temporary journals recycled. No registry publication is claimed.
+
+The live owner environment, Controller and Hub retained their immutable
+identities and start times. Native Windows installation is consolidated after
+the remaining issue 113 fixes. Physical Mac replay is still required; these
+Windows results do not qualify the Mac cell or close issue 113.
