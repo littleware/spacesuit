@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-13'
+updated: '2026-09-21'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -46,6 +46,38 @@ package update and rollback use the existing transactional platform setup,
 not a second host-controller subsystem.
 
 ## Architecture and design
+
+### Issue 113 failed network admission recovery (2026-09-21)
+
+Keep the exact resources already returned by workspace ensure when subsequent
+network setup fails. Return the existing partial status and workspace payload,
+close admission, and let native launch checkpoint the existing Docker operation
+record and failed environment state. Preserve known ownership and prior owned
+metadata without claiming successful initialization. Record admission-opening
+failure through the existing journal so it remains inspectable.
+
+Treat partial terminal outcomes as unresolved in recovery inspection. Settle a
+known failed network attempt only after retry or stop proves its recorded
+resources, using the existing receipt digest and terminal event. Keep unknown
+or unrelated attempts visible. Route failed environments through the existing
+ownership-checked stop/removal path; already stopped or absent compute must not
+prevent cleanup of its recorded owned resources. Full removal already removes
+the inert environment's journal after the fixed cleanup cascade.
+
+Expected footprint: the existing Docker provider, native runtime, core recovery
+inspection, and two existing operation integration files; approximately 200-350
+production Rust lines changed, adjacent tests and the existing recovery guide.
+No new service, process, dependency, persistent field, store or public schema.
+Use one owned synthetic project and a disposable image derived from the tested
+local base to inject network setup failure. Verify visible failed state and
+partial inspection, retained workspace/history on retry, settlement after proof,
+stop and removal, and rejection of crossed or absent ownership. Remove exact
+test resources and retain only concise outcomes in the existing WP-016 result.
+
+Run focused canonical checks and full trusted validation before implementation;
+then targeted tests, the live owned failure/recovery path, all package acceptance
+commands and final trusted validation before the separate PR and merge. Native
+installation follows the remaining issue fixes. Physical Mac replay is separate.
 
 ### 2026-09-13 runtime interruption recovery
 

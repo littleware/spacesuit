@@ -2,64 +2,16 @@
 type: feature-tasks
 feature_id: '016'
 title: Operations recovery and cleanup
-status: review
+status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-13'
+updated: '2026-09-21'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
 # Tasks: Operations recovery and cleanup
 
 ## Task list
-
-### T012 - Recover retained client services after runtime interruption
-- Depends on: ["T009", "T011"]
-- Impacts:
-  - Requirements: ["FR-HOST-CONTROL-006-OPERATIONS", "FR-HOST-CONTROL-009-RUNTIME-CONTROLLER"]
-  - Specs: ["SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER", "SPEC-BACKEND-DOCKER-001-PROVIDER"]
-  - Interfaces: ["IFC-HOST-CONTROL-RUNTIME-002", "IFC-BACKEND-DOCKER-PROVIDER-001"]
-  - Tests: ["TC-ACC-HOST-CONTROL-001", "TC-CON-HOST-CONTROL-002"]
-- Steps:
-  1. Record this owner-approved bounded amendment and pass full trusted validation before implementation.
-  2. Implement ordinary restart-policy adoption and bounded Controller readiness recovery through the existing exact retained lifecycle path, preserving stopped and restricted compute. Register Remote-only native launches with the already enabled Controller through the same local import and generation fences, without enabling or contacting Radio.
-  3. Run focused fault and ownership tests and disposable real SSH/Remote history continuity checks without deleting or failure-testing either user container.
-  4. Complete package acceptance, review and merge the PR, build/install the matching local executable and Controller image, and recover both original work environments without removal.
-- Definition of done:
-  - Runtime interruption no longer leaves an eligible running environment without SSH/Codex services; intentional stops and every original retained state boundary remain intact, with unproven phone/platform cells stated explicitly.
-
-### T007 - Align deletion and reconnect with the selected project lifecycle
-- Depends on: ["T006"]
-- Impacts:
-  - Requirements: ["FR-HOST-CONTROL-002-LIFECYCLE", "FR-HOST-CONTROL-004-DURABILITY", "FR-WORKSPACE-003-DURABILITY", "FR-PROJECTIONS-005-REFRESH"]
-  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS", "SPEC-WORKSPACE-001-MANAGED", "SPEC-BACKEND-DOCKER-001-PROVIDER"]
-  - Interfaces: ["IFC-CONFIGURATION-POLICY-PLAN-001", "IFC-BACKEND-DOCKER-PROVIDER-001"]
-  - Tests: ["TC-ACC-HOST-CONTROL-001", "TC-ACC-PROJECTIONS-001"]
-- Steps:
-  1. Record the approved default, storage choice, exact migration/replacement semantics, and current-config connection contract; pass full trusted validation before implementation.
-  2. Add closed scope-explicit storage enums and typed provider selection, container-local defaults, retained-volume options, and recoverable data-preserving replacement/migration.
-  3. Apply current Codex and project configuration on managed reconnect, including native arguments and immutable-setting replacement, while preserving existing work.
-  4. Exercise both real group-deletion choices and current-config reconnect with workspace/history sentinels, then run all package acceptance commands.
-  5. Record concise outcomes, pass trusted validation at the committed revision, review and merge the authorized pull request, and install the corresponding native package.
-- Definition of done:
-  - Default group deletion removes checkout/history immediately; retained mode restores both; a reconnect uses current configuration without losing work. Required failures and unrun platform cells remain visible.
-
-### T006 - Activate refreshed authentication in the running Codex environment
-- Depends on: ["T005"]
-- Impacts:
-  - Requirements: ["FR-HOST-CONTROL-006-OPERATIONS", "FR-PROJECTIONS-005-REFRESH"]
-  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
-  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001", "IFC-CODEX-SESSION-001"]
-  - Tests: ["TC-ACC-HOST-CONTROL-001", "TC-ACC-PROJECTIONS-001"]
-- Steps:
-  1. Confirm accepted dependencies and owner approval of the bounded coordinated restart; pass full trusted specification tooling validation before implementation.
-  2. Compare a stable source with the current owned target before any lifecycle mutation. Return unchanged without publication, restart, registration, or connection changes for identical bytes in both network modes. For different bytes, implement capture, exact quiescence/retirement, app-server stop, atomic publication, successor start, and existing client reconnection in both network modes.
-     Correct the owner-approved restricted creation and app-server/proxy shutdown defects in the existing Docker provider; preserve exact supervisor validation and prove Dev Containers reuse and fail-closed controller loss.
-  3. Cover identical bytes despite changed source metadata, independently renewed target tokens, changed account/token bytes, missing or unsafe targets, comparison/source failure, crossed identity/generation, partial publication/restart/reconnection failure, and success with focused adjacent tests. Prove an existing client stays connected through a no-op.
-  4. Run all package acceptance commands and the real official account A-to-B and retained-history checks; record exact concise outcomes, then pass trusted validation at the committed revision.
-  5. Create and merge the authorized pull request after review and checks; install and verify the corresponding native package.
-- Definition of done:
-  - An unchanged result proves exact current target equality without lifecycle or credential mutation. Changed refresh success proves running Codex uses the new snapshot with existing clients and durable state preserved; errors never report file publication alone as success.
 
 ### T001 - Confirm entry gate and package contracts
 - Depends on: []
@@ -152,6 +104,39 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   - All checks pass, the package report is frozen, and the owner records an accepted, blocked, or rejected G4 verdict without automatically starting dependents.
 
 
+### T006 - Activate refreshed authentication in the running Codex environment
+- Depends on: ["T005"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-006-OPERATIONS", "FR-PROJECTIONS-005-REFRESH"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
+  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001", "IFC-CODEX-SESSION-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001", "TC-ACC-PROJECTIONS-001"]
+- Steps:
+  1. Confirm accepted dependencies and owner approval of the bounded coordinated restart; pass full trusted specification tooling validation before implementation.
+  2. Compare a stable source with the current owned target before any lifecycle mutation. Return unchanged without publication, restart, registration, or connection changes for identical bytes in both network modes. For different bytes, implement capture, exact quiescence/retirement, app-server stop, atomic publication, successor start, and existing client reconnection in both network modes.
+     Correct the owner-approved restricted creation and app-server/proxy shutdown defects in the existing Docker provider; preserve exact supervisor validation and prove Dev Containers reuse and fail-closed controller loss.
+  3. Cover identical bytes despite changed source metadata, independently renewed target tokens, changed account/token bytes, missing or unsafe targets, comparison/source failure, crossed identity/generation, partial publication/restart/reconnection failure, and success with focused adjacent tests. Prove an existing client stays connected through a no-op.
+  4. Run all package acceptance commands and the real official account A-to-B and retained-history checks; record exact concise outcomes, then pass trusted validation at the committed revision.
+  5. Create and merge the authorized pull request after review and checks; install and verify the corresponding native package.
+- Definition of done:
+  - An unchanged result proves exact current target equality without lifecycle or credential mutation. Changed refresh success proves running Codex uses the new snapshot with existing clients and durable state preserved; errors never report file publication alone as success.
+
+### T007 - Align deletion and reconnect with the selected project lifecycle
+- Depends on: ["T006"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-002-LIFECYCLE", "FR-HOST-CONTROL-004-DURABILITY", "FR-WORKSPACE-003-DURABILITY", "FR-PROJECTIONS-005-REFRESH"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS", "SPEC-WORKSPACE-001-MANAGED", "SPEC-BACKEND-DOCKER-001-PROVIDER"]
+  - Interfaces: ["IFC-CONFIGURATION-POLICY-PLAN-001", "IFC-BACKEND-DOCKER-PROVIDER-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001", "TC-ACC-PROJECTIONS-001"]
+- Steps:
+  1. Record the approved default, storage choice, exact migration/replacement semantics, and current-config connection contract; pass full trusted validation before implementation.
+  2. Add closed scope-explicit storage enums and typed provider selection, container-local defaults, retained-volume options, and recoverable data-preserving replacement/migration.
+  3. Apply current Codex and project configuration on managed reconnect, including native arguments and immutable-setting replacement, while preserving existing work.
+  4. Exercise both real group-deletion choices and current-config reconnect with workspace/history sentinels, then run all package acceptance commands.
+  5. Record concise outcomes, pass trusted validation at the committed revision, review and merge the authorized pull request, and install the corresponding native package.
+- Definition of done:
+  - Default group deletion removes checkout/history immediately; retained mode restores both; a reconnect uses current configuration without losing work. Required failures and unrun platform cells remain visible.
+
 ### T008 - Register usable SSH environments as Desktop projects
 - Depends on: ["T007"]
 - Impacts:
@@ -214,3 +199,32 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   4. Complete package acceptance commands, record concise evidence and remaining upstream client limitations, review, and merge the authorized pull request.
 - Definition of done:
   - Successful launch exposes one stable `/workspace` project through the official Remote project API, with no new service/store or mutation of existing tasks.
+### T012 - Recover retained client services after runtime interruption
+- Depends on: ["T009", "T011"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-006-OPERATIONS", "FR-HOST-CONTROL-009-RUNTIME-CONTROLLER"]
+  - Specs: ["SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER", "SPEC-BACKEND-DOCKER-001-PROVIDER"]
+  - Interfaces: ["IFC-HOST-CONTROL-RUNTIME-002", "IFC-BACKEND-DOCKER-PROVIDER-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001", "TC-CON-HOST-CONTROL-002"]
+- Steps:
+  1. Record this owner-approved bounded amendment and pass full trusted validation before implementation.
+  2. Implement ordinary restart-policy adoption and bounded Controller readiness recovery through the existing exact retained lifecycle path, preserving stopped and restricted compute. Register Remote-only native launches with the already enabled Controller through the same local import and generation fences, without enabling or contacting Radio.
+  3. Run focused fault and ownership tests and disposable real SSH/Remote history continuity checks without deleting or failure-testing either user container.
+  4. Complete package acceptance, review and merge the PR, build/install the matching local executable and Controller image, and recover both original work environments without removal.
+- Definition of done:
+  - Runtime interruption no longer leaves an eligible running environment without SSH/Codex services; intentional stops and every original retained state boundary remain intact, with unproven phone/platform cells stated explicitly.
+
+### T013 - Preserve and recover failed network admission
+- Depends on: ["T012"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-002-LIFECYCLE", "FR-HOST-CONTROL-003-OWNERSHIP", "FR-HOST-CONTROL-006-OPERATIONS"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
+  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001", "IFC-BACKEND-DOCKER-PROVIDER-001"]
+  - Tests: ["TC-CON-HOST-CONTROL-001", "TC-ACC-HOST-CONTROL-001"]
+- Steps:
+  1. Validate the bounded issue 113 recovery amendment against accepted dependencies and G1 before source changes.
+  2. Preserve known resource proof on post-creation network failure, checkpoint failed native state and retain visible partial operation evidence.
+  3. Keep partial outcomes inspectable and settle only matching attempts after ownership-proven retry or stop; permit existing failed-environment stop/removal without weakening ownership checks.
+  4. Prove failure, retry with retained workspace/history, inspection, stop/removal and rejection of unknown/crossed proof. Run package checks, retain concise results, validate the committed source, and merge the focused PR.
+- Definition of done:
+  - Failed network admission leaves an understandable, recoverable and safely removable owned environment; unknown state never becomes success or permission to delete. Physical Mac replay remains explicitly separate.
