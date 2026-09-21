@@ -5,7 +5,7 @@ title: Network control
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 modules_touched: [network-control, host-control, configuration-policy, backend-docker]
 interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
 requirements_impacted:
@@ -155,6 +155,31 @@ stop, and restart with its exact retained network ownership proof.
 This correction is within the existing default-mode provider lifecycle and
 does not relax restricted-network creation, retained-epoch checks, or
 admission. It adds no resource, process, store, dependency, or interface.
+
+## Owner-directed issue 113 interface discovery correction (2026-09-21)
+
+Strong networking must discover the selected runtime's real interfaces rather
+than require a fixed count or names. Identify loopback by kernel type/flags and
+the primary interface by the verified owned Docker endpoint's MAC/IP identity.
+Additional interfaces are permitted only when administratively down, without
+addresses or routes. Reject an active, addressed, routed, malformed or unowned
+additional path. Inspect all IPv4 and IPv6 route tables. Namespace-wide default
+drop covers every interface; loopback rules use its kernel type.
+
+The existing policy interface digest describes these allowed roles. The existing
+receipt's observed interface digest records the normalized actual links,
+addresses and routes, including permitted inactive interfaces. Bind the policy
+digest into the enforcement-program digest, bind the observed inventory into the
+receipt, and carry that observed digest through containment verification and
+fresh pre-admission inspection. Ordering and lifetime countdowns do not change
+identity; changed links, addresses or routes do. Previous admission evidence
+cannot authorize this corrected program. The public v4 receipt needs no new
+field; the owner-approved v5 alternative is unnecessary for this correction.
+
+The private native network-controller compatibility version advances to 1.7 so
+the existing managed replacement path retires a resident that still implements
+the fixed-count check. No public command, service, store or dependency is added.
+Physical Mac replay remains unproven until rerun on that host.
 
 ## Dependencies and gate
 

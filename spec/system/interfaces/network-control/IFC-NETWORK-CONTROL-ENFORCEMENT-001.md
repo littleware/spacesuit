@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-30'
+updated: '2026-09-21'
 version: 4.0.0
 provided_by:
   module: network-control
@@ -72,6 +72,13 @@ payloads.
   endpoint, non-loopback interface, network attachment, route, resolver,
   gateway, peer path, publication, and alternate non-IP authority channel is
   included in a content-addressed inventory.
+  `NetworkPolicyPlan.interfaceInventoryDigest` describes permitted interface
+  roles and is bound by the enforcement-program digest. The receipt's
+  `observedInterfaceInventoryDigest` and containment verification's
+  `interfaceInventoryDigest` bind the normalized actual provider observation,
+  which is rechecked before admission and during monitoring. They are not
+  replaced by the policy-role digest. This correction uses existing v4 fields;
+  changed program evidence requires fresh admission.
 - INV-3: Unsupported rules fail before resource creation or credential
   delivery; a backend cannot substitute a broader mechanism.
 - INV-13: A restricted plan uses a default-drop kernel enforcement point

@@ -5,7 +5,7 @@ title: Network control
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 spec_ref: spec/work-packages/010-network-control/spec.md
 requirements_impacted:
 - FR-NETWORK-CONTROL-001-PROGRAM
@@ -141,6 +141,41 @@ fixture or evidence generation is needed.
 Run full trusted specification tooling validation before implementation, then focused
 regression tests, all package acceptance commands, committed-revision trusted
 validation, the authorized PR/merge, and verified native installation.
+
+## Issue 113 runtime interface discovery correction (2026-09-21)
+
+Use the existing Docker provider's verified primary endpoint and read-only
+namespace helper. Read all links/addresses and both families' complete route
+tables. Validate one kernel loopback and one owned endpoint without naming
+either. Permit only down, address-free and route-free extra interfaces. Hash
+the complete normalized observed inventory; sort unordered collections and
+exclude only lifetime/expiry countdowns. Preserve security-relevant content.
+Match firewall loopback rules by kernel interface type.
+
+Retain the existing public receipt: its observed interface digest binds realized
+state while policy identity and the enforcement-program digest bind allowed
+roles. Include the policy's interface digest explicitly in that program digest,
+and include the observed inventory in receipt identity. Containment verification
+copies and checks the receipt's observed digest. Existing pre-admission and
+monitoring inspection then detects changes. Old program evidence requires fresh
+admission; no receipt migration, new field or schema version is needed. Advance
+the existing private native controller version to 1.7 for managed replacement
+of old resident code.
+
+Expected footprint is four existing production Rust files (Docker provider,
+network contract/verification, native foundation/controller), their existing
+test surfaces and the network guide, roughly 250-400 production lines changed.
+No new process, service, persistent field, store, dependency or image. Retain
+only a concise result in the owning report. Preserve user environments; live
+tests own and remove their exact synthetic resources.
+
+Before source edits validate this canonical amendment against the accepted
+G4/dependency baseline. Test the reported OrbStack inventory, renamed interfaces,
+harmless inactive extras, invalid/active/addressed/routed extras, endpoint
+mismatch, normalized ordering/lifetimes, meaningful inventory changes, policy
+binding, receipt/verification mismatch and old evidence rejection. Run the
+existing live strong-mode provider test and complete package commands before
+the focused PR/merge. Record installed Windows and physical Mac replay separately.
 
 ## Validation
 

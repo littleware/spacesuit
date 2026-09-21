@@ -5,11 +5,26 @@ title: Network control
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 plan_ref: spec/work-packages/010-network-control/plan.md
 ---
 
 # Tasks: Network control
+
+### T007 - Discover the actual runtime interface inventory
+- Depends on: ["T006"]
+- Impacts:
+  - Requirements: ["FR-NETWORK-CONTROL-001-PROGRAM", "FR-NETWORK-CONTROL-004-HEALTH"]
+  - Specs: ["SPEC-NETWORK-CONTROL-001-ENFORCEMENT"]
+  - Interfaces: ["IFC-NETWORK-CONTROL-ENFORCEMENT-001"]
+  - Tests: ["TC-CON-NETWORK-CONTROL-001", "TC-ACC-NETWORK-CONTROL-001"]
+- Steps:
+  1. Validate the owner-directed bounded issue 113 amendment against accepted dependencies and G4 before implementation.
+  2. Discover kernel loopback and the verified Docker endpoint without fixed names/counts, permit only inactive unaddressed/unrouted extras, and inspect both address families.
+  3. Bind normalized actual inventory through the existing receipt and verification, bind allowed policy into the enforcement digest, and retire old resident inspection code through private controller 1.7.
+  4. Prove valid runtime variation, invalid paths, current evidence and mismatch rejection; run live owned strong-mode checks and all package commands, then commit, validate and merge the focused correction.
+- Definition of done:
+  - Default-deny admission accepts valid discovered runtime layouts and still rejects an ungoverned or changed path. No fixed interface name/count, new public receipt field, service, store or dependency is introduced; physical Mac replay remains explicitly unproven here.
 
 ### T006 - Restore bare launch after primary removal
 - Depends on: ["T005"]
