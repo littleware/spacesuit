@@ -250,6 +250,10 @@ artifacts or raw protocol traffic as package evidence.
 
 ## MODIFIED
 
+- `FR-CODEX-001-PAIR`, `SPEC-CODEX-001-SESSION` and `TC-CON-CODEX-001`:
+  inspect the active Codex package directly and accept authorized updates
+  independently of the image release or unrelated container changes.
+
 - The existing primary-container request carries the exact upstream Dev
   Containers workspace/config discovery identity. Docker stores the two
   upstream path labels only on that container; Spacesuit records only their
