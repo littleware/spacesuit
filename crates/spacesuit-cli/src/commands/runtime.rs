@@ -2923,6 +2923,11 @@ fn activate_for_project_with_configuration(
         && local_fresh_claim.is_none()
         && let (Some(state), Some(record)) = (&prior_state, &prior_operation_record)
         && state.lifecycle == LifecycleState::Ready
+        && state
+            .backend
+            .as_ref()
+            .map(|backend| &backend.evidence.record_digest)
+            == Some(&Digest::of_json(&json!(discovery))?)
         && record.matches_running_launch_inputs(
             configuration.configuration_digest(),
             &target,
