@@ -5,11 +5,22 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 plan_ref: spec/work-packages/006-interactive-codex/plan.md
 ---
 
 # Tasks: Interactive Codex foundation
+
+## T006 - Restore retained-container runtime inspection
+
+- Depends on: [T005]
+- Remove both whole-container file-change scans from runtime inspection.
+- Cover image and newer managed packages plus inconsistent version metadata
+  in the existing provider tests under `TC-CON-CODEX-001`.
+- Run package validation, rebuild Windows, and prove reconnect to the same
+  retained container with its developed workspace intact.
+- Record exact outcomes in the existing WP-006 result; no temporary project,
+  replacement container or bulk filesystem evidence is needed.
 
 ## T001 - Freeze the production boundary
 

@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 level: contract
 verifies: [FR-CODEX-001-PAIR, FR-CODEX-002-REMOTE, FR-CODEX-003-INTERACTIVE, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, IFC-CODEX-SESSION-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CODEX-001-SESSION]
@@ -77,6 +77,12 @@ automated_by: []
    tools. Exercise server names containing punctuation as literal names,
    explicit user arguments, invalid inspection output, and credential sentinels
    in ignored inspection fields; no raw inspection data may reach errors or logs.
+7. Inspect image-installed and newer managed official Codex packages using only
+   their active runtime facts. Accept consistent updated packages independently
+   of the image's original release, reject contradictory reported versions,
+   and reconnect to a retained container with a large developed workspace.
+   Unrelated filesystem changes must not affect inspection or trigger workspace
+   enumeration; retain the same container and workspace.
 
 Verify the native Remote bootstrap against the exact qualified project schema:
 repeated launch preserves one project's ID, name, and sole `/workspace` root;

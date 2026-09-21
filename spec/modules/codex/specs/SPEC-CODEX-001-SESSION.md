@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-31'
+updated: '2026-09-21'
 implements:
 - FR-CODEX-001-PAIR
 - FR-CODEX-002-REMOTE
@@ -60,9 +60,14 @@ project data of record.
 
 ## Detailed behavior
 
-1. Read the exact release, Linux digest, architecture, and protocol and
+1. Read the initial release, Linux digest, architecture, and protocol and
    configuration-schema identities from verified immutable image metadata.
-   Reject project or invocation version selection. Discover the installed
+   An authorized managed update may install a verified official standalone
+   package without rebuilding the image; inspect that active package directly.
+   Runtime discovery does not enumerate container filesystem changes and does
+   not reject an updated runtime merely because its release differs from the
+   image's initial release. Reject arbitrary project or invocation version
+   selection. Discover the installed
    official native client locally and record its reported release without a
    release lookup, download, executable-content hash, or global mutation.
 2. Construct one closed compatibility key containing independent native and

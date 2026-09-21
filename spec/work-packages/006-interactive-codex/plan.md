@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 spec_ref: spec/work-packages/006-interactive-codex/spec.md
 requirements_impacted:
 - FR-CODEX-001-PAIR
@@ -23,6 +23,19 @@ rollout_strategy: staged
 ---
 
 # Implementation plan: Interactive Codex foundation
+
+## 2026-09-21 retained-runtime correction
+
+Remove whole-container diff collection from image and updated-runtime
+inspection in the existing Docker provider. Preserve direct active-package
+checks and the existing updater's verified download, quiescence and atomic
+installation. Add adjacent tests for the image package, newer managed
+packages and inconsistent runtime metadata. Rebuild the native executable
+and retry the owner's retained Project B container without replacing compute
+or workspace. Record the actual reconnect outcome and any later failure
+separately. This is a deletion of unnecessary work, with no replacement
+scanner, new store, dependency or interface. Rollback uses the previous
+native package; no environment migration is required.
 
 ## 2026-09-09 bounded correction
 
