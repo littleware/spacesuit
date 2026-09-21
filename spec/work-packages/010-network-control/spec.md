@@ -239,8 +239,7 @@ cargo test --workspace --all-features
 
 ## MODIFIED
 
-- `SPEC-NETWORK-CONTROL-001-ENFORCEMENT`,
-  `IFC-NETWORK-CONTROL-ENFORCEMENT-001` and `TC-CON-NETWORK-CONTROL-001`:
+- `SPEC-NETWORK-CONTROL-001-ENFORCEMENT` and `TC-CON-NETWORK-CONTROL-001`:
   discover runtime interfaces and bind actual observations independently of
   permitted roles, using the existing receipt fields and fresh admission.
 

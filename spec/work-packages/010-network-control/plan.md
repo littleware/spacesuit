@@ -158,7 +158,10 @@ roles. Include the policy's interface digest explicitly in that program digest,
 and include the observed inventory in receipt identity. Containment verification
 copies and checks the receipt's observed digest. Existing pre-admission and
 monitoring inspection then detects changes. Old program evidence requires fresh
-admission; no receipt migration, new field or schema version is needed. Advance
+admission; no receipt migration, new field or schema version is needed. The existing
+interface already requires a content-addressed complete inventory; clarify its
+realization in the owning module specification without duplicating that
+interface contract. Advance
 the existing private native controller version to 1.7 for managed replacement
 of old resident code.
 
