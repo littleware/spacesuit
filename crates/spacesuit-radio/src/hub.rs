@@ -12560,7 +12560,6 @@ mod tests {
             _thread_generation: u64,
             _recovery_command_id: Option<&RadioId>,
             _owned_active: Option<&TurnTarget>,
-            _allow_active_retention: bool,
         ) -> Result<bool, RadioError> {
             Ok(false)
         }
@@ -16034,7 +16033,6 @@ mod tests {
                     Some(
                         &TurnTarget::new(active.turn_ref.clone(), active.turn_generation).unwrap()
                     ),
-                    true
                 )
                 .unwrap()
         );
@@ -21255,7 +21253,6 @@ mod tests {
                     core.thread_generation(),
                     Some(&command_id),
                     Some(&target),
-                    true,
                 )
                 .unwrap()
         );
@@ -21672,7 +21669,6 @@ mod tests {
                     core.thread_generation(),
                     Some(&command_id),
                     Some(&target),
-                    true,
                 )
                 .unwrap()
         );
@@ -21949,13 +21945,7 @@ mod tests {
         .unwrap();
         assert!(
             !driver
-                .restore_after_app_server_restart(
-                    binding.codex_thread_ref.as_ref(),
-                    2,
-                    None,
-                    None,
-                    true,
-                )
+                .restore_after_app_server_restart(binding.codex_thread_ref.as_ref(), 2, None, None)
                 .unwrap()
         );
         let mut session_request = 10;

@@ -2314,6 +2314,14 @@ impl RadioCore {
         &mut self,
         target: LocalBindingTarget,
     ) -> Result<bool, RadioError> {
+        self.rebase_runtime_target_after_reconnect(target, None)
+    }
+
+    pub(crate) fn rebase_runtime_target_after_reconnect(
+        &mut self,
+        target: LocalBindingTarget,
+        confirmed_turn: Option<&TurnTarget>,
+    ) -> Result<bool, RadioError> {
         let current = &self.binding.target;
         if !current.same_stable_target(&target) {
             return Err(RadioError::new(
@@ -2334,7 +2342,13 @@ impl RadioCore {
                 "replacement runtime generations moved backward or crossed",
             ));
         }
-        if !self.is_quiescent_for_environment_restart() {
+        let retained = confirmed_turn.is_some_and(|confirmed| {
+            self.active_turn.as_ref().is_some_and(|active| {
+                active.turn_ref == confirmed.turn_ref
+                    && active.turn_generation == confirmed.turn_generation
+            })
+        });
+        if !self.is_quiescent_for_environment_restart() && !retained {
             return Err(RadioError::new(
                 RadioErrorCode::DriverConflict,
                 false,
@@ -2342,21 +2356,39 @@ impl RadioCore {
             ));
         }
         let plan_changed = current.plan_fingerprint != target.plan_fingerprint;
-        let authorization_changed =
-            plan_changed || current.driver_compatibility_key != target.driver_compatibility_key;
-        let admitted_work_is_waiting = self.jobs.values().any(|job| !job.state.is_terminal());
-        if authorization_changed && admitted_work_is_waiting {
+        self.validate_runtime_authorization(&target)?;
+        if plan_changed {
+            self.current_plan_fingerprint = target.plan_fingerprint.clone();
+        }
+        if retained {
+            self.active_turn
+                .as_mut()
+                .expect("confirmed active turn")
+                .app_server_process_generation = target.app_server_process_generation;
+            self.pending_interactions.clear();
+        }
+        self.binding.target = target;
+        Ok(true)
+    }
+
+    pub(crate) fn validate_runtime_authorization(
+        &self,
+        target: &LocalBindingTarget,
+    ) -> Result<(), RadioError> {
+        let current = &self.binding.target;
+        let authorization_changed = current.plan_fingerprint != target.plan_fingerprint
+            || current.driver_compatibility_key != target.driver_compatibility_key;
+        if authorization_changed
+            && (self.active_turn.is_some()
+                || self.jobs.values().any(|job| !job.state.is_terminal()))
+        {
             return Err(RadioError::new(
                 RadioErrorCode::PlanDrift,
                 false,
                 "runtime authorization cannot change while admitted work is waiting",
             ));
         }
-        if plan_changed {
-            self.current_plan_fingerprint = target.plan_fingerprint.clone();
-        }
-        self.binding.target = target;
-        Ok(true)
+        Ok(())
     }
 
     pub fn advance_app_server_process_generation(
@@ -2857,7 +2889,7 @@ mod tests {
         ActionSource, ApprovalDecision, BoundedText, InboundAction, OpaqueRef,
         ProviderAttachmentIntent, ProviderAttachmentMetadata, ProviderConversation,
         ProviderIdentity, ProviderInboundEnvelope, RadioErrorCode, RadioFence, RadioId,
-        RadioTimestamp, RemotePrincipal,
+        RadioTimestamp, RemotePrincipal, TurnTarget,
     };
 
     fn id(value: &str) -> RadioId {
@@ -4075,6 +4107,71 @@ mod tests {
             RadioErrorCode::DriverConflict
         );
         assert_eq!(core.binding().target.app_server_process_generation, 2);
+    }
+
+    #[test]
+    fn reconnect_rebases_only_the_confirmed_turn_under_unchanged_authorization() {
+        // TC-INT-RADIO-001: exact active proof preserves work and retires old controls.
+        let mut core = RadioCore::new(binding());
+        core.ingest(envelope(
+            "job-1",
+            "message-1",
+            "2026-08-23T18:00:00Z",
+            message("run"),
+        ))
+        .unwrap();
+        assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        core.assign_driver_command(&id("job-1"), id("command-1"))
+            .unwrap();
+        let confirmed = TurnTarget::new(OpaqueRef::new("turn-reference-0001").unwrap(), 1).unwrap();
+        core.register_driver_turn(
+            OpaqueRef::new("thread-reference-0001").unwrap(),
+            ActiveTurn {
+                radio_job_id: Some(id("job-1")),
+                turn_ref: confirmed.turn_ref.clone(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        core.register_pending_inner_approval(
+            OpaqueRef::new("approval-correlation-1").unwrap(),
+            OpaqueRef::new("approval-request-1").unwrap(),
+            RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        let before = core.snapshot_bytes().unwrap();
+        let mut replacement = core.binding().target.clone();
+        replacement.environment_generation = 2;
+        replacement.app_server_process_generation = 2;
+        let crossed = TurnTarget::new(OpaqueRef::new("turn-reference-other").unwrap(), 1).unwrap();
+        assert_eq!(
+            core.rebase_runtime_target_after_reconnect(replacement.clone(), Some(&crossed))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::DriverConflict
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        let mut changed_policy = replacement.clone();
+        changed_policy.plan_fingerprint = Digest::of_text("other-plan");
+        assert_eq!(
+            core.rebase_runtime_target_after_reconnect(changed_policy, Some(&confirmed))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::PlanDrift
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        assert!(
+            core.rebase_runtime_target_after_reconnect(replacement, Some(&confirmed))
+                .unwrap()
+        );
+        assert_eq!(core.job(&id("job-1")).unwrap().state, JobState::Running);
+        assert_eq!(core.active_turn().unwrap().turn_ref, confirmed.turn_ref);
+        assert_eq!(core.active_turn().unwrap().app_server_process_generation, 2);
+        assert!(core.pending_interactions.is_empty());
+        let restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(restored.active_turn(), core.active_turn());
     }
 
     #[test]

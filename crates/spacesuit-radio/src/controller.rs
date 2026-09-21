@@ -71,7 +71,6 @@ pub trait CodexDriverPort {
         _thread_generation: u64,
         _recovery_command_id: Option<&RadioId>,
         _retained_active: Option<&TurnTarget>,
-        _allow_active_retention: bool,
     ) -> Result<bool, RadioError> {
         Err(RadioError::new(
             RadioErrorCode::Unsupported,
@@ -193,7 +192,6 @@ impl CodexDriverPort for NativeCodexDriver {
         thread_generation: u64,
         recovery_command_id: Option<&RadioId>,
         retained_active: Option<&TurnTarget>,
-        allow_active_retention: bool,
     ) -> Result<bool, RadioError> {
         Self::restore_after_app_server_restart(
             self,
@@ -201,7 +199,6 @@ impl CodexDriverPort for NativeCodexDriver {
             thread_generation,
             recovery_command_id,
             retained_active,
-            allow_active_retention,
         )
     }
 
@@ -342,8 +339,8 @@ impl<D: CodexDriverPort> RadioController<D> {
     }
 
     /// Restore a retained Radio attachment through a new authenticated driver
-    /// connection. Exact Hub-only retries may keep an active turn when
-    /// `thread/read` proves its identity. Radio-owned work with an uncertain
+    /// connection. Retain a turn or deliver its result when authoritative
+    /// thread reads prove its identity. Radio-owned work with an uncertain
     /// outcome is terminalized once; work started by another client is observed
     /// without replay or interruption. Recovery never starts a turn.
     pub fn restore_after_app_server_restart(
@@ -414,7 +411,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         // commits with its own recoverable presentation, without driver work.
         let mut attention = controller.expire_pending_ingress(observed_at)?;
         let core = &mut controller.core;
-        let runtime_advanced = replacement != current;
+        core.validate_runtime_authorization(&replacement)?;
         let persisted_active = core.active_turn().cloned();
         let owned_active = persisted_active
             .as_ref()
@@ -437,28 +434,14 @@ impl<D: CodexDriverPort> RadioController<D> {
         } else {
             None
         };
-        let mut retained_target = persisted_active.as_ref().map(|turn| {
+        let retained_target = persisted_active.as_ref().map(|turn| {
             TurnTarget::new(turn.turn_ref.clone(), turn.turn_generation)
                 .expect("durable active turn has a positive generation")
         });
 
-        let mut interrupted = if runtime_advanced {
-            let interrupted = core.interrupt_uncertain_work_after_app_server_restart()?;
-            if persisted_active
-                .as_ref()
-                .is_some_and(|turn| turn.radio_job_id.is_none())
-            {
-                core.forget_observed_turn_for_reconnect();
-                retained_target = None;
-            }
-            core.rebase_runtime_target(replacement)?;
-            interrupted
-        } else {
-            Vec::new()
-        };
-        validate_controller_route(core, &route)?;
-
         if core.thread_lifecycle().is_terminal() {
+            core.rebase_runtime_target(replacement)?;
+            validate_controller_route(core, &route)?;
             controller.state_store.write(&controller.core)?;
             return Ok((controller, attention));
         }
@@ -469,14 +452,19 @@ impl<D: CodexDriverPort> RadioController<D> {
             core.thread_generation(),
             recovery_command_id.as_ref(),
             retained_target.as_ref(),
-            !runtime_advanced,
         )?;
-        if !runtime_advanced && !retained {
+        let mut interrupted = Vec::new();
+        if !retained {
             core.forget_observed_turn_for_reconnect();
             if !core.is_quiescent_for_environment_restart() {
                 interrupted = core.interrupt_uncertain_work_after_app_server_restart()?;
             }
         }
+        core.rebase_runtime_target_after_reconnect(
+            replacement,
+            retained.then_some(retained_target.as_ref()).flatten(),
+        )?;
+        validate_controller_route(core, &route)?;
 
         attention.reserve(interrupted.len());
         // Publishing any recovery output writes the entire core. Publish the
@@ -3918,13 +3906,13 @@ mod tests {
         thread_generation: u64,
         recovery_command_id: Option<RadioId>,
         retained_active: Option<TurnTarget>,
-        allow_active_retention: bool,
     }
 
     struct RestartDriver {
         route: DriverRouteBinding,
         retained: bool,
         calls: Arc<Mutex<Vec<RestartRecoveryCall>>>,
+        events: VecDeque<DriverEventEnvelope>,
     }
 
     impl RestartDriver {
@@ -3938,6 +3926,7 @@ mod tests {
                     route,
                     retained,
                     calls: Arc::clone(&calls),
+                    events: VecDeque::new(),
                 },
                 calls,
             )
@@ -3961,7 +3950,7 @@ mod tests {
         }
 
         fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
-            Ok(None)
+            Ok(self.events.pop_front())
         }
 
         fn restore_after_app_server_restart(
@@ -3970,14 +3959,12 @@ mod tests {
             thread_generation: u64,
             recovery_command_id: Option<&RadioId>,
             retained_active: Option<&TurnTarget>,
-            allow_active_retention: bool,
         ) -> Result<bool, RadioError> {
             self.calls.lock().unwrap().push(RestartRecoveryCall {
                 thread_ref: thread_ref.cloned(),
                 thread_generation,
                 recovery_command_id: recovery_command_id.cloned(),
                 retained_active: retained_active.cloned(),
-                allow_active_retention,
             });
             Ok(self.retained)
         }
@@ -7516,7 +7503,6 @@ mod tests {
         assert_eq!(call.thread_generation, original_thread_generation);
         assert_eq!(call.recovery_command_id, original_command);
         assert!(call.retained_active.is_some());
-        assert!(!call.allow_active_retention);
         let outbox_count = restored.core().pending_outbound().count();
         drop(restored);
 
@@ -7608,61 +7594,184 @@ mod tests {
     }
 
     #[test]
-    fn hub_only_restart_preserves_an_exact_proven_active_turn() {
-        let root = TestRoot::new();
-        let keys = MemoryKeyStore::new();
-        let state_path = root.path().join("hub-restart-state");
-        let spool_path = root.path().join("hub-restart-spool");
-        let staging_path = root.path().join("hub-restart-staging");
-        let binding = binding();
-        let mut controller = RadioController::create(
-            crate::RadioCore::new(binding.clone()),
-            RadioStateStore::open(&state_path).unwrap(),
-            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
-            &staging_path,
-            FakeDriver::active(),
-        )
-        .unwrap();
-        controller.ingest(ingress(&binding), timestamp()).unwrap();
-        controller.pump(timestamp()).unwrap();
-        let active = controller.core().active_turn().unwrap().clone();
-        let original_command = controller
-            .core()
-            .job(
-                active
-                    .radio_job_id
-                    .as_ref()
-                    .expect("test turn is Radio-owned"),
+    fn reconnect_preserves_a_proven_active_turn_across_runtime_observations() {
+        for generation in [1, 2] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let state_path = root.path().join("hub-restart-state");
+            let spool_path = root.path().join("hub-restart-spool");
+            let staging_path = root.path().join("hub-restart-staging");
+            let binding = binding();
+            let mut controller = RadioController::create(
+                crate::RadioCore::new(binding.clone()),
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+                &staging_path,
+                FakeDriver::active(),
             )
-            .unwrap()
-            .command_id
-            .clone();
-        let expected_binding = controller.core().binding().clone();
-        drop(controller);
+            .unwrap();
+            controller.ingest(ingress(&binding), timestamp()).unwrap();
+            controller.pump(timestamp()).unwrap();
+            controller
+                .core
+                .register_pending_inner_approval(
+                    opaque("approval-before-reconnect"),
+                    opaque("upstream-approval-before-reconnect"),
+                    RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+                )
+                .unwrap();
+            controller.state_store.write(&controller.core).unwrap();
+            assert_eq!(controller.core.pending_owner_requests().approvals, 1);
+            let mut active = controller.core().active_turn().unwrap().clone();
+            let original_command = controller
+                .core()
+                .job(
+                    active
+                        .radio_job_id
+                        .as_ref()
+                        .expect("test turn is Radio-owned"),
+                )
+                .unwrap()
+                .command_id
+                .clone();
+            let mut expected_binding = controller.core().binding().clone();
+            expected_binding.target.environment_generation = generation;
+            expected_binding.target.app_server_process_generation = generation;
+            drop(controller);
 
-        let (driver, calls) = RestartDriver::new(replacement_driver_route(1, 1, 2), true);
-        let (restored, attention) = RadioController::restore_after_app_server_restart(
-            RadioStateStore::open(&state_path).unwrap(),
-            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
-            &staging_path,
-            driver,
-            &expected_binding,
-            &timestamp(),
-        )
-        .unwrap();
-        assert!(attention.is_empty());
-        assert_eq!(restored.core().active_turn(), Some(&active));
-        assert_eq!(
-            restored.core().job(&id("job-1")).unwrap().state,
-            JobState::Running
-        );
-        let call = calls.lock().unwrap()[0].clone();
-        assert_eq!(call.recovery_command_id, original_command);
-        assert_eq!(
-            call.retained_active,
-            Some(TurnTarget::new(active.turn_ref, active.turn_generation).unwrap())
-        );
-        assert!(call.allow_active_retention);
+            let (driver, calls) =
+                RestartDriver::new(replacement_driver_route(generation, generation, 2), true);
+            let (restored, attention) = RadioController::restore_after_app_server_restart(
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+                &staging_path,
+                driver,
+                &expected_binding,
+                &timestamp(),
+            )
+            .unwrap();
+            assert!(attention.is_empty());
+            active.app_server_process_generation = generation;
+            assert_eq!(restored.core().active_turn(), Some(&active));
+            assert_eq!(
+                restored.core().pending_owner_requests().approvals,
+                if generation == 1 { 1 } else { 0 }
+            );
+            assert_eq!(restored.core().binding().target, expected_binding.target);
+            assert_eq!(
+                restored.core().job(&id("job-1")).unwrap().state,
+                JobState::Running
+            );
+            let call = calls.lock().unwrap()[0].clone();
+            assert_eq!(call.recovery_command_id, original_command);
+            assert_eq!(
+                call.retained_active,
+                Some(TurnTarget::new(active.turn_ref, active.turn_generation).unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn reconnect_delivers_a_confirmed_result_across_runtime_observations_once() {
+        // TC-INT-RADIO-001: use the existing terminal/outbox path after reconnect.
+        for generation in [1, 2] {
+            for outcome in [
+                DriverTerminalOutcome::Succeeded,
+                DriverTerminalOutcome::Failed,
+            ] {
+                let root = TestRoot::new();
+                let keys = MemoryKeyStore::new();
+                let state_path = root.path().join("state");
+                let spool_path = root.path().join("spool");
+                let staging_path = root.path().join("staging");
+                let binding = binding();
+                let mut controller = RadioController::create(
+                    crate::RadioCore::new(binding.clone()),
+                    RadioStateStore::open(&state_path).unwrap(),
+                    EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+                    &staging_path,
+                    FakeDriver::active(),
+                )
+                .unwrap();
+                controller.ingest(ingress(&binding), timestamp()).unwrap();
+                controller.pump(timestamp()).unwrap();
+                let active = controller.core.active_turn().unwrap().clone();
+                let command = controller
+                    .core
+                    .job(&id("job-1"))
+                    .unwrap()
+                    .command_id
+                    .clone()
+                    .unwrap();
+                let mut expected = controller.core.binding().clone();
+                expected.target.environment_generation = generation;
+                expected.target.app_server_process_generation = generation;
+                drop(controller);
+                let (mut driver, _) =
+                    RestartDriver::new(replacement_driver_route(generation, generation, 2), true);
+                let text = if outcome == DriverTerminalOutcome::Failed {
+                    "bwrap: No permissions to create a new namespace"
+                } else {
+                    "completed while Radio was disconnected"
+                };
+                driver.events.push_back(
+                    DriverEventEnvelope::new_thread(
+                        command,
+                        0,
+                        &driver.route,
+                        expected.codex_thread_ref.clone().unwrap(),
+                        active.turn_generation,
+                        DriverEvent::Terminal {
+                            target: TurnTarget::new(active.turn_ref, active.turn_generation)
+                                .unwrap(),
+                            outcome,
+                            text: BoundedText::new(text).unwrap(),
+                            error_code: (outcome == DriverTerminalOutcome::Failed)
+                                .then_some(crate::DriverTerminalErrorCode::Terminal),
+                        },
+                        timestamp(),
+                    )
+                    .unwrap(),
+                );
+                let (restored, output) = RadioController::restore_after_app_server_restart(
+                    RadioStateStore::open(&state_path).unwrap(),
+                    EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+                    &staging_path,
+                    driver,
+                    &expected,
+                    &timestamp(),
+                )
+                .unwrap();
+                assert_eq!(output.len(), 1);
+                assert!(matches!(&output[0].presentation,
+                    OutboundPresentation::Final { text: result, .. }
+                    | OutboundPresentation::Failure { text: result } if result.as_str() == text));
+                assert_eq!(
+                    restored.core.job(&id("job-1")).unwrap().state,
+                    if outcome == DriverTerminalOutcome::Succeeded {
+                        JobState::Succeeded
+                    } else {
+                        JobState::Failed
+                    }
+                );
+                assert!(restored.core.active_turn().is_none());
+                let pending = restored.core.pending_outbound().count();
+                drop(restored);
+                let (driver, _) =
+                    RestartDriver::new(replacement_driver_route(generation, generation, 3), false);
+                let (retried, output) = RadioController::restore_after_app_server_restart(
+                    RadioStateStore::open(&state_path).unwrap(),
+                    EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+                    &staging_path,
+                    driver,
+                    &expected,
+                    &timestamp(),
+                )
+                .unwrap();
+                assert!(output.is_empty());
+                assert_eq!(retried.core.pending_outbound().count(), pending);
+            }
+        }
     }
 
     #[test]
@@ -7769,7 +7878,6 @@ mod tests {
             call.retained_active,
             Some(TurnTarget::new(observed.turn_ref, 2).unwrap())
         );
-        assert!(call.allow_active_retention);
     }
 
     #[test]
@@ -7794,6 +7902,7 @@ mod tests {
             },
         )
         .unwrap();
+        let mut observed = core.active_turn().unwrap().clone();
         let store = RadioStateStore::open(&state_path).unwrap();
         store.write(&core).unwrap();
         let mut replacement_binding = original_binding;
@@ -7812,13 +7921,16 @@ mod tests {
         .unwrap();
 
         assert!(attention.is_empty());
-        assert!(restored.core().active_turn().is_none());
+        observed.app_server_process_generation = 2;
+        assert_eq!(restored.core().active_turn(), Some(&observed));
         let call = calls.lock().unwrap()[0].clone();
         assert_eq!(call.thread_ref, Some(thread_ref));
         assert_eq!(call.thread_generation, 2);
         assert_eq!(call.recovery_command_id, None);
-        assert_eq!(call.retained_active, None);
-        assert!(!call.allow_active_retention);
+        assert_eq!(
+            call.retained_active,
+            Some(TurnTarget::new(observed.turn_ref, 2).unwrap())
+        );
     }
 
     #[test]

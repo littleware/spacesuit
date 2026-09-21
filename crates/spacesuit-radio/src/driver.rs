@@ -1367,7 +1367,6 @@ impl NativeCodexDriver {
         thread_generation: u64,
         recovery_command_id: Option<&RadioId>,
         retained_active: Option<&TurnTarget>,
-        allow_active_retention: bool,
     ) -> Result<bool, RadioError> {
         self.active = None;
         self.pending.clear();
@@ -1422,37 +1421,26 @@ impl NativeCodexDriver {
         self.thread_generations
             .insert(thread_ref.clone(), thread_generation);
         self.attached_thread = Some((thread_ref.clone(), thread_generation));
-        let retained_event_stream = self.active.as_ref().map(|active| {
-            (
-                active.command_id.clone(),
-                active.target.clone(),
-                active.radio_owned,
-            )
-        });
+        let retained_turn = self.active.clone();
+        let retained_event_stream = self
+            .active
+            .as_ref()
+            .map(|active| (active.command_id.clone(), active.target.clone()));
 
         let read = self.request(
             "thread/read",
             json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&read, thread_ref, "thread/read")?;
+        self.recover_terminal_turn(&read, retained_turn.as_ref())?;
         let mut observed = self.observed_active_turn(&read, thread_generation)?;
         let terminal_buffered =
             retained_event_stream
                 .as_ref()
-                .is_some_and(|(command_id, target, _)| {
+                .is_some_and(|(command_id, target)| {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
-        if terminal_buffered {
-            let radio_owned = retained_event_stream
-                .as_ref()
-                .is_some_and(|(_, _, radio_owned)| *radio_owned);
-            if radio_owned && !allow_active_retention {
-                self.pending.clear();
-                self.active = None;
-                self.buffered_events.clear();
-                return Ok(false);
-            }
-        } else {
+        if !terminal_buffered {
             if observed
                 .as_ref()
                 .is_some_and(|target| retained_active.is_some_and(|retained| retained != target))
@@ -1496,18 +1484,13 @@ impl NativeCodexDriver {
             .insert(thread_ref.clone(), attached_generation);
         self.attached_thread = Some((thread_ref.clone(), attached_generation));
 
-        let active_before_resume = if terminal_buffered {
-            retained_event_stream
-        } else {
-            self.active.as_ref().map(|active| {
-                (
-                    active.command_id.clone(),
-                    active.target.clone(),
-                    active.radio_owned,
-                )
-            })
-        };
+        let recovered_turn = self.active.clone().or(retained_turn);
+        let active_before_resume = recovered_turn
+            .as_ref()
+            .map(|active| (active.command_id.clone(), active.target.clone()));
         let resumed = self.resume_thread(thread_ref)?;
+        self.validate_thread_identity(&resumed, thread_ref, "thread/resume")?;
+        self.recover_terminal_turn(&resumed, recovered_turn.as_ref())?;
         self.update_runtime_from_thread_response(thread_ref, resumed)?;
         let resumed_active = self
             .thread_runtime
@@ -1516,19 +1499,10 @@ impl NativeCodexDriver {
         let terminal_buffered =
             active_before_resume
                 .as_ref()
-                .is_some_and(|(command_id, target, _)| {
+                .is_some_and(|(command_id, target)| {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if terminal_buffered {
-            let radio_owned = active_before_resume
-                .as_ref()
-                .is_some_and(|(_, _, radio_owned)| *radio_owned);
-            if radio_owned && !allow_active_retention {
-                self.pending.clear();
-                self.active = None;
-                self.buffered_events.clear();
-                return Ok(false);
-            }
             return Ok(true);
         }
         if observed.is_none() && resumed_active {
@@ -1552,23 +1526,15 @@ impl NativeCodexDriver {
             json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&confirm, thread_ref, "thread/read")?;
+        self.recover_terminal_turn(&confirm, recovered_turn.as_ref())?;
         let confirmed = self.observed_active_turn(&confirm, attached_generation)?;
         let terminal_buffered =
             active_before_resume
                 .as_ref()
-                .is_some_and(|(command_id, target, _)| {
+                .is_some_and(|(command_id, target)| {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if terminal_buffered {
-            let radio_owned = active_before_resume
-                .as_ref()
-                .is_some_and(|(_, _, radio_owned)| *radio_owned);
-            if radio_owned && !allow_active_retention {
-                self.pending.clear();
-                self.active = None;
-                self.buffered_events.clear();
-                return Ok(false);
-            }
             return Ok(true);
         }
         if confirmed != observed {
@@ -1581,32 +1547,46 @@ impl NativeCodexDriver {
                 "active Codex turn changed during restart recovery",
             ));
         }
-        let target = observed.expect("active recovery was confirmed");
-        if allow_active_retention
+        Ok(true)
+    }
+
+    fn recover_terminal_turn(
+        &mut self,
+        response: &Value,
+        retained: Option<&ActiveDriverTurn>,
+    ) -> Result<(), RadioError> {
+        let Some(retained) = retained else {
+            return Ok(());
+        };
+        if self.has_buffered_recovery_terminal(&retained.command_id, &retained.target)
             || self
                 .active
                 .as_ref()
-                .is_some_and(|active| !active.radio_owned)
+                .is_some_and(|active| active.target != retained.target)
         {
-            return Ok(true);
+            return Ok(());
         }
-        self.buffered_events.clear();
-        {
-            self.request(
-                "turn/interrupt",
-                json!({
-                    "threadId": thread_ref.as_str(),
-                    "turnId": target.turn_ref.as_str()
-                }),
-            )?;
-            self.pending.clear();
-            self.active = None;
-            self.buffered_events.clear();
-            if let Some(runtime) = self.thread_runtime.get_mut(thread_ref) {
-                runtime.status = ObservedThreadStatus::Idle;
-            }
+        let terminal = response
+            .pointer("/thread/turns")
+            .and_then(Value::as_array)
+            .and_then(|turns| {
+                turns.iter().find(|turn| {
+                    turn.get("id").and_then(Value::as_str)
+                        == Some(retained.target.turn_ref.as_str())
+                        && matches!(
+                            turn.get("status").and_then(Value::as_str),
+                            Some("completed" | "failed" | "interrupted")
+                        )
+                })
+            });
+        if let Some(turn) = terminal {
+            self.active.get_or_insert_with(|| retained.clone());
+            let event = self.terminal_event(&json!({
+                "threadId": retained.thread_ref.as_str(), "turn": turn,
+            }))?;
+            self.buffered_events.push_back(event);
         }
-        Ok(false)
+        Ok(())
     }
 
     fn has_buffered_recovery_terminal(&self, command_id: &RadioId, target: &TurnTarget) -> bool {
@@ -4034,15 +4014,17 @@ impl NativeCodexDriver {
                 ));
             }
         };
-        let text = final_text
-            .filter(|text| !text.is_empty())
-            .or_else(|| {
-                params
-                    .pointer("/turn/error/message")
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-            })
-            .unwrap_or(fallback);
+        let error_text = params
+            .pointer("/turn/error/message")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty());
+        let final_text = final_text.filter(|text| !text.is_empty());
+        let text = if outcome == DriverTerminalOutcome::Failed {
+            error_text.or(final_text)
+        } else {
+            final_text.or(error_text)
+        }
+        .unwrap_or(fallback);
         let text = bounded_or_static(
             text,
             "Radio could not deliver the original response because it exceeds the 65,536-character text limit. Open the task in Codex to read it.",
@@ -6158,7 +6140,7 @@ mod tests {
         ]);
         let thread_ref = OpaqueRef::new(thread).unwrap();
         driver
-            .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+            .restore_after_app_server_restart(Some(&thread_ref), 1, None, None)
             .unwrap();
         let expected = driver.mission_control_snapshot().unwrap();
         assert_eq!(expected.title.as_deref(), Some("Current task"));
@@ -6395,7 +6377,7 @@ mod tests {
             let thread_ref = OpaqueRef::new(thread).unwrap();
             assert_eq!(
                 driver
-                    .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                    .restore_after_app_server_restart(Some(&thread_ref), 1, None, None)
                     .unwrap(),
                 latest_status == "inProgress"
             );
@@ -6440,7 +6422,7 @@ mod tests {
                 ]);
                 assert!(
                     !driver
-                        .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                        .restore_after_app_server_restart(Some(&thread_ref), 1, None, None)
                         .unwrap()
                 );
                 assert_eq!(
@@ -6510,7 +6492,6 @@ mod tests {
                         1,
                         Some(&id("command-recovery")),
                         Some(&target),
-                        true,
                     )
                     .unwrap()
             );
@@ -6561,7 +6542,7 @@ mod tests {
             let thread_ref = OpaqueRef::new(thread).unwrap();
             assert!(
                 !driver
-                    .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                    .restore_after_app_server_restart(Some(&thread_ref), 1, None, None)
                     .unwrap()
             );
             assert_eq!(
@@ -6596,7 +6577,7 @@ mod tests {
                 ]);
                 assert!(
                     !driver
-                        .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                        .restore_after_app_server_restart(Some(&thread_ref), 1, None, None)
                         .unwrap()
                 );
                 assert_eq!(
@@ -8676,7 +8657,6 @@ mod tests {
                     0,
                     Some(&id("command-first-message")),
                     None,
-                    true,
                 )
                 .unwrap()
         );
@@ -8712,7 +8692,6 @@ mod tests {
                     1,
                     Some(&id("command-recovery")),
                     Some(&target),
-                    true,
                 )
                 .unwrap_err();
             assert!(error.is_thread_request_rejected());
@@ -8769,7 +8748,6 @@ mod tests {
                     1,
                     Some(&id("command-recovery")),
                     Some(&target),
-                    true,
                 )
                 .unwrap()
         );
@@ -8817,7 +8795,6 @@ mod tests {
                     1,
                     Some(&id("command-recovery")),
                     Some(&owned),
-                    true,
                 )
                 .unwrap()
         );
@@ -8883,7 +8860,6 @@ mod tests {
                     1,
                     Some(&id("command-recovery")),
                     Some(&owned),
-                    true,
                 )
                 .unwrap()
         );
@@ -8903,7 +8879,6 @@ mod tests {
                 1,
                 Some(&id("command-recovery")),
                 Some(&owned),
-                true,
             )
             .unwrap_err();
         assert_eq!(error.code, RadioErrorCode::StaleTurn);
@@ -8933,7 +8908,7 @@ mod tests {
         let thread_ref = OpaqueRef::new(thread).unwrap();
         assert!(
             driver
-                .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, false,)
+                .restore_after_app_server_restart(Some(&thread_ref), 1, None, None)
                 .unwrap()
         );
         let observed = driver.poll_event().unwrap().unwrap();
@@ -8979,13 +8954,7 @@ mod tests {
 
         assert!(
             driver
-                .restore_after_app_server_restart(
-                    Some(&thread_ref),
-                    1,
-                    None,
-                    Some(&retained),
-                    false,
-                )
+                .restore_after_app_server_restart(Some(&thread_ref), 1, None, Some(&retained))
                 .unwrap()
         );
         assert!(driver.poll_event().unwrap().is_none());
@@ -9021,7 +8990,6 @@ mod tests {
                 1,
                 Some(&id("command-recovery")),
                 Some(&owned),
-                true,
             )
             .unwrap_err();
         assert_eq!(error.code, RadioErrorCode::DriverSession);
@@ -9038,7 +9006,7 @@ mod tests {
     }
 
     #[test]
-    fn restart_recovery_interrupts_only_the_exact_owned_turn_after_replacement() {
+    fn restart_recovery_continues_the_exact_owned_turn_without_interrupting_it() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let active_thread = || {
@@ -9060,39 +9028,164 @@ mod tests {
             }}),
             json!({"method":"turn/completed","params":{
                 "threadId":thread,
-                "turn":{"id":turn,"status":"interrupted","items":[]}
+                "turn":{"id":turn,"status":"completed","items":[
+                    {"type":"agentMessage","id":"item-final","text":"finished after reconnect"}
+                ]}
             }}),
-            json!({"id":"spacesuit-radio-4","result":{}}),
         ];
         let (mut driver, state, _) = driver(inbound);
         let thread_ref = OpaqueRef::new(thread).unwrap();
         let owned = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 1).unwrap();
         assert!(
-            !driver
+            driver
                 .restore_after_app_server_restart(
                     Some(&thread_ref),
                     1,
                     Some(&id("command-recovery")),
                     Some(&owned),
-                    false,
                 )
                 .unwrap()
         );
+        assert_eq!(driver.active.as_ref().unwrap().target, owned);
+        assert!(matches!(driver.poll_event().unwrap().unwrap().event,
+            DriverEvent::Progress { target, .. } if target == owned));
+        assert!(matches!(driver.poll_event().unwrap().unwrap().event,
+            DriverEvent::Terminal { target, outcome: crate::DriverTerminalOutcome::Succeeded, text, .. }
+            if target == owned && text.as_str() == "finished after reconnect"));
         assert!(driver.poll_event().unwrap().is_none());
         let sent = &state.lock().unwrap().outbound;
         assert_eq!(
             sent.iter()
                 .map(|value| value["method"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            vec![
-                "thread/read",
-                "thread/resume",
-                "thread/read",
-                "turn/interrupt"
-            ]
+            vec!["thread/read", "thread/resume", "thread/read"]
         );
-        assert_eq!(sent[3]["params"]["turnId"], turn);
-        assert!(sent.iter().all(|value| value["method"] != "turn/start"));
+    }
+
+    #[test]
+    fn reconnect_delivers_the_retained_terminal_from_each_authoritative_read() {
+        // TC-INT-RADIO-001: a known result must not become uncertain on reconnect.
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        let owned = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 1).unwrap();
+        for status in ["completed", "failed", "interrupted"] {
+            for stage in ["read", "resume", "confirm", "resume-after-empty-read"] {
+                let text = if status == "failed" {
+                    "bwrap: No permissions to create a new namespace"
+                } else {
+                    "authoritative retained result"
+                };
+                let terminal = json!({"id":turn,"status":status,"items":[
+                    {"type":"agentMessage","id":"item-final","text":
+                        if status == "failed" { "Preparing the command" } else { text }}
+                ],"error":if status == "failed" { json!({"message":text}) } else { Value::Null }});
+                let terminal_thread =
+                    json!({"id":thread,"status":{"type":"idle"},"turns":[terminal]});
+                let active_thread = json!({"id":thread,"status":{"type":"active","activeFlags":[]},
+                    "turns":[{"id":turn,"status":"inProgress"}]});
+                let read_thread = match stage {
+                    "read" => terminal_thread.clone(),
+                    "resume-after-empty-read" => {
+                        json!({"id":thread,"status":{"type":"idle"},"turns":[]})
+                    }
+                    _ => active_thread.clone(),
+                };
+                let mut inbound = vec![
+                    json!({"id":"spacesuit-radio-1","result":{"thread":read_thread}}),
+                    json!({"id":"spacesuit-radio-2","result":{
+                        "thread":if stage == "confirm" { active_thread } else { terminal_thread.clone() },
+                        "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                        "approvalPolicy":"on-request","sandbox":{"type":"workspaceWrite"}
+                    }}),
+                ];
+                if stage == "confirm" {
+                    inbound.push(
+                        json!({"id":"spacesuit-radio-3","result":{"thread":terminal_thread}}),
+                    );
+                }
+                if stage == "read" {
+                    inbound.insert(0, json!({"method":"item/agentMessage/delta","params":{
+                        "threadId":thread,"turnId":turn,"itemId":"item-progress","delta":"working"
+                    }}));
+                }
+                let (mut driver, state, _) = driver(inbound);
+                assert!(
+                    driver
+                        .restore_after_app_server_restart(
+                            Some(&thread_ref),
+                            1,
+                            Some(&id("command-recovery")),
+                            Some(&owned)
+                        )
+                        .unwrap(),
+                    "{status}/{stage}"
+                );
+                if stage == "read" {
+                    let progress = driver.poll_event().unwrap().unwrap();
+                    assert_eq!(progress.sequence, 0);
+                    assert!(matches!(progress.event, DriverEvent::Progress { .. }));
+                }
+                let event = driver.poll_event().unwrap().unwrap();
+                assert_eq!(event.sequence, u64::from(stage == "read"));
+                assert_eq!(event.command_id, id("command-recovery"));
+                let expected = match status {
+                    "completed" => crate::DriverTerminalOutcome::Succeeded,
+                    "failed" => crate::DriverTerminalOutcome::Failed,
+                    _ => crate::DriverTerminalOutcome::Interrupted,
+                };
+                assert!(
+                    matches!(event.event, DriverEvent::Terminal { target, outcome, text: result, .. }
+                    if target == owned && outcome == expected && result.as_str() == text)
+                );
+                assert!(driver.poll_event().unwrap().is_none());
+                assert!(driver.active.is_none());
+                assert!(
+                    state
+                        .lock()
+                        .unwrap()
+                        .outbound
+                        .iter()
+                        .all(|request| matches!(
+                            request["method"].as_str(),
+                            Some("thread/read" | "thread/resume")
+                        ))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reconnect_does_not_substitute_another_turns_terminal_result() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let response = json!({"id":thread,"status":{"type":"idle"},"turns":[
+            {"id":"019c1234-1234-7000-8000-fedcbafedcba","status":"completed","items":[
+                {"type":"agentMessage","id":"item-other","text":"another turn's result"}
+            ]}
+        ]});
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":response}}),
+            json!({"id":"spacesuit-radio-2","result":{"thread":response,
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}}),
+        ]);
+        let owned = TurnTarget::new(
+            OpaqueRef::new("019c1234-1234-7000-8000-abcdefabcdef").unwrap(),
+            1,
+        )
+        .unwrap();
+        assert!(
+            !driver
+                .restore_after_app_server_restart(
+                    Some(&OpaqueRef::new(thread).unwrap()),
+                    1,
+                    Some(&id("command-recovery")),
+                    Some(&owned)
+                )
+                .unwrap()
+        );
+        assert!(driver.poll_event().unwrap().is_none());
+        assert_eq!(state.lock().unwrap().outbound.len(), 2);
     }
 
     #[test]
