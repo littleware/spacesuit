@@ -7,9 +7,10 @@ model gateway, or private protocol implementation.
 
 ## Image-owned runtime and compatible clients
 
-Verified immutable image metadata is the sole authority for the Linux Codex
-release, digest, architecture, and protocol/schema identity. Selecting a
-different project image selects a different environment Codex release.
+Verified image metadata supplies the initial Linux Codex runtime. Managed
+updates can install a newer verified official standalone package in the same
+container without rebuilding the image. The active package metadata records
+its release, digest and architecture.
 
 `spacesuit launch --connect` discovers the official native Codex client
 already installed through the user's normal Windows or macOS channel.
@@ -22,11 +23,12 @@ Connection preserves the native configuration home and platform bootstrap
 environment. The first executable on PATH is inspected with a bounded version
 probe; a failed probe is reported separately from an absent executable.
 
-Ordinary launch performs no Codex release lookup, runtime
-installation, native-client download, native-client hashing, or second
-native-client cache. Environment Codex updates arrive only through a verified
-image update; native clients stay current through their normal platform update
-channel. Neither can hot-swap a running thread.
+With `agents.codex.auto_update` enabled, launch checks for a newer official
+Codex release and can update a quiescent environment. Otherwise ordinary
+launch uses the installed runtime without a release lookup. Reconnect checks
+the active runtime directly; it does not scan workspace changes or require
+the original image's Codex version. Native clients stay current through their
+normal platform update channel. Neither path hot-swaps active work.
 
 ## Transport
 

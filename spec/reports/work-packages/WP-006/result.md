@@ -186,6 +186,39 @@ stalled client was preserved and must be exited before retrying from that
 terminal. This correction does not extend the qualified native/platform or
 client/runtime matrix and does not repeat deferred physical-macOS qualification.
 
+## Retained-container reconnect correction (2026-09-21)
+
+The image-package and managed-update paths now inspect the active Codex package
+directly. Reconnect no longer enumerates changes throughout the container. A
+retained development container had 18,277,723 bytes of change-list output,
+exceeding the native capture limit despite having no changes under the managed
+runtime directory. That unrelated workspace growth caused a backend failure.
+
+The direct runtime test accepts the original package and two independently
+updated releases, and rejects inconsistent reported package metadata. The
+existing managed update path retains verified acquisition and quiescent atomic
+activation. Documentation now describes updates independently of image rebuilds.
+
+Validation of the correction in `af58562a560e7606dcff0dde1135a15690c5588f`:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`:
+  passed.
+- `cargo test --workspace --all-features --locked -j 2 --quiet`: passed; existing
+  opt-in tests remain ignored by this command.
+- `cargo build --locked --release -p spacesuit-cli --bins -j 2`: passed for the
+  corrected working source before that commit.
+- The locally built Controller became healthy and observed the retained
+  environment. Source-built `spacesuit launch --format json` returned ready;
+  managed SSH returned the Codex version and a working directory. The existing
+  container identity and start time stayed unchanged. An initial SSH probe with
+  a ten-second deadline timed out; the subsequent probes passed.
+
+This evidence does not prove physical Mac recovery, a Desktop agent turn, or
+resolution of the separate Controller/native generation disagreement. The
+normal installed Windows executable still needs replacement: packaging was
+blocked because a managed SSH connection held the source-built executable open.
+
 ## Deliberately deferred
 
 - Authentication projection and an online model turn remain WP-008/WP-010.

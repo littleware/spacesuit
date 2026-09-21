@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-26'
+updated: '2026-09-21'
 derived_from: [HLR-PLATFORM-002]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-002]
@@ -21,8 +21,10 @@ applies_nfr: [NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-002]
 
 The selected immutable Spacesuit image SHALL contain one exact official Linux
 Codex binary and immutable metadata naming its release, digest, architecture,
-and protocol/config-schema identity. That metadata is the sole source of the
-environment app-server version.
+and protocol/config-schema identity. That metadata supplies the initial
+environment app-server version. An authorized managed update SHALL be able
+to install a verified official standalone package without rebuilding the
+image; its active package metadata then supplies the runtime identity.
 
 For `connect`, Spacesuit SHALL use the official native Windows or macOS Codex
 CLI selected through the user's platform installation, record the observed
@@ -34,8 +36,10 @@ invocation flags, native clients, Desktop, Remote, and Radio SHALL NOT select or
 change the environment version.
 
 Image update discovery is cached and asynchronous to ordinary launch. A cached
-current image starts without a network version lookup. Updating the Spacesuit
-image is the only way to update the environment Codex version.
+current image starts without a network version lookup unless the owner enables
+the existing connection-time Codex auto-update policy. Runtime discovery SHALL
+accept a valid updated package and SHALL NOT inspect unrelated container
+filesystem changes or require equality with the initial image release.
 
 ## Acceptance criteria
 

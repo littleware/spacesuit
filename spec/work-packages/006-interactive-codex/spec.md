@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 modules_touched: [codex, host-control, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001]
 requirements_impacted:
@@ -104,9 +104,10 @@ this package.
 
 ## Invariants
 
-1. Verified image metadata owns the environment release, Linux digest, and
-   protocol identity. A project setting, CLI flag, or connecting client cannot
-   restate or change it.
+1. Verified image metadata supplies the initial environment runtime. An
+   authorized managed update may advance it to a verified official package;
+   the active package metadata then owns its release and digest. Connecting
+   client versions do not select the environment release.
 2. The image runtime cannot execute until its expected official SHA-256 digest
    matches. The native client records its own independently observed version
    and locally known platform/architecture; connection does not hash the native
@@ -175,6 +176,28 @@ an explicit failed result.
 
 ## Acceptance
 
+### 2026-09-21 retained-runtime correction
+
+The owner requires removal of whole-container file-change inspection from
+runtime discovery. Codex updates are supported by the existing
+`agents.codex.auto_update` contract; they do not require rebuilding the image.
+Inspect only the active runtime metadata, package target, permissions,
+architecture and reported version. Verify official package integrity when
+building or updating it. Workspace size and filesystem change history must
+not participate in reconnect admission. Preserve existing ownership checks,
+one-server behavior and quiescent updates.
+
+```gherkin
+Given an owned retained container with a large developed workspace and a valid active Codex package
+When launch or reconnect inspects the runtime
+Then inspection succeeds independently of unrelated filesystem changes
+And an authorized updated package is accepted independently of the image's original release
+And the same container and workspace are retained
+```
+
+The correction removes two provider scans and adds focused regression coverage.
+It adds no process, persistent state, interface, dependency or runtime artifact.
+
 Direct package slices:
 
 - `TC-CON-CODEX-001`: strict contract-backed runtime/client/session/transport
@@ -226,6 +249,10 @@ artifacts or raw protocol traffic as package evidence.
   protocol replacement, or general compatibility layer.
 
 ## MODIFIED
+
+- `FR-CODEX-001-PAIR`, `SPEC-CODEX-001-SESSION` and `TC-CON-CODEX-001`:
+  inspect the active Codex package directly and accept authorized updates
+  independently of the image release or unrelated container changes.
 
 - The existing primary-container request carries the exact upstream Dev
   Containers workspace/config discovery identity. Docker stores the two

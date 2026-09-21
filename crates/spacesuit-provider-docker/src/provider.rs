@@ -5986,7 +5986,6 @@ done
         };
         let target_matches = if active_target == CODEX_IMAGE_PACKAGE_NAME {
             runtime.release == contract.release
-                && !self.codex_image_has_container_changes(resources)?
         } else {
             let digest_suffix = runtime
                 .package_digest
@@ -5997,7 +5996,6 @@ done
                 .strip_prefix(CODEX_RUNTIME_PACKAGE_PREFIX)
                 .zip(digest_suffix)
                 .is_some_and(|(target, expected)| target == expected)
-                && self.codex_runtime_changes_are_closed(resources, &active_target)?
         };
         if !target_matches || !self.codex_image_is_protected(resources)? {
             return Ok(None);
@@ -6067,68 +6065,6 @@ done
         outcome.stdout.zeroize();
         outcome.stderr.zeroize();
         Ok(target)
-    }
-
-    fn codex_image_has_container_changes(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<bool, ProviderFailure> {
-        let mut outcome = self.docker(strings([
-            "container",
-            "diff",
-            resources.container_name.as_str(),
-        ]))?;
-        if outcome.exit_code != Some(0) {
-            outcome.stdout.zeroize();
-            outcome.stderr.zeroize();
-            return Err(uncertain());
-        }
-        let changed = std::str::from_utf8(&outcome.stdout)
-            .ok()
-            .is_none_or(|stdout| {
-                stdout.lines().any(|line| {
-                    line.split_once(' ').is_none_or(|(_, path)| {
-                        path == "/opt/spacesuit" || path.starts_with("/opt/spacesuit/")
-                    })
-                })
-            });
-        outcome.stdout.zeroize();
-        outcome.stderr.zeroize();
-        Ok(changed)
-    }
-
-    fn codex_runtime_changes_are_closed(
-        &mut self,
-        resources: &DockerResourceSet,
-        active_target: &str,
-    ) -> Result<bool, ProviderFailure> {
-        let mut outcome = self.docker(strings([
-            "container",
-            "diff",
-            resources.container_name.as_str(),
-        ]))?;
-        if outcome.exit_code != Some(0) {
-            outcome.stdout.zeroize();
-            outcome.stderr.zeroize();
-            return Err(uncertain());
-        }
-        let target = format!("/opt/spacesuit/{active_target}");
-        let closed = std::str::from_utf8(&outcome.stdout)
-            .ok()
-            .is_some_and(|stdout| {
-                stdout.lines().all(|line| {
-                    line.split_once(' ').is_some_and(|(_, path)| {
-                        !path.starts_with("/opt/spacesuit")
-                            || path == "/opt/spacesuit"
-                            || path == CODEX_PACKAGE_PATH
-                            || path == target
-                            || path.starts_with(&format!("{target}/"))
-                    })
-                })
-            });
-        outcome.stdout.zeroize();
-        outcome.stderr.zeroize();
-        Ok(closed)
     }
 
     fn codex_image_is_protected(
@@ -15512,6 +15448,100 @@ mod tests {
                 }),
             );
             assert!(provider.container_image_architecture(&image).is_err());
+        }
+    }
+
+    #[test]
+    fn codex_runtime_inspection_accepts_image_and_updated_packages() {
+        struct RuntimeRunner {
+            release: &'static str,
+            reported_release: &'static str,
+            active_target: String,
+        }
+
+        impl CommandRunner for RuntimeRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                let stdout = if arguments[2..4] == ["image", "inspect"] {
+                    br#"["linux","amd64"]"#.to_vec()
+                } else if arguments.iter().any(|arg| arg == "cat") {
+                    let value = match arguments.last().unwrap().as_str() {
+                        super::IMAGE_CONTRACT_PATH => json!({
+                            "kind": "spacesuit-image-contract", "contractVersion": 1,
+                            "release": "0.153.2", "environmentPlatform": "linux",
+                            "architecture": "amd64",
+                            "features": ["app-server", "network-control", "radio-session", "ssh"]
+                        }),
+                        super::CODEX_RUNTIME_CONTRACT_PATH => json!({
+                            "kind": "spacesuit-codex-runtime", "contractVersion": 1,
+                            "release": self.release, "architecture": "amd64",
+                            "packageDigest": format!("sha256:{}", "a".repeat(64))
+                        }),
+                        super::CODEX_PACKAGE_MANIFEST_PATH => json!({
+                            "layoutVersion": 1, "version": self.release,
+                            "target": "x86_64-unknown-linux-musl", "variant": "codex",
+                            "entrypoint": "bin/codex", "resourcesDir": "codex-resources",
+                            "pathDir": "codex-path"
+                        }),
+                        _ => return Err(()),
+                    };
+                    serde_json::to_vec(&value).unwrap()
+                } else if arguments.iter().any(|arg| arg == "readlink") {
+                    format!("{}\n", self.active_target).into_bytes()
+                } else if let Some(index) = arguments.iter().position(|arg| arg == "--format=%u:%a")
+                {
+                    arguments[index + 1..]
+                        .iter()
+                        .map(|path| {
+                            if path.starts_with("/run/spacesuit/radio/") {
+                                "1000:700\n"
+                            } else if path.ends_with(".json") {
+                                "0:444\n"
+                            } else {
+                                "0:555\n"
+                            }
+                        })
+                        .collect::<String>()
+                        .into_bytes()
+                } else if arguments.last().is_some_and(|arg| arg == "--version") {
+                    format!("codex-cli {}\n", self.reported_release).into_bytes()
+                } else {
+                    return Err(());
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        let updated = format!("{}{}", super::CODEX_RUNTIME_PACKAGE_PREFIX, "a".repeat(24));
+        for (active_target, release, reported_release, accepted) in [
+            (super::CODEX_IMAGE_PACKAGE_NAME, "0.153.2", "0.153.2", true),
+            (updated.as_str(), "0.154.0", "0.154.0", true),
+            (updated.as_str(), "0.155.0", "0.155.0", true),
+            (updated.as_str(), "0.154.0", "0.153.2", false),
+        ] {
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(RuntimeRunner {
+                    release,
+                    reported_release,
+                    active_target: active_target.to_owned(),
+                }),
+            );
+            let runtime = provider
+                .current_codex_runtime(&recorded_resources().0)
+                .unwrap();
+            assert_eq!(runtime.is_some(), accepted);
+            if let Some(runtime) = runtime {
+                assert_eq!(runtime.release, release);
+                assert_eq!(runtime.architecture, DockerHostArchitecture::Amd64);
+                assert_eq!(
+                    runtime.runtime_digest.as_str(),
+                    format!("sha256:{}", "a".repeat(64))
+                );
+            }
         }
     }
 
