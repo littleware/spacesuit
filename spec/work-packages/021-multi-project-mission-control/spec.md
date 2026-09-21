@@ -371,6 +371,9 @@ Given an environment has a durable workspace durable Codex storage and a mapped 
 When its container or app-server is replaced
 Then the same EnvironmentId advances generation over the retained volumes
 And the Hub reconciles and resumes the exact CodexThreadId
+And an authoritative terminal result for the exact retained turn is delivered through the existing result path
+And an authoritative still-active retained turn continues without recovery sending an interrupt
+And advancing runtime observations alone does not turn either proven outcome into an uncertain failure
 And an uncertain active turn is reported but never automatically replayed
 ```
 

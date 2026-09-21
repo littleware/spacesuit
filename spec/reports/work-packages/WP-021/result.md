@@ -2410,3 +2410,36 @@ Record committed-source specification validation and installed Windows replay
 with the correction PR. These automated results do not establish physical-Mac
 replay, live Slack acceptance or resolution of the separate network-interface
 failure.
+
+
+### Authoritative turn recovery after physical-Mac failure (2026-09-21)
+
+The Radio reconnect path now delivers a retained turn's confirmed completion,
+failure or interruption through the existing terminal-event and durable outbox
+path. It retains a proven active turn across advancing runtime observations
+under the same stable route and authorization, and retires superseded approval
+controls. Recovery never interrupts or replays a turn. Unknown outcomes still
+produce one explicit uncertainty result. A failed turn's actual error takes
+precedence over earlier agent commentary.
+
+The correction changes the existing Radio driver, controller and state modules;
+Hub changes only adjust test call sites. Production changes total 120 added and
+118 removed lines. No public interface, persistent field, dependency, process or
+store changes. Regression cases cover terminal results at each authoritative
+read, progress interleaved with recovery, crossed turn identity, active
+continuation, current authorization, stale interactions and durable reopen
+without another terminal presentation.
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --workspace --all-features --locked -j 2 --quiet`: 1,010 passed,
+  zero failures, 16 existing opt-in tests ignored.
+- `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`:
+  passed.
+- The canonical amendment at `3a1b50a` passed full trusted validation against
+  `6b0715e` before implementation. Final committed-source validation is recorded
+  with the correction PR.
+
+These deterministic checks establish result delivery and active-state recovery.
+Installed Hub/Slack and physical-Mac replay remain separate observations; this
+change does not repair the separate network-interface or Workspace sandbox
+failures.

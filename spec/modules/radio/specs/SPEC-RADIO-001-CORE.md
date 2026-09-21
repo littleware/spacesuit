@@ -195,7 +195,13 @@ The WP-021 plan defines the complete retained-state and rollback policy.
     environment/app-server/thread generation, and Radio writer fence before dispatch.
     Provider delivery is at least once; internal dispatch is idempotent and
     causes at most one Codex turn. Never claim end-to-end exactly once and never
-    replay an uncertain active turn automatically.
+    replay an uncertain active turn automatically. Reconcile the exact retained
+    turn from authoritative read/resume results before classifying uncertainty:
+    deliver a proven terminal outcome through ordinary durable presentation,
+    and preserve a proven active turn under the same stable route and unchanged
+    authorization. Advancing runtime observations alone does not establish a
+    failed or interrupted turn. Invalidate superseded pending interactions;
+    recovery itself never sends an interrupt.
 16. Download inbound provider files only in the Hub with provider credentials.
     Pin hosts and redirects, stream through existing limits, sniff media type,
     normalize metadata, assign random owned names, hash bytes, prohibit
