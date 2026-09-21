@@ -52,6 +52,17 @@ gate, not an implementation entry condition.
 
 ## Goals and non-goals
 
+The release client-continuity replay found that an unchanged native launch
+recompiled a time-bound plan and replaced the Radio route while its original
+app-server was still running. Recovery then interrupted the active Radio turn.
+Under T013's existing independent-client contract, ordinary repeated launch
+must reuse the exact verified realization when configuration, selected image,
+projected inputs, runtime and ownership remain current. Rebuild, changed inputs,
+missing processes and actual lifecycle transitions retain normal activation
+and safety checks. Concurrent clean client disconnects must record compatibility
+against current matching state without overwriting another client's metadata
+or accepting a replaced realization. No public contract or durable format changes.
+
 The remaining release recovery qualification includes T016: a retained
 conversation can be unavailable while its environment and other conversations
 are healthy. Given a valid correlated upstream rejection of an exact thread

@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-11'
+updated: '2026-09-20'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
@@ -325,6 +325,14 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    Radio fence, or stale signed correlation before mutation; never reject
    client presence or reconnect itself. Make no claim that Spacesuit can
    enumerate, evict, exclude, or prevent reconnect by official clients.
+   Include ordinary repeated native launch with unchanged inputs, both with and
+   without `--connect`, during an active Radio turn. Verify the accepted plan,
+   route, environment and app-server identities remain unchanged and the turn
+   completes without interruption or replay. Let overlapping native clients
+   exit successfully in either order; preserve the current compatibility
+   observation without reverting unrelated state. Change the selected image,
+   configuration/projection inputs or lifecycle identity and verify normal
+   activation or stale-state rejection still applies before mutation.
    Prove the Hub uses only `IFC-ENVIRONMENT-RADIO-SESSION-001` for Radio thread
    control and performs no direct Docker/backend exec/attach; no Slack
    pair/bind ceremony participates in any route.
