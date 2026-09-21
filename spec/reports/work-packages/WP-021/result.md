@@ -2347,3 +2347,38 @@ Validation:
 These automated results do not establish physical-Mac replay or a complete
 Desktop/Slack acceptance result. Native packaging, installed-runtime replay and
 the committed-source specification receipt are recorded with the correction PR.
+
+### Hub publication and installed Windows replay (2026-09-21)
+
+The final Hub route-publication path also rejected a verified current process 5
+when its retained observation was 9. Its regression failed with
+`environment route is stale` before correction. Registration now checks the
+Hub's own route revision independently of the observed runtime counters.
+Existing project identity, pending lifecycle and cleanup checks remain.
+The regression covers corrected environment/process observations in either
+direction, durable reopen, preserved conversation identities, another project's
+unchanged routes, stale route revision rejection and idempotent re-registration.
+No public interface, persistent format, process or dependency changes.
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --workspace --all-features --locked -j 2 --quiet`: 1,002 passed,
+  zero failures, 16 existing opt-in tests ignored.
+- `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`:
+  passed.
+
+The Windows package and Controller image built from merged main `142aab7` were
+installed through their supported commands after verifying package hashes.
+The ordinary PATH-resolved executable reports that revision and has SHA-256
+`5f450d9ec5cdabf8ea268c276347b2c99c7e0a98f41c73bbae053ed638761fb4`.
+First and repeated installed launch returned Ready against the retained running
+environment. Its native environment observation refreshed from 1 to the
+Controller's 2 while the live app-server stayed at 4. The repeated launch kept
+the same resource record and Controller profile revision 5. Container identity,
+start time and an already-running SSH proxy were unchanged. A new managed SSH
+connection used the installed executable and successfully ran `codex --version`.
+The Hub also remained running throughout this Controller/native replay.
+
+That environment has Radio disabled. This is installed native launch and SSH
+evidence, not a live Slack registration, Desktop agent-turn or physical-Mac
+replay. The Hub follow-up's committed-source validation and image installation
+are recorded with its PR; those broader manual claims remain unproven.

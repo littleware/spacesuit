@@ -1308,11 +1308,10 @@ impl HubState {
                     "environment cleanup is incomplete",
                 ));
             }
+            // The Hub serializes its route changes. Runtime generations are
+            // observations refreshed by verified registration, not Hub revisions.
             if expected != Some(old.route_generation)
                 || route.route_generation <= old.route_generation
-                || route.environment_generation < old.environment_generation
-                || (route.environment_generation == old.environment_generation
-                    && route.app_server_process_generation < old.app_server_process_generation)
             {
                 return Err(error(
                     RadioErrorCode::Conflict,
@@ -7568,6 +7567,62 @@ mod tests {
         let unchanged = state.clone();
         state.bind_environment(Some(1), route).unwrap();
         assert_eq!(state, unchanged);
+    }
+
+    // TC-CON-HOST-CONTROL-002: verified runtime observations replace stale caches.
+    #[test]
+    fn local_registration_refreshes_independent_runtime_observations() {
+        for (environment_generation, process_generation) in [(3, 5), (2, 5), (4, 10)] {
+            let mut state = populated();
+            let mut cached = environment("p1", "environment-p1", 2);
+            cached.environment_generation = 3;
+            cached.app_server_process_generation = 9;
+            state.bind_environment(Some(1), cached.clone()).unwrap();
+            state
+                .mark_environment_unavailable(&cached.project_id, &cached.environment_id, 2)
+                .unwrap();
+            let before = state.clone();
+            let mut observed = cached;
+            observed.route_generation = 3;
+            observed.environment_generation = environment_generation;
+            observed.app_server_process_generation = process_generation;
+
+            assert_eq!(
+                state
+                    .bind_environment(Some(1), observed.clone())
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Conflict
+            );
+            let mut crossed = observed.clone();
+            crossed.project_id = id("p2");
+            assert_eq!(
+                state.bind_environment(Some(2), crossed).unwrap_err().code,
+                RadioErrorCode::Conflict
+            );
+            assert_eq!(state, before);
+
+            state.bind_environment(Some(2), observed.clone()).unwrap();
+            assert_eq!(state.environment(&id("environment-p1")), Some(&observed));
+            assert!(state.environment_ready(&id("environment-p1")));
+            assert_eq!(state.attachments, before.attachments);
+            for (thread_id, old) in &before.threads {
+                let current = state.thread(thread_id).unwrap();
+                if old.environment_id == observed.environment_id {
+                    assert_eq!(current.codex_thread_id, old.codex_thread_id);
+                    assert_eq!(current.environment_route_generation, 3);
+                    assert_eq!(current.thread_generation, old.thread_generation);
+                    assert_eq!(current.radio_fence, old.radio_fence);
+                } else {
+                    assert_eq!(current, old);
+                }
+            }
+            assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+
+            let refreshed = state.clone();
+            state.bind_environment(Some(3), observed).unwrap();
+            assert_eq!(state, refreshed);
+        }
     }
 
     #[test]
