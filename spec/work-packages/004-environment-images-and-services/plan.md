@@ -5,7 +5,7 @@ title: Environment images and runtime
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-20'
 spec_ref: spec/work-packages/004-environment-images-and-services/spec.md
 requirements_impacted:
 - FR-ENVIRONMENT-001-IMAGES
@@ -162,6 +162,25 @@ Dockerfile and execute its declared tools. Scan all six runtime images with
 unfixed high/critical findings included, inspect base layers for private keys,
 and record native versus emulated coverage. No release alias is published and
 no live user service is replaced. Cleanup uses exact task-owned identities.
+
+## Project tool security follow-up
+
+For the project-tool security follow-up, install the public signed Wolfi
+`k3d=5.9.0-r13` and `kubectl-1.36=1.36.4-r8` packages in the existing project
+Dockerfile. These preserve the selected upstream tool versions and carry
+rebuilt dependencies. Remove the superseded download/checksum block and retain
+the Rust toolchain and complete existing browser/tool surface. Expected
+implementation is two package entries and removal of approximately 30
+Dockerfile lines, plus focused test intent and one concise package report;
+there is no new application code, process, store or interface.
+
+Use the existing documented local base-image build-context override while
+registry access is deferred. Verify APK signatures, both architectures,
+in-image versions and meaningful Kubernetes CLI behavior, then scan complete
+images with current high/critical and secret detection. Separate native from
+emulated results and retain unresolved Chromium and license findings. Research
+current public full-browser inputs without changing distribution or adding a
+browser service; any required expansion returns to the owner before adoption.
 
 ## Risks
 

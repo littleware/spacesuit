@@ -5,7 +5,7 @@ title: Environment images and runtime
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-20'
 modules_touched: [environment, platform]
 interfaces_touched: [IFC-ENVIRONMENT-DEFINITION-001]
 requirements_impacted:
@@ -168,6 +168,18 @@ Qualify the complete resulting images, including installed packages and copied
 binaries, with all six high/critical scans and real runtime checks. Vendor
 base scan results alone do not qualify a Spacesuit release. No finding is
 suppressed or waived by this change.
+
+## Project tool security follow-up
+
+The project-image security follow-up retains the selected upstream k3d 5.9.0
+and kubectl 1.36.4 releases while replacing their vulnerable downloaded
+binaries with exact security-maintained builds from Wolfi's public signed APK
+repository. Verify availability and execution on both Linux architectures and
+scan the complete resulting project image, including copied binaries.
+Chromium findings remain blocking until a current full browser with verified
+origin, integrity, redistribution rights and runtime compatibility is qualified.
+Do not suppress findings, remove the browser, or substitute a reduced browser
+to obtain a passing scan. Existing running user images remain unchanged.
 
 ## Acceptance commands
 
