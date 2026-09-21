@@ -654,6 +654,37 @@ impl DockerOperationRecord {
             .then_some(&self.resources)
     }
 
+    fn matches_running_launch_inputs(
+        &self,
+        configuration_digest: &Digest,
+        target: &DockerTarget,
+        environment_instance: &EnvironmentInstanceId,
+        image: &ContainerImage,
+        projection_sources_digest: &Digest,
+        private_control_ingress: Option<&PrivateControlIngress>,
+    ) -> bool {
+        self.configuration_digest == *configuration_digest
+            && self.target == *target
+            && self.environment_instance_id == *environment_instance
+            && self.resources.image.digest() == image.digest()
+            && self.projection_sources_digest.as_ref() == Some(projection_sources_digest)
+            && self.resources.private_control_ingress.as_ref() == private_control_ingress
+            && self.resources.running
+            && self.resources.pending_storage_predecessor.is_none()
+            && self.fresh_claim.is_none()
+            && self.fresh_registration.is_none()
+            && self.codex_runtime.is_some()
+            && self.app_server_process_generation.is_some()
+            && !matches!(
+                self.runtime_controller,
+                DockerRuntimeControllerRegistration::ImportPending { .. }
+            )
+            && !matches!(
+                self.radio_credential,
+                DockerRadioCredentialRegistration::ReplacementPending { .. }
+            )
+    }
+
     pub(crate) fn authentication_source_version(
         &self,
     ) -> Result<Option<SourceVersion>, ProjectionError> {
@@ -1725,6 +1756,28 @@ impl ActiveDockerEnvironment {
 
     pub(crate) fn lock_unchanged_environment(&self) -> Result<EnvironmentSetGuard, CommandError> {
         lock_unchanged_docker_environment(&self.store, &self.state, &self.operation_record)
+    }
+
+    /// Concurrent clients may have recorded compatibility since this client
+    /// attached. Merge only into the same realization, under the ordinary lock.
+    pub(crate) fn lock_native_client_compatibility(
+        &mut self,
+    ) -> Result<EnvironmentSetGuard, CommandError> {
+        let environment_set = self.store.lock_environment_set()?;
+        let current = self
+            .store
+            .read_environment(&self.state.project_id, &self.state.environment_id)?
+            .ok_or_else(HostControlError::destructive_refused)?;
+        let mut expected = self.state.clone();
+        expected.codex.clone_from(&current.codex);
+        expected.updated_at.clone_from(&current.updated_at);
+        if current != expected
+            || load_docker_operation_record(&self.store, &current)? != self.operation_record
+        {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        self.state = current;
+        Ok(environment_set)
     }
 
     pub(crate) fn authentication_refresh_source(
@@ -2861,6 +2914,70 @@ fn activate_for_project_with_configuration(
         DockerImageResolver::new(target.clone())
             .resolve_with_refresh(&reference, platform, false)?
     };
+    // Compilation above verifies fresh capability observations and projected
+    // inputs. Their timestamps do not replace an otherwise unchanged running
+    // realization or its Radio route merely because another client connects.
+    if !rebuild
+        && !strong_network_control
+        && fresh.is_none()
+        && local_fresh_claim.is_none()
+        && let (Some(state), Some(record)) = (&prior_state, &prior_operation_record)
+        && state.lifecycle == LifecycleState::Ready
+        && record.matches_running_launch_inputs(
+            configuration.configuration_digest(),
+            &target,
+            environment_instance,
+            &image,
+            &projection_sources_digest,
+            private_control_ingress.as_ref(),
+        )
+    {
+        let intent = Digest::of_json(&json!({
+            "kind": "inspect-running-launch",
+            "resources": record.resources,
+        }))?;
+        let suffix = &intent.as_str()[7..31];
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new(format!("inspect-launch-{suffix}"))?,
+                idempotency_key: Id::new(format!("inspect-launch-{suffix}-key"))?,
+                intent_digest: intent.clone(),
+                payload: DockerFoundationRequest::Inspect(record.resources.clone()),
+            })
+            .map_err(provider_failure)?;
+        // Absence or changed ownership cannot authorize reuse. Normal guarded
+        // activation below still owns recovery, creation and rejection.
+        let inspected = match response.payload {
+            DockerFoundationResponse::Workspace(resources)
+                if response.status == ProviderStatus::Succeeded =>
+            {
+                Some(*resources)
+            }
+            DockerFoundationResponse::Rejected(_) => None,
+            _ => return Err(HostControlError::provider_contract_mismatch().into()),
+        };
+        if inspected.as_ref() == Some(&record.resources)
+            && provider
+                .projection_files_match(&record.resources, &record.projection_files)
+                .map_err(provider_failure)?
+            && let Some(runtime) = record.codex_runtime()
+            && let Some(process) = provider
+                .discover_app_server(
+                    &record.resources,
+                    &Id::new(format!("app-server-{environment_id}"))?,
+                    &runtime.runtime_digest,
+                )
+                .map_err(provider_failure)?
+            && Some(process.process_generation) == record.app_server_process_generation()
+        {
+            let mut active = reopen_ready_environment(store, state.clone())?;
+            active.provider = provider;
+            active.authentication = authentication;
+            active.codex_auto_update = codex_auto_update;
+            active.codex_update_checked = false;
+            return Ok(active);
+        }
+    }
     if fresh.is_none()
         && let Some(record) = prior_operation_record.as_mut()
     {
@@ -5451,6 +5568,146 @@ mod tests {
         .unwrap();
         store.write_environment(&state).unwrap();
         (root, store, state, record)
+    }
+
+    // TC-ACC-RADIO-003: only unchanged launch inputs can reuse a live realization.
+    #[test]
+    fn running_launch_reuse_rejects_changed_inputs_and_incomplete_runtime() {
+        let (root, _, _, mut record) = registered_native_environment_fixture();
+        let runtime = spacesuit_provider_docker::CodexRuntimeIdentity {
+            primary_container_id: record.resources.container_ownership.resource_id.clone(),
+            installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+            release: "0.155.0".to_owned(),
+            architecture: DockerHostArchitecture::Amd64,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        record.set_codex_runtime(runtime).unwrap();
+        let sources = Digest::of_text("current-projections");
+        record.projection_sources_digest = Some(sources.clone());
+        let reusable = |candidate: &DockerOperationRecord| {
+            candidate.matches_running_launch_inputs(
+                &record.configuration_digest,
+                &record.target,
+                &record.environment_instance_id,
+                &record.resources.image,
+                &sources,
+                None,
+            )
+        };
+        assert!(reusable(&record));
+        let mutations: [fn(&mut DockerOperationRecord); 8] = [
+            |candidate| candidate.configuration_digest = Digest::of_text("changed-config"),
+            |candidate| {
+                candidate.target =
+                    DockerTarget::new(DockerProduct::DockerDesktop, "another-context").unwrap();
+            },
+            |candidate| {
+                candidate.environment_instance_id =
+                    spacesuit_core::environment::EnvironmentInstanceId::new("another").unwrap();
+            },
+            |candidate| {
+                candidate.resources.image =
+                    ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+            },
+            |candidate| {
+                candidate.projection_sources_digest = Some(Digest::of_text("changed-input"))
+            },
+            |candidate| candidate.resources.running = false,
+            |candidate| candidate.app_server_process_generation = None,
+            |candidate| candidate.codex_runtime = None,
+        ];
+        for mutate in mutations {
+            let mut changed = record.clone();
+            mutate(&mut changed);
+            assert!(!reusable(&changed));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-ACC-RADIO-003: independent clients can finish in either order without
+    // relaxing lifecycle guards or reverting the current compatibility record.
+    #[test]
+    fn overlapping_clients_merge_compatibility_into_the_same_realization() {
+        let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let runtime = spacesuit_provider_docker::CodexRuntimeIdentity {
+            primary_container_id: record.resources.container_ownership.resource_id.clone(),
+            installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+            release: "0.155.0".to_owned(),
+            architecture: DockerHostArchitecture::Amd64,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        record.set_codex_runtime(runtime.clone()).unwrap();
+        super::persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)
+            .unwrap();
+        let mut first =
+            super::reopen_ready_environment(OperationsStore::open(&root).unwrap(), state.clone())
+                .unwrap();
+        let mut second =
+            super::reopen_ready_environment(OperationsStore::open(&root).unwrap(), state.clone())
+                .unwrap();
+        for (client, release) in [(&mut second, "0.153.4"), (&mut first, "0.154.0")] {
+            let guard = client.lock_native_client_compatibility().unwrap();
+            client
+                .record_native_client_compatibility(release, &runtime)
+                .unwrap();
+            drop(guard);
+            let observed = store
+                .read_environment(&state.project_id, &state.environment_id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                observed.codex.as_ref().unwrap().native_client_version,
+                release
+            );
+            assert_eq!(
+                load_docker_operation_record(&store, &observed).unwrap(),
+                record
+            );
+            let mut comparable = observed;
+            comparable.codex = state.codex.clone();
+            comparable.updated_at.clone_from(&state.updated_at);
+            assert_eq!(comparable, state);
+        }
+        assert!(second.lock_unchanged_environment().is_err());
+        let guard = second.lock_native_client_compatibility().unwrap();
+        second
+            .record_native_client_compatibility("0.153.4", &runtime)
+            .unwrap();
+        drop(guard);
+
+        // A changed lifecycle or operation record is never a metadata merge.
+        let current = second.state.clone();
+        let mut stopped = current.clone();
+        stopped.lifecycle = LifecycleState::Stopped;
+        store.write_environment(&stopped).unwrap();
+        assert!(first.lock_native_client_compatibility().is_err());
+        assert_eq!(
+            store
+                .read_environment(&state.project_id, &state.environment_id)
+                .unwrap(),
+            Some(stopped)
+        );
+        store.write_environment(&current).unwrap();
+        let mut replaced = record.clone();
+        replaced.set_runtime_generations(2, 2).unwrap();
+        let mut replacement_state = current;
+        super::persist_docker_operation_state(
+            &store,
+            &mut replacement_state,
+            &replaced,
+            LifecycleState::Ready,
+        )
+        .unwrap();
+        assert!(first.lock_native_client_compatibility().is_err());
+        assert_eq!(
+            store
+                .read_environment(&state.project_id, &state.environment_id)
+                .unwrap(),
+            Some(replacement_state)
+        );
+        drop(first);
+        drop(second);
+        fs::remove_dir_all(root).unwrap();
     }
 
     // TC-ACC-HOST-CONTROL-001: a queued refresh cannot cross a lifecycle or
