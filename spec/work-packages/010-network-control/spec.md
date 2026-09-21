@@ -239,6 +239,11 @@ cargo test --workspace --all-features
 
 ## MODIFIED
 
+- `SPEC-NETWORK-CONTROL-001-ENFORCEMENT`,
+  `IFC-NETWORK-CONTROL-ENFORCEMENT-001` and `TC-CON-NETWORK-CONTROL-001`:
+  discover runtime interfaces and bind actual observations independently of
+  permitted roles, using the existing receipt fields and fresh admission.
+
 - Ordinary networking is the default and carries no containment claim.
 - Strong mode is explicitly selected, exact, and incompatible with raw host
   Docker access.
