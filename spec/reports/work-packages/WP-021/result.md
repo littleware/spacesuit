@@ -2314,3 +2314,36 @@ Native Desktop/Remote, iPhone, simultaneous lifecycle-lock contention, remaining
 deletion/recovery cases, physical platforms and final release qualification
 remain open. Synthetic waits are not substantive daily-use or agent-hour
 evidence. G8R, G10 and G9 are not accepted by these checks.
+
+## Independent runtime observations after physical-Mac failure (2026-09-21)
+
+Issue 113 exposed Controller environment/process 2/4 alongside a native
+environment hint 1 and live process 5. A deterministic regression reproduced
+the rejected import before correction. Reconciliation now accepts independently
+stale observations after verifying the same owned resources and live process.
+Controller observe/recovery discovers the actual process without restarting it;
+native cache values and interrupted registration hints do not veto reuse.
+Local stop quiesces the currently selected owned Hub route and then observes the
+Controller instead of requiring those caches to match. Launch uses the resulting
+Controller environment generation when publishing its SSH session and Hub route.
+
+The change is confined to the existing core Controller registration check,
+Docker lifecycle adapter and native runtime/radio/launch/stop paths. Existing
+destructive-request identity, ownership, pending-operation and quiescence checks
+remain. No service, store, dependency, durable format or public interface is added.
+
+Validation:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --workspace --all-features --locked -j 2 --quiet`: 1,001 passed,
+  zero failures, 16 existing opt-in tests ignored.
+- `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`:
+  passed.
+- Regression coverage includes crossed environment/process observations,
+  counters above and below live values, durable observation after Controller
+  reopen, healthy-process reuse, stale native registration hints, and foreign
+  resource rejection. Existing retired-request and lifecycle tests still pass.
+
+These automated results do not establish physical-Mac replay or a complete
+Desktop/Slack acceptance result. Native packaging, installed-runtime replay and
+the committed-source specification receipt are recorded with the correction PR.

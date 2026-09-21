@@ -276,9 +276,6 @@ fn stop_environment_with_control_plane(
             radio::reconcile_environment_before_local_stop(
                 &state.project_id,
                 &state.environment_id,
-                record.plan_fingerprint(),
-                record.environment_generation(),
-                record.app_server_process_generation(),
             )?
         } else {
             radio::reconcile_controller_before_local_removal(

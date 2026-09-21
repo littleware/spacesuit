@@ -143,7 +143,7 @@ impl RuntimeController {
         }
         if let Some(current) = self.state.environments.get(&environment.environment_id) {
             let exact_environment = current.environment_generation
-                == environment.environment_generation
+                <= environment.environment_generation
                 && require_exact_ownership(&current.ownership, &environment.ownership).is_ok();
             let successor_environment = current
                 .environment_generation

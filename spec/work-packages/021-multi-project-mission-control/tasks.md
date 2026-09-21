@@ -624,6 +624,14 @@ records the migration, recovery and direct API connection evidence. The
 now passes first/repeated launch; broader release gates are not accepted by
 these tests.
 
+**Physical-Mac generation correction (2026-09-21):** The 2/4 Controller versus
+1/5 native/runtime observation exposed remaining counter synchronization in
+T013. Reconcile independently stale native, Hub and Controller observations
+against exact owned resources and the live process. Add the corresponding
+TC-CON-HOST-CONTROL-002 regressions and retain original mutation targets. This
+corrects the existing independent-client contract; it adds no service, store,
+dependency or public interface.
+
 **Active-client qualification correction (2026-09-20):** A second native
 `launch --connect` interrupted a running Radio turn without replacing compute
 or its app-server. An idle repeated launch also changed only the plan fingerprint

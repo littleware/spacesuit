@@ -424,27 +424,11 @@ pub(crate) fn private_control_ingress_with(
 pub(crate) fn reconcile_session_route(
     project_id: &str,
     active: &mut runtime::ActiveDockerEnvironment,
-    runtime_digest: &Digest,
 ) -> Result<RemoteLifecycleReconciliation, CommandError> {
     let system = radio_system()?;
     let environment_id = RadioId::new(active.resources.environment_id.as_str())?;
     let retained_route = existing_environment_route(&system, &environment_id)?;
-    if let Some(route) = &retained_route
-        && route.environment_generation > active.environment_generation()
-    {
-        if route.project_id.as_str() != project_id
-            || route.environment_id != environment_id
-            || route.app_server_instance_id.as_str() != format!("app-server-{environment_id}")
-            || Some(route.app_server_process_generation) != active.app_server_process_generation()
-            || route.session.host.as_str() != active.resources.container_name
-            || route.session.user.as_str() != active.resources.runtime_user.as_str()
-            || route.driver_compatibility.runtime_digest != *runtime_digest
-        {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
-        active.record_discovered_environment_generation(route.environment_generation)?;
-    }
-    let retained_credential_ref = retained_radio_credential(
+    let (environment_generation, retained_credential_ref) = discovered_radio_route(
         &RetainedRadioRouteExpectation {
             project_id: RadioId::new(project_id)?,
             environment_id,
@@ -452,13 +436,45 @@ pub(crate) fn reconcile_session_route(
             maximum_process_generation: active.app_server_process_generation(),
             container_host: RadioId::new(active.resources.container_name.clone())?,
         },
+        active.resources.runtime_user.as_str(),
         retained_route.as_ref(),
     )?;
+    if environment_generation != active.environment_generation() {
+        active.record_discovered_environment_generation(environment_generation)?;
+    }
     Ok(RemoteLifecycleReconciliation {
         retained_route,
         retained_credential_ref,
         app_server_process_generation: active.app_server_process_generation(),
     })
+}
+
+/// The caller has already discovered the live process in the owned container.
+/// Route process/runtime observations may be stale; SSH readiness validates the
+/// retained credential against the current host key before route publication.
+fn discovered_radio_route(
+    expected: &RetainedRadioRouteExpectation,
+    runtime_user: &str,
+    route: Option<&HubEnvironmentRoute>,
+) -> Result<(u64, Option<RadioId>), CommandError> {
+    let Some(route) = route else {
+        return Ok((expected.maximum_environment_generation, None));
+    };
+    require_route_owner(route, &expected.project_id, &expected.environment_id)?;
+    if route.environment_generation < expected.maximum_environment_generation {
+        return Ok((expected.maximum_environment_generation, None));
+    }
+    if route.app_server_instance_id.as_str() != format!("app-server-{}", expected.environment_id)
+        || route.session.host != expected.container_host
+        || route.session.user.as_str() != runtime_user
+        || route.app_server_process_generation == 0
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    Ok((
+        route.environment_generation,
+        Some(route.session.credential_ref.clone()),
+    ))
 }
 
 pub(crate) fn reconcile_remote_lifecycle(
@@ -1041,9 +1057,6 @@ fn route_for_registration(
 pub(crate) fn reconcile_environment_before_local_stop(
     project_id: &Id,
     environment_id: &Id,
-    plan_fingerprint: &Digest,
-    recorded_environment_generation: u64,
-    recorded_app_server_process_generation: Option<u64>,
 ) -> Result<ControllerEnvironmentObservation, CommandError> {
     with_hub_lifecycle_reconciliation(|system, hub_transport| {
         let environment_id = RadioId::new(environment_id.as_str().to_owned())?;
@@ -1051,20 +1064,9 @@ pub(crate) fn reconcile_environment_before_local_stop(
         let route = existing_environment_route_via(system, hub_transport, &environment_id)?;
         if let Some(route) = &route {
             require_route_owner(route, &project_id, &environment_id)?;
-            require_route_matches_local_record(
-                route,
-                plan_fingerprint,
-                recorded_environment_generation,
-                recorded_app_server_process_generation,
-            )?;
             mark_environment_route_unavailable(system, hub_transport, route)?;
         }
 
-        let route_advanced = route.as_ref().is_some_and(|route| {
-            route.environment_generation != recorded_environment_generation
-                || Some(route.app_server_process_generation)
-                    != recorded_app_server_process_generation
-        });
         let observation =
             with_enabled_controller_reconciliation(system, |system, controller_transport| {
                 observe_controller_registration(
@@ -1081,31 +1083,12 @@ pub(crate) fn reconcile_environment_before_local_stop(
             });
 
         let Some(receipt) = observation.receipt.as_ref() else {
-            return if route_advanced {
-                Err(radio_error(
-                    RadioErrorCode::Conflict,
-                    "the Hub route advanced without a matching Runtime Controller registration",
-                )
-                .into())
-            } else {
-                Ok(observation)
-            };
+            return Ok(observation);
         };
         if receipt.project_id.as_ref().map(Id::as_str) != Some(project_id.as_str()) {
             return Err(radio_error(
                 RadioErrorCode::Conflict,
                 "the Runtime Controller registration belongs to another project",
-            )
-            .into());
-        }
-        if let Some(route) = &route
-            && (receipt.environment_generation != Some(route.environment_generation)
-                || receipt.app_server_process_generation
-                    != Some(route.app_server_process_generation))
-        {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                "the Hub route and Runtime Controller registration do not agree",
             )
             .into());
         }
@@ -1221,29 +1204,6 @@ pub(crate) fn unregister_controller_before_replacement(
             resources,
         )
     })
-}
-
-fn require_route_matches_local_record(
-    route: &HubEnvironmentRoute,
-    plan_fingerprint: &Digest,
-    recorded_environment_generation: u64,
-    recorded_app_server_process_generation: Option<u64>,
-) -> Result<(), CommandError> {
-    let canonical_app_server =
-        RadioId::new(format!("app-server-{}", route.environment_id.as_str()))?;
-    if route.plan_fingerprint != *plan_fingerprint
-        || route.app_server_instance_id != canonical_app_server
-        || route.environment_generation < recorded_environment_generation
-        || recorded_app_server_process_generation
-            .is_some_and(|generation| route.app_server_process_generation < generation)
-    {
-        return Err(radio_error(
-            RadioErrorCode::Conflict,
-            "the Hub route does not match the local lifecycle record",
-        )
-        .into());
-    }
-    Ok(())
 }
 
 fn observe_controller_registration(
@@ -1799,7 +1759,7 @@ fn register_lifecycle_profile(
                 resources: Box::new(active.resources.clone()),
             }
         };
-        let (profile_id, profile_generation) = retry_reconciliation(|| {
+        let (mut profile_id, mut profile_generation) = retry_reconciliation(|| {
             let response = controller_admin_via(system, transport, &import)?;
             match (fresh_claim.as_ref(), response) {
                 (Some(claim), DockerControllerAdminResponse::FreshCompleted { receipt })
@@ -1845,6 +1805,21 @@ fn register_lifecycle_profile(
                 _ => Err(HostControlError::provider_contract_mismatch().into()),
             }
         })?;
+        if fresh_claim.is_none() {
+            let capability = controller_environment_capability(
+                system,
+                transport,
+                &active.resources.owner_id,
+                &active.resources.environment_id,
+            )?
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            if capability.app_server_process_generation != process.process_generation {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            active.record_discovered_environment_generation(capability.environment_generation)?;
+            profile_id = capability.profile_id;
+            profile_generation = capability.profile_generation;
+        }
         active.record_runtime_controller_inventory(profile_id, profile_generation)?;
         if fresh_claim.is_some() {
             let credential = credential.ok_or_else(HostControlError::provider_contract_mismatch)?;
@@ -2755,6 +2730,38 @@ mod tests {
             maximum_environment_generation: 2,
             maximum_process_generation: Some(2),
             container_host: RadioId::new("environment-container").unwrap(),
+        }
+    }
+
+    #[test]
+    fn discovered_process_reuses_its_route_despite_independently_stale_counters() {
+        let mut expected = retained_route_expectation();
+        expected.maximum_environment_generation = 1;
+        expected.maximum_process_generation = Some(5);
+        let mut route = retained_route_fixture();
+        route.environment_generation = 2;
+        for route_process in [4, 5, 9] {
+            route.app_server_process_generation = route_process;
+            assert_eq!(
+                super::discovered_radio_route(&expected, "developer", Some(&route)).unwrap(),
+                (2, Some(route.session.credential_ref.clone()))
+            );
+        }
+        for field in ["project", "environment", "host", "user", "instance"] {
+            let mut crossed = route.clone();
+            let foreign = RadioId::new("foreign").unwrap();
+            match field {
+                "project" => crossed.project_id = foreign,
+                "environment" => crossed.environment_id = foreign,
+                "host" => crossed.session.host = foreign,
+                "user" => crossed.session.user = foreign,
+                "instance" => crossed.app_server_instance_id = foreign,
+                _ => unreachable!(),
+            }
+            assert!(
+                super::discovered_radio_route(&expected, "developer", Some(&crossed)).is_err(),
+                "{field}"
+            );
         }
     }
 

@@ -440,23 +440,11 @@ impl DockerOperationRecord {
             DockerRuntimeControllerRegistration::Unregistered => {}
             DockerRuntimeControllerRegistration::Registered { current } => {
                 current.validate()?;
-                if current.environment_generation > self.environment_generation {
-                    return Err(HostControlError::provider_contract_mismatch());
-                }
             }
             DockerRuntimeControllerRegistration::ImportPending { previous, pending } => {
                 pending.validate()?;
-                if pending.environment_generation > self.environment_generation {
-                    return Err(HostControlError::provider_contract_mismatch());
-                }
                 if let Some(previous) = previous {
                     previous.validate()?;
-                    if previous.profile_id != pending.profile_id
-                        || previous.profile_generation > pending.profile_generation
-                        || previous.environment_generation > pending.environment_generation
-                    {
-                        return Err(HostControlError::provider_contract_mismatch());
-                    }
                 }
             }
         }
@@ -676,10 +664,6 @@ impl DockerOperationRecord {
             && self.codex_runtime.is_some()
             && self.app_server_process_generation.is_some()
             && !matches!(
-                self.runtime_controller,
-                DockerRuntimeControllerRegistration::ImportPending { .. }
-            )
-            && !matches!(
                 self.radio_credential,
                 DockerRadioCredentialRegistration::ReplacementPending { .. }
             )
@@ -716,12 +700,7 @@ impl DockerOperationRecord {
         environment_generation: u64,
         app_server_process_generation: u64,
     ) -> Result<(), HostControlError> {
-        if environment_generation < self.environment_generation
-            || app_server_process_generation == 0
-            || self
-                .app_server_process_generation
-                .is_some_and(|current| app_server_process_generation < current)
-        {
+        if environment_generation == 0 || app_server_process_generation == 0 {
             return Err(HostControlError::provider_contract_mismatch());
         }
         self.environment_generation = environment_generation;
@@ -2323,10 +2302,6 @@ impl ActiveDockerEnvironment {
             || process.primary_container_id != self.resources.container_ownership.resource_id
             || process.app_server_instance_id
                 != Id::new(format!("app-server-{}", self.resources.environment_id))?
-            || self
-                .operation_record
-                .app_server_process_generation()
-                .is_some_and(|current| process.process_generation < current)
         {
             return Err(HostControlError::provider_contract_mismatch().into());
         }
@@ -5607,6 +5582,16 @@ mod tests {
             )
         };
         assert!(reusable(&record));
+        let mut interrupted = record.clone();
+        interrupted.runtime_controller = DockerRuntimeControllerRegistration::ImportPending {
+            previous: Some(
+                DockerRuntimeControllerFence::new(Id::new("old-profile").unwrap(), 29, 7).unwrap(),
+            ),
+            pending: DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 27, 2)
+                .unwrap(),
+        };
+        interrupted.validate().unwrap();
+        assert!(reusable(&interrupted));
         let mutations: [fn(&mut DockerOperationRecord); 8] = [
             |candidate| candidate.configuration_digest = Digest::of_text("changed-config"),
             |candidate| {
@@ -6016,6 +6001,93 @@ container: {engine: {host: deny}}
         assert_eq!(recovered.resources(), record.resources());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn current_owned_process_refreshes_a_native_cache_ahead_of_the_runtime() {
+        let (root, store, state, _) = registered_native_environment_fixture();
+        let mut active = super::reopen_ready_environment(store, state).unwrap();
+        active.operation_record.app_server_process_generation = Some(9);
+        let process = AppServerProcess {
+            app_server_instance_id: Id::new(format!(
+                "app-server-{}",
+                active.resources.environment_id
+            ))
+            .unwrap(),
+            primary_container_id: active.resources.container_ownership.resource_id.clone(),
+            process_generation: 5,
+            ..inspected_app_server(true)
+        };
+        active.record_app_server_process(&process).unwrap();
+        assert_eq!(active.app_server_process_generation(), Some(5));
+        let persisted = load_docker_operation_record(&active.store, &active.state).unwrap();
+        assert_eq!(persisted.app_server_process_generation(), Some(5));
+        let mut foreign = process;
+        foreign.primary_container_id = Id::new("another-container").unwrap();
+        assert!(active.record_app_server_process(&foreign).is_err());
+        assert_eq!(active.operation_record, persisted);
+        drop(active);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exact_controller_observation_refreshes_native_counters_in_either_direction() {
+        let (root, store, mut state, original) = registered_native_environment_fixture();
+        let ownership = Digest::of_json(
+            &serde_json::to_value(&original.resources.container_ownership).unwrap(),
+        )
+        .unwrap();
+        let receipt = RuntimeControllerReceipt {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            idempotency_key: Id::new("observe-current-runtime").unwrap(),
+            outcome: RuntimeControllerOutcome::Observed,
+            runtime_id: Id::new("local-runtime").unwrap(),
+            project_id: Some(original.resources.owner_id.clone()),
+            environment_id: original.resources.environment_id.clone(),
+            environment_generation: Some(2),
+            app_server_process_generation: Some(4),
+            running: Some(true),
+            retained_workspace: Some(true),
+            retained_codex_home: Some(true),
+            ownership_fingerprint: Some(ownership),
+            error_code: None,
+            retryable: None,
+        };
+        let mut capability = controller_capability("profile-1", 3, 2);
+        capability.app_server_process_generation = 4;
+        for (environment, process) in [(1, 5), (3, 9)] {
+            let mut record = original.clone();
+            record
+                .set_runtime_generations(environment, process)
+                .unwrap();
+            reconcile_docker_operation_controller_state(
+                &store,
+                &mut state,
+                &mut record,
+                Some(&capability),
+                Some(&receipt),
+            )
+            .unwrap();
+            assert_eq!(record.environment_generation(), 2);
+            assert_eq!(record.app_server_process_generation(), Some(4));
+            assert_eq!(record.resources, original.resources);
+            let mut foreign = receipt.clone();
+            foreign.ownership_fingerprint = Some(Digest::of_text("another-container"));
+            let previous = record.clone();
+            assert!(
+                reconcile_docker_operation_controller_state(
+                    &store,
+                    &mut state,
+                    &mut record,
+                    Some(&capability),
+                    Some(&foreign),
+                )
+                .is_err()
+            );
+            assert_eq!(record, previous);
+        }
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -6864,9 +6936,11 @@ network:
     fn legacy_runtime_hints_reconcile_from_exact_controller_inventory() {
         let (root, store, mut state, original) = registered_native_environment_fixture();
         let mut previous =
-            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 27, 1).unwrap();
+            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 29, 7).unwrap();
         previous.realization_digest = Some(Digest::of_text("previous"));
         let mut pending = previous.clone();
+        pending.profile_generation = 27;
+        pending.environment_generation = 2;
         pending.realization_digest = Some(Digest::of_text("unconfirmed"));
         for hint in [
             DockerRuntimeControllerRegistration::Unregistered,
@@ -6882,6 +6956,7 @@ network:
             record.runtime_controller = hint;
             let bytes = serde_json::to_vec(&record).unwrap();
             let mut record: DockerOperationRecord = serde_json::from_slice(&bytes).unwrap();
+            record.validate().unwrap();
             let capability = controller_capability("profile-1", 41, 1);
             reconcile_docker_operation_controller_state(
                 &store,
