@@ -404,6 +404,16 @@ Fresh has its own bounded preparation and settlement below.
   separately without claiming an unobserved journey passed.
 
 ### T006 - Prove recovery and strong-network separation
+
+The owner-directed issue 113 correction must reconcile the authoritative exact
+retained turn before reporting uncertainty. Deliver its terminal text/error
+through normal durable output, or retain its proven active state across a
+connection/runtime observation change. Recovery must not send an interrupt.
+Preserve stable route and authorization checks, invalidate superseded pending
+interactions, and retain the existing uncertainty path only where the result
+cannot be proven. Use the existing driver/controller/state modules and
+TC-INT-RADIO-001; add no runtime component, stored field or public interface.
+
 - Depends on: [T005]
 - Impacts:
   - Requirements: [FR-RADIO-007-LIFECYCLE, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]

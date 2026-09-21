@@ -802,6 +802,24 @@ matching retained Controller inventory from cleanup.
 
 ### 6. Recovery and strong-network integration
 
+The issue 113 correction uses the existing bounded reconnect reads to reconcile
+the exact retained turn before classifying its outcome. A completed, failed or
+interrupted turn returned by `thread/read` or `thread/resume` enters the same
+terminal-event and durable presentation path as a live notification. A proven
+still-active turn remains active, including when current authenticated runtime
+observations advance. Rebase only the same stable route under unchanged
+authorization; preserve job/command/turn identity and invalidate superseded
+pending interactions. Missing proof remains visibly uncertain and is never
+replayed. Recovery has no authority to send `turn/interrupt`.
+
+Keep this correction in the existing Radio driver, controller and state code,
+with focused tests in those modules. Expect at most 250 authored production
+Rust lines changed and no public contract, persistent field, dependency,
+service, store or polling loop. Validate the bounded canonical amendment before
+source edits; prove terminal delivery, active continuation, no replay or
+interrupt, crossed identity rejection and durable retry with deterministic
+tests. Physical Mac replay remains a separate unproven observation.
+
 Reconcile retained Codex threads with `thread/list`/`thread/read`, report
 uncertain turns without replay, restore Hub routes and Controller journal, and
 permit separately confirmed exact Delete through the native removal flow as

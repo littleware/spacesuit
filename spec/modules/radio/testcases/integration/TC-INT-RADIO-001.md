@@ -73,6 +73,17 @@ automated_by: []
 
 ## Expected results
 
+- Disconnect Radio while its exact retained turn completes or fails. Return
+  the terminal text/error in the first read, resume response, or confirming
+  read and prove normal durable final/failure delivery, correct job outcome,
+  no uncertain-interruption substitution and no duplicate delivery on another
+  recovery. Include the namespace-denial message from issue 113 as synthetic
+  error text. Repeat across a current authenticated runtime observation change.
+  A different turn's result cannot settle the retained job. A proven still-
+  active turn continues across those reconnects without `turn/start` or
+  `turn/interrupt`; superseded pending interactions cannot authorize a reply.
+  Missing terminal/active proof remains visibly uncertain without replay.
+
 - On a ready shared environment, make a retained thread read/resume return a
   valid correlated upstream rejection while another task remains usable.
   Preserve its reference, queued/uncertain work and existing error code; prove
