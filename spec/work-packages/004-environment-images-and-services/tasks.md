@@ -5,7 +5,7 @@ title: Environment images and runtime
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-20'
 plan_ref: spec/work-packages/004-environment-images-and-services/plan.md
 ---
 
@@ -145,7 +145,11 @@ plan_ref: spec/work-packages/004-environment-images-and-services/plan.md
   1. Verify and pin both architectures of the selected Chainguard inputs.
   2. Replace all three runtime bases while preserving required tools, identities, permissions, and the complete official Codex package.
   3. Migrate the existing self-host Dockerfile and customization guide to APK.
+     Replace vulnerable k3d/kubectl downloads with the selected public signed
+     Wolfi security builds, preserving upstream versions and the full tool set.
   4. Build and scan all six runtime images; run actual lifecycle, storage/recovery, network, app-server, SSH, and service checks plus self-host tool verification.
+     Scan the complete self-host image and execute its updated tools on both
+     architectures; unresolved browser findings remain release-blocking.
   5. Run package acceptance commands, record concise results and unresolved coverage, and clean only exact owned resources.
 - Definition of done:
   - Both architectures preserve the current runtime contract and all six complete images pass high/critical and secret scans.

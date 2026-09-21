@@ -7,7 +7,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-20'
 level: contract
 verifies: [FR-ENVIRONMENT-001-IMAGES, FR-ENVIRONMENT-002-TOOLS, FR-ENVIRONMENT-003-RUNTIME, FR-ENVIRONMENT-004-BUILD, IFC-ENVIRONMENT-DEFINITION-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-SEC-002]
 spec_refs: [SPEC-ENVIRONMENT-001-DEFINITION]
@@ -64,6 +64,12 @@ automated_by: []
     the APK-based project Dockerfile and execute its Rust, Python validation,
     browser, Docker/Compose/Buildx, kubectl, and k3d tools. Record native versus
     emulated evidence and all remaining qualification gaps.
+    For project-tool security updates, verify public signed APK acquisition,
+    the selected upstream k3d/kubectl versions, and meaningful in-image tool
+    behavior on both architectures. Scan the complete project image, including
+    copied tools and the full browser, with unfixed high/critical findings
+    included. A successful tool update does not close another component's
+    findings or imply browser, license or release qualification.
 
 ## Expected results
 
