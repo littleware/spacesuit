@@ -680,7 +680,7 @@ pub(super) fn activate_environment_clients(
         match active.discover_running_app_server(&runtime.runtime_digest)? {
             Some(process) => {
                 let route = if radio_configuration.is_some() {
-                    radio::reconcile_session_route(&project, active, &runtime.runtime_digest)?
+                    radio::reconcile_session_route(&project, active)?
                 } else {
                     radio::RemoteLifecycleReconciliation::default()
                 };
@@ -834,6 +834,23 @@ pub(super) fn activate_environment_clients(
             )
         }
         RadioPreparation::Ready(credential) => {
+            let prior_environment_generation = active.environment_generation();
+            let remote_lifecycle = radio::register_remote_lifecycle_profile(
+                &credential,
+                &project,
+                active,
+                &process,
+                identity.public_key(),
+                &ready,
+                runtime,
+            );
+            if active.environment_generation() != prior_environment_generation {
+                ready = active.start_environment_ssh(
+                    &process,
+                    identity.public_key(),
+                    Some((&credential.public_key, active.environment_generation())),
+                )?;
+            }
             radio::register_environment(
                 &credential,
                 &project,
@@ -845,15 +862,6 @@ pub(super) fn activate_environment_clients(
                 &ready,
                 active.environment_instance_id().is_default(),
             )?;
-            let remote_lifecycle = radio::register_remote_lifecycle_profile(
-                &credential,
-                &project,
-                active,
-                &process,
-                identity.public_key(),
-                &ready,
-                runtime,
-            );
             if remote_lifecycle.is_ok()
                 && let Some(retired) = active.superseded_radio_credential_ref().cloned()
                 && radio::retire_superseded_environment_credential(

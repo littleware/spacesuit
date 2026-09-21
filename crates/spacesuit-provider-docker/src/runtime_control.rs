@@ -578,6 +578,13 @@ impl DockerBackendStore {
 }
 
 trait DockerLifecycle: Send {
+    fn discover_app_server(
+        &mut self,
+        resources: &DockerResourceSet,
+        instance_id: &Id,
+        runtime_digest: &Digest,
+    ) -> Result<Option<AppServerProcess>, ProviderFailure>;
+
     fn observe_cleanup_resources(
         &mut self,
         resources: &DockerResourceSet,
@@ -608,6 +615,15 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn discover_app_server(
+        &mut self,
+        resources: &DockerResourceSet,
+        instance_id: &Id,
+        runtime_digest: &Digest,
+    ) -> Result<Option<AppServerProcess>, ProviderFailure> {
+        DockerFoundationProvider::discover_app_server(self, resources, instance_id, runtime_digest)
+    }
+
     fn observe_cleanup_resources(
         &mut self,
         resources: &DockerResourceSet,
@@ -781,9 +797,7 @@ impl DockerRuntimeBackend {
                 .realizations
                 .get(&current.realization_digest)
                 .is_some_and(|prior_realization| {
-                    current.environment_generation == environment_generation
-                        && current.readiness.app_server_process_generation
-                            == readiness.app_server_process_generation
+                    current.environment_generation <= environment_generation
                         && prior_realization
                             .profile_generation
                             .checked_add(1)
@@ -791,8 +805,6 @@ impl DockerRuntimeBackend {
                         && prior_realization.accepts_resources(&observed)
                         && current.readiness.app_server_instance_id
                             == readiness.app_server_instance_id
-                        && current.readiness.app_server_runtime_digest
-                            == readiness.app_server_runtime_digest
                 });
             let successor_environment = self
                 .state
@@ -1136,6 +1148,31 @@ impl DockerRuntimeBackend {
         }
     }
 
+    fn discover_registered_app_server(
+        &mut self,
+        resources: &DockerResourceSet,
+        readiness: &DockerEnvironmentReadinessRegistration,
+    ) -> Result<Option<AppServerProcess>, RuntimeBackendFailure> {
+        let process = self
+            .provider
+            .discover_app_server(
+                resources,
+                &readiness.app_server_instance_id,
+                &readiness.app_server_runtime_digest,
+            )
+            .map_err(|failure| RuntimeBackendFailure {
+                retryable: failure.retryable,
+                may_have_mutated: failure.may_have_mutated,
+            })?;
+        if process.as_ref().is_some_and(|process| {
+            process.process_generation == 0
+                || !readiness.matches_process(resources, process, process.process_generation)
+        }) {
+            return Err(definitive_failure());
+        }
+        Ok(process)
+    }
+
     fn restore_registered_readiness(
         &mut self,
         request: &RuntimeControllerRequest,
@@ -1326,15 +1363,15 @@ impl RuntimeBackend for DockerRuntimeBackend {
             }
             Err(failure) => return Err(failure),
         };
-        if resources.running {
-            let _ = self.inspect_registered_app_server(
-                &request,
-                &resources,
-                &environment.readiness,
-                environment.readiness.app_server_process_generation,
-            )?;
-        }
-        let app_server_process_generation = environment.readiness.app_server_process_generation;
+        let process = if resources.running {
+            self.discover_registered_app_server(&resources, &environment.readiness)?
+        } else {
+            None
+        };
+        let app_server_process_generation = process.map_or(
+            environment.readiness.app_server_process_generation,
+            |process| process.process_generation,
+        );
         let mut next = self.state.clone();
         let updated = next
             .environments
@@ -1342,6 +1379,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
             .ok_or_else(definitive_failure)?;
         updated.resources = resources;
         let observation = observation(updated, app_server_process_generation);
+        updated.readiness.app_server_process_generation = app_server_process_generation;
         self.store.save(&next).map_err(|_| unavailable_failure())?;
         self.state = next;
         Ok(observation)
@@ -1610,8 +1648,6 @@ impl DockerRuntimeControllerService {
             .environments
             .get(&resources.environment_id)
             && environment_generation < retained.environment_generation
-            && readiness.app_server_process_generation
-                == retained.readiness.app_server_process_generation
             && require_exact_ownership(
                 &retained.resources.container_ownership,
                 &resources.container_ownership,
@@ -1969,17 +2005,17 @@ impl DockerRuntimeControllerService {
                 return Ok(Some(observed));
             }
         }
-        if self
+        if let Some(process) = self
             .backend
-            .inspect_registered_app_server(
-                &observed_request,
-                &resources,
-                &environment.readiness,
-                environment.readiness.app_server_process_generation,
-            )
+            .discover_registered_app_server(&resources, &environment.readiness)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-            .is_some()
         {
+            if process.process_generation != environment.readiness.app_server_process_generation {
+                return self
+                    .controller
+                    .handle(observed_request, &mut self.backend)
+                    .map(Some);
+            }
             return Ok(None);
         }
         let digest = Digest::of_json(&serde_json::json!({
@@ -2948,6 +2984,28 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn discover_app_server(
+            &mut self,
+            resources: &DockerResourceSet,
+            instance_id: &Id,
+            runtime_digest: &Digest,
+        ) -> Result<Option<AppServerProcess>, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("inspect-app");
+            let process = state.app_servers.get(&resources.environment_id).cloned();
+            if process.as_ref().is_some_and(|process| {
+                process.primary_container_id != resources.container_ownership.resource_id
+                    || process.app_server_instance_id != *instance_id
+                    || process.runtime_digest != *runtime_digest
+            }) {
+                return Err(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                });
+            }
+            Ok(process.filter(|process| process.running))
+        }
+
         fn observe_cleanup_resources(
             &mut self,
             resources: &DockerResourceSet,
@@ -3468,6 +3526,81 @@ mod tests {
                 .unwrap(),
             result
         );
+    }
+
+    #[test]
+    fn reconciliation_refreshes_independently_stale_environment_and_process_records() {
+        let (root, mut service, fake) = recovery_fixture(true);
+        let restarted = service
+            .handle(request(
+                RuntimeControllerOperation::RestartEnvironment,
+                "restart-before-local-reconnect",
+                Some(1),
+            ))
+            .unwrap();
+        assert_eq!(restarted.environment_generation, Some(2));
+        assert_eq!(restarted.app_server_process_generation, Some(4));
+        let retained = service.backend.state.environments[&restarted.environment_id].clone();
+        let original_resources = fake.lock().unwrap().environments.clone();
+
+        for (local_generation, process_generation, expected_generation) in
+            [(1, 5, 2), (3, 6, 3), (1, 3, 3)]
+        {
+            let mut current = retained.readiness.clone();
+            current.app_server_process_generation = process_generation;
+            let process = fake_app_server(
+                &current
+                    .app_server_request(retained.resources.clone(), process_generation)
+                    .unwrap(),
+                true,
+            );
+            fake.lock()
+                .unwrap()
+                .app_servers
+                .insert(restarted.environment_id.clone(), process.clone());
+            fake.lock().unwrap().calls.clear();
+            let imported = service
+                .reconcile_environment(
+                    Digest::of_text("current-local-plan"),
+                    RuntimeControllerQuota {
+                        max_environments: 2,
+                        max_running_environments: 2,
+                    },
+                    local_generation,
+                    current.clone(),
+                    retained.resources.clone(),
+                )
+                .unwrap();
+            let capability = &service.capability_snapshot().unwrap().environments[0];
+            assert_eq!(capability.environment_generation, expected_generation);
+            assert_eq!(capability.app_server_process_generation, process_generation);
+            assert_eq!(fake.lock().unwrap().environments, original_resources);
+            assert_eq!(
+                fake.lock().unwrap().app_servers[&restarted.environment_id],
+                process
+            );
+            assert!(
+                fake.lock()
+                    .unwrap()
+                    .calls
+                    .iter()
+                    .all(|call| { matches!(*call, "inspect" | "inspect-app") })
+            );
+            assert_eq!(
+                service
+                    .reconcile_environment(
+                        Digest::of_text("current-local-plan"),
+                        imported.project_quota,
+                        local_generation,
+                        current,
+                        retained.resources.clone(),
+                    )
+                    .unwrap(),
+                imported
+            );
+        }
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -4421,6 +4554,72 @@ mod tests {
             .unwrap();
         fake.lock().unwrap().calls.clear();
         (root, service, fake)
+    }
+
+    #[test]
+    fn observation_and_recovery_refresh_process_counters_without_restarting() {
+        let (root, mut service, fake) = recovery_fixture(true);
+        service
+            .handle(request(
+                RuntimeControllerOperation::RestartEnvironment,
+                "restart-before-observation",
+                Some(1),
+            ))
+            .unwrap();
+        let environment_id = Id::new("env-project-1").unwrap();
+        let retained = service.backend.state.environments[&environment_id].clone();
+        let original_resources = fake.lock().unwrap().environments.clone();
+        for generation in [5, 3] {
+            let process = fake_app_server(
+                &retained
+                    .readiness
+                    .app_server_request(retained.resources.clone(), generation)
+                    .unwrap(),
+                true,
+            );
+            fake.lock()
+                .unwrap()
+                .app_servers
+                .insert(environment_id.clone(), process.clone());
+            fake.lock().unwrap().calls.clear();
+            let observed = if generation == 5 {
+                service
+                    .handle(
+                        super::observation_request(
+                            &profile(&target(), &retained.resources),
+                            &environment_id,
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap()
+            } else {
+                service
+                    .recover_next_environment(&mut None)
+                    .unwrap()
+                    .unwrap()
+            };
+            assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
+            assert_eq!(observed.environment_generation, Some(2));
+            assert_eq!(observed.app_server_process_generation, Some(generation));
+            assert_eq!(fake.lock().unwrap().environments, original_resources);
+            assert_eq!(fake.lock().unwrap().app_servers[&environment_id], process);
+            assert!(
+                fake.lock()
+                    .unwrap()
+                    .calls
+                    .iter()
+                    .all(|call| { matches!(*call, "inspect" | "inspect-app") })
+            );
+            drop(service);
+            service = open_recovery_service(&root, &fake);
+            assert_eq!(
+                service.capability_snapshot().unwrap().environments[0]
+                    .app_server_process_generation,
+                generation
+            );
+        }
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

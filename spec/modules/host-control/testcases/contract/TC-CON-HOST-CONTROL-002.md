@@ -265,6 +265,13 @@ receipt, digest and idempotency data across v3 upgrade; old replay is unchanged.
    converge without resets, caller revision guesses or extra retries. Retire and
    reimport after restart, then prove a previously valid request cannot target
    the new entry. Cover legacy state, public-key repair and revision exhaustion.
+   Include the physical-Mac failure with Controller environment/process 2/4
+   and a local environment hint 1 observing live process 5. Independently stale
+   native and Hub counters, including counters above the live process, must
+   refresh from exact owned runtime observations without restarting healthy
+   compute. Local stop quiesces the freshly selected route rather than requiring
+   cached Hub and Controller counters to agree. Preserve foreign-resource and
+   already-issued stale mutation rejection.
 3. Given a Hub route and fresh Controller capability but no saved runtime profile,
    lifecycle controls work for the exact environment, including stopped routes.
    Unknown, stale, crossed or unsupported capabilities cannot admit a mutation.
