@@ -269,8 +269,12 @@ receipt, digest and idempotency data across v3 upgrade; old replay is unchanged.
    and a local environment hint 1 observing live process 5. Independently stale
    native and Hub counters, including counters above the live process, must
    refresh from exact owned runtime observations without restarting healthy
-   compute. Local stop quiesces the freshly selected route rather than requiring
-   cached Hub and Controller counters to agree. Preserve foreign-resource and
+   compute. Exercise final Hub route publication with independently corrected
+   environment/process observations, retained conversation identities, durable
+   reopen and idempotent repeated registration. Preserve the Hub's own route
+   revision check and reject crossed project identity. Local stop quiesces the
+   freshly selected route rather than requiring cached Hub and Controller
+   counters to agree. Preserve foreign-resource and
    already-issued stale mutation rejection.
 3. Given a Hub route and fresh Controller capability but no saved runtime profile,
    lifecycle controls work for the exact environment, including stopped routes.
