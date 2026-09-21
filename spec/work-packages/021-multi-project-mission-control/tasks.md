@@ -631,6 +631,10 @@ against exact owned resources and the live process. Add the corresponding
 TC-CON-HOST-CONTROL-002 regressions and retain original mutation targets. This
 corrects the existing independent-client contract; it adds no service, store,
 dependency or public interface.
+Include the final Hub route-publication boundary: verified observations may
+correct its retained runtime counters in either direction while its own route
+revision, project identity, pending lifecycle and cleanup checks remain.
+Preserve conversation identities and prove durable, idempotent registration.
 
 **Active-client qualification correction (2026-09-20):** A second native
 `launch --connect` interrupted a running Radio turn without replacing compute
