@@ -298,11 +298,6 @@ fn stop_environment_with_control_plane(
             record.environment_generation(),
             record.resources(),
         )?;
-        crate::commands::runtime::complete_docker_operation_controller_unregistration(
-            store,
-            state,
-            &mut record,
-        )?;
     }
     let mut provider = DockerFoundationProvider::new(record.target().clone());
     if delete_claim.is_some() {
