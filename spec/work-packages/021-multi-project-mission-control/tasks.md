@@ -634,6 +634,12 @@ realization, and merge compatibility evidence only into matching current state.
 Prove genuine input/lifecycle changes still take the guarded path. Complete the
 same active-turn and overlapping-client replay before claiming this cell passed.
 
+The correction and bounded replay now pass: unchanged launch with and without
+connection preserves the active turn, and overlapping clients exit cleanly.
+[Active client continuity evidence](../../reports/work-packages/WP-021/result.md#active-native-client-continuity-2026-09-20-to-2026-09-21-utc)
+records the exact candidate, full Windows/Linux checks, live observations and
+restoration. Broader client, lifecycle and release qualification remains open.
+
 The 2026-09-18 native run passed MSVC compilation and Hub installation, then
 failed at the native installation lock before Controller installation or either
 launch. Its verification tooling correction is complete under the existing

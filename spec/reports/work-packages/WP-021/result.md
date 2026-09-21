@@ -2200,3 +2200,101 @@ ended. This does not establish automatic contention recovery or explain closed
 issue #93. The missing primary historical rollout remains unresolved. This
 bounded local qualification does not close the remaining lifecycle/client,
 physical-platform, supply-chain or frozen-release gates.
+
+### Active native client continuity (2026-09-20 to 2026-09-21 UTC)
+
+TC-ACC-RADIO-003 qualification on merged main
+`3ae02eaa0cd5d459a0fe64ec8ddc01c7d4c6d245` reproduced two failures. A second
+native `launch --connect` interrupted the running Radio turn before its Codex
+client connected. Compute and app-server generations stayed unchanged; only
+the observation-derived plan fingerprint and Radio route generation changed.
+An idle repeated launch changed those same two fields. The older CLI then
+exited with `OPS_DESTRUCTIVE_REFUSED` after another client had recorded
+compatibility. These current failures do not identify the cause of issue #93.
+
+The correction reuses the accepted realization only after fresh compilation,
+matching Docker evidence, exact input/ownership/projection checks and discovery
+of the same running app-server. Changed inputs, rebuild, incomplete recovery
+and strong-network launch retain guarded activation. Compatibility recording
+rereads state under the existing lock and permits only compatibility metadata
+and its timestamp to differ; all other state and the operation record must
+match. No interface, persistent field, process or dependency was added.
+
+Source and automated evidence:
+
+- Full trusted canonical validation passed before implementation at
+  `70949c4a90ef221e6bddb445a91aae8d14a5534e`, against main `3ae02ea`
+  (375,032 ms).
+- Final implementation: `2bf8514537459ae736ea13a7cbcd05a41414fa83`.
+  Windows `cargo test --offline --locked --workspace --all-targets --all-features`
+  passed 995 tests. Linux `cargo test --locked --workspace --all-targets
+  --all-features` passed 1,091 tests. Each retained 16 existing external-runtime
+  ignores and had zero failures. The Linux run used an archive of the exact
+  candidate; the build log confirms recompilation of all five first-party
+  crates from that source.
+- `cargo clippy --offline --locked --workspace --all-targets --all-features
+  -- -D warnings` passed on Windows and Linux. Formatting and diff checks
+  passed. Regressions cover changed inputs, incomplete runtime, overlapping
+  compatibility observations and refusal after lifecycle/process changes.
+- The native release build reports `qualification-0.1.0-2bf851453745`, with
+  executable SHA-256
+  `912221130d2241646dfc76f82557f9d7bc158d59fca0e1e586a6ffd149dd0381`.
+  Live checks used that separate executable, official native Codex 0.153.4,
+  environment Codex 0.155.0, and the local v2 Hub/base already qualified above.
+
+Live Slack Web and official CLI replay:
+
+1. Attach the first CLI with `launch --project <fixture> --connect --
+   --no-alt-screen resume <retained-thread>`. Start a synthetic 180-second
+   task from the existing Slack conversation and observe its exact running
+   turn in authoritative state.
+2. During that turn, run `launch --project <fixture> --format json`, then
+   attach a second CLI using the same connection command. Both launches
+   succeed. The original active turn, job, plan, writer fence, environment
+   generation 18, app-server generation 20 and route generation 29 remain
+   unchanged. The complete route digest remains
+   `231eab1992c7553e329bf464d55fe9e81276e6b1cca33ba895155ece7a46b4f4`.
+3. The original turn succeeds once. Both CLIs and Slack visibly show
+   `CONTINUITY-COMPLETED` with the exact workspace sentinel bytes/hash. The
+   job count remains eight, with no active or queued work and no replay or
+   additional interrupt job.
+4. Start a separate 30-second read from the second CLI. While authoritative
+   state confirms that turn is running, exit the older CLI with `/quit`.
+   It exits zero; the second client continues and completes. Slack and the
+   remaining CLI both display `HANDOVER-AFTER-CONNECT`, the same 15-byte
+   sentinel and its SHA-256. The remaining CLI then exits zero. No Radio
+   input job was created for that native turn and the route remains unchanged.
+
+A separate bounded lifecycle check on main `3ae02ea` also passed. Mission
+Control Stop interrupted an active 300-second Radio task before stopping its
+owned container: the authoritative abort was recorded at 23:15:56.965 UTC and
+compute stopped at 23:15:59.213 UTC. The stopped-retained receipt preserved
+workspace and Codex storage. Slack Restart retained the same container,
+advanced environment/process generations from 17/19 to 18/20, and a new reply
+completed on the original thread with `STOP-RESTART-RESUMED` and the unchanged
+sentinel. The interrupted task was not replayed. A separate native-started
+turn was interrupted by Slack's exact control and the CLI displayed the
+interruption. These observations do not complete the queued/uncertain/crash
+ordering matrix.
+
+After both clients exited, all seven retained cores had no active or queued
+work. Public `radio stop`, `radio ensure --image <prior-hub>` and `radio enable
+--image <prior-hub>` succeeded. The fixture's original Compose bytes and base
+image were restored; ordinary candidate launch then took the changed-image
+path, exited zero in 52.69 seconds and reported native, Radio and remote
+lifecycle Ready at environment generation 19. This is a local development
+image rollback, not release-package rollback qualification.
+
+The workspace sentinel retained its exact 15 bytes and SHA-256
+`d3f12501d1afb47c000025de95b3d7bd4797a5478df8dea75ee3d7d3f44fbaaf`.
+The complete pre-rollback history remained as an unchanged 346,958-byte prefix
+with SHA-256 `ec8de1ceefb0d33c69801d7d2594563b7813e85ccd62e964b096aa474eb1255d`.
+Primary, Fresh and Controller containers retained their identities. Exact
+local re-registration restored the unchanged Fresh route after the deliberate
+mixed-version exclusion; the original unavailable-route set was restored.
+
+This passes the bounded active repeated-launch and overlapping CLI-exit cell.
+Native Desktop/Remote, iPhone, simultaneous lifecycle-lock contention, remaining
+deletion/recovery cases, physical platforms and final release qualification
+remain open. Synthetic waits are not substantive daily-use or agent-hour
+evidence. G8R, G10 and G9 are not accepted by these checks.
