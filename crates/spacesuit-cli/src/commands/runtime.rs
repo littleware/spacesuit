@@ -2923,6 +2923,13 @@ fn activate_for_project_with_configuration(
         && local_fresh_claim.is_none()
         && let (Some(state), Some(record)) = (&prior_state, &prior_operation_record)
         && state.lifecycle == LifecycleState::Ready
+        && record.resources.runtime_security == runtime_security
+        && record
+            .resources
+            .private_engine
+            .as_ref()
+            .map(|engine| &engine.plan)
+            == private_engine_plan.as_ref()
         && state
             .backend
             .as_ref()
