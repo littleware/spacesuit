@@ -2225,7 +2225,7 @@ Source and automated evidence:
 - Full trusted canonical validation passed before implementation at
   `70949c4a90ef221e6bddb445a91aae8d14a5534e`, against main `3ae02ea`
   (375,032 ms).
-- Final implementation: `2bf8514537459ae736ea13a7cbcd05a41414fa83`.
+- Live-replay implementation: `2bf8514537459ae736ea13a7cbcd05a41414fa83`.
   Windows `cargo test --offline --locked --workspace --all-targets --all-features`
   passed 995 tests. Linux `cargo test --locked --workspace --all-targets
   --all-features` passed 1,091 tests. Each retained 16 existing external-runtime
@@ -2292,6 +2292,22 @@ with SHA-256 `ec8de1ceefb0d33c69801d7d2594563b7813e85ccd62e964b096aa474eb1255d`.
 Primary, Fresh and Controller containers retained their identities. Exact
 local re-registration restored the unchanged Fresh route after the deliberate
 mixed-version exclusion; the original unavailable-route set was restored.
+
+Pre-review revision `829f2dc0646c27f42dae4dff3a330e8bde2f22b0` additionally
+requires the recorded runtime-security intent and private-engine plan,
+including its pinned image, to match current inputs before reuse. The same
+complete Windows/Linux commands passed again: 995/1,091 tests, zero failures,
+16 existing ignores per platform and strict Clippy on both. Its native release
+executable has SHA-256
+`2eff8178659a8d08c2ce49843ae458a15c03b0a0149363f52fa7849b790fdb08`.
+On the restored older image pair, the first ordinary launch exited zero and
+reported all readiness states, but advanced the route from 30 to 31 without
+changing environment/process generations or any job. A subsequent repeat
+exited zero in 30.72 seconds and preserved the complete operation record and
+route; only the environment state's update timestamp changed. The first
+post-rollback transition's cause is not established and that boundary remains
+unqualified. The active-turn replay above used the current image pair and
+revision `2bf8514`; these distinct observations are not interchangeable.
 
 This passes the bounded active repeated-launch and overlapping CLI-exit cell.
 Native Desktop/Remote, iPhone, simultaneous lifecycle-lock contention, remaining
