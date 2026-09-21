@@ -131,13 +131,15 @@ resident through the existing controlled shutdown/start path before delegating
 Radio setup to it. The new process discovers and reuses the running app-server;
 this private management upgrade does not change client API compatibility.
 
-Native retained profile records are compatibility/cleanup hints, not admission
-requirements for connecting or importing. A successful import records the
-Controller's actual receipt without requiring a previous/pending counter to
-match. An interrupted or legacy ambiguous native import cannot block a later
-reconciliation. Destructive cleanup still resolves exact current Controller
-state against locally owned resources and generations; a stale hint cannot
-widen its target or authorize another environment.
+The native launcher keeps no duplicate Controller profile inventory or import
+state machine. It validates current Controller observations against its owned
+resources and records actual runtime changes only. Changes to a Controller
+profile revision alone cause no native record write. Earlier native registration
+fields are consumed solely for storage compatibility and normalize to the
+existing empty registration marker, which previous readers already accept.
+They cannot admit or block a connection, import or cleanup. Destructive cleanup
+resolves exact current Controller state against locally owned resources and
+generations; actual pending mutations and their frozen targets remain intact.
 
 Connecting to an existing running app-server inspects the exact owned container
 and its single managed process/socket directly. Its positive process generation

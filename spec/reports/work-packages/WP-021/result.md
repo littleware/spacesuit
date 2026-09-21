@@ -2382,3 +2382,31 @@ That environment has Radio disabled. This is installed native launch and SSH
 evidence, not a live Slack registration, Desktop agent-turn or physical-Mac
 replay. The Hub follow-up's committed-source validation and image installation
 are recorded with its PR; those broader manual claims remain unproven.
+
+### Remove duplicate native Controller registration state (2026-09-21)
+
+The native CLI retained a second Controller registration state machine although
+its callers already queried the Controller's current inventory. A regression
+reproduced a needless native record rewrite when only the Controller profile
+revision changed. The correction removes that cache, its transitions and the
+extra local acknowledgement after confirmed Controller retirement. Unchanged
+runtime observations also leave native state untouched. Existing records remain
+readable; writes retain the already-supported empty compatibility marker.
+
+The three affected CLI files lose a net 158 production lines. No Hub, Controller,
+public interface, persistent format, process, service or dependency is added or
+changed. Exact resource ownership, current capability validation and interrupted
+mutation recovery remain covered. Retained-record, profile-only observation,
+Fresh, stop/removal and recovery tests pass; the cache-write regression failed
+before the correction and passes afterward.
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --workspace --all-features --locked -j 2 --quiet`: 1,003 passed,
+  zero failures, 16 existing opt-in tests ignored.
+- `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`:
+  passed.
+
+Record committed-source specification validation and installed Windows replay
+with the correction PR. These automated results do not establish physical-Mac
+replay, live Slack acceptance or resolution of the separate network-interface
+failure.

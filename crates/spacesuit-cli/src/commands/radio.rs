@@ -219,19 +219,18 @@ impl RemoteLifecycleReconciliation {
     /// authority before the local launcher replaces that missing process.
     pub(crate) fn prepare_local_app_server_start(
         &self,
-        active: &mut runtime::ActiveDockerEnvironment,
+        active: &runtime::ActiveDockerEnvironment,
     ) -> Result<(), CommandError> {
         let registered_environment_generation = active.environment_generation();
         if active.resources.private_control_ingress.is_none() {
             let system = radio_system()?;
-            unregister_controller_environment(
+            return unregister_controller_environment(
                 &system,
                 &active.resources.owner_id,
                 &active.resources.environment_id,
                 registered_environment_generation,
                 &active.resources,
-            )?;
-            return active.complete_runtime_controller_unregistration();
+            );
         }
         with_hub_lifecycle_reconciliation(|system, transport| {
             let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
@@ -246,8 +245,7 @@ impl RemoteLifecycleReconciliation {
                 &active.resources.environment_id,
                 registered_environment_generation,
                 &active.resources,
-            )?;
-            active.complete_runtime_controller_unregistration()
+            )
         })
     }
 }
@@ -565,7 +563,6 @@ fn reconcile_local_controller(
                 active.environment_generation(),
                 &active.resources,
             )?;
-            active.complete_runtime_controller_unregistration()?;
             Ok(None)
         }
         Some(observation) => active.reconcile_runtime_controller_state(
@@ -1759,7 +1756,7 @@ fn register_lifecycle_profile(
                 resources: Box::new(active.resources.clone()),
             }
         };
-        let (mut profile_id, mut profile_generation) = retry_reconciliation(|| {
+        retry_reconciliation(|| {
             let response = controller_admin_via(system, transport, &import)?;
             match (fresh_claim.as_ref(), response) {
                 (Some(claim), DockerControllerAdminResponse::FreshCompleted { receipt })
@@ -1775,26 +1772,19 @@ fn register_lifecycle_profile(
                             == Some(process.process_generation) =>
                 {
                     receipt.validate()?;
-                    Ok((
-                        receipt
-                            .profile_id
-                            .ok_or_else(HostControlError::provider_contract_mismatch)?,
-                        receipt
-                            .profile_generation
-                            .ok_or_else(HostControlError::provider_contract_mismatch)?,
-                    ))
+                    Ok(())
                 }
                 (
                     None,
                     DockerControllerAdminResponse::Registered {
-                        profile_id,
                         profile_generation,
                         app_server_process_generation,
+                        ..
                     },
                 ) if profile_generation > 0
                     && app_server_process_generation == process.process_generation =>
                 {
-                    Ok((profile_id, profile_generation))
+                    Ok(())
                 }
                 (
                     _,
@@ -1817,10 +1807,7 @@ fn register_lifecycle_profile(
                 return Err(HostControlError::provider_contract_mismatch().into());
             }
             active.record_discovered_environment_generation(capability.environment_generation)?;
-            profile_id = capability.profile_id;
-            profile_generation = capability.profile_generation;
         }
-        active.record_runtime_controller_inventory(profile_id, profile_generation)?;
         if fresh_claim.is_some() {
             let credential = credential.ok_or_else(HostControlError::provider_contract_mismatch)?;
             register_environment(
