@@ -276,6 +276,13 @@ receipt, digest and idempotency data across v3 upgrade; old replay is unchanged.
    freshly selected route rather than requiring cached Hub and Controller
    counters to agree. Preserve foreign-resource and
    already-issued stale mutation rejection.
+   Read existing native records with completed and interrupted registration
+   hints, then reuse their exact runtime and retained data. A changed Controller
+   profile revision alone must cause no native record write. Verify actual
+   runtime changes still persist and crossed capabilities still fail. Exercise
+   Fresh completion, stop/removal and interrupted recovery without a native
+   registration state machine; saved records remain readable by the preceding
+   native format through its existing empty registration marker.
 3. Given a Hub route and fresh Controller capability but no saved runtime profile,
    lifecycle controls work for the exact environment, including stopped routes.
    Unknown, stale, crossed or unsupported capabilities cannot admit a mutation.

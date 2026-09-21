@@ -1156,3 +1156,14 @@ Fresh/Delete and credential cleanup paths, then all package acceptance commands,
 matched images and copied actual failure state against the mounted engine.
 Update PR #86 and the pinned native verifier; report native first/repeated launch
 as unproved if this environment cannot execute the Windows host binary.
+
+The owner's 2026-09-21 simplicity correction removes the remaining native copy
+of Controller registration state in the runtime, Radio adapter and local
+operation callers. Keep a minimal reader for existing operation records and
+write their already-supported empty marker; introduce no new format, field,
+service, dependency, interface or migration store. Preserve fresh capability
+validation, exact resource ownership and the Controller's pending mutations.
+Remove tests of discarded cache transitions and retain behavioral coverage for
+old-record reuse, unchanged native state after profile-only observations, Fresh
+completion, stop/removal and interrupted recovery. Rebuild and verify the
+installed native command; unchanged Hub and Controller images need no rebuild.

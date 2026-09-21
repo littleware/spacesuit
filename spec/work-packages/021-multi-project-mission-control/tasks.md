@@ -636,6 +636,14 @@ correct its retained runtime counters in either direction while its own route
 revision, project identity, pending lifecycle and cleanup checks remain.
 Preserve conversation identities and prove durable, idempotent registration.
 
+**Owner-directed simplicity correction (2026-09-21):** Remove the native
+Controller-registration cache and its duplicate import/cleanup bookkeeping.
+Current operations already resolve Controller authority directly. Retain only
+the existing serialized empty marker for earlier readers, consume old hints
+without using them, and preserve actual runtime observations and mutation
+targets. Prove that a profile-revision-only change causes no native write and
+that stored environments, Fresh completion and exact deletion remain usable.
+
 **Active-client qualification correction (2026-09-20):** A second native
 `launch --connect` interrupted a running Radio turn without replacing compute
 or its app-server. An idle repeated launch also changed only the plan fingerprint
