@@ -10,10 +10,10 @@ Spacesuit product.
   testcase details, or work-package status here.
 - `spec/_generated/` contains disposable derived views, never authored truth.
 - Track and review all authored `spec/` files in this repository, including
-  draft packages and concise evidence. Track the existing `spec-tools/`,
-  `.skills/`, `bin/spec-tools`, and policy files separately from the product
-  contract. Generated views, caches, credentials, and bulk raw evidence remain
-  untracked.
+  draft packages and concise evidence. Keep `spec-tools/` local and ignored;
+  never stage or commit that folder. The existing `.skills/`, `bin/spec-tools`,
+  and policy files remain tracked separately from the product contract.
+  Generated views, caches, credentials, and bulk raw evidence remain untracked.
 - Validate the canonical specification in the same checkout as the code.
   Record the checkout revision and preserve local amendments. Do not fetch
   from a separate specification repository or introduce a spec revision pin.
