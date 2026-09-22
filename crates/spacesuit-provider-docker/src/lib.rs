@@ -4,6 +4,7 @@ mod environment_build;
 mod provider;
 mod radio_system;
 mod runtime_control;
+mod seccomp;
 mod tunnel;
 
 pub use contract::{

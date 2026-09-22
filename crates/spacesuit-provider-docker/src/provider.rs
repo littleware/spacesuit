@@ -4745,7 +4745,8 @@ done
         if matches!(
             request.runtime_security.seccomp,
             DockerSeccompIntent::Custom { .. }
-        ) {
+        ) && !crate::seccomp::is_development(&request.runtime_security.seccomp)
+        {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
                 "custom seccomp requires an exact profile projection that is not available in this provider build",
@@ -9604,7 +9605,12 @@ done
             "-",
         ]);
         arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
-        let overlay = primary_compose_overlay(expected)?;
+        let profile = crate::seccomp::ProfileFile::for_intent(&expected.runtime_security.seccomp)
+            .map_err(|_| provider_contract())?;
+        let overlay = primary_compose_overlay(
+            expected,
+            profile.as_ref().map(crate::seccomp::ProfileFile::path),
+        )?;
         self.successful_docker_with_input_and_environment(
             arguments,
             overlay,
@@ -9720,6 +9726,12 @@ done
                 expected.runtime_user.as_str(),
             ]));
             append_runtime_security_arguments(&mut arguments, &expected.runtime_security);
+        }
+        let profile = crate::seccomp::ProfileFile::for_intent(&expected.runtime_security.seccomp)
+            .map_err(|_| provider_contract())?;
+        if let Some(profile) = &profile {
+            let path = docker_host_path_argument(profile.path()).ok_or_else(provider_contract)?;
+            arguments.extend(strings(["--security-opt", &format!("seccomp={path}")]));
         }
         let publications = expected
             .network
@@ -11673,9 +11685,10 @@ impl ExpectedWorkspace {
             Some(network) => {
                 let security_matches = match &network.restricted {
                     Some(restricted) => {
-                        let baseline = observed
-                            .host_config
-                            .is_restricted_networked_primary(&self.gpus);
+                        let baseline = observed.host_config.is_restricted_networked_primary(
+                            &self.gpus,
+                            &self.runtime_security.seccomp,
+                        );
                         let supervisor = observed.config.is_exact_admission_supervisor(
                             &restricted.supervisor_identity_digest,
                             &self.image,
@@ -12360,7 +12373,26 @@ fn publish_compose_environment(
         .map_err(|_| uncertain())
 }
 
-fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, ProviderFailure> {
+fn primary_compose_overlay(
+    expected: &ExpectedWorkspace,
+    profile_path: Option<&Path>,
+) -> Result<Vec<u8>, ProviderFailure> {
+    let profile_option = match (&expected.runtime_security.seccomp, profile_path) {
+        (intent @ DockerSeccompIntent::Custom { .. }, Some(path))
+            if crate::seccomp::is_development(intent) =>
+        {
+            Some(format!(
+                "seccomp={}",
+                docker_host_path_argument(path).ok_or_else(provider_contract)?
+            ))
+        }
+        (
+            DockerSeccompIntent::RuntimeDefault
+            | DockerSeccompIntent::Unconfined { acknowledged: true },
+            None,
+        ) => None,
+        _ => return Err(provider_contract()),
+    };
     let mut service = JsonMap::new();
     service.insert(
         "restart".to_owned(),
@@ -12526,7 +12558,9 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
     if expected.strong_network_control() {
         service.insert("stdin_open".to_owned(), json!(true));
         service.insert("cap_drop".to_owned(), json!(["ALL"]));
-        service.insert("security_opt".to_owned(), json!(["no-new-privileges"]));
+        let mut options = vec!["no-new-privileges".to_owned()];
+        options.extend(profile_option);
+        service.insert("security_opt".to_owned(), json!(options));
         service.insert("dns".to_owned(), json!([POLICY_RESOLVER_ADDRESS]));
         service.insert("dns_opt".to_owned(), json!(["attempts:1", "timeout:1"]));
         service.insert(
@@ -12549,6 +12583,7 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
         ) {
             security_options.push("seccomp=unconfined".to_owned());
         }
+        security_options.extend(profile_option);
         if !security_options.is_empty() {
             service.insert("security_opt".to_owned(), json!(security_options));
         }
@@ -12686,6 +12721,9 @@ fn append_runtime_security_arguments(
         arguments.extend(strings(["--cap-add", "SYS_PTRACE"]));
     }
     match intent.seccomp {
+        // Custom profile arguments are added by the caller while it owns the
+        // temporary file needed by Docker.
+        DockerSeccompIntent::Custom { .. } if crate::seccomp::is_development(&intent.seccomp) => {}
         DockerSeccompIntent::RuntimeDefault => {}
         DockerSeccompIntent::Unconfined { acknowledged: true } => {
             arguments.extend(strings(["--security-opt", "seccomp=unconfined"]));
@@ -13139,10 +13177,10 @@ fn recorded_matches_container(
         Some(network) => {
             let security_matches = match recorded.network_access {
                 DockerNetworkAccess::Isolated => {
-                    observed
-                        .host_config
-                        .is_restricted_networked_primary(&recorded.gpus)
-                        && observed.config.is_bound_admission_supervisor()
+                    observed.host_config.is_restricted_networked_primary(
+                        &recorded.gpus,
+                        &recorded.runtime_security.seccomp,
+                    ) && observed.config.is_bound_admission_supervisor()
                 }
                 DockerNetworkAccess::Unrestricted => {
                     observed.config.user == recorded.runtime_user.as_str()
@@ -15162,7 +15200,13 @@ impl ContainerHostConfig {
         })
     }
 
-    fn is_restrictive_baseline(&self, expected_gpus: &[DockerGpuIntent]) -> bool {
+    fn is_restrictive_baseline(
+        &self,
+        expected_gpus: &[DockerGpuIntent],
+        seccomp: &DockerSeccompIntent,
+    ) -> bool {
+        let mut intent = DockerRuntimeSecurityIntent::restrictive();
+        intent.seccomp = seccomp.clone();
         !self.privileged
             && self.cap_add.is_empty()
             && self.cap_drop.len() == 1
@@ -15176,8 +15220,9 @@ impl ContainerHostConfig {
             && self.gpu_requests_match(expected_gpus)
             && self.device_cgroup_rules.is_empty()
             && self.links.is_empty()
-            && self.security_opt.len() == 1
-            && self.security_opt[0].eq_ignore_ascii_case("no-new-privileges")
+            && intent.is_restrictive()
+            && normalized_security_options(&self.security_opt, false)
+                == Some(expected_security_options(&intent))
             && !self.auto_remove
             && self.restart_policy.is_disabled()
     }
@@ -15197,16 +15242,7 @@ impl ContainerHostConfig {
         let Some(observed_capability_drop) = normalized_capabilities(&self.cap_drop) else {
             return false;
         };
-        let mut expected_security_options = BTreeSet::new();
-        if intent.no_new_privileges {
-            expected_security_options.insert("no-new-privileges".to_owned());
-        }
-        if matches!(
-            intent.seccomp,
-            DockerSeccompIntent::Unconfined { acknowledged: true }
-        ) {
-            expected_security_options.insert("seccomp=unconfined".to_owned());
-        }
+        let expected_security_options = expected_security_options(intent);
         let Some(observed_security_options) =
             normalized_security_options(&self.security_opt, intent.privileged)
         else {
@@ -15240,14 +15276,18 @@ impl ContainerHostConfig {
             && (self.restart_policy.is_disabled() || self.restart_policy.is_unless_stopped())
     }
 
-    fn is_restricted_networked_primary(&self, expected_gpus: &[DockerGpuIntent]) -> bool {
+    fn is_restricted_networked_primary(
+        &self,
+        expected_gpus: &[DockerGpuIntent],
+        seccomp: &DockerSeccompIntent,
+    ) -> bool {
         let host_gateway_is_exact = self.extra_hosts.len() == 1
             && self.extra_hosts[0]
                 .strip_prefix(&format!("{HOST_GATEWAY_NAME}:"))
                 .is_some_and(|address| {
                     address == "host-gateway" || address.parse::<std::net::IpAddr>().is_ok()
                 });
-        self.is_restrictive_baseline(expected_gpus)
+        self.is_restrictive_baseline(expected_gpus, seccomp)
             && self.dns == [POLICY_RESOLVER_ADDRESS]
             && self.dns_options == ["attempts:1", "timeout:1"]
             && self.dns_search.is_empty()
@@ -15389,9 +15429,36 @@ fn device_request_matches(observed: &ObservedDeviceRequest, expected: &DockerGpu
             == expected_functions
 }
 
+fn expected_security_options(intent: &DockerRuntimeSecurityIntent) -> BTreeSet<String> {
+    let mut options = BTreeSet::new();
+    if intent.no_new_privileges {
+        options.insert("no-new-privileges".to_owned());
+    }
+    match &intent.seccomp {
+        DockerSeccompIntent::RuntimeDefault => {}
+        DockerSeccompIntent::Unconfined { .. } => {
+            options.insert("seccomp=unconfined".to_owned());
+        }
+        DockerSeccompIntent::Custom { profile_digest } => {
+            options.insert(format!("seccomp={profile_digest}"));
+        }
+    }
+    options
+}
+
 fn normalized_security_options(values: &[String], privileged: bool) -> Option<BTreeSet<String>> {
     let mut normalized = BTreeSet::new();
     for value in values {
+        if let Some(profile) = value
+            .strip_prefix("seccomp=")
+            .filter(|profile| *profile != "unconfined")
+        {
+            let digest = crate::seccomp::profile_digest(profile)?;
+            if !normalized.insert(format!("seccomp={digest}")) {
+                return None;
+            }
+            continue;
+        }
         let value = value.to_ascii_lowercase();
         let canonical = match value.as_str() {
             "no-new-privileges" | "no-new-privileges:true" => "no-new-privileges",
@@ -16701,7 +16768,10 @@ mod tests {
             host_config: ContainerHostConfig {
                 network_mode: expected_network.name.clone(),
                 cap_drop: vec!["ALL".to_owned()],
-                security_opt: vec!["no-new-privileges".to_owned()],
+                security_opt: vec![
+                    "no-new-privileges".to_owned(),
+                    format!("seccomp={}", crate::seccomp::DEVELOPMENT_PROFILE),
+                ],
                 extra_hosts: Vec::new(),
                 port_bindings: BTreeMap::from([(
                     "2222/tcp".to_owned(),
@@ -19395,7 +19465,11 @@ mod tests {
                 .iter()
                 .any(|value| super::is_engine_environment(value))
         );
-        assert!(!initialize.iter().any(|value| value.contains("C:\\")));
+        assert!(
+            !initialize
+                .iter()
+                .any(|value| value.starts_with("type=bind,"))
+        );
         assert!(!initialize.iter().any(|value| value.contains("/host/")));
     }
 
@@ -19432,8 +19506,14 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair == ["--restart", "unless-stopped"])
         );
-        let overlay: serde_yaml_ng::Value =
-            serde_yaml_ng::from_slice(&super::primary_compose_overlay(&expected).unwrap()).unwrap();
+        let overlay: serde_yaml_ng::Value = serde_yaml_ng::from_slice(
+            &super::primary_compose_overlay(
+                &expected,
+                Some(std::path::Path::new("qualified-policy.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             overlay["services"]["spacesuit"]["restart"],
             "unless-stopped"
@@ -21346,6 +21426,37 @@ mod tests {
             ..ContainerHostConfig::default()
         };
 
-        assert!(observed.is_restrictive_baseline(&[]));
+        assert!(observed.is_restrictive_baseline(&[], &DockerSeccompIntent::RuntimeDefault));
+    }
+
+    // TC-CON-BACKEND-DOCKER-001: inspect the installed policy, not the host filename.
+    #[test]
+    fn development_policy_inspection_requires_exact_profile_and_outer_controls() {
+        let intent = DockerRuntimeSecurityIntent::development();
+        let mut observed = ContainerHostConfig {
+            network_mode: "owned-network".to_owned(),
+            cap_drop: vec!["ALL".to_owned()],
+            security_opt: vec![
+                "no-new-privileges:true".to_owned(),
+                format!("seccomp={}", crate::seccomp::DEVELOPMENT_PROFILE),
+            ],
+            ..ContainerHostConfig::default()
+        };
+        assert!(observed.runtime_security_matches(&intent, "owned-network"));
+        assert!(observed.is_restrictive_baseline(&[], &intent.seccomp));
+        let mut substituted: serde_json::Value =
+            serde_json::from_str(crate::seccomp::DEVELOPMENT_PROFILE).unwrap();
+        substituted["defaultAction"] = json!("SCMP_ACT_ALLOW");
+        observed.security_opt[1] = format!("seccomp={substituted}");
+        assert!(!observed.runtime_security_matches(&intent, "owned-network"));
+        assert!(!observed.is_restrictive_baseline(&[], &intent.seccomp));
+        observed.security_opt[1] = "seccomp=unconfined".to_owned();
+        assert!(!observed.runtime_security_matches(&intent, "owned-network"));
+        observed.security_opt.pop();
+        assert!(!observed.runtime_security_matches(&intent, "owned-network"));
+        assert!(observed.runtime_security_matches(
+            &DockerRuntimeSecurityIntent::restrictive(),
+            "owned-network"
+        ));
     }
 }

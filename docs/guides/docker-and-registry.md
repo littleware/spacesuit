@@ -76,6 +76,19 @@ selected network, engine, and GPU settings. Unsupported privilege widening,
 custom seccomp, private user namespaces, or unknown Linux capabilities fail
 before Docker creates resources; they are not general project configuration.
 
+New development containers use Spacesuit's built-in seccomp profile, based on
+Docker's default with five additional calls (`clone`, `unshare`, `mount`,
+`umount2`, and `pivot_root`) needed by Codex Workspace mode. This lets Codex
+create its inner sandbox while preserving the outer dropped capabilities,
+no-new-privileges, mount controls, and network policy. The profile adds kernel
+operations available inside the container; it grants no host mount or engine
+access. Spacesuit verifies the installed profile's digest.
+
+Ordinary reconnects and restarts retain an existing container's Docker-default
+policy. Such containers need deliberate recreation to gain Workspace support;
+upgrading the CLI alone does not replace them. The profile is built into
+Spacesuit, so users do not need a policy file or another image registry account.
+
 NVIDIA GPU assignment is available on Docker Desktop for Windows when its NVIDIA runtime is
 present. Spacesuit passes the exact device selection and requested functions to
 Docker and rejects an inspection mismatch. AMD, Intel, macOS, and unavailable
