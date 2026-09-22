@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-02'
+updated: '2026-09-21'
 level: contract
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -82,6 +82,13 @@ automated_by: []
    granular component removal does not trigger this cascade and that shared
    Hub/Controller workloads/stores, provider/project registrations,
    notification policy, unrelated routes, and unrelated environments remain.
+   Inject failure after owned workspace creation during network realization and
+   admission opening. Require retained resource proof, failed environment state,
+   closed admission and visible partial recovery inspection. Retry or stop must
+   reobserve exact ownership before settling that failed attempt; full removal
+   must clean its owned resources and inert journal. Unknown or crossed resource
+   proof and unrelated partial attempts must remain unresolved. Preserve the
+   selected workspace/history through a successful retry.
    For Radio, round-trip the exact local enable/ensure/status/provider-installation
    registration/project-channel registration-detachment/stop/disable/panic/
    uninstall/remote-lifecycle-enable-disable operations

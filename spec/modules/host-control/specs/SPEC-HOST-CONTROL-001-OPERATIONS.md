@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-11'
+updated: '2026-09-21'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -168,6 +168,13 @@ scopes must remain intact or the destructive request is rejected.
    progress at safe points.
 4. Reconcile interrupted state by inspecting receipts and exact provider
    identities. Unknown state remains partial; it is never declared success.
+   A post-creation network failure preserves any already-proven resource set
+   through the existing partial response and native operation record. Report
+   the environment failed and keep admission closed. A partial terminal remains
+   visible to recovery inspection until an exact retry or stop proves the
+   recorded resources and settles that attempt, or full owned cleanup removes
+   its inert journal. Failed lifecycle state does not prohibit ownership-proven
+   stop/removal; unrecorded or crossed ownership still prohibits mutation.
 5. Maintain distinct `compute`, `workspace`, `codex-session`, `credentials`,
    `caches`, `copied-input`, `runtime-overlay`, `service-state`,
    `controller-journal`, `engine`, `radio-state`, `radio-spool`,

@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-13'
+updated: '2026-09-21'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -51,6 +51,33 @@ owned by the platform distribution channel.
 It may start only after every hard work-package dependency and entry gate listed below is complete or accepted. The gates it contributes to are outputs, not start conditions. A failed or unavailable prerequisite blocks the package; it does not authorize reduced scope, silent fallback, or a weaker realization.
 
 ## Goals and non-goals
+
+### Issue 113 failed network admission recovery (2026-09-21)
+
+The owner requested correction of the remaining physical Mac findings after
+PR 119. T013 fixes loss of known resource ownership after network admission
+fails. Once the provider has established an owned resource set, a later
+network-realization failure returns that proof as an existing partial workspace
+response. Native launch retains the existing operation record and marks the
+environment failed, without claiming it is ready or opening admission. Failure
+while opening admission likewise retains known resources and visible partial
+operation evidence. Preserve prior owned projection and registration metadata
+needed for later reconciliation.
+
+Recovery inspection keeps a partial terminal visible until it is explicitly
+resolved. A successful, ownership-proven retry or stop may settle the matching
+failed network attempt; unrelated and unknown outcomes remain unresolved.
+Existing stop and removal commands accept a failed environment with recorded
+ownership and reobserve the exact resources before mutation. No name-only
+adoption, unproven deletion, automatic replay, new command, persistent field,
+store, dependency or public wire contract is introduced.
+
+This bounded correction owns the Docker provider, native runtime and existing
+operation stop/removal integration, core recovery inspection, adjacent tests,
+the direct host-control module/testcase clarification and existing recovery
+guide/result. Accepted G1 and hard dependencies remain the entry basis. Pass
+full trusted validation before implementation and at the final source revision;
+preserve live user environments and use only owned fixtures for failure tests.
 
 ### Owner-approved 2026-09-13 runtime interruption recovery
 
@@ -494,7 +521,8 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
-- Package-local automation is added only for the direct obligations: TC-ACC-HOST-CONTROL-001, TC-CON-HOST-CONTROL-001, TC-CON-PLATFORM-001, TC-PERF-PLATFORM-002, TC-SEC-PLATFORM-005, TC-SEC-PLATFORM-007. Canonical TESTCASE artifacts remain unchanged until WP-017 synchronizes links from frozen reports.
+- `SPEC-HOST-CONTROL-001-OPERATIONS` and `TC-CON-HOST-CONTROL-001`: clarify retention of known partial resource proof and ownership-proven retry/stop/removal for the issue 113 correction.
+- Package-local automation is added only for the direct obligations: TC-ACC-HOST-CONTROL-001, TC-CON-HOST-CONTROL-001, TC-CON-PLATFORM-001, TC-PERF-PLATFORM-002, TC-SEC-PLATFORM-005, TC-SEC-PLATFORM-007. Other canonical TESTCASE linkage remains with WP-017.
 - Predecessor TESTCASE artifacts and reports remain unchanged; this package records only its direct test outcomes.
 - The owner-approved package-update ownership correction and the bounded
   2026-09-09 authentication activation correction are the canonical behavior

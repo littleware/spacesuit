@@ -3034,27 +3034,85 @@ fn activate_for_project_with_configuration(
                     )
                     .cloned()
             });
-            let response = invoke_foundation(
+            let response = invoke_foundation_response(
                 &mut provider,
                 &mut journal,
                 "ensure-networked-workspace",
                 ensure_intent,
                 DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request)),
             )?;
-            let networked = networked_workspace_response(response)?;
-            let mut admission = AdmissionSupervisor::from_journal(journal.records());
-            provider
-                .open_operational_network_admission(
-                    Id::new(format!(
-                        "open-network-admission-{}",
-                        journal.records().len()
-                    ))?,
-                    &networked,
-                    services.health_handle(),
-                    &mut admission,
-                    &mut journal,
+            let checkpoint_failure = |resources: &DockerResourceSet| {
+                checkpoint_failed_network_environment(
+                    &store,
+                    prior_state.as_ref(),
+                    prior_operation_record.as_ref(),
+                    &discovery,
+                    configuration.configuration_digest(),
+                    plan.fingerprint(),
+                    resources,
+                    fresh
+                        .as_ref()
+                        .map(|operation| &operation.claim)
+                        .or(local_fresh_claim.as_ref()),
                 )
-                .map_err(provider_failure)?;
+            };
+            if response.status == ProviderStatus::Partial
+                && let DockerFoundationResponse::Workspace(resources) = &response.payload
+            {
+                if response.receipt_digest.as_ref() != Some(&Digest::of_json(&json!(resources))?) {
+                    return Err(HostControlError::provider_contract_mismatch().into());
+                }
+                checkpoint_failure(resources)?;
+            }
+            let networked = networked_workspace_response(accept_foundation_response(response)?)?;
+            let mut admission = AdmissionSupervisor::from_journal(journal.records());
+            let operation_id = Id::new(format!(
+                "open-network-admission-{}",
+                journal.records().len()
+            ))?;
+            let resources_digest = Digest::of_json(&json!(networked.resources))?;
+            journal.append(
+                current_timestamp(),
+                JournalEvent::Intent {
+                    operation_id: operation_id.clone(),
+                    idempotency_key: Id::new(format!("{operation_id}-key"))?,
+                    intent_digest: Digest::of_json(&json!(networked.receipt))?,
+                },
+            )?;
+            let opened = provider.open_operational_network_admission(
+                operation_id.clone(),
+                &networked,
+                services.health_handle(),
+                &mut admission,
+                &mut journal,
+            );
+            journal.append(
+                current_timestamp(),
+                JournalEvent::ProviderObserved {
+                    operation_id: operation_id.clone(),
+                    disposition: if opened.is_ok() {
+                        ProviderDisposition::Succeeded
+                    } else {
+                        ProviderDisposition::Partial
+                    },
+                    receipt_digest: Some(resources_digest),
+                },
+            )?;
+            journal.append(
+                current_timestamp(),
+                JournalEvent::Terminal {
+                    operation_id,
+                    disposition: if opened.is_ok() {
+                        TerminalDisposition::Succeeded
+                    } else {
+                        TerminalDisposition::Partial
+                    },
+                },
+            )?;
+            if opened.is_err() {
+                checkpoint_failure(&networked.resources)?;
+                return Err(HostControlError::partial_state().into());
+            }
             (networked.resources, Some(services), Some(admission))
         } else {
             let response = invoke_foundation(
@@ -3213,6 +3271,9 @@ fn activate_for_project_with_configuration(
         )?;
     }
     remove_replaced_operation_record(&store, prior_state.as_ref(), &state)?;
+    if strong_network_control && let Some(previous) = &prior_operation_record {
+        settle_failed_network_attempts(&mut journal, &previous.resources)?;
+    }
 
     Ok(ActiveDockerEnvironment {
         provider,
@@ -3228,6 +3289,116 @@ fn activate_for_project_with_configuration(
         _network_admission: network_admission,
         operation_record,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn checkpoint_failed_network_environment(
+    store: &OperationsStore,
+    prior_state: Option<&EnvironmentStateRecord>,
+    previous: Option<&DockerOperationRecord>,
+    discovery: &spacesuit_provider_docker::DockerDiscovery,
+    configuration_digest: &Digest,
+    plan_fingerprint: &Digest,
+    resources: &DockerResourceSet,
+    fresh_claim: Option<&spacesuit_core::runtime_control::FreshClaim>,
+) -> Result<(), CommandError> {
+    let mut record = DockerOperationRecord::new(
+        resources.environment_instance_id.clone(),
+        local_environment_generation(previous, resources)?,
+        configuration_digest.clone(),
+        plan_fingerprint.clone(),
+        discovery.target.clone(),
+        resources.clone(),
+        None,
+    )?;
+    if let Some(previous) = previous {
+        if previous.target != discovery.target
+            || previous.resources.owner_id != resources.owner_id
+            || previous.resources.environment_id != resources.environment_id
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        record.carry_remote_registration_state(previous)?;
+        record.projection_files = previous.projection_files.clone();
+        record.projection_sources_digest = previous.projection_sources_digest.clone();
+        if codex_state_was_reused(&previous.resources, resources) {
+            record.authentication_source_version = previous.authentication_source_version.clone();
+        }
+        if compute_instance_was_reused(&previous.resources, resources) {
+            record.codex_runtime = previous.codex_runtime.clone();
+            record.app_server_process_generation = previous.app_server_process_generation;
+            record.fresh_registration = previous.fresh_registration.clone();
+        }
+    }
+    if let Some(claim) = fresh_claim {
+        record.fresh_claim = Some(claim.clone());
+    }
+    record.validate()?;
+    let evidence = store_docker_operation_record(store, &record)?;
+    let mut state = environment_state(
+        discovery,
+        resources,
+        plan_fingerprint.clone(),
+        evidence,
+        None,
+        current_timestamp(),
+    )?;
+    state.lifecycle = LifecycleState::Failed;
+    store.write_environment(&state)?;
+    remove_replaced_operation_record(store, prior_state, &state)
+}
+
+/// Resolve only attempts whose exact known resources have since been recovered
+/// or stopped through the provider's ownership checks. Unknown partials remain.
+pub(crate) fn settle_failed_network_attempts(
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+) -> Result<(), CommandError> {
+    let mut pending = BTreeMap::<Id, Option<Digest>>::new();
+    for record in journal.records() {
+        match &record.event {
+            JournalEvent::Intent { operation_id, .. }
+                if operation_id
+                    .as_str()
+                    .starts_with("ensure-networked-workspace-")
+                    || operation_id.as_str().starts_with("open-network-admission-") =>
+            {
+                pending.insert(operation_id.clone(), None);
+            }
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition,
+                receipt_digest,
+            } if pending.contains_key(operation_id) => {
+                pending.insert(
+                    operation_id.clone(),
+                    (*disposition == ProviderDisposition::Partial)
+                        .then(|| receipt_digest.clone())
+                        .flatten(),
+                );
+            }
+            JournalEvent::Terminal {
+                operation_id,
+                disposition: TerminalDisposition::Succeeded | TerminalDisposition::Failed,
+            } => {
+                pending.remove(operation_id);
+            }
+            _ => {}
+        }
+    }
+    let digest = Digest::of_json(&json!(resources))?;
+    for (operation_id, receipt) in pending {
+        if receipt.as_ref() == Some(&digest) {
+            journal.append(
+                current_timestamp(),
+                JournalEvent::Terminal {
+                    operation_id,
+                    disposition: TerminalDisposition::Failed,
+                },
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn compose_default_image_reference(project_root: &Path) -> Result<String, HostControlError> {
@@ -3622,7 +3793,8 @@ pub(crate) fn persist_docker_operation_state(
     if state.project_id != record.resources.owner_id
         || state.environment_id != record.resources.environment_id
         || state.plan_fingerprint.as_ref() != Some(&record.plan_fingerprint)
-        || (lifecycle == LifecycleState::Ready) != record.resources.running
+        || (lifecycle != LifecycleState::Failed
+            && (lifecycle == LifecycleState::Ready) != record.resources.running)
     {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
@@ -5292,6 +5464,250 @@ mod tests {
         finalize_absent_docker_cleanup(&store, &mut recovered).unwrap();
         assert!(recovered.image.is_none());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovered_network_resources_settle_only_their_known_partial_attempts() {
+        let (root, store, state, record) = registered_native_environment_fixture();
+        let mut journal = store
+            .open_or_create_journal(&state.project_id, &state.environment_id)
+            .unwrap();
+        let exact = Digest::of_json(&json!(record.resources)).unwrap();
+        for (name, receipt) in [
+            ("ensure-networked-workspace-1", Some(exact.clone())),
+            ("open-network-admission-2", Some(exact.clone())),
+            ("ensure-networked-workspace-3", None),
+            (
+                "ensure-networked-workspace-4",
+                Some(Digest::of_text("other-resources")),
+            ),
+            ("unrelated-mutation-5", Some(exact)),
+        ] {
+            let operation_id = Id::new(name).unwrap();
+            journal
+                .append(
+                    super::current_timestamp(),
+                    JournalEvent::Intent {
+                        operation_id: operation_id.clone(),
+                        idempotency_key: operation_id.clone(),
+                        intent_digest: Digest::of_text(name),
+                    },
+                )
+                .unwrap();
+            journal
+                .append(
+                    super::current_timestamp(),
+                    JournalEvent::ProviderObserved {
+                        operation_id: operation_id.clone(),
+                        disposition: ProviderDisposition::Partial,
+                        receipt_digest: receipt,
+                    },
+                )
+                .unwrap();
+            journal
+                .append(
+                    super::current_timestamp(),
+                    JournalEvent::Terminal {
+                        operation_id,
+                        disposition: TerminalDisposition::Partial,
+                    },
+                )
+                .unwrap();
+        }
+        super::settle_failed_network_attempts(&mut journal, &record.resources).unwrap();
+        let inspection = spacesuit_core::operations::RecoveryInspection::inspect(
+            &journal,
+            record.plan_fingerprint.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            inspection
+                .actions
+                .iter()
+                .map(|action| action.operation_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "ensure-networked-workspace-3",
+                "ensure-networked-workspace-4",
+                "unrelated-mutation-5",
+            ]
+        );
+        assert!(inspection.actions.iter().all(|action| !action.applicable));
+        drop(journal);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-ACC-HOST-CONTROL-001: opt-in fault injection uses only this initialized
+    // disposable project and local images; no Desktop registration or model call.
+    #[test]
+    #[ignore = "requires explicit disposable project and good/fault local image references"]
+    fn native_failed_network_start_can_retry_stop_and_remove() {
+        use clap::Parser as _;
+        use spacesuit_core::{environment::EnvironmentInstanceId, operations::RecoveryInspection};
+        let root =
+            std::path::PathBuf::from(std::env::var("SPACESUIT_WP016_RECOVERY_PROJECT").unwrap());
+        let fault_image = std::env::var("SPACESUIT_WP016_RECOVERY_FAULT_IMAGE").unwrap();
+        let good_image = std::env::var("SPACESUIT_WP016_RECOVERY_GOOD_IMAGE").unwrap();
+        let config_path = root.join(".devcontainer/spacesuit.yaml");
+        let configuration =
+            ConfigurationDocument::from_yaml_bytes(&fs::read(&config_path).unwrap()).unwrap();
+        assert!(configuration.network_control_enabled());
+        assert!(!configuration.radio_enabled());
+        let project = Id::new(configuration.project_id()).unwrap();
+        let instance = EnvironmentInstanceId::default();
+        let environment =
+            Id::new(super::derive_environment_id(project.as_str(), &instance).unwrap()).unwrap();
+        let store = OperationsStore::for_current_user().unwrap();
+        assert!(
+            store
+                .read_environment(&project, &environment)
+                .unwrap()
+                .is_none(),
+            "use a fresh disposable project"
+        );
+        let select_image = |image: &str| {
+            fs::write(
+                root.join(super::DEVCONTAINER_COMPOSE_PATH),
+                format!("services:\n  spacesuit:\n    image: {image}\n"),
+            )
+            .unwrap();
+        };
+        let activate = || {
+            super::activate_persistent_for_project_instance_with_configuration(
+                &root,
+                configuration.clone(),
+                &instance,
+                false,
+                None,
+            )
+        };
+        let docker = |arguments: &[&str]| {
+            let output = std::process::Command::new("docker")
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "Docker fixture operation failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        let cli = |arguments: &[&str]| {
+            super::super::Cli::try_parse_from(arguments)
+                .unwrap()
+                .run()
+                .unwrap();
+        };
+        select_image(&fault_image);
+        assert!(
+            matches!(activate(), Err(super::CommandError::HostControl(error)) if error.code == super::HostControlErrorCode::PartialState)
+        );
+        let failed = store
+            .read_environment(&project, &environment)
+            .unwrap()
+            .unwrap();
+        assert_eq!(failed.lifecycle, LifecycleState::Failed);
+        let failed_record = load_docker_operation_record(&store, &failed).unwrap();
+        let mut crossed = failed_record.resources.clone();
+        crossed.container_ownership.creation_nonce = Id::new("not-the-recorded-owner").unwrap();
+        assert!(
+            super::DockerFoundationProvider::new(failed_record.target.clone())
+                .observe_cleanup_resources(&crossed)
+                .is_err()
+        );
+        {
+            let journal = store
+                .open_or_create_journal(&project, &environment)
+                .unwrap();
+            let inspection =
+                RecoveryInspection::inspect(&journal, failed_record.plan_fingerprint.clone())
+                    .unwrap();
+            assert_eq!(inspection.actions.len(), 1);
+            assert!(!inspection.actions[0].applicable);
+        }
+        let sentinel = root.join("recovery-sentinel.txt");
+        fs::write(&sentinel, b"owned workspace and history survive recovery\n").unwrap();
+        for destination in [
+            "/workspace/issue113-recovery.txt",
+            "/home/developer/.codex/issue113-recovery.txt",
+        ] {
+            docker(&[
+                "cp",
+                sentinel.to_str().unwrap(),
+                &format!("{}:{destination}", failed_record.resources.container_name),
+            ]);
+        }
+        select_image(&good_image);
+        let active = activate().expect("retry must recover the failed owned environment");
+        assert_eq!(active.state.lifecycle, LifecycleState::Ready);
+        for path in [
+            "/workspace/issue113-recovery.txt",
+            "/home/developer/.codex/issue113-recovery.txt",
+        ] {
+            assert_eq!(
+                docker(&[
+                    "exec",
+                    "--user",
+                    active.resources.runtime_user.as_str(),
+                    &active.resources.container_name,
+                    "cat",
+                    path
+                ]),
+                fs::read(&sentinel).unwrap()
+            );
+        }
+        assert!(
+            RecoveryInspection::inspect(
+                &active.journal,
+                active.operation_record.plan_fingerprint.clone()
+            )
+            .unwrap()
+            .actions
+            .is_empty()
+        );
+        drop(active);
+        cli(&[
+            "spacesuit",
+            "stop",
+            "--project",
+            project.as_str(),
+            "--format",
+            "json",
+        ]);
+        assert_eq!(
+            store
+                .read_environment(&project, &environment)
+                .unwrap()
+                .unwrap()
+                .lifecycle,
+            LifecycleState::Stopped
+        );
+        select_image(&fault_image);
+        assert!(activate().is_err());
+        assert_eq!(
+            store
+                .read_environment(&project, &environment)
+                .unwrap()
+                .unwrap()
+                .lifecycle,
+            LifecycleState::Failed
+        );
+        cli(&[
+            "spacesuit",
+            "remove",
+            "--project",
+            project.as_str(),
+            "--yes",
+            "--format",
+            "json",
+        ]);
+        assert!(
+            store
+                .read_environment(&project, &environment)
+                .unwrap()
+                .is_none()
+        );
     }
 
     fn registered_native_environment_fixture() -> (

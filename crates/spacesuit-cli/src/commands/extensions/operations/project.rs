@@ -263,10 +263,10 @@ fn stop_environment_with_control_plane(
 ) -> Result<DockerOperationRecord, CommandError> {
     if !matches!(
         state.lifecycle,
-        LifecycleState::Ready | LifecycleState::Stopped
+        LifecycleState::Ready | LifecycleState::Stopped | LifecycleState::Failed
     ) {
         return Err(HostControlError::invalid(
-            "stop requires a ready or already stopped owned environment",
+            "stop requires a ready, stopped, or failed owned environment",
         )
         .into());
     }
@@ -300,7 +300,7 @@ fn stop_environment_with_control_plane(
         )?;
     }
     let mut provider = DockerFoundationProvider::new(record.target().clone());
-    if delete_claim.is_some() {
+    if delete_claim.is_some() || state.lifecycle == LifecycleState::Failed {
         let resources = provider
             .observe_cleanup_resources(record.resources())
             .map_err(provider_failure)?;
@@ -310,6 +310,19 @@ fn stop_environment_with_control_plane(
                 .as_ref()
                 .is_none_or(|engine| !engine.running)
         {
+            let resources = if resources.pending_storage_predecessor.is_some() {
+                provider
+                    .complete_storage_transfer(&resources)
+                    .map_err(provider_failure)?
+            } else {
+                resources
+            };
+            let mut journal =
+                store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+            crate::commands::runtime::settle_failed_network_attempts(
+                &mut journal,
+                record.resources(),
+            )?;
             record.replace_resources(resources)?;
             persist_docker_operation_state(store, state, &record, LifecycleState::Stopped)?;
             return Ok(record);
@@ -331,6 +344,14 @@ fn stop_environment_with_control_plane(
     if resources.running {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
+    let resources = if resources.pending_storage_predecessor.is_some() {
+        provider
+            .complete_storage_transfer(&resources)
+            .map_err(provider_failure)?
+    } else {
+        resources
+    };
+    crate::commands::runtime::settle_failed_network_attempts(&mut journal, record.resources())?;
     record.replace_resources(resources)?;
     persist_docker_operation_state(store, state, &record, LifecycleState::Stopped)?;
     Ok(record)

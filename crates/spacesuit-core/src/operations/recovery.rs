@@ -174,15 +174,36 @@ fn incomplete_operations(records: &[JournalRecord]) -> BTreeMap<Id, Vec<&Journal
                 .iter()
                 .rposition(|record| matches!(record.event, JournalEvent::Intent { .. }))?;
             let current_attempt = records[last_intent..].to_vec();
-            (!current_attempt
-                .iter()
-                .any(|record| matches!(record.event, JournalEvent::Terminal { .. })))
+            (!current_attempt.iter().any(|record| {
+                matches!(
+                    record.event,
+                    JournalEvent::Terminal {
+                        disposition: TerminalDisposition::Succeeded | TerminalDisposition::Failed,
+                        ..
+                    }
+                )
+            }))
             .then_some((operation_id, current_attempt))
         })
         .collect()
 }
 
 fn classify(records: &[&JournalRecord]) -> (RecoveryActionKind, RecoveryReason, bool) {
+    if records.iter().any(|record| {
+        matches!(
+            record.event,
+            JournalEvent::Terminal {
+                disposition: TerminalDisposition::Partial,
+                ..
+            }
+        )
+    }) {
+        return (
+            RecoveryActionKind::ManualInspection,
+            RecoveryReason::ProviderOutcomePartial,
+            false,
+        );
+    }
     let last_provider = records.iter().rev().find_map(|record| match &record.event {
         JournalEvent::ProviderObserved {
             disposition,
@@ -296,6 +317,51 @@ mod tests {
                 &mut journal,
                 &action.action_id,
                 action.destructive_authorization_id.as_ref().unwrap(),
+            )
+            .unwrap();
+        assert!(
+            RecoveryInspection::inspect(&journal, Digest::of_text("plan"))
+                .unwrap()
+                .actions
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn partial_terminal_is_visible_and_cannot_finalize_an_earlier_success() {
+        let (_directory, mut journal) = journal();
+        let operation_id = Id::new("operation-1").unwrap();
+        journal
+            .append(
+                "2026-08-22T12:00:02Z",
+                JournalEvent::Terminal {
+                    operation_id: operation_id.clone(),
+                    disposition: super::TerminalDisposition::Partial,
+                },
+            )
+            .unwrap();
+        let inspection = RecoveryInspection::inspect(&journal, Digest::of_text("plan")).unwrap();
+        assert_eq!(inspection.actions.len(), 1);
+        let action = &inspection.actions[0];
+        assert_eq!(action.kind, RecoveryActionKind::ManualInspection);
+        assert_eq!(action.reason, super::RecoveryReason::ProviderOutcomePartial);
+        assert!(!action.applicable);
+        assert!(
+            inspection
+                .apply(
+                    &mut journal,
+                    &action.action_id,
+                    &Id::new("unproven").unwrap()
+                )
+                .is_err()
+        );
+        journal
+            .append(
+                "2026-08-22T12:00:03Z",
+                JournalEvent::Terminal {
+                    operation_id,
+                    disposition: super::TerminalDisposition::Failed,
+                },
             )
             .unwrap();
         assert!(
