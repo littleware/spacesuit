@@ -119,6 +119,18 @@ impl DockerRuntimeSecurityIntent {
         }
     }
 
+    /// Qualified policy for newly created development containers. Deserialized
+    /// older records retain `RuntimeDefault` through `Default` below.
+    #[must_use]
+    pub fn development() -> Self {
+        Self {
+            seccomp: DockerSeccompIntent::Custom {
+                profile_digest: crate::seccomp::development_digest().clone(),
+            },
+            ..Self::restrictive()
+        }
+    }
+
     pub fn validate(&self) -> Result<(), HostControlError> {
         let capabilities_are_valid =
             self.capability_add.iter().all(|name| {
@@ -145,7 +157,7 @@ impl DockerRuntimeSecurityIntent {
 
     #[must_use]
     pub fn is_restrictive(&self) -> bool {
-        self == &Self::restrictive()
+        self == &Self::restrictive() || self == &Self::development()
     }
 }
 
@@ -1001,7 +1013,7 @@ impl EnsureWorkspaceRequest {
             private_engine: None,
             network_access: DockerNetworkAccess::Isolated,
             private_control_ingress: None,
-            runtime_security: DockerRuntimeSecurityIntent::restrictive(),
+            runtime_security: DockerRuntimeSecurityIntent::development(),
             runtime_resources: None,
             gpus: Vec::new(),
             dev_container_attach: None,

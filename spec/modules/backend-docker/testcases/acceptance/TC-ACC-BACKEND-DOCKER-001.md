@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-23'
+updated: '2026-09-21'
 level: acceptance
 verifies: [FR-BACKEND-DOCKER-001-REALIZE, FR-BACKEND-DOCKER-002-ENGINE, FR-BACKEND-DOCKER-004-PLATFORM, NFR-PLATFORM-REL-002]
 spec_refs: [SPEC-BACKEND-DOCKER-001-PROVIDER]
@@ -63,6 +63,11 @@ Desktop NVIDIA GPU path. Mediated host access remains deferred.
    supported privileged, no-new-privileges, capability add/drop, seccomp,
    user-namespace, host-namespace, and SYS_PTRACE variant. Inspect exact
    realized state and reject unsupported or silently broadened combinations.
+   In a normally created development container, run the qualified Codex
+   Workspace sandbox: writing inside `/workspace` succeeds and writing to a
+   different developer-owned directory fails. Inspect the exact qualified
+   seccomp profile, drop-ALL and no-new-privileges. Replay the default-deny
+   network smoke with the same profile and remove every owned fixture.
 9. For each private engine allow, compare discovered and realized rootless/rootful mode, storage
    driver, snapshotter, and privilege requirements and inject drift.
 10. On every required provider cell create a restricted environment behind the

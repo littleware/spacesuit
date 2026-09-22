@@ -152,3 +152,57 @@ The exact disposable container, both volumes, journal, project state, and test
 configuration were then removed. No hardware-positive GPU claim is made.
 Mediated host-engine, managed-registry, and Docker Sandbox behavior was not
 implemented or exercised.
+
+
+## Issue 113 Workspace policy correction (2026-09-21)
+
+Owner-approved amendment: Moby's Apache-2.0 default profile at
+`245180c51918481c0525424b3ee025d2b435d46c`, unchanged except one allow rule for
+`clone`, `unshare`, `mount`, `umount2`, and `pivot_root`. The attributed embedded
+asset is 14,606 bytes. Existing provider code materializes it only for the
+Docker/Compose command lifetime and compares the daemon's installed JSON through
+the existing canonical profile digest. No new dependency, service, store, public
+mode, or configuration field is added. Helpers and private engines are unchanged.
+
+Fresh/rebuilt development containers select that policy. An unchanged retained
+Docker-default container keeps its recorded policy on ordinary reconnect or
+restart; it is not replaced merely by installing a new CLI. Other changed
+security settings remain subject to the existing explicit reconciliation.
+
+Pre-implementation trusted validation passed at canonical amendment
+`5aacba049a4c1f8d4fbc9d026f9bbc074775ee15`, against merged main
+`997f187c8b7b451c3a0c23d62aafc6d2241d129e`, with unchanged anchor generation 1
+and enforcement root
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+
+Windows Docker Desktop validation used the current local image
+`spacesuit-base:issue113-network-20260921`, with Codex 0.153.2. Exact commands:
+
+```text
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings
+cargo test --workspace --all-features --locked -j 2
+cargo test -p spacesuit-provider-docker --all-features --locked -j 2 --test docker_foundation_smoke native_development_policy_supports_workspace_and_retained_docker_default -- --ignored --exact --nocapture
+cargo test -p spacesuit-provider-docker --all-features --locked -j 2 --test docker_foundation_smoke native_docker_enforces_the_network_policy_in_the_primary_namespace -- --ignored --exact --nocapture
+```
+
+The live commands explicitly selected `desktop-linux` and the local immutable
+image ID through `SPACESUIT_WP005_DOCKER_CONTEXT/IMAGE` and
+`SPACESUIT_WP010_DOCKER_CONTEXT/IMAGE`, respectively. Formatting and strict Clippy
+passed; the full suite passed 1,019 tests, with 18 external/opt-in tests ignored.
+The two explicit live tests passed separately (36.95 and 211.96 seconds).
+
+Real Compose-created compute accepted Workspace writes and denied writes to an
+otherwise writable directory outside the workspace, before and after restart.
+The same path reused and restarted a Docker-default container without replacing
+its ID. Exact policy substitution, missing policy and unconfined substitution
+were rejected in adjacent unit tests. Default-deny direct creation passed the
+same inner sandbox probe, allow/deny routes, Radio SSH reconnect, and service-loss
+and active-link-change shutdown. Owned disposable containers, volumes and
+networks were removed; no temporary seccomp files remained. The existing Project B
+container and installation services were preserved during these tests.
+
+Physical Apple Silicon/OrbStack replay remains unproven on this Windows host.
+The existing accepted G5/G6 evidence is reused outside this bounded change;
+no new private-engine, GPU, signing, vulnerability or sustained-use campaign is
+claimed. The final committed-head trusted receipt belongs with the focused PR.

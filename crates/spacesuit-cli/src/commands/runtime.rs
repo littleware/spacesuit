@@ -2557,7 +2557,7 @@ fn activate_for_project_with_configuration(
     let codex_auto_update = configuration.codex_auto_update_enabled();
     let compose_build = configuration.compose_build_enabled();
     let target = selected_target(&configuration)?;
-    let runtime_security = configured_runtime_security(&configuration, &target)?;
+    let mut runtime_security = configured_runtime_security(&configuration, &target)?;
     let private_engine_plan = configured_private_engine_plan(&configuration)?;
     let local_project_root = fs::canonicalize(project_root)
         .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
@@ -2752,6 +2752,28 @@ fn activate_for_project_with_configuration(
         DockerImageResolver::new(target.clone())
             .resolve_with_refresh(&reference, platform, false)?
     };
+    // A CLI upgrade does not recreate an unchanged retained container solely
+    // to install the newly qualified default policy. Rebuilds opt into it.
+    if !rebuild
+        && fresh.is_none()
+        && local_fresh_claim.is_none()
+        && let (Some(state), Some(record)) = (&prior_state, &prior_operation_record)
+        && matches!(
+            state.lifecycle,
+            LifecycleState::Ready | LifecycleState::Stopped
+        )
+        && record
+            .retained_network_resources(
+                &target,
+                configuration.configuration_digest(),
+                environment_instance,
+            )
+            .is_some()
+        && record.resources.image.digest() == image.digest()
+        && record.projection_sources_digest.as_ref() == Some(&projection_sources_digest)
+    {
+        preserve_retained_seccomp(&mut runtime_security, &record.resources.runtime_security);
+    }
     // Compilation above verifies fresh capability observations and projected
     // inputs. Their timestamps do not replace an otherwise unchanged running
     // realization or its Radio route merely because another client connects.
@@ -4101,6 +4123,21 @@ fn resource_observation(
     })
 }
 
+fn preserve_retained_seccomp(
+    requested: &mut DockerRuntimeSecurityIntent,
+    recorded: &DockerRuntimeSecurityIntent,
+) {
+    if requested.seccomp == DockerRuntimeSecurityIntent::development().seccomp
+        && recorded.seccomp == DockerSeccompIntent::RuntimeDefault
+    {
+        let mut retained = requested.clone();
+        retained.seccomp = DockerSeccompIntent::RuntimeDefault;
+        if &retained == recorded {
+            *requested = retained;
+        }
+    }
+}
+
 fn configured_runtime_security(
     configuration: &ConfigurationDocument,
     target: &DockerTarget,
@@ -4112,7 +4149,9 @@ fn configured_runtime_security(
     }
     let runtime = configuration.runtime_security();
     let seccomp = match runtime.seccomp {
-        RuntimeSeccompConfiguration::RuntimeDefault => DockerSeccompIntent::RuntimeDefault,
+        RuntimeSeccompConfiguration::RuntimeDefault => {
+            DockerRuntimeSecurityIntent::development().seccomp
+        }
         RuntimeSeccompConfiguration::Unconfined { acknowledged } => {
             DockerSeccompIntent::Unconfined { acknowledged }
         }
@@ -5857,6 +5896,26 @@ mod tests {
         );
         drop(active);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-CON-BACKEND-DOCKER-001: upgrading the default does not replace retained compute.
+    #[test]
+    fn retained_seccomp_preserves_only_an_otherwise_identical_security_intent() {
+        let old = DockerRuntimeSecurityIntent::restrictive();
+        let mut requested = DockerRuntimeSecurityIntent::development();
+        super::preserve_retained_seccomp(&mut requested, &old);
+        assert_eq!(requested, old);
+
+        let mut requested = DockerRuntimeSecurityIntent::development();
+        requested.sys_ptrace = true;
+        let changed = requested.clone();
+        super::preserve_retained_seccomp(&mut requested, &old);
+        assert_eq!(requested, changed);
+
+        let mut requested = DockerRuntimeSecurityIntent::development();
+        let current = requested.clone();
+        super::preserve_retained_seccomp(&mut requested, &current);
+        assert_eq!(requested, current);
     }
 
     // TC-ACC-RADIO-003: only unchanged launch inputs can reuse a live realization.

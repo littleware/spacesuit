@@ -1490,6 +1490,142 @@ fn native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key() {
     fs::remove_dir_all(temporary).unwrap();
 }
 
+// TC-ACC-BACKEND-DOCKER-001: qualify the real Compose creation path and old-container reuse.
+#[test]
+#[ignore = "requires a current Codex image and an explicitly selected local Docker context"]
+fn native_development_policy_supports_workspace_and_retained_docker_default() {
+    use spacesuit_core::host_control::{
+        InitInput, InitSource, apply_initialization, preview_initialization,
+    };
+    use spacesuit_provider_docker::DevContainerAttachIdentity;
+
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT").unwrap();
+    let image =
+        ContainerImage::new(std::env::var("SPACESUIT_WP005_DOCKER_IMAGE").unwrap()).unwrap();
+    for security in [
+        DockerRuntimeSecurityIntent::development(),
+        DockerRuntimeSecurityIntent::restrictive(),
+    ] {
+        let serial = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let owner = Id::new(format!("wp011-workspace-{serial}")).unwrap();
+        let nonce = Id::new("creation-1").unwrap();
+        let mut cleanup = OwnedCleanup::new(context.clone(), owner.clone(), nonce.clone());
+        let temporary = temporary_directory(serial);
+        fs::create_dir(&temporary).unwrap();
+        let input = InitInput {
+            project_root: temporary.clone(),
+            source: InitSource::LocalOnly,
+        };
+        apply_initialization(&input, preview_initialization(&input).unwrap()).unwrap();
+        let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+        let mut provider = DockerFoundationProvider::new(
+            DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap(),
+        );
+        let request = EnsureWorkspaceRequest::new(
+            owner,
+            Id::new("environment-1").unwrap(),
+            nonce,
+            image.clone(),
+            "developer",
+            PreparedWorkspace::Local(local_plan()),
+        )
+        .unwrap()
+        .with_unrestricted_network()
+        .with_dev_container_attach(
+            DevContainerAttachIdentity::for_project_root(&temporary).unwrap(),
+        )
+        .with_runtime_security(security.clone())
+        .unwrap();
+        let resources = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "ensure",
+            "ensure",
+            DockerFoundationRequest::EnsureWorkspace(request.clone()),
+        ));
+        cleanup.track(&resources);
+        let started = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "start",
+            "start",
+            DockerFoundationRequest::Start(resources),
+        ));
+        assert_eq!(started.runtime_security, security);
+        if matches!(security.seccomp, DockerSeccompIntent::Custom { .. }) {
+            assert_workspace_sandbox(
+                &mut provider,
+                &mut journal,
+                &started,
+                "workspace-before-restart",
+            );
+        }
+        let reused = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "reuse",
+            "reuse",
+            DockerFoundationRequest::EnsureWorkspace(request.with_prior_resources(started.clone())),
+        ));
+        assert_eq!(reused.compute_instance_id, started.compute_instance_id);
+        let stopped = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "stop",
+            "stop",
+            DockerFoundationRequest::Stop(reused),
+        ));
+        let restarted = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "restart",
+            "restart",
+            DockerFoundationRequest::Start(stopped),
+        ));
+        assert_eq!(restarted.compute_instance_id, started.compute_instance_id);
+        if matches!(security.seccomp, DockerSeccompIntent::Custom { .. }) {
+            assert_workspace_sandbox(
+                &mut provider,
+                &mut journal,
+                &restarted,
+                "workspace-after-restart",
+            );
+        }
+        drop(provider);
+        drop(journal);
+        cleanup.finish();
+        fs::remove_dir_all(temporary).unwrap();
+    }
+}
+
+fn assert_workspace_sandbox(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+    operation: &str,
+) {
+    let result = exec(
+        provider,
+        journal,
+        operation,
+        resources.clone(),
+        [
+            "sh",
+            "-c",
+            "set -eu; printf protected > /home/developer/workspace-policy-probe; codex sandbox -C /workspace -P :workspace -- /bin/sh -c 'printf allowed > /workspace/workspace-policy-probe && test -s /workspace/workspace-policy-probe && if printf forbidden > /home/developer/workspace-policy-probe; then exit 9; fi'; test \"$(cat /home/developer/workspace-policy-probe)\" = protected",
+        ],
+    );
+    assert_eq!(
+        result.exit_code,
+        Some(0),
+        "Workspace sandbox failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[test]
 #[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_realizes_and_inspects_exact_runtime_security() {
@@ -2803,6 +2939,12 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     ] {
         assert!(admission.allows(gate));
     }
+    assert_workspace_sandbox(
+        &mut provider,
+        &mut journal,
+        &networked.resources,
+        "workspace-under-default-deny",
+    );
     let mut hub_identity_a = HubEphemeralSshIdentity::create(&cleanup.context, serial, "a");
     let (_app_server_a, ready_a) = start_and_prove_hub_session(
         &cleanup.context,

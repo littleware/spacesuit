@@ -2,10 +2,10 @@
 type: feature-plan
 feature_id: '011'
 title: Docker authority private engine and cleanup
-status: draft
+status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-23'
+updated: '2026-09-21'
 spec_ref: spec/work-packages/011-docker-and-registry/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -36,9 +36,19 @@ reject any unsupported or widened request before mutation.
 
 ## Work slices
 
+T005 consumes the approved issue 113 policy amendment. Embed the attributed
+Docker-default-derived policy, bind the existing custom-profile digest, and
+materialize its file only for the Docker/Compose command lifetime. Inspect
+the actual configured profile digest. Apply the new default to fresh compute;
+preserve an unchanged retained Docker-default realization on reconnect.
+Keep helper/private-engine policies and all other security fields unchanged.
+Prove real Codex Workspace writes/denials, policy substitution rejection,
+retained reuse and the existing default-deny smoke, then run workspace checks
+and record one concise result. Prior unrelated G6 evidence remains accepted.
+
 1. Bind runtime and engine identity; realize explicit host deny/raw.
 2. Realize the exact environment-private rootless engine lifecycle.
-3. Render and inspect the supported runtime-security intent; reject custom
+3. Render and inspect the supported runtime-security intent; reject arbitrary custom
    seccomp, private user namespace, implicit privilege widening, unknown Linux
    capabilities, and unsupported GPU vendors/runtimes/platforms before mutation.
    Render and inspect the exact supported Windows Docker Desktop NVIDIA grant.

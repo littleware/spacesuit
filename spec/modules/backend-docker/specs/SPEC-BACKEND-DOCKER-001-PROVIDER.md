@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-09'
+updated: '2026-09-21'
 implements:
 - FR-BACKEND-DOCKER-001-REALIZE
 - FR-BACKEND-DOCKER-002-ENGINE
@@ -148,16 +148,23 @@ readiness. Every namespace replacement retains fresh restricted admission.
     runtime resources. Docker provider scopes are every canonical scope except
     the host-owned `controller-journal`.
 13. Apply the supported resolved runtime-security intent exactly: privileged state,
-    no-new-privileges, ordered-set Linux capability add/drop, runtime-default,
+    no-new-privileges, ordered-set Linux capability add/drop, qualified
     runtime-default or explicitly acknowledged unconfined seccomp, user
     namespace, host namespaces, and the dedicated SYS_PTRACE debugging switch.
     `SYS_PTRACE` and `ALL` are invalid in the generic capability-add list.
     Inspect each realized value; mismatch or unverifiability prevents readiness.
 14. Treat omitted runtime privilege settings as the compiled restrictive
     baseline (`privileged=false`, `noNewPrivileges=true`, drop `ALL`, add none,
-    runtime-default seccomp, runtime-default user namespace, no host namespace,
-    SYS_PTRACE disabled). A runtime/provider default may be used only when
-    discovery proves it is semantically identical to that value.
+    qualified runtime-default seccomp, runtime-default user namespace, no host
+    namespace, SYS_PTRACE disabled). New development containers use Moby's
+    default seccomp policy at `245180c51918481c0525424b3ee025d2b435d46c` plus
+    `clone`, `unshare`, `mount`, `umount2`, and `pivot_root`, allowing Codex's
+    inner Workspace sandbox while retaining the outer boundaries. Bind and
+    inspect this policy through the existing custom-profile digest. Reject
+    other custom profiles before mutation. Helpers and private engines retain
+    their existing policies. Ordinary reconnect preserves an otherwise
+    unchanged retained Docker-default container; a changed creation default
+    does not itself authorize replacement or prevent reuse.
 15. Omission or explicit denial is no GPU. On Windows Docker Desktop, accept
     only explicit NVIDIA grants after discovery confirms the NVIDIA runtime.
     Render the exact all-or-specific device selection and requested function
@@ -205,6 +212,11 @@ readiness. Every namespace replacement retains fresh restricted admission.
   Strict host-engine denial covers every governed origin and every equivalent
   socket, named-pipe, TCP endpoint, vsock path, runtime API, proxy, endpoint
   credential, environment indirection, and alternate control path.
+- The owner-approved development profile exposes five additional kernel calls
+  for inner namespaces and mounts. It grants no host capability, host namespace,
+  socket or mount; retain dropped capabilities and no-new-privileges for the
+  baseline. Verify workspace writes and outside-write denial using actual Codex,
+  and replay default-deny networking with this exact profile.
 
 ## Observability
 
