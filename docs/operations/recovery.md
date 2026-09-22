@@ -21,6 +21,17 @@ requires the current accepted plan and destructive authorization bound to the
 same environment, action, scope, and candidate set. If any fact changes,
 Spacesuit refuses the apply and requires a new inspection.
 
+## Failed network startup
+
+If default-deny network startup fails after Docker resources are created,
+`spacesuit list` keeps the environment visible as failed. Fix the reported
+network problem and retry `spacesuit launch` from that project, or use
+`spacesuit stop --project NAME` / `spacesuit remove --project NAME`.
+The retry retains owned workspace and Codex history; stop and removal verify
+the recorded resources before acting. `recover inspect` keeps the partial
+attempt visible until a proven retry, stop, or complete removal resolves it.
+An unknown resource or incomplete ownership record still requires inspection.
+
 ## Direct Remote enrollment
 
 Ordinary default-allow environments use Docker's `unless-stopped` policy.

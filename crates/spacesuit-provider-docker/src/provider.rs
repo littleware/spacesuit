@@ -5290,51 +5290,80 @@ done
         expected
             .container_name
             .clone_from(&resources.container_name);
+        let receipt = match self.realize_network_admission(&expected, &request, &mut resources) {
+            Ok(receipt) => receipt,
+            Err(_) => {
+                self.close_network_admission(&resources.container_name);
+                let mut partial =
+                    Handled::success(DockerFoundationResponse::Workspace(Box::new(resources)))?;
+                partial.status = ProviderStatus::Partial;
+                return Ok(partial);
+            }
+        };
+        let workspace = DockerNetworkedWorkspace { resources, receipt };
+        self.pending_network_admissions.insert(
+            workspace.resources.container_name.clone(),
+            PendingNetworkAdmission {
+                request,
+                expected,
+                workspace: workspace.clone(),
+            },
+        );
+        Handled::success(DockerFoundationResponse::NetworkedWorkspace(Box::new(
+            workspace,
+        )))
+    }
+
+    fn realize_network_admission(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+        resources: &mut DockerResourceSet,
+    ) -> Result<NetworkReceipt, ProviderFailure> {
         let started_here = !resources.running;
         if started_here {
             self.successful_docker(
                 strings(["container", "start", resources.container_name.as_str()]),
                 true,
             )?;
-            resources = match self.observe_recorded(&resources) {
+            *resources = match self.observe_recorded(resources) {
                 Ok(observed) if observed.running => observed,
                 Ok(_) | Err(_) => return Err(uncertain()),
             };
         }
 
-        self.observe_admission_supervisor(&resources, &request)?;
-        let host_gateway = self.observe_host_gateway(&resources)?;
-        let table_exists = self.network_table_exists(&expected, &request)?;
+        self.observe_admission_supervisor(resources, request)?;
+        let host_gateway = self.observe_host_gateway(resources)?;
+        let table_exists = self.network_table_exists(expected, request)?;
         let radio_hub_attachment = match compiled_private_control_ingress(
             &request.plans.policy.private_control_ingress,
         )? {
             Some(route) if resources.private_control_ingress.as_ref() == Some(&route) => {
-                Some(self.verified_radio_hub_attachment(&resources)?)
+                Some(self.verified_radio_hub_attachment(resources)?)
             }
             Some(_) => return Err(provider_contract()),
             None if resources.private_control_ingress.is_none() => None,
             None => return Err(provider_contract()),
         };
-        let rules =
-            compile_nftables_program(&request, host_gateway, radio_hub_attachment.as_ref())?;
+        let rules = compile_nftables_program(request, host_gateway, radio_hub_attachment.as_ref())?;
         let existing_kernel_digest = if table_exists && !started_here {
-            self.inspect_matching_network_program(&expected, &request, &rules)?
+            self.inspect_matching_network_program(expected, request, &rules)?
         } else {
             None
         };
         let (installer, observed_kernel_digest) = if let Some(digest) = existing_kernel_digest {
             (
-                network_installer_receipt_id(&expected, &request, &rules)?,
+                network_installer_receipt_id(expected, request, &rules)?,
                 digest,
             )
         } else {
             let installer =
-                self.install_network_program(&expected, &request, &rules, table_exists)?;
-            let digest = self.inspect_network_program(&expected, &request, &rules)?;
+                self.install_network_program(expected, request, &rules, table_exists)?;
+            let digest = self.inspect_network_program(expected, request, &rules)?;
             (installer, digest)
         };
         let (network_namespace_identity_digest, observed_interface_digest) =
-            self.inspect_network_namespace(&expected, &request)?;
+            self.inspect_network_namespace(expected, request)?;
         if let Some(engine) = &resources.private_engine
             && !engine.running
         {
@@ -5342,7 +5371,7 @@ done
                 strings(["container", "start", engine.container_name.as_str()]),
                 true,
             )?;
-            if self.wait_for_private_engine(&resources).is_err() {
+            if self.wait_for_private_engine(resources).is_err() {
                 let _ = self.successful_docker(
                     strings([
                         "container",
@@ -5365,7 +5394,7 @@ done
                 );
                 return Err(uncertain());
             }
-            resources = match self.observe_recorded(&resources) {
+            *resources = match self.observe_recorded(resources) {
                 Ok(observed) if workspace_lifecycle_matches(&observed, true) => observed,
                 _ => return Err(uncertain()),
             };
@@ -5378,14 +5407,14 @@ done
             })?
             .ok_or_else(provider_contract)?;
         let realized_publications = realized_publications(
-            &request,
+            request,
             &observed,
-            &resources,
+            resources,
             request.admission.observed_at.clone(),
         )?;
         let receipt = network_receipt(
-            &request,
-            &resources,
+            request,
+            resources,
             installer,
             observed_kernel_digest,
             network_namespace_identity_digest,
@@ -5396,18 +5425,7 @@ done
         receipt
             .validate_for(&request.plans.policy)
             .map_err(|_| provider_contract())?;
-        let workspace = DockerNetworkedWorkspace { resources, receipt };
-        self.pending_network_admissions.insert(
-            workspace.resources.container_name.clone(),
-            PendingNetworkAdmission {
-                request,
-                expected,
-                workspace: workspace.clone(),
-            },
-        );
-        Handled::success(DockerFoundationResponse::NetworkedWorkspace(Box::new(
-            workspace,
-        )))
+        Ok(receipt)
     }
 
     fn inspect_resources(

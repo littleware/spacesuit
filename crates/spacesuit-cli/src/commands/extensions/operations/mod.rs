@@ -1027,7 +1027,7 @@ fn remove_environment(
     }
     if matches!(
         state.lifecycle,
-        LifecycleState::Ready | LifecycleState::Stopped
+        LifecycleState::Ready | LifecycleState::Stopped | LifecycleState::Failed
     ) {
         if full_removal {
             project::stop_environment_for_removal(store, state, delete_claim)?;
@@ -1037,7 +1037,7 @@ fn remove_environment(
     }
     if state.lifecycle != LifecycleState::Stopped {
         return Err(HostControlError::invalid(
-            "removal requires a ready, stopped, or already absent environment",
+            "removal requires a ready, stopped, failed, or already absent environment",
         )
         .into());
     }
@@ -1228,10 +1228,10 @@ fn validate_removal_state(
     }
     if !matches!(
         state.lifecycle,
-        LifecycleState::Ready | LifecycleState::Stopped
+        LifecycleState::Ready | LifecycleState::Stopped | LifecycleState::Failed
     ) {
         return Err(HostControlError::invalid(
-            "removal requires a ready, stopped, or already absent environment",
+            "removal requires a ready, stopped, failed, or already absent environment",
         )
         .into());
     }

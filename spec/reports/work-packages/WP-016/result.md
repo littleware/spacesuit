@@ -118,3 +118,43 @@ The corrected worktree passes:
 The staged credential-pattern, unfinished-code, diff-integrity, workspace
 content/path, Git ref/message, and complete reachable/unreachable Git-object
 scans passed. The ignored canonical `spec/` tree was not staged or committed.
+
+## Issue 113 failed network admission recovery (2026-09-21)
+
+Base: `7a667670eba895d59cfda64c7dd82b7896541595`. Canonical amendment
+`886d3fbe381b07c0591aeb0831f8fbc4baf98fa0` passed full trusted validation before
+implementation (anchor 1, unchanged enforcement root, exit 0).
+
+The provider now returns its proven resources when subsequent network setup
+fails. Native launch saves a failed environment using the existing operation
+record, including retained projection and registration metadata. Admission
+opening records the same partial outcome. Recovery inspection keeps partial
+terminals visible; an exact successful retry or stop settles only the matching
+known network attempt. Failed-environment stop/removal uses existing ownership
+checks and completes recorded storage-transfer retirement before cleanup.
+No public schema, command, service, dependency or store was added.
+
+Validation:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`: passed.
+- `cargo test --workspace --all-features --locked -j 2`: 1,016 passed, zero failed,
+  17 opt-in tests ignored.
+- `cargo test -p spacesuit-cli --all-features --locked -j 2 native_failed_network_start_can_retry_stop_and_remove -- --ignored --exact commands::runtime::tests::native_failed_network_start_can_retry_stop_and_remove --nocapture`:
+  passed in 78.02 seconds on native Windows / Docker Desktop. Explicit
+  `SPACESUIT_WP016_RECOVERY_PROJECT`, `SPACESUIT_WP016_RECOVERY_FAULT_IMAGE`,
+  and `SPACESUIT_WP016_RECOVERY_GOOD_IMAGE` selected one disposable initialized
+  project and local images. The good image was
+  `sha256:3553e3305334b178251eb7f3347704b213583d7d718cca83a72b2c49a0245c97`;
+  the fault derivative disabled `ip` to fail network inspection after creation.
+  The test proved a visible failed record, visible non-applicable partial
+  recovery action, crossed ownership rejection, successful retry with exact
+  workspace and Codex-home sentinel bytes, cleared known recovery actions,
+  public stop, a second failed replacement, and complete public removal.
+- Exact fixture-owner queries returned no remaining container, volume or network.
+  Live Project B, Controller and Hub IDs/start times were unchanged.
+
+The isolated test uses a synthetic authentication file and makes no model call
+or Desktop registration. Installed-executable qualification is consolidated
+with the remaining Workspace policy fix. Physical Mac replay remains unproven
+here and must use the final build.
