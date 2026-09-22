@@ -7,7 +7,7 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-11'
+updated: '2026-09-21'
 implements:
 - FR-CONFIGURATION-POLICY-001-CONFIG
 - FR-CONFIGURATION-POLICY-002-PLAN
@@ -173,6 +173,9 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    resolve to one contained regular file; bind only its content digest into the
    provider plan. Validate each GPU grant's vendor, all-versus-specific opaque
    device selection, and nonempty function set.
+   Docker's runtime-default development baseline is the qualified policy in
+   `SPEC-BACKEND-DOCKER-001-PROVIDER`, bound internally through the existing
+   custom-profile digest. This does not enable arbitrary project profiles.
 8. Gather provider facts read-only, bind every capability observation to the
    exact canonical requested-parameter digest, compare every effective request
    with exact provider support, and fail before mutation when support is absent or

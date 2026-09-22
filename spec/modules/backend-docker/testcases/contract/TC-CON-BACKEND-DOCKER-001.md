@@ -7,7 +7,7 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-23'
+updated: '2026-09-21'
 level: contract
 verifies: [FR-BACKEND-DOCKER-001-REALIZE, FR-BACKEND-DOCKER-002-ENGINE, FR-BACKEND-DOCKER-004-PLATFORM, IFC-BACKEND-DOCKER-PROVIDER-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-BACKEND-DOCKER-001-PROVIDER]
@@ -56,6 +56,10 @@ compatibility data, but they have no positive runtime-realization cell.
    `SYS_PTRACE` in generic capability-add, capability add/drop conflicts,
    unacknowledged unconfined seccomp, missing custom-profile digest, unknown or
    widened namespaces, and GPU vendor/device/function substitution.
+   Bind the qualified development seccomp profile using the existing custom
+   digest and inspect its exact policy content. Reject changed/unknown profile
+   digests. Prove that an unchanged retained Docker-default container is reused
+   without replacement when the creation default changes.
 7. Round-trip the required network-enforcement capability report. Reject any
    fixture that omits shared-namespace setup, namespace inspection, atomic
    nftables, both address families, event/provider-state observation,

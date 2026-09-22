@@ -2,11 +2,11 @@
 type: feature-spec
 feature_id: '011'
 title: Docker authority private engine and cleanup
-status: draft
+status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-25'
-modules_touched: [backend-docker, environment, workspace, network-control]
+updated: '2026-09-21'
+modules_touched: [backend-docker, environment, workspace, network-control, configuration-policy, host-control]
 interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-ENVIRONMENT-DEFINITION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -38,6 +38,50 @@ discovery, and ownership-proven ordered cleanup.
 
 ## Included behavior
 
+### Owner-approved issue 113 Workspace sandbox correction
+
+The owner approved the bounded container policy change on 2026-09-21. Docker's
+default seccomp profile blocks the namespace/mount calls used by the qualified
+Codex Workspace sandbox. T005 reopens only this correction; existing accepted
+G5, G6 and dependency evidence remains the entry basis. Full trusted validation
+is required before implementation and at the final source revision.
+
+New development containers use the reviewed Moby default seccomp profile at
+`245180c51918481c0525424b3ee025d2b435d46c`, with exactly `clone`, `unshare`,
+`mount`, `umount2`, and `pivot_root` additionally allowed. This is the qualified
+Docker development baseline. Bind it with the existing custom-profile digest
+field, without adding a configuration mode or public wire field. Explicit
+unconfined policy still requires its existing acknowledgement; arbitrary custom
+profiles remain unsupported. Keep all other configured security controls exact.
+Ordinary baseline creation retains drop-ALL, no-new-privileges, no host
+namespaces, and the existing mount and network boundaries. Setup helpers and
+the private engine retain their existing policies.
+
+Ordinary reconnect to an otherwise unchanged retained container preserves its
+recorded Docker-default policy and immutable identity. An upgrade alone must
+not replace it or fail because a new creation default exists. The new policy
+applies to new/rebuilt development containers. Older retained containers may
+still require deliberate recreation to use Workspace mode.
+
+Expected footprint: one approximately 14-KB attributed policy, a small private
+file-lifetime helper, existing provider argument/Compose/inspection wiring,
+native default selection, adjacent tests and concise documentation/evidence.
+Docker clients consume a temporary host policy file only during creation; it
+is removed afterwards and is never mounted into the environment. No new
+process, service, store, dependency or retained evidence corpus is authorized.
+
+The isolated Codex 0.153.2 prototype passes on the current local base image:
+`codex sandbox -C /workspace -P :workspace -- /bin/sh -c <write probes>` allows
+workspace writes and denies a write to another developer-owned directory.
+All five added calls were individually necessary in the bounded probe.
+Production acceptance must prove that behavior through normal provider
+creation, exact policy inspection and changed-profile rejection, retained
+Docker-default reuse, and the existing default-deny network smoke. Run the
+workspace formatting/lint/test suite and remove all owned test resources.
+Reuse accepted unrelated G6 evidence; physical Mac replay remains separate.
+
+### Existing accepted production behavior
+
 - Discover and bind one exact Docker Desktop target, daemon mode, storage
   driver, and active snapshotter or explicit null.
 - Realize all four host/private authority combinations:
@@ -48,7 +92,7 @@ discovery, and ownership-proven ordered cleanup.
 - Preserve raw selected-backend access as explicit host-administrative expanded
   authority. Host deny exposes no host-engine endpoint.
 - Realize the supported closed runtime-security fields exactly: privileged,
-  no-new-privileges, capability add/drop, runtime-default or acknowledged
+  no-new-privileges, capability add/drop, qualified runtime-default or acknowledged
   unconfined seccomp, runtime-default or host user namespace, selected host
   namespaces, and the dedicated `SYS_PTRACE` switch.
 - Run one exact environment-private rootless Docker engine with separate
@@ -112,6 +156,8 @@ unowned resources, or continues after an uncertain partial mutation.
 ## Owned surfaces
 
 - `crates/spacesuit-provider-docker/**`
+- The existing native runtime-security selection in
+  `crates/spacesuit-cli/src/commands/runtime.rs` for T005.
 - `docs/guides/docker-and-registry.md`
 - One concise `spec/reports/work-packages/WP-011/` result and G6 contribution.
 
@@ -157,6 +203,12 @@ evidence hierarchy are unnecessary.
 ## MODIFIED
 
 - WP-011 and G6 are narrowed to the accepted first production cut.
+- `SPEC-BACKEND-DOCKER-001-PROVIDER`: qualified development seccomp baseline
+  and retained-container reuse under the approved T005 amendment.
+- `SPEC-CONFIGURATION-POLICY-001-PLAN`: clarify the Docker baseline's existing
+  internal profile-digest binding.
+- `TC-ACC-BACKEND-DOCKER-001`: actual Workspace write/deny and network replay.
+- `TC-CON-BACKEND-DOCKER-001`: exact profile inspection and retained reuse.
 
 ## REMOVED
 
