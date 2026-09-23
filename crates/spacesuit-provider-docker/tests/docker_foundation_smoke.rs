@@ -3158,7 +3158,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         ["grep", "^CapEff:\\s*0000000000000000$", "/proc/1/status"],
     );
     assert_eq!(no_network_caps.exit_code, Some(0));
-    let expected_containers: BTreeSet<&str> =
+    let expected_containers: BTreeSet<String> =
         std::iter::once(networked.resources.container_name.as_str())
             .chain(
                 networked
@@ -3167,20 +3167,30 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
                     .iter()
                     .map(|engine| engine.container_name.as_str()),
             )
+            .map(str::to_owned)
             .collect();
-    let observed_containers: BTreeSet<String> = list_owned(
-        &cleanup.context,
-        ResourceKind::Container,
-        &cleanup.owner,
-        &cleanup.nonce,
-    )
-    .into_iter()
-    .collect();
-    assert_eq!(
-        observed_containers,
-        expected_containers.into_iter().map(str::to_owned).collect(),
-        "a network setup or inspection helper remained after admission"
-    );
+    // A periodic read-only inspection can overlap these long-running probes.
+    // Require its removal within the bounded inspection lifetime, rather than
+    // treating an in-flight inspection as a leaked setup container.
+    let helpers_removed_deadline = Instant::now() + Duration::from_secs(35);
+    loop {
+        let observed_containers: BTreeSet<String> = list_owned(
+            &cleanup.context,
+            ResourceKind::Container,
+            &cleanup.owner,
+            &cleanup.nonce,
+        )
+        .into_iter()
+        .collect();
+        if observed_containers == expected_containers {
+            break;
+        }
+        assert!(
+            Instant::now() < helpers_removed_deadline,
+            "a network setup or inspection helper did not finish: {observed_containers:?}"
+        );
+        thread::sleep(Duration::from_millis(200));
+    }
     assert!(services.is_healthy());
 
     let owner_b = Id::new(format!("wp010-smoke-b-{serial}")).unwrap();

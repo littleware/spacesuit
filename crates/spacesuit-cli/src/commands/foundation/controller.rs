@@ -32,7 +32,7 @@ use super::{
 };
 
 // Replace residents that cannot bind admission to the actual interface inventory.
-const CONTROLLER_CONTRACT_VERSION: &str = "1.7.0";
+const CONTROLLER_CONTRACT_VERSION: &str = "1.8.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);

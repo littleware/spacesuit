@@ -303,3 +303,40 @@ The live owner environment, Controller and Hub retained their immutable
 identities and start times. Native Windows installation is consolidated after
 the remaining issue 113 fixes. Physical Mac replay is still required; these
 Windows results do not qualify the Mac cell or close issue 113.
+
+## Issue 113 host publication correction (2026-09-22)
+
+The runtime's host-service address and owned bridge gateway differ. The prior
+ingress rule allowed only the former and dropped the actual host-published SSH
+traffic. The provider now inspects and validates the owned bridge gateway and
+permits both exact host sources only on declared ports. Outbound service routes,
+private Hub ingress and default-drop behavior remain independently enforced.
+Private native controller 1.8 replaces resident code through fresh admission.
+
+Validation on the amended `c63936b` checkout:
+
+- Full trusted validation passed before implementation (367263 ms); final
+  committed-source validation is recorded in the focused PR.
+- `cargo test --offline --locked --workspace --all-targets --all-features -j2`:
+  Windows 1,020 passed, zero failed, 18 existing external-runtime ignores.
+  Strict workspace Clippy and formatting passed. Docker-provider unit tests
+  passed on Windows and Linux (185 each); strict provider Clippy passed on Linux.
+- Public launch exited 0 with complete readiness. Authenticated SSH executed
+  the marker command; public exec reached the allowed registry (HTTP 200) and
+  denied the undeclared direct IP. Official headless Codex completed with exit 0
+  and wrote the exact requested marker. Public stop/relaunch retained the same
+  immutable container and environment generation, plus workspace/Codex-home
+  markers. The broader repeated-command reuse finding is tracked separately
+  in the issue 113 reconnect/recovery work; this is not a claim that all
+  lifecycle findings are closed.
+- `cargo test --offline --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_docker_enforces_the_network_policy_in_the_primary_namespace -j2 -- --ignored --exact --nocapture`
+  passed on Docker Desktop in 250.55 seconds, using the existing local base
+  image above. This covers allow/deny traffic, peer isolation, repeat admission,
+  changed-policy rejection, service-loss shutdown, active-interface shutdown
+  and exact resource removal. The first attempt sampled the normal periodic
+  inspection helper in flight; its removal check now waits within a bounded
+  lifetime rather than assuming an instantaneous idle snapshot.
+
+The public-path fixture is retained only for the directly related recovery
+replay and will be removed through the product afterward. Native installation
+and physical Mac replay are reported separately; issue 113 remains open.

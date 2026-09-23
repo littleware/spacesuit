@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 level: contract
 verifies: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, IFC-NETWORK-CONTROL-ENFORCEMENT-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-NETWORK-CONTROL-001-ENFORCEMENT]
@@ -83,6 +83,15 @@ automated_by: []
     containment verification binds that same observed digest, and old or
     mismatched evidence cannot open admission. Match loopback firewall rules by
     kernel type. Report the native Windows replay and Mac replay independently.
+
+11. Use different observed host-service and owned bridge gateway addresses.
+    Prove only the declared publication ports accept those exact sources,
+    private Hub ingress remains source-bound, and outbound service routing
+    still uses the host-service destination. Equal source addresses produce
+    no duplicate rule. Missing, malformed, out-of-subnet, network or broadcast
+    gateway addresses fail admission. Changed observations require a matching
+    fresh kernel program. Prove public launch, authenticated SSH and retained
+    restart with allow/deny checks on the native Windows runtime.
 
 ## Expected results
 

@@ -5,7 +5,7 @@ title: Network control
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 spec_ref: spec/work-packages/010-network-control/spec.md
 requirements_impacted:
 - FR-NETWORK-CONTROL-001-PROGRAM
@@ -185,6 +185,26 @@ mismatch, normalized ordering/lifetimes, meaningful inventory changes, policy
 binding, receipt/verification mismatch and old evidence rejection. Run the
 existing live strong-mode provider test and complete package commands before
 the focused PR/merge. Record installed Windows and physical Mac replay separately.
+
+## Issue 113 host publication correction (2026-09-22)
+
+Read the bridge gateway from Docker IPAM inspection after verifying the owned
+network's existing structure and labels. Validate a usable IPv4 address within
+that owned subnet. Use the deduplicated exact host-service and bridge addresses
+only for declared ingress ports; keep outbound service routing and private Hub
+ingress separate. Reinspect before admission and bind the resulting rules with
+the existing program digest. Replace old resident code through private native
+controller 1.8 and the existing managed shutdown/re-admission path.
+
+Expected footprint: the existing Docker provider and native controller constant,
+adjacent focused tests, and these direct specification/test-intent amendments;
+roughly 60 production lines, no new resource or dependency. Reuse the current
+owned failed-start fixture. Validate this amendment before implementation, prove
+distinct/identical gateways and invalid observation rejection, then prove public
+launch, authenticated SSH, allow/deny behavior and retained restart on Windows.
+Run package acceptance commands and committed validation before the focused PR.
+Remove the exact fixture resources through the product; retain concise results.
+Physical Mac replay remains a separate claim.
 
 ## Validation
 
