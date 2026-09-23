@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -317,6 +317,24 @@ their adjacent tests and existing configuration/operations documentation.
 module ownership and accepted entry dependencies remain unchanged. The
 amendment authorizes implementation after full trusted specification
 validation; it does not claim unrun macOS or release qualification.
+
+### Issue 113 mutable Codex configuration and recovery replay (2026-09-22)
+
+Codex maintains runtime content in its own configuration file, including
+upstream plugin/marketplace state. When the authored project configuration and
+eligible source snapshots are unchanged, those runtime edits must not restart
+healthy compute, the app-server or the strong-network controller. Continue to
+verify the exact configuration target's regular-file shape, user ownership and
+permissions. Other projected targets retain their content checks; removal
+preflights retain exact prior-content checks for every target. A changed project
+document or source still follows the existing refresh/activation path.
+
+Use the existing private controller replacement path for native version 1.9.
+Complete the existing failed-network-start acceptance replay and make its first
+failure identify the actual returned error. No new public contract, field,
+parser dependency, process or store is needed. This correction implements the
+owner's standing direction to preserve mutable Codex state and eliminate
+unnecessary mismatch-driven failures.
 
 ### Goals
 

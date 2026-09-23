@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
@@ -228,3 +228,18 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   4. Prove failure, retry with retained workspace/history, inspection, stop/removal and rejection of unknown/crossed proof. Run package checks, retain concise results, validate the committed source, and merge the focused PR.
 - Definition of done:
   - Failed network admission leaves an understandable, recoverable and safely removable owned environment; unknown state never becomes success or permission to delete. Physical Mac replay remains explicitly separate.
+
+### T014 - Preserve mutable Codex configuration during reconnect
+- Depends on: ["T013"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-002-LIFECYCLE", "FR-HOST-CONTROL-003-OWNERSHIP", "FR-HOST-CONTROL-006-OPERATIONS"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
+  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001", "TC-CON-HOST-CONTROL-001"]
+- Steps:
+  1. Validate the bounded correction against accepted dependencies and G1 before implementation.
+  2. Keep current source comparison and target structure/ownership checks, but allow Codex to maintain its configuration content without triggering reconnect restarts. Preserve other target content checks and exact removal preflights.
+  3. Retire old resident comparison code through private controller 1.9. Prove unchanged-source reuse after real Codex edits and refresh after a genuine source change.
+  4. Expose the first actual error in the existing failed-start acceptance test and complete its fault/retry/retention/stop/removal replay. Pass package and committed checks, record concise results, and remove exact test resources.
+- Definition of done:
+  - Runtime-maintained Codex configuration does not interrupt healthy work; authored source changes and unsafe targets retain their existing handling, and the bounded failed-start replay is proven.

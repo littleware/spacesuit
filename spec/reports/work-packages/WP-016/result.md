@@ -1,5 +1,54 @@
 # WP-016 result: operations, recovery, and cleanup
 
+## 2026-09-22 Issue 113 reconnect correction
+
+The replay against merged base `f02edf21f63bb6e32d13c7dc30347893463c10d4`
+found that Codex's runtime `plugins` and `marketplaces` additions changed the
+projected configuration hash without changing any authored setting. Every later
+command therefore restarted the healthy strong-network controller. Reuse now
+checks that file's path, regular-file shape, owner and permissions while allowing
+runtime content changes. Other targets and every removal preimage remain exact.
+
+A genuine authored-setting change exposed a second failure: the native host
+withheld prior network proof on a changed configuration digest, and retained
+network matching compared its creation intent with the new launch intent.
+Refresh now supplies the same target/session's proof and retains the proven
+network creation labels. Current graph checks, policy compilation and fresh
+admission remain mandatory. Native controller 1.9 replaces the old resident
+comparison code through the existing launch path. No public schema, dependency,
+parser, process or store was added.
+
+Validation in the amended checkout:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --offline --locked --workspace --all-targets --all-features -j2 -- -D warnings`: passed.
+- `cargo test --offline --locked --workspace --all-features -j2`: 1,020 passed,
+  zero failed; 18 existing opt-in tests ignored. The earlier all-targets run
+  also passed. The retained-network regression changes both container and
+  network launch intent, while crossed ownership, peers, changed image,
+  running compute and privilege changes remain rejected.
+- Linux provider all-targets/all-features tests: 194 passed, zero failed;
+  14 opt-in tests ignored. Warnings-denied provider Clippy passed.
+- Public native default-deny launch reached complete client readiness. After
+  a runtime config edit, two public execs retained the exact container ID,
+  start time, controller PID and app-server generation. An active command
+  produced exactly one start and completion across those reconnects.
+- Changing the authored approval setting from `never` to `on-request` then
+  reached ready and applied the new setting, preserving the same container
+  and environment generation while advancing the app-server from 8 to 9.
+  After fresh admission, the declared registry returned HTTP 200 and an
+  undeclared IP remained denied.
+- The existing native failed-start test now exposes the first typed error.
+  One overlapping test launch correctly encountered the environment-set lock;
+  serial replay passed. Its added real-filesystem checks accept runtime config
+  edits and reject unsafe mode, symlink substitution and removal of modified
+  config. Fault admission, retry, retained workspace/history, crossed ownership,
+  second failure, stop and removal passed, with `remainingResources: []`.
+
+Full trusted pre-implementation validation passed against the base above.
+Final committed validation is recorded with the pull request. Physical Mac
+replay remains separate; this Windows evidence does not claim an OrbStack run.
+
 Result: corrected implementation and direct validation pass in the current
 worktree; branch integration remains pending
 

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -71,6 +71,10 @@ container setting uses exact owned replacement with workspace/Codex-state
 transfer; a copied/generated projection is re-materialized at this connection
 boundary. A changed acquisition selector does not reset an existing checkout.
 Strong-controller reuse performs refresh even when only source contents changed.
+Codex's own configuration target is mutable runtime state: with unchanged
+authored sources, its content edits do not trigger restart. Verify its exact
+regular-file path, user ownership and permissions; retain content checks for
+other managed targets and exact prior-content proof before removing any target.
 Container-local destruction is coupled to compute, and omitted granular
 scopes must remain intact or the destructive request is rejected.
 
