@@ -18,6 +18,14 @@ package-precheck results are recorded with the pull request. The hosted run
 also tests the merged Issue 113 reconnect corrections, but does not claim a
 physical OrbStack runtime replay or release-signing qualification.
 
+[Run 35828706646]([historical workflow run])
+tested the implementation at `ed5477bade580f1c4794527209fa93e6de1bcc0e`.
+Apple Silicon passed all Rust and package checks in 8m33s. Intel passed Rust
+checks, then the job's 15-minute deadline cancelled its release build; it did
+not complete package qualification. The existing workflow now permits 30 minutes
+only when the optional package precheck is selected; ordinary Rust-only runs
+remain limited to 15 minutes. The complete replay is recorded with the PR.
+
 Disposition: implementation and bounded hosted package prechecks passed; G2 is
 not accepted because its real-runtime, release-trust, and sustained-use cells
 remain outstanding.

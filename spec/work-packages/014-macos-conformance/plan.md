@@ -44,6 +44,10 @@ test failure. This fixes the physical replay's cleanup error without changing
 the product or package trust policy. Validate shell syntax, run the existing
 hosted package precheck on both architectures, and record the exact outcomes
 in the existing WP-014 report and pull request. No new harness or dependency.
+The existing optional package-precheck job may take 30 minutes for both the
+ordinary Rust checks and a separate release build; Rust-only runs retain their
+15-minute limit. The first Intel replay exhausted 15 minutes after its Rust
+checks passed, so the complete package run requires this bounded CI correction.
 
 ### System-level impacts
 
