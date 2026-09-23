@@ -343,7 +343,6 @@ pub fn run_native_remote_client(
             endpoint,
             "--remote-auth-token-env",
             REMOTE_AUTH_TOKEN_ENV,
-            "--dangerously-bypass-approvals-and-sandbox",
             "-C",
             "/workspace",
         ])
