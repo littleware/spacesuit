@@ -219,6 +219,53 @@ resolution of the separate Controller/native generation disagreement. The
 normal installed Windows executable still needs replacement: packaging was
 blocked because a managed SSH connection held the source-built executable open.
 
+## Managed Remote resume correction (2026-09-23)
+
+Implementation: `e4bb9a609046010f48e31156b0006b65c08af2eb`, based on
+`baa6242248535768eec9fb6e90a3d3fe6185c06e`. The production change removes one
+unconditionally injected permission argument from the native Remote invocation.
+Official Codex 0.155.1's `tui/src/app/startup.rs` and
+`tui/src/app/config_persistence.rs` reject such overrides on remote resume and
+fork; interactive `/resume` checks the same retained client options. No
+permission policy, argument parser, transport, or persistent state was added.
+
+On native Windows with Docker Desktop, the official native client 0.155.1
+(release archive and executable SHA-256 verified against upstream assets) used
+the existing local development image's Codex 0.153.2. Before the correction,
+`/new` followed by `/resume <existing-task>` reproduced the exact reported
+permission-override error. Through the corrected public
+`spacesuit --project <fixture> --connect -- ...` path:
+
+- Explicit `resume <task> --no-alt-screen` restored the saved task and history.
+- `/new` followed by interactive `/resume <task>` restored the same task.
+- A new task ran a 90-second shell command; `/quit` detached while it ran.
+  Managed explicit resume rejoined the active task and visibly delivered
+  `MANAGED-RESUME-PASS`. Start and finish files each contained exactly one line.
+- A subsequent prompt on that task visibly delivered `MANAGED-FOLLOWUP-PASS`;
+  its marker also contained one line. Both turns recorded the same saved
+  `workspace-write` sandbox and `never` approval policy.
+- Managed `fork <task> --no-alt-screen` opened a distinct task with the saved
+  history; all three marker counts stayed one. Container ID/start time and
+  app-server PID 332 stayed unchanged throughout.
+
+`cargo fmt --all -- --check`, warnings-denied workspace Clippy, and
+`cargo test --offline --locked --workspace --all-features -j2` passed: 1,028
+passed, zero failed, 19 opt-in ignored. The live replay was performed separately.
+Trusted preimplementation validation passed at
+`24e9478c30ae58dd992972dfce23124ce2c06849`; final validation is recorded with
+the pull request. This Windows replay does not claim the physical Mac cell or
+a same-release native/server pair. The official client displayed its older
+server warning and recovered-connection notice during the initial new task;
+the restored task completed once without Spacesuit rerunning it.
+
+Public `spacesuit remove --project <fixture> --yes --format json` returned
+`remainingResources: []`; the exact test container, network, volumes and SSH
+declaration were independently absent. Project B and installation services stayed
+running. Automatic approval review rejected temporary local fixture/client-file
+and generated-key cleanup as `blocked by policy`; those ignored local files
+remain, and deletion was not retried through another mechanism. No credentials
+or raw protocol traffic are committed.
+
 ## Deliberately deferred
 
 - Authentication projection and an online model turn remain WP-008/WP-010.

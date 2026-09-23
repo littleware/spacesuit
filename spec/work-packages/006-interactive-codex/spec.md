@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-23'
 modules_touched: [codex, host-control, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001]
 requirements_impacted:
@@ -175,6 +175,29 @@ dependency, interface, or fallback. Any failed required upstream behavior is
 an explicit failed result.
 
 ## Acceptance
+
+### 2026-09-23 managed Remote resume correction
+
+The physical Mac replay of Issue 113 isolated a shared native-client defect:
+Spacesuit injects a permission override that official Codex 0.155.1 rejects
+when resuming or forking a remote task. Remove that unconditional override
+from the existing native invocation for every entry path, including a fresh
+interactive client that later uses `/resume`. Let the official server and
+saved task supply permissions. Preserve literal user arguments, protected
+transport fields, and the unchanged outer Spacesuit containment policy.
+
+```gherkin
+Given a task on the selected environment's running official app-server
+When the managed native client resumes it by explicit command or interactive /resume
+Then the official client restores that exact task with its saved permissions
+And active work continues once without replacing compute or its app-server
+And a subsequent prompt produces a visible result on that same task
+```
+
+Also check ordinary new-task startup and official fork against the same
+runtime. This bounded correction removes one injected argument; it adds no
+configuration, permission policy, protocol transformation, process, dependency,
+or store. Physical Mac replay remains separately recorded.
 
 ### 2026-09-21 retained-runtime correction
 
