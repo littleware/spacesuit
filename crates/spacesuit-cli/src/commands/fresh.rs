@@ -389,6 +389,7 @@ fn run_worker() -> Result<(), CommandError> {
             return Ok(());
         }
         recover_registrations(&registration)?;
+        foundation::reconcile_desktop_registrations();
         let response = system.controller_admin(&Request::WaitAndClaimHostOperation {
             runtime_id: public.runtime_id.clone(),
             host_id: public.host_id.clone(),

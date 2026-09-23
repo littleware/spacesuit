@@ -1,5 +1,52 @@
 # WP-016 result: operations, recovery, and cleanup
 
+## 2026-09-23 Automatic registration retirement
+
+Against merged base `e12eb127140a4e00cdb258c355921c5add42ff20`, native activation,
+SSH reconnect and the existing optional Fresh/Delete worker retire owned native
+registrations after proven external container deletion. Two filtered Docker
+presence queries check the recorded immutable ID and name on the selected
+recorded target. Stop, rename, same-name replacement, unavailable Docker and a
+different target preserve registrations. No new process or dependency is added.
+
+The existing operation record now distinguishes a created setup connection,
+an added workspace and a reused declaration, bound to its native configuration
+directory. Cleanup preserves manual/legacy declarations and other projects.
+Retirement clears only this creation metadata; resource/lifecycle facts, retained
+volumes, repository data and history remain available for normal recovery/removal.
+
+Validation in this checkout:
+
+- Trusted pre-implementation validation passed at
+  `2bf3d3594c17a40ebaf76b8b2e8b4235f50d5411` against the base above.
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --offline --locked --workspace --all-targets --all-features -j2 -- -D warnings`: passed.
+- `cargo test --offline --locked --workspace --all-features -j2`: 1,028 passed,
+  zero failed; 19 opt-in tests ignored.
+- `cargo test --offline --locked -p spacesuit-cli native_removal_retires_registrations -- --ignored --nocapture`:
+  passed on Windows/Docker Desktop in 82.41 seconds. The explicitly supplied
+  disposable local-image project uses retained workspace and Codex volumes.
+  Full removal after stop/component removal passes. After external deletion,
+  changing Docker context preserves registrations; actual native OpenSSH then
+  retires them through the generated ProxyCommand without a remove command,
+  even with an unavailable project root and a different current Codex home.
+  Both retained volumes and the operation record survive. A later manual setup
+  declaration with the same alias survives subsequent full removal.
+- Focused tests prove creation/reuse/legacy distinctions, preservation of other
+  projects, metadata retention across launch and retirement without resource
+  mutation, stopped/renamed/replaced containers, failed/malformed observations
+  and target mismatch. Existing concurrency, retry and unsafe-file tests pass.
+- No fixture containers, volumes or networks remain. The native Desktop config
+  and Project B SSH registration stayed byte-identical across the live checks.
+  The fixture never imports a project into Desktop or sends a model request.
+
+Saved Desktop app entries remain an upstream gap: the installed importer is
+additive and exposes no supported external forget operation. Native cleanup is
+implemented; automatic deletion of the app's saved connection/project is not
+claimed. The owner resolved the prior orphaned pin by deleting its saved
+connection in Desktop. Committed validation and hosted Mac checks are recorded
+with the pull request; they do not substitute for physical runtime evidence.
+
 ## 2026-09-23 Desktop registration cleanup
 
 Against merged base `060dc4cc446d85fcbf9ee9b8e7aa54aa1c8abb48`, full removal

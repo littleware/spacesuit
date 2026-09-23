@@ -316,6 +316,23 @@ pub(crate) struct DockerOperationRecord {
     projection_files: Vec<DockerProjectionFileRecord>,
     #[serde(default)]
     remote_pairing_offered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop_declaration: Option<DesktopDeclaration>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DesktopDeclaration {
+    pub(crate) directory: PathBuf,
+    pub(crate) ownership: DesktopDeclarationOwnership,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DesktopDeclarationOwnership {
+    Connection,
+    Workspace,
+    Reused,
 }
 
 impl DockerOperationRecord {
@@ -346,12 +363,20 @@ impl DockerOperationRecord {
             projection_sources_digest: None,
             projection_files: Vec::new(),
             remote_pairing_offered: false,
+            desktop_declaration: None,
         };
         record.validate()?;
         Ok(record)
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
+        if self
+            .desktop_declaration
+            .as_ref()
+            .is_some_and(|declaration| !declaration.directory.is_absolute())
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
         if let Some(pending) = &self.fresh_registration
             && (self.fresh_claim.is_none()
                 || self.codex_runtime.as_ref() != Some(&pending.runtime)
@@ -446,6 +471,10 @@ impl DockerOperationRecord {
         &self.resources
     }
 
+    pub(crate) fn desktop_declaration(&self) -> Option<&DesktopDeclaration> {
+        self.desktop_declaration.as_ref()
+    }
+
     #[must_use]
     pub(crate) fn radio_credential_ref(&self) -> Option<&Id> {
         match &self.radio_credential {
@@ -501,6 +530,7 @@ impl DockerOperationRecord {
     ) -> Result<(), HostControlError> {
         self.radio_credential = previous.radio_credential.clone();
         self.fresh_claim = previous.fresh_claim.clone();
+        self.desktop_declaration = previous.desktop_declaration.clone();
         self.remote_pairing_offered = previous.remote_pairing_offered
             && codex_state_was_reused(&previous.resources, &self.resources);
         self.validate()
@@ -1456,6 +1486,29 @@ impl ActiveDockerEnvironment {
         next.fresh_registration = Some(pending);
         persist_docker_operation_state(&self.store, &mut self.state, &next, LifecycleState::Ready)?;
         self.operation_record = next;
+        Ok(())
+    }
+
+    pub(crate) fn desktop_declaration(&self) -> Option<&DesktopDeclaration> {
+        self.operation_record.desktop_declaration.as_ref()
+    }
+
+    // Client activation already holds the environment-set lock.
+    pub(crate) fn record_desktop_declaration(
+        &mut self,
+        declaration: DesktopDeclaration,
+    ) -> Result<(), CommandError> {
+        if self.operation_record.desktop_declaration.as_ref() != Some(&declaration) {
+            let mut next = self.operation_record.clone();
+            next.desktop_declaration = Some(declaration);
+            persist_docker_operation_state(
+                &self.store,
+                &mut self.state,
+                &next,
+                LifecycleState::Ready,
+            )?;
+            self.operation_record = next;
+        }
         Ok(())
     }
 
@@ -3486,6 +3539,27 @@ pub(crate) fn store_docker_operation_record(
         serde_json::to_vec(&value).map_err(|_| HostControlError::provider_contract_mismatch())?;
     store.write_contract_record(&reference, &bytes)?;
     Ok(reference)
+}
+
+/// Retire only client-creation metadata; keep lifecycle and resource facts as
+/// recorded until their normal recovery/removal operation observes them.
+pub(crate) fn retire_desktop_declaration(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    mut record: DockerOperationRecord,
+) -> Result<(), CommandError> {
+    if record.desktop_declaration.take().is_none() {
+        return Ok(());
+    }
+    let previous = state.clone();
+    state
+        .image
+        .as_mut()
+        .ok_or_else(HostControlError::provider_contract_mismatch)?
+        .evidence = store_docker_operation_record(store, &record)?;
+    state.updated_at = current_timestamp();
+    store.write_environment(state)?;
+    remove_replaced_operation_record(store, Some(&previous), state)
 }
 
 pub(crate) fn load_docker_operation_record(
@@ -6534,6 +6608,39 @@ container: {engine: {host: deny}}
         drifted.updated_at = "2099-01-01T00:00:00Z".to_owned();
         store.write_environment(&drifted).unwrap();
         assert!(lock_unchanged_docker_environment(&store, &expected_state, &record).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-ACC-HOST-CONTROL-001: registration retirement preserves the retained
+    // resource ledger and cannot leave authority to delete a later manual entry.
+    #[test]
+    fn desktop_ownership_survives_relaunch_and_retires_without_resource_changes() {
+        use super::{
+            DesktopDeclaration, DesktopDeclarationOwnership, persist_docker_operation_state,
+            retire_desktop_declaration,
+        };
+        let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let guard = store.lock_environment_set().unwrap();
+        record.desktop_declaration = Some(DesktopDeclaration {
+            directory: root.join("codex-app"),
+            ownership: DesktopDeclarationOwnership::Connection,
+        });
+        persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready).unwrap();
+        let mut relaunched = record.clone();
+        relaunched.desktop_declaration = None;
+        relaunched.carry_remote_registration_state(&record).unwrap();
+        assert_eq!(relaunched.desktop_declaration, record.desktop_declaration);
+        let resources = state.resources.clone();
+        let lifecycle = state.lifecycle;
+        retire_desktop_declaration(&store, &mut state, record).unwrap();
+        assert_eq!(state.resources, resources);
+        assert_eq!(state.lifecycle, lifecycle);
+        let current = load_docker_operation_record(&store, &state).unwrap();
+        assert!(current.desktop_declaration.is_none());
+        let before = state.clone();
+        retire_desktop_declaration(&store, &mut state, current).unwrap();
+        assert_eq!(state, before);
+        drop(guard);
         fs::remove_dir_all(root).unwrap();
     }
 
