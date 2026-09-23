@@ -5,13 +5,11 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-22'
+updated: '2026-09-23'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
 # Tasks: Operations recovery and cleanup
-
-## Task list
 
 ### T001 - Confirm entry gate and package contracts
 - Depends on: []
@@ -243,3 +241,20 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   4. Expose the first actual error in the existing failed-start acceptance test and complete its fault/retry/retention/stop/removal replay. Pass package and committed checks, record concise results, and remove exact test resources.
 - Definition of done:
   - Runtime-maintained Codex configuration does not interrupt healthy work; authored source changes and unsafe targets retain their existing handling, and the bounded failed-start replay is proven.
+
+### T015 - Retire native client registrations on full removal
+- Depends on: ["T014"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-004-DURABILITY", "FR-HOST-CONTROL-006-OPERATIONS"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
+  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001"]
+- Steps:
+  1. Validate this bounded owner-requested correction against accepted prerequisites before implementation.
+  2. Retire the exact native SSH alias and Desktop setup declaration in the existing full-removal finalization, preserving retry ownership evidence until both steps succeed.
+  3. Verify default/named isolation, already absent compute, repeated/interrupted cleanup, other aliases and options, unsafe/mismatched input, and retention during stop/component removal/dry run.
+  4. Complete package checks, document manual Desktop cache cleanup and the unresolved upstream pin limitation, and record concise evidence.
+- Definition of done:
+  - Full removal does not leave the selected environment's owned setup declarations behind; partial failure remains retryable. Previously imported Desktop entries are not falsely reported removed.
+
+## Task list

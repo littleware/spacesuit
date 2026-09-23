@@ -1092,6 +1092,11 @@ fn reconcile_absent_environment(
                 record.resources(),
             )?;
         }
+        crate::commands::foundation::unregister_desktop(
+            &state.project_id,
+            record.environment_instance_id(),
+            &state.environment_id,
+        )?;
         runtime::stage_absent_docker_cleanup_finalization(store, state)?;
     }
     runtime::finalize_absent_docker_cleanup(store, state)
@@ -1334,7 +1339,7 @@ fn component_names(components: &BTreeSet<RemoveComponent>) -> String {
 
 fn shared_service_cleanup_pending(error: CommandError) -> HostControlError {
     HostControlError::backend_rejected(format!(
-        "local project resources were removed, but shared-service cleanup remains pending; run the same remove command again ({error})"
+        "local project resources were removed, but registration cleanup remains pending; run the same remove command again ({error})"
     ))
 }
 

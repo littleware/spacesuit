@@ -1,5 +1,48 @@
 # WP-016 result: operations, recovery, and cleanup
 
+## 2026-09-23 Desktop registration cleanup
+
+Against merged base `060dc4cc446d85fcbf9ee9b8e7aa54aa1c8abb48`, full removal
+now retires the selected generated SSH alias and Desktop setup declaration
+before discarding its cleanup record. It checks the saved project, environment,
+session and Host entry, serializes configuration updates, and preserves other
+aliases and reusable keys. Full removal also uses the existing cleanup
+observation when the primary container has already been deleted externally.
+
+Validation in this checkout:
+
+- Full trusted pre-implementation validation passed at
+  `5d264d5bb17678213c0de07d0501d5ccc16cc19f` against the base above.
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --offline --locked --workspace --all-targets --all-features -j2 -- -D warnings`: passed.
+- `cargo test --offline --locked --workspace --all-features -j2`: 1,025 passed,
+  zero failed; 19 opt-in tests ignored.
+- `cargo test --offline --locked -p spacesuit-cli native_removal_retires_registrations -- --ignored --nocapture`:
+  passed on Windows/Docker Desktop with one explicitly supplied disposable
+  local-image project and CLI executable. The three sequential cases cover
+  full removal after stop, after explicit component removal, and after external
+  primary-container deletion. Stop and dry run retain the exact registration
+  bytes; component removal retains them until a subsequent full removal.
+  Component selection explicitly includes the workspace and Codex scopes
+  contained in the primary. All cases end without their alias, setup connection
+  or lifecycle record. The fixture uses generated Compose configuration and
+  synthetic owned registrations, with temporary Desktop configuration and no
+  Desktop import or model call.
+- Focused tests cover repeated/interrupted helper cleanup, default/named
+  isolation, concurrent configuration updates, mismatched selectors/Host entries
+  and malformed/unsupported/unsafe input. A Unix-only test covers linked files
+  and directories; hosted Mac execution is recorded with the pull request.
+- No fixture containers, volumes or networks remain. The existing native
+  Desktop configuration and unrelated SSH registration remain byte-identical
+  across the live regression.
+
+Desktop's importer keeps previously imported connections/projects and has no
+supported deletion through this setup file. The removal diagnostic and recovery
+guide explain manual app cleanup. The supported app unpin operation still
+refuses a task whose host no longer exists; that upstream limitation is not
+reported as fixed. Final committed validation and cross-platform checks are
+recorded with the pull request.
+
 ## 2026-09-22 Issue 113 reconnect correction
 
 The replay against merged base `f02edf21f63bb6e32d13c7dc30347893463c10d4`

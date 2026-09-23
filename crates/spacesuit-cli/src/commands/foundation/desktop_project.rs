@@ -18,7 +18,9 @@ use spacesuit_core::process::{
 
 #[cfg(any(windows, target_os = "macos"))]
 use super::desktop_ssh::ssh_command;
-use super::desktop_ssh::{ensure_directory, read_regular_file, regular_file, replace_file};
+use super::desktop_ssh::{
+    ensure_directory, existing_directory, read_regular_file, regular_file, replace_file,
+};
 use crate::commands::CommandError;
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -26,12 +28,7 @@ const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const APPLY_CONFIG_URL: &str = "codex://codex-app/apply-config";
 
 pub(super) fn register(alias: &str, label: &str) -> Result<(), CommandError> {
-    let home = env::var_os("CODEX_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
-        .filter(|home| home.is_absolute())
-        .ok_or_else(|| invalid("the native Codex home must be an absolute path"))?;
+    let home = codex_home()?;
     ensure_directory(&home, true)?;
     if register_at(&home.join("codex-app"), alias, label)? {
         // The same importer also runs at Desktop startup. An absent optional
@@ -45,32 +42,77 @@ pub(super) fn register(alias: &str, label: &str) -> Result<(), CommandError> {
     Ok(())
 }
 
+pub(super) fn codex_home() -> Result<PathBuf, CommandError> {
+    env::var_os("CODEX_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+        .filter(|home| home.is_absolute())
+        .ok_or_else(|| invalid("the native Codex home must be an absolute path"))
+}
+
 fn register_at(directory: &Path, alias: &str, label: &str) -> Result<bool, CommandError> {
     ensure_directory(directory, true)?;
     let _lock = lock_config(&directory.join("config.spacesuit.lock"))?;
     let path = directory.join("config.json");
-    let previous = read_regular_file(&path, MAX_CONFIG_BYTES).map_err(|_| {
-        invalid("the Desktop project configuration is unreadable, unsafe, or oversized")
-    })?;
-    let mut config: Value = previous
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(|_| invalid("the Desktop project configuration is not valid JSON"))?
-        .unwrap_or_else(|| json!({"version": 1}));
-    validate_config(&config)?;
+    let mut config = read_config(&path)?.unwrap_or_else(|| json!({"version": 1}));
     if !merge_project(&mut config, alias, label) {
         return Ok(false);
     }
-    let mut bytes = serde_json::to_vec_pretty(&config)
+    publish_config(&path, &config)?;
+    Ok(true)
+}
+
+pub(super) fn unregister_at(directory: &Path, alias: &str) -> Result<bool, CommandError> {
+    if !existing_directory(directory)? {
+        return Ok(false);
+    }
+    let _lock = lock_config(&directory.join("config.spacesuit.lock"))?;
+    let path = directory.join("config.json");
+    let Some(mut config) = read_config(&path)? else {
+        return Ok(false);
+    };
+    let Some(connections) = config
+        .get_mut("remoteConnections")
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(false);
+    };
+    let previous_count = connections.len();
+    connections.retain(|connection| connection["sshAlias"].as_str().map(str::trim) != Some(alias));
+    if connections.len() == previous_count {
+        return Ok(false);
+    }
+    publish_config(&path, &config)?;
+    // The current Desktop importer is additive. Opening it cannot remove
+    // previously imported app entries and would reconnect unrelated hosts.
+    Ok(true)
+}
+
+fn read_config(path: &Path) -> Result<Option<Value>, CommandError> {
+    let previous = read_regular_file(path, MAX_CONFIG_BYTES).map_err(|_| {
+        invalid("the Desktop project configuration is unreadable, unsafe, or oversized")
+    })?;
+    let config: Option<Value> = previous
+        .as_deref()
+        .map(serde_json::from_slice)
+        .transpose()
+        .map_err(|_| invalid("the Desktop project configuration is not valid JSON"))?;
+    if let Some(config) = &config {
+        validate_config(config)?;
+    }
+    Ok(config)
+}
+
+fn publish_config(path: &Path, config: &Value) -> Result<(), CommandError> {
+    let mut bytes = serde_json::to_vec_pretty(config)
         .map_err(|_| invalid("the Desktop project configuration could not be encoded"))?;
     bytes.push(b'\n');
     if bytes.len() as u64 > MAX_CONFIG_BYTES {
         return Err(invalid("the Desktop project configuration is oversized"));
     }
-    replace_file(&path, &bytes, Some(0o600))
-        .map_err(|_| invalid("the Desktop project configuration could not be published"))?;
-    Ok(true)
+    replace_file(path, &bytes, Some(0o600))
+        .map_err(|_| invalid("the Desktop project configuration could not be published"))
 }
 
 fn merge_project(config: &mut Value, alias: &str, label: &str) -> bool {
@@ -367,6 +409,52 @@ mod tests {
     }
 
     #[test]
+    fn removal_retires_only_the_selected_alias_and_is_idempotent() {
+        let fixture = Fixture::new();
+        let other = json!({"sshAlias": "spacesuit-example-review", "projects": [{"remotePath": "/workspace", "label": "Keep"}]});
+        fs::write(fixture.path(), serde_json::to_vec(&json!({
+            "version": 1,
+            "sshConnectTimeoutSeconds": 42,
+            "remoteConnections": [
+                {"sshAlias": " spacesuit-example ", "projects": [{"remotePath": "/workspace"}, {"remotePath": "/another-folder"}]},
+                other.clone()
+            ]
+        })).unwrap()).unwrap();
+        assert!(unregister_at(&fixture.0, "spacesuit-example").unwrap());
+        assert_eq!(fixture.read()["remoteConnections"], json!([other]));
+        assert_eq!(fixture.read()["sshConnectTimeoutSeconds"], 42);
+        let bytes = fs::read(fixture.path()).unwrap();
+        assert!(!unregister_at(&fixture.0, "spacesuit-example").unwrap());
+        assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
+        let absent = fixture.0.join("absent");
+        assert!(!unregister_at(&absent, "spacesuit-example").unwrap());
+        assert!(!absent.exists());
+    }
+
+    #[test]
+    fn concurrent_removal_and_other_session_registration_keep_the_other_session() {
+        let fixture = Fixture::new();
+        register_at(&fixture.0, "spacesuit-example", "Example").unwrap();
+        let barrier = Barrier::new(2);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                unregister_at(&fixture.0, "spacesuit-example").unwrap();
+            });
+            scope.spawn(|| {
+                barrier.wait();
+                register_at(&fixture.0, "spacesuit-example-review", "Review").unwrap();
+            });
+        });
+        assert_eq!(
+            fixture.read()["remoteConnections"],
+            json!([
+                {"sshAlias": "spacesuit-example-review", "projects": [{"remotePath": "/workspace", "label": "Review"}]}
+            ])
+        );
+    }
+
+    #[test]
     fn concurrent_default_and_named_session_registration_keeps_both() {
         let fixture = Fixture::new();
         let barrier = Arc::new(Barrier::new(2));
@@ -443,15 +531,18 @@ mod tests {
         ] {
             fs::write(fixture.path(), bytes).unwrap();
             assert!(register_at(&fixture.0, "spacesuit-example", "Example").is_err());
+            assert!(unregister_at(&fixture.0, "spacesuit-example").is_err());
             assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
         }
         let oversized = vec![b' '; MAX_CONFIG_BYTES as usize + 1];
         fs::write(fixture.path(), &oversized).unwrap();
         assert!(register_at(&fixture.0, "spacesuit-example", "Example").is_err());
+        assert!(unregister_at(&fixture.0, "spacesuit-example").is_err());
         assert_eq!(fs::read(fixture.path()).unwrap(), oversized);
         fs::remove_file(fixture.path()).unwrap();
         fs::create_dir(fixture.path()).unwrap();
         assert!(register_at(&fixture.0, "spacesuit-example", "Example").is_err());
+        assert!(unregister_at(&fixture.0, "spacesuit-example").is_err());
         assert!(fixture.path().is_dir());
     }
 }
