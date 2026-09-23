@@ -327,6 +327,17 @@ No task relocation, private Desktop-state editing, new daemon, or app-server
 protocol driver is involved; absence of the optional Desktop application does
 not make authenticated SSH unavailable.
 
+Full environment removal retires the selected generated native SSH alias and
+that alias's Desktop setup declaration before finalizing its ownership record.
+Use the recorded project/environment/session and verify any saved selector and
+Host entry; refuse unsafe or mismatched input. Serialize configuration removal
+with registration, preserve other aliases/options, and make absent entries
+idempotent. A failure retains cleanup evidence for the same remove command.
+Already externally deleted compute follows this path; stop, component-only
+removal and dry run retain registrations. Reusable SSH keys remain available.
+The additive Desktop importer does not delete saved app connections, projects
+or pins. Report their manual cleanup without modifying private app state.
+
 - Stable categories distinguish configuration, prerequisite, policy, backend,
   Codex, timeout, cancellation, destructive refusal, and internal failure.
 - Initialization source and template/render mismatches use

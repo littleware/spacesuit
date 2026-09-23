@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-22'
+updated: '2026-09-23'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -46,6 +46,27 @@ package update and rollback use the existing transactional platform setup,
 not a second host-controller subsystem.
 
 ## Architecture and design
+
+### Desktop registration cleanup (2026-09-23)
+
+Before staging full-removal finalization, derive the existing SSH file and alias
+from the retained operation record's project, environment and session. Verify
+any present generated file's saved selector and sole Host entry. Under the
+existing Desktop configuration lock, remove only that alias's declaration,
+preserving other connections and options; then remove its generated SSH config.
+Perform both before discarding ownership metadata so an interrupted cleanup can
+be retried. Missing registrations are no-ops. Stop, component removal and dry
+run do not call this helper. Already absent compute uses the same full cleanup.
+
+Reuse `foundation/desktop_project.rs`, `foundation/desktop_ssh.rs`, their module
+export and `extensions/operations/mod.rs`, with adjacent regression tests and
+the existing recovery guide/result. Expected footprint is about 100-180
+production Rust lines plus focused tests. Retain reusable SSH key material.
+No private Desktop-state mutation or additional process/store is involved.
+The installed importer is additive, so report the remaining manual removal of
+imported Desktop connections/projects; a missing-host pin failure is an
+upstream limitation, not a successful cleanup claim. Validate the canonical
+amendment before implementation and complete package Rust checks afterward.
 
 ### Issue 113 failed network admission recovery (2026-09-21)
 

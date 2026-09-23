@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-22'
+updated: '2026-09-23'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -51,6 +51,24 @@ owned by the platform distribution channel.
 It may start only after every hard work-package dependency and entry gate listed below is complete or accepted. The gates it contributes to are outputs, not start conditions. A failed or unavailable prerequisite blocks the package; it does not authorize reduced scope, silent fallback, or a weaker realization.
 
 ## Goals and non-goals
+
+### Owner-requested Desktop registration cleanup (2026-09-23)
+
+T015 closes the missing inverse of T008. Full environment removal retires the
+selected environment's generated native SSH alias and its Desktop setup
+declaration before discarding the existing cleanup record. This also applies
+when Docker already deleted the container. Ordinary stop and component-only
+removal retain the registrations. Prove the exact project, environment and
+session using the existing operation record and saved SSH selector; preserve
+other aliases and sessions. Missing files are successful no-ops; unsafe,
+unsupported or mismatched input remains unchanged with a retryable error.
+
+Reuse the existing helpers, configuration lock and removal finalization. No new
+command, service, watcher, state field or dependency is authorized. Desktop's
+current importer adds projects but does not remove its previously imported
+connections, projects or pins. Explain the supported manual cleanup of those
+saved entries; do not edit private Desktop state or claim that upstream cleanup
+has happened. Accepted prerequisites and G1 remain the implementation basis.
 
 ### Issue 113 failed network admission recovery (2026-09-21)
 

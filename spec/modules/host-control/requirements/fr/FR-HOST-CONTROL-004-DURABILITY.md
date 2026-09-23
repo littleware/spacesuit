@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-02'
+updated: '2026-09-23'
 derived_from: [HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-001]
@@ -55,6 +55,7 @@ Then omission of --component removes its exact owned compute workspace Codex-ses
 And a supplied --component list removes only the named independently realizable components
 And full omission-based removal also generation-fenced and idempotently removes that environment's exact Hub routes records bounded artifacts Hub-owned SSH identity and Runtime Controller registration
 And a route-absent retained lifecycle profile is still removed when its exact recorded identity and generations match
+And full removal retires its exact native SSH alias and Desktop setup declaration even when the container is already absent, preserving other environments and reporting any remaining manual Desktop cleanup
 And the Radio Hub Runtime Controller workloads unrelated environments and shared installation state remain unchanged
 ```
 
