@@ -411,7 +411,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         // commits with its own recoverable presentation, without driver work.
         let mut attention = controller.expire_pending_ingress(observed_at)?;
         let core = &mut controller.core;
-        core.validate_runtime_authorization(&replacement)?;
         let persisted_active = core.active_turn().cloned();
         let owned_active = persisted_active
             .as_ref()
@@ -4468,7 +4467,8 @@ mod tests {
                     Err(error) => error,
                 };
                 assert_eq!(error.code, RadioErrorCode::PlanDrift);
-                assert!(calls.lock().unwrap().is_empty());
+                assert_eq!(calls.lock().unwrap().len(), 1);
+                assert!(calls.lock().unwrap()[0].recovery_command_id.is_none());
             } else {
                 let (restored, attention) = result.unwrap();
                 assert_eq!(attention.len(), 1);
@@ -7595,7 +7595,7 @@ mod tests {
 
     #[test]
     fn reconnect_preserves_a_proven_active_turn_across_runtime_observations() {
-        for generation in [1, 2] {
+        for (generation, refreshed) in [(1, false), (2, false), (1, true), (2, true)] {
             let root = TestRoot::new();
             let keys = MemoryKeyStore::new();
             let state_path = root.path().join("hub-restart-state");
@@ -7637,10 +7637,18 @@ mod tests {
             let mut expected_binding = controller.core().binding().clone();
             expected_binding.target.environment_generation = generation;
             expected_binding.target.app_server_process_generation = generation;
+            if refreshed {
+                expected_binding.target.plan_fingerprint = Digest::of_text("refreshed-plan");
+                expected_binding.target.driver_compatibility_key =
+                    Digest::of_text("refreshed-driver");
+            }
             drop(controller);
 
-            let (driver, calls) =
-                RestartDriver::new(replacement_driver_route(generation, generation, 2), true);
+            let mut route = replacement_driver_route(generation, generation, 2);
+            route.plan_fingerprint = expected_binding.target.plan_fingerprint.clone();
+            route.driver_compatibility_digest =
+                expected_binding.target.driver_compatibility_key.clone();
+            let (driver, calls) = RestartDriver::new(route, true);
             let (restored, attention) = RadioController::restore_after_app_server_restart(
                 RadioStateStore::open(&state_path).unwrap(),
                 EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
@@ -7655,7 +7663,7 @@ mod tests {
             assert_eq!(restored.core().active_turn(), Some(&active));
             assert_eq!(
                 restored.core().pending_owner_requests().approvals,
-                if generation == 1 { 1 } else { 0 }
+                if generation == 1 && !refreshed { 1 } else { 0 }
             );
             assert_eq!(restored.core().binding().target, expected_binding.target);
             assert_eq!(
@@ -7674,7 +7682,7 @@ mod tests {
     #[test]
     fn reconnect_delivers_a_confirmed_result_across_runtime_observations_once() {
         // TC-INT-RADIO-001: use the existing terminal/outbox path after reconnect.
-        for generation in [1, 2] {
+        for (generation, refreshed) in [(1, false), (2, false), (1, true), (2, true)] {
             for outcome in [
                 DriverTerminalOutcome::Succeeded,
                 DriverTerminalOutcome::Failed,
@@ -7706,9 +7714,16 @@ mod tests {
                 let mut expected = controller.core.binding().clone();
                 expected.target.environment_generation = generation;
                 expected.target.app_server_process_generation = generation;
+                if refreshed {
+                    expected.target.plan_fingerprint = Digest::of_text("refreshed-plan");
+                    expected.target.driver_compatibility_key = Digest::of_text("refreshed-driver");
+                }
                 drop(controller);
-                let (mut driver, _) =
-                    RestartDriver::new(replacement_driver_route(generation, generation, 2), true);
+                let mut route = replacement_driver_route(generation, generation, 2);
+                route.plan_fingerprint = expected.target.plan_fingerprint.clone();
+                route.driver_compatibility_digest =
+                    expected.target.driver_compatibility_key.clone();
+                let (mut driver, _) = RestartDriver::new(route.clone(), true);
                 let text = if outcome == DriverTerminalOutcome::Failed {
                     "bwrap: No permissions to create a new namespace"
                 } else {
@@ -7757,8 +7772,8 @@ mod tests {
                 assert!(restored.core.active_turn().is_none());
                 let pending = restored.core.pending_outbound().count();
                 drop(restored);
-                let (driver, _) =
-                    RestartDriver::new(replacement_driver_route(generation, generation, 3), false);
+                route.agent_session_connection_generation = 3;
+                let (driver, _) = RestartDriver::new(route, false);
                 let (retried, output) = RadioController::restore_after_app_server_restart(
                     RadioStateStore::open(&state_path).unwrap(),
                     EncryptedSpool::open(&spool_path, &keys, false).unwrap(),

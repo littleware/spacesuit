@@ -13116,6 +13116,8 @@ mod tests {
                         }
                     }
                 };
+                // Accepted sockets can inherit the listener's nonblocking mode.
+                request.set_nonblocking(false).unwrap();
                 request
                     .set_read_timeout(Some(Duration::from_secs(1)))
                     .unwrap();

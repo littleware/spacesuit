@@ -2356,7 +2356,7 @@ impl RadioCore {
             ));
         }
         let plan_changed = current.plan_fingerprint != target.plan_fingerprint;
-        self.validate_runtime_authorization(&target)?;
+        self.validate_runtime_authorization(&target, retained)?;
         if plan_changed {
             self.current_plan_fingerprint = target.plan_fingerprint.clone();
         }
@@ -2371,16 +2371,27 @@ impl RadioCore {
         Ok(true)
     }
 
-    pub(crate) fn validate_runtime_authorization(
+    fn validate_runtime_authorization(
         &self,
         target: &LocalBindingTarget,
+        retained: bool,
     ) -> Result<(), RadioError> {
         let current = &self.binding.target;
         let authorization_changed = current.plan_fingerprint != target.plan_fingerprint
             || current.driver_compatibility_key != target.driver_compatibility_key;
+        // Observing a proven existing turn grants no authority to dispatch a
+        // different waiting command under the refreshed runtime observations.
+        let retained_job = self
+            .active_turn
+            .as_ref()
+            .filter(|_| retained)
+            .and_then(|turn| turn.radio_job_id.as_ref());
         if authorization_changed
-            && (self.active_turn.is_some()
-                || self.jobs.values().any(|job| !job.state.is_terminal()))
+            && ((self.active_turn.is_some() && !retained)
+                || self
+                    .jobs
+                    .values()
+                    .any(|job| !job.state.is_terminal() && Some(&job.job_id) != retained_job))
         {
             return Err(RadioError::new(
                 RadioErrorCode::PlanDrift,
@@ -4110,7 +4121,7 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_rebases_only_the_confirmed_turn_under_unchanged_authorization() {
+    fn reconnect_rebases_only_the_confirmed_turn_without_authorizing_waiting_work() {
         // TC-INT-RADIO-001: exact active proof preserves work and retires old controls.
         let mut core = RadioCore::new(binding());
         core.ingest(envelope(
@@ -4153,15 +4164,26 @@ mod tests {
             RadioErrorCode::DriverConflict
         );
         assert_eq!(core.snapshot_bytes().unwrap(), before);
-        let mut changed_policy = replacement.clone();
-        changed_policy.plan_fingerprint = Digest::of_text("other-plan");
+        replacement.plan_fingerprint = Digest::of_text("refreshed-plan");
+        replacement.driver_compatibility_key = Digest::of_text("refreshed-driver");
+        let mut waiting = RadioCore::restore(&before).unwrap();
+        waiting
+            .ingest(envelope(
+                "job-waiting",
+                "message-waiting",
+                "2026-08-23T18:00:00Z",
+                message("queued work"),
+            ))
+            .unwrap();
+        let waiting_before = waiting.snapshot_bytes().unwrap();
         assert_eq!(
-            core.rebase_runtime_target_after_reconnect(changed_policy, Some(&confirmed))
+            waiting
+                .rebase_runtime_target_after_reconnect(replacement.clone(), Some(&confirmed))
                 .unwrap_err()
                 .code,
             RadioErrorCode::PlanDrift
         );
-        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        assert_eq!(waiting.snapshot_bytes().unwrap(), waiting_before);
         assert!(
             core.rebase_runtime_target_after_reconnect(replacement, Some(&confirmed))
                 .unwrap()

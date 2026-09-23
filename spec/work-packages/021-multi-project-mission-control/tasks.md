@@ -11,6 +11,12 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 
 # Tasks: Radio control plane and multi-project Mission Control
 
+**T007/T013 issue 113 replay (2026-09-22):** Correct same-route recovery of a
+proven dispatched turn across refreshed plan/driver observations. Test retained
+active work, terminal delivery, repeated recovery, crossed targets and refusal
+to transfer other waiting work to changed authority. Replay the local Slack
+completion and record the exact candidate and remaining unproved Mac behavior.
+
 ### T001 - Ratify boundaries contracts and eligible package
 - Depends on: []
 - Impacts:

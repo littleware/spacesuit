@@ -15,6 +15,18 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## Issue 113 retained-result recovery correction (2026-09-22)
+
+Apply T007/T013's existing reconnect contract in the Radio controller and core.
+Obtain authoritative retained-turn proof before testing refreshed observations;
+exempt only that already-dispatched job from the waiting-work authorization
+guard. Keep every other pending job guarded and preserve durable terminal
+publication. Extend the existing recovery regressions and replay the completed
+local Slack fixture. The expected production change is under 30 lines in two
+existing Rust files; no new process, store, field, dependency or interface.
+Also make the two affected Slack proxy test fixtures explicitly use blocking
+request sockets, independently of the host's accepted-socket inheritance.
+
 ## Unchanged native launch and active client continuity
 
 Apply the existing T013 and TC-ACC-RADIO-003 client contract to the default-allow
