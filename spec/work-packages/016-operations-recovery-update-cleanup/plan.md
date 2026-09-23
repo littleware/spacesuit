@@ -59,7 +59,7 @@ be retried. Missing registrations are no-ops. Stop, component removal and dry
 run do not call this helper. Already absent compute uses the same full cleanup.
 
 Reuse `foundation/desktop_project.rs`, `foundation/desktop_ssh.rs`, their module
-export and `extensions/operations/mod.rs`, with adjacent regression tests and
+export and `extensions/operations/{mod,project}.rs`, with adjacent regression tests and
 the existing recovery guide/result. Expected footprint is about 100-180
 production Rust lines plus focused tests. Retain reusable SSH key material.
 No private Desktop-state mutation or additional process/store is involved.
