@@ -35,6 +35,17 @@ Deliver the package outcome through contract fixtures, negative tests, and the e
 
 ## Architecture and design
 
+### Issue 113 DMG creation diagnostic (2026-09-23)
+
+The latest physical replay's first package build exited before a DMG existed,
+without a diagnostic; subsequent creation and package smoke passed. Under the
+existing package error-handling and T003 scope, expose `hdiutil create` output
+on stderr and report its nonzero exit status with the retained staging path.
+Preserve JSON-only stdout, existing failure semantics, and staged files. Do not
+add a retry or claim the original cause is established. Check shell syntax and
+the failure branch, then run the existing native hosted package precheck. This
+changes one existing packaging command and adds no component or dependency.
+
 ### Issue 113 package-smoke cleanup correction (2026-09-23)
 
 Under existing T003, correct only `tests/platform/macos/package-smoke.sh`:

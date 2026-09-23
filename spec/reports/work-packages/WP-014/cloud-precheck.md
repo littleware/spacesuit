@@ -1,5 +1,25 @@
 # WP-014 hosted macOS precheck
 
+## 2026-09-23 Issue 113 DMG creation diagnostic
+
+The physical replay at `baa6242248535768eec9fb6e90a3d3fe6185c06e` passed
+unsigned package smoke, but its first separate package build exited before
+creating a DMG without a diagnostic. Its later successful build does not
+establish the cause of that initial failure. The existing creation command now
+exposes native output on stderr and names a failing exit status and retained
+staging directory. JSON-only stdout and the package trust policy are unchanged;
+there is no new retry or claim that the original cause has been repaired.
+
+`bash -n packaging/macos/package.sh` passed. An in-memory probe executed the
+actual script's failure function and creation statement with success and an
+injected exit 47: diagnostics reached stderr, stdout stayed empty, and the
+failure returned the existing typed exit 2 with the original exit 47 named.
+This proves the bounded diagnostic branch, not native DMG creation. Exact
+committed-source validation and the existing Apple Silicon/Intel unsigned
+package-precheck results are recorded with the pull request. The hosted run
+also includes the merged managed-resume correction; it cannot qualify physical
+OrbStack resume, signing, or the owner-excluded Desktop startup observation.
+
 ## 2026-09-22 Issue 113 mounted-DMG cleanup correction
 
 The physical retest reported successful package assertions followed by a busy
