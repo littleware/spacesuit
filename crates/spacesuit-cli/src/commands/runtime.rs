@@ -553,14 +553,12 @@ impl DockerOperationRecord {
     fn retained_network_resources(
         &self,
         target: &DockerTarget,
-        configuration_digest: &Digest,
         environment_instance: &EnvironmentInstanceId,
     ) -> Option<&DockerResourceSet> {
-        // Current compilation validates fresh backend evidence. Its full plan
-        // fingerprint changes with observation times, even for identical intent.
-        (self.target == *target
-            && self.configuration_digest == *configuration_digest
-            && self.environment_instance_id == *environment_instance)
+        // These are prior ownership proofs, not authorization for the current
+        // configuration. The provider rechecks the graph and admits the current
+        // policy even when authored settings changed.
+        (self.target == *target && self.environment_instance_id == *environment_instance)
             .then_some(&self.resources)
     }
 
@@ -2762,12 +2760,9 @@ fn activate_for_project_with_configuration(
             state.lifecycle,
             LifecycleState::Ready | LifecycleState::Stopped
         )
+        && record.configuration_digest == *configuration.configuration_digest()
         && record
-            .retained_network_resources(
-                &target,
-                configuration.configuration_digest(),
-                environment_instance,
-            )
+            .retained_network_resources(&target, environment_instance)
             .is_some()
         && record.resources.image.digest() == image.digest()
         && record.projection_sources_digest.as_ref() == Some(&projection_sources_digest)
@@ -3049,11 +3044,7 @@ fn activate_for_project_with_configuration(
             )?;
             request.retained_resources = prior_operation_record.as_ref().and_then(|record| {
                 record
-                    .retained_network_resources(
-                        &target,
-                        configuration.configuration_digest(),
-                        environment.instance_id(),
-                    )
+                    .retained_network_resources(&target, environment.instance_id())
                     .cloned()
             });
             let response = invoke_foundation_response(
@@ -5639,8 +5630,10 @@ mod tests {
                 .unwrap();
         };
         select_image(&fault_image);
+        let failure = activate().err().expect("fault image must fail admission");
         assert!(
-            matches!(activate(), Err(super::CommandError::HostControl(error)) if error.code == super::HostControlErrorCode::PartialState)
+            matches!(&failure, super::CommandError::HostControl(error) if error.code == super::HostControlErrorCode::PartialState),
+            "expected recoverable partial state, got {failure:?}"
         );
         let failed = store
             .read_environment(&project, &environment)
@@ -5678,7 +5671,7 @@ mod tests {
             ]);
         }
         select_image(&good_image);
-        let active = activate().expect("retry must recover the failed owned environment");
+        let mut active = activate().expect("retry must recover the failed owned environment");
         assert_eq!(active.state.lifecycle, LifecycleState::Ready);
         for path in [
             "/workspace/issue113-recovery.txt",
@@ -5705,6 +5698,64 @@ mod tests {
             .actions
             .is_empty()
         );
+        // TC-ACC-HOST-CONTROL-001: Codex can maintain its configuration without
+        // losing reuse; unsafe targets and removal still require exact proof.
+        let config_target = format!("/home/{}/.codex/config.toml", active.resources.runtime_user);
+        let config_file = active
+            .operation_record
+            .projection_files
+            .iter()
+            .find(|file| file.target_path == config_target)
+            .expect("fixture must declare agents.codex.configuration")
+            .clone();
+        let edit_config = |script: &str| {
+            docker(&[
+                "exec",
+                "--user",
+                active.resources.runtime_user.as_str(),
+                &active.resources.container_name,
+                "/bin/sh",
+                "-c",
+                script,
+                "issue113-config-reuse",
+                &config_target,
+            ]);
+        };
+        edit_config("printf '\n# Codex runtime configuration\n' >> \"$1\"");
+        assert!(
+            active
+                .provider
+                .projection_files_match(&active.resources, std::slice::from_ref(&config_file))
+                .unwrap()
+        );
+        assert!(
+            active
+                .provider
+                .reconcile_projection_files(
+                    &active.resources,
+                    std::slice::from_ref(&config_file),
+                    Vec::new(),
+                )
+                .is_err(),
+            "removal must not erase runtime changes"
+        );
+        edit_config("chmod 644 -- \"$1\"");
+        assert!(
+            !active
+                .provider
+                .projection_files_match(&active.resources, std::slice::from_ref(&config_file))
+                .unwrap()
+        );
+        edit_config(
+            "chmod 600 -- \"$1\"; mv -- \"$1\" \"$1.issue113\"; ln -s -- \"$1.issue113\" \"$1\"",
+        );
+        assert!(
+            active
+                .provider
+                .projection_files_match(&active.resources, std::slice::from_ref(&config_file))
+                .is_err()
+        );
+        edit_config("rm -- \"$1\"; mv -- \"$1.issue113\" \"$1\"");
         drop(active);
         cli(&[
             "spacesuit",
@@ -6770,42 +6821,24 @@ container: {engine: {host: deny}}
     }
 
     #[test]
-    fn retained_network_resources_require_the_same_accepted_launch_binding() {
+    fn retained_network_resources_require_the_same_target_and_environment() {
         let (root, store, _state, record) = registered_native_environment_fixture();
         assert!(
             record
-                .retained_network_resources(
-                    &record.target,
-                    &record.configuration_digest,
-                    &record.environment_instance_id
-                )
+                .retained_network_resources(&record.target, &record.environment_instance_id)
                 .is_some()
         );
         let different_target =
             DockerTarget::new(DockerProduct::DockerDesktop, "other-context").unwrap();
-        let different_digest = Digest::of_text("different-intent");
         let different_instance =
             spacesuit_core::environment::EnvironmentInstanceId::new("other-session").unwrap();
-        for (target, configuration, instance) in [
-            (
-                &different_target,
-                &record.configuration_digest,
-                &record.environment_instance_id,
-            ),
-            (
-                &record.target,
-                &different_digest,
-                &record.environment_instance_id,
-            ),
-            (
-                &record.target,
-                &record.configuration_digest,
-                &different_instance,
-            ),
+        for (target, instance) in [
+            (&different_target, &record.environment_instance_id),
+            (&record.target, &different_instance),
         ] {
             assert!(
                 record
-                    .retained_network_resources(target, configuration, instance)
+                    .retained_network_resources(target, instance)
                     .is_none()
             );
         }

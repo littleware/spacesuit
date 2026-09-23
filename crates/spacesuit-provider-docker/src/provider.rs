@@ -2970,11 +2970,11 @@ impl DockerFoundationProvider {
             .cloned()
             .collect();
         if !removed.is_empty() {
-            self.check_projection_targets(recorded, &removed, true, false)?;
+            self.check_projection_targets(recorded, &removed, true, false, None)?;
         }
         self.publish_projection_files(recorded, files)?;
         if !removed.is_empty() {
-            self.check_projection_targets(recorded, &removed, true, true)?;
+            self.check_projection_targets(recorded, &removed, true, true, None)?;
         }
         Ok(current)
     }
@@ -2984,7 +2984,11 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         files: &[DockerProjectionFileRecord],
     ) -> Result<bool, ProviderFailure> {
-        self.check_projection_targets(recorded, files, false, false)
+        // Callers first verify that the authored sources are unchanged. Codex
+        // maintains this file at runtime; its path, owner and mode still matter,
+        // but its current bytes are not a reason to restart healthy work.
+        let codex_config = format!("/home/{}/.codex/config.toml", recorded.runtime_user);
+        self.check_projection_targets(recorded, files, false, false, Some(&codex_config))
     }
 
     fn check_projection_targets(
@@ -2993,6 +2997,7 @@ impl DockerFoundationProvider {
         files: &[DockerProjectionFileRecord],
         allow_missing: bool,
         remove: bool,
+        mutable_content_target: Option<&str>,
     ) -> Result<bool, ProviderFailure> {
         if files.is_empty() {
             return Ok(true);
@@ -3004,7 +3009,8 @@ impl DockerFoundationProvider {
         let script = r#"set -eu
 allow_missing=$1
 remove=$2
-shift 2
+mutable_content_target=$3
+shift 3
 while test "$#" -gt 0; do
     target=$1
     expected=$2
@@ -3021,9 +3027,11 @@ while test "$#" -gt 0; do
     fi
     test -f "$target" && test ! -L "$target" || exit 2
     test "$(stat -c %u -- "$target")" = "$(id -u)" || exit 2
-    actual=$(sha256sum -- "$target")
-    actual=${actual%% *}
-    test "$actual" = "$expected" || exit 1
+    if test "$target" != "$mutable_content_target"; then
+        actual=$(sha256sum -- "$target")
+        actual=${actual%% *}
+        test "$actual" = "$expected" || exit 1
+    fi
     test "$(stat -c %a -- "$target")" = "$mode" || exit 1
     if test "$remove" = yes; then rm -- "$target"; fi
 done
@@ -3040,6 +3048,7 @@ done
             "spacesuit-projection-reconcile",
             if allow_missing { "yes" } else { "no" },
             if remove { "yes" } else { "no" },
+            mutable_content_target.unwrap_or(""),
         ]);
         for file in files {
             if !safe_absolute_container_path(&file.target_path) || file.permissions > 0o777 {
@@ -9953,6 +9962,11 @@ done
             .get(LABEL_NETWORK_POLICY)
             .and_then(|value| Digest::try_from(value.clone()).ok())
             .ok_or(ObservationIssue::Mismatch)?;
+        let creation_intent = observed
+            .labels
+            .get(LABEL_INTENT)
+            .and_then(|value| Digest::try_from(value.clone()).ok())
+            .ok_or(ObservationIssue::Mismatch)?;
         network
             .restricted
             .as_mut()
@@ -9961,6 +9975,9 @@ done
         network
             .labels
             .insert(LABEL_NETWORK_POLICY.to_owned(), creation_digest.to_string());
+        network
+            .labels
+            .insert(LABEL_INTENT.to_owned(), creation_intent.to_string());
         expected.container_name.clone_from(&recorded.container_name);
         // Only the recorded network creation binding is retained. All current
         // immutable intent and graph checks still apply before any start.
@@ -17363,6 +17380,10 @@ mod tests {
                 "unknown-compute" => recorded.compute_instance_id = None,
                 "intent" => {
                     expected.container_labels.insert(
+                        super::LABEL_INTENT.to_owned(),
+                        Digest::of_text("changed-intent").to_string(),
+                    );
+                    expected.network.as_mut().unwrap().labels.insert(
                         super::LABEL_INTENT.to_owned(),
                         Digest::of_text("changed-intent").to_string(),
                     );

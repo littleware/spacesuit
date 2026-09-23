@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -357,6 +357,10 @@ container setting or an explicit rebuild. Strong-controller reuse must not
 skip source refresh merely because the YAML digest is unchanged.
 Reuse the existing plan/projection preparation to compare current source
 content and actual managed file targets before returning a healthy controller.
+For the runtime user's exact Codex configuration target, validate file shape,
+ownership and permissions without requiring its mutable content to equal the
+initial generated snapshot. Keep content checks for other targets and every
+removal preflight. Source changes still trigger normal refresh and activation.
 Retain safe target descriptors and one source digest in the existing operation
 record. Preflight all removed targets against their exact prior content and
 ownership before publication; source failures leave the previous targets intact.
@@ -378,6 +382,32 @@ Codex-history sentinels retained. Fault tests cover incomplete transfer,
 source failure, ownership mismatch, and fresh restricted admission. OrbStack
 behavior requires its own later platform replay and is not inferred from a
 Docker Desktop pass.
+
+### Issue 113 reconnect and recovery replay (2026-09-22)
+
+Use the existing projection verifier for the narrow mutable Codex configuration
+case. Keep source digests, safe path checks, file ownership, permissions and
+removal proof unchanged. Advance private native controller compatibility to 1.9
+so a resident with the old hash comparison is replaced once through normal
+launch. Pass the same target/session's recorded network ownership proof during
+authored-setting refresh too: the provider already rechecks the complete graph
+and admits the current policy. Do not confuse a changed source digest with lost
+resource ownership. Retain that proven network's creation intent alongside its
+creation policy label; current admission still uses the newly compiled policy.
+Keep unchanged-source seccomp retention conditional on the
+unchanged project configuration. Improve the existing opt-in recovery test's
+error diagnostic; its existing fault/good image selection remains unchanged.
+
+Expected footprint: the existing Docker provider, native controller constant,
+and adjacent runtime acceptance test, about 40 production lines and focused test
+changes. No dependency, parser, public schema, service, store or new image base.
+Reuse the owned network fixture for unchanged-source reconnect and source-change
+refresh; create one disposable fault-image derivative and recovery project for
+the existing acceptance test. Prove runtime config edits preserve the running
+container/controller while missing, unsafe or incorrectly permissioned targets
+still fail verification. Complete failed start, retry, marker retention, stop
+and exact removal. Run trusted validation before implementation, package checks,
+and final committed validation; report physical Mac replay separately.
 
 ### System-level impacts
 

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-09-22'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -212,6 +212,12 @@ automated_by: []
     without cross-environment mutation. Strong-mode replacement requires new
     namespace-bound admission, while unchanged-source reconnection never skips
     a changed source merely because the project YAML digest matches.
+    Let Codex maintain plugin/marketplace content in its configuration while
+    the authored sources stay unchanged. Repeated commands and reconnect must
+    retain the running container, controller and app-server. Keep the existing
+    source-change refresh proof. Missing, linked, foreign-owned or incorrectly
+    permissioned config targets still fail verification; ordinary projected
+    content and all removal preimages remain exact.
 
 13. Activate a default and named environment and verify authenticated execution
     through each exact SSH alias with host-key verification enabled. Inject a
