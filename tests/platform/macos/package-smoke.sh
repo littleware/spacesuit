@@ -14,11 +14,26 @@ mount_point="$scratch/mount"
 mounted=false
 dirty_probe="$repository/.spacesuit-macos-package-dirty-probe.$$"
 cleanup() {
+  local status=$? attempt
   if [[ $mounted == true ]]; then
-    hdiutil detach -quiet "$mount_point" || true
+    for attempt in 1 2 3; do
+      if hdiutil detach -quiet "$mount_point"; then
+        mounted=false
+        break
+      fi
+      if [[ $attempt -lt 3 ]]; then sleep 1; fi
+    done
   fi
-  rm -f "$dirty_probe"
-  rm -rf "$scratch"
+  if ! rm -f "$dirty_probe"; then
+    [[ $status -ne 0 ]] || status=1
+  fi
+  if [[ $mounted == true ]]; then
+    printf 'macOS package cleanup: DMG is still mounted; retained %s\n' "$scratch" >&2
+    [[ $status -ne 0 ]] || status=1
+  elif ! rm -rf "$scratch"; then
+    [[ $status -ne 0 ]] || status=1
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -122,4 +137,4 @@ chmod 0644 "$install_root/completions/spacesuit.bash"
 [[ ! -e $install_root/bin/spacesuit ]] || fail 'uninstall retained an owned executable'
 [[ ! -e $install_root/install-manifest.json ]] || fail 'uninstall retained its ownership manifest'
 
-printf 'macOS unsigned package precheck passed for %s\n' "$expected_architecture"
+printf 'macOS unsigned package assertions passed for %s\n' "$expected_architecture"

@@ -1,5 +1,23 @@
 # WP-014 hosted macOS precheck
 
+## 2026-09-22 Issue 113 mounted-DMG cleanup correction
+
+The physical retest reported successful package assertions followed by a busy
+DMG detach. The EXIT trap ignored that failure and tried to remove its still
+mounted, read-only contents. The existing package smoke now retries normal
+detach at most three times with one-second intervals. It removes scratch only
+after detach succeeds; otherwise it reports and retains the owned mount and
+directory. Cleanup preserves an earlier failure status and fails an otherwise
+successful run if cleanup cannot finish. It never forces detach.
+
+This is a bounded correction to the existing WP-014 T003 package test; no
+product behavior, package trust policy, interface, dependency or new test
+harness changes. `bash -n tests/platform/macos/package-smoke.sh` passes.
+The exact committed trusted validation and existing hosted Apple Silicon/Intel
+package-precheck results are recorded with the pull request. The hosted run
+also tests the merged Issue 113 reconnect corrections, but does not claim a
+physical OrbStack runtime replay or release-signing qualification.
+
 Disposition: implementation and bounded hosted package prechecks passed; G2 is
 not accepted because its real-runtime, release-trust, and sustained-use cells
 remain outstanding.
