@@ -24,7 +24,8 @@ guard. Keep every other pending job guarded and preserve durable terminal
 publication. Extend the existing recovery regressions and replay the completed
 local Slack fixture. The expected production change is under 30 lines in two
 existing Rust files; no new process, store, field, dependency or interface.
-Also correct the bounded Slack acknowledgement test's competing timeouts.
+Also make the two affected Slack proxy test fixtures explicitly use blocking
+request sockets, independently of the host's accepted-socket inheritance.
 
 ## Unchanged native launch and active client continuity
 

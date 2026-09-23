@@ -13095,7 +13095,8 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (peer, _) = listener.accept().unwrap();
-            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            peer.set_read_timeout(Some(Duration::from_millis(50)))
+                .unwrap();
             let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
             proxy.set_nonblocking(true).unwrap();
             let proxy_address = proxy.local_addr().unwrap();
@@ -13115,6 +13116,8 @@ mod tests {
                         }
                     }
                 };
+                // Accepted sockets can inherit the listener's nonblocking mode.
+                request.set_nonblocking(false).unwrap();
                 request
                     .set_read_timeout(Some(Duration::from_secs(1)))
                     .unwrap();
@@ -13145,16 +13148,6 @@ mod tests {
                 identity.clone(),
                 id("A123"),
             );
-            // Keep HTTP blocked longer than the acknowledgement deadline. A
-            // short HTTP timeout can close the proxy connection before this
-            // test's worker is scheduled, especially on a busy host.
-            connection.transport.agent = ureq::Agent::config_builder()
-                .proxy(Some(
-                    ureq::Proxy::new(&format!("http://{proxy_address}")).unwrap(),
-                ))
-                .timeout_global(Some(Duration::from_secs(5)))
-                .build()
-                .into();
             if action_id == super::MISSION_CONTROL_MORE_ACTION_ID {
                 let mut frame = notification_policy_frame(&format!(
                     "{}|{}",
