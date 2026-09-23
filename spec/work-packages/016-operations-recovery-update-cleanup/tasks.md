@@ -258,3 +258,18 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   - Full removal does not leave the selected environment's owned setup declarations behind; partial failure remains retryable. Previously imported Desktop entries are not falsely reported removed.
 
 ## Task list
+
+### T016 - Retire owned registrations after external container deletion
+- Depends on: ["T015"]
+- Impacts:
+  - Requirements: ["FR-HOST-CONTROL-004-DURABILITY", "FR-HOST-CONTROL-006-OPERATIONS"]
+  - Specs: ["SPEC-HOST-CONTROL-001-OPERATIONS"]
+  - Interfaces: ["IFC-HOST-CONTROL-OPERATIONS-001"]
+  - Tests: ["TC-ACC-HOST-CONTROL-001"]
+- Steps:
+  1. Validate the owner-authorized bounded amendment against accepted prerequisites.
+  2. Track created versus reused Desktop declarations in the existing operation record and share ownership-aware retirement between full removal and native reconciliation.
+  3. Reconcile on native activation, SSH reconnect and the existing optional host worker; require proven absence on the selected recorded target and preserve all durable runtime resources.
+  4. Prove manual/legacy preservation, stop/offline/replacement/target boundaries, retries and a real external deletion with retained volumes. Complete package checks and committed validation, review and merge.
+- Definition of done:
+  - Native owned registrations retire without a separate remove command after proven external deletion. Saved Desktop entries remain a visible upstream limitation, never a false success claim.

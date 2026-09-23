@@ -77,6 +77,9 @@ When the developer deletes that environment's container or project group through
 Then every container-local selected scope disappears with the container and every volume-backed selected scope remains for reuse
 And a subsequent launch reacquires a removed workspace from the then-current configured source without reviving old orphan volumes
 And ordinary stop/start and reconnect preserve both scopes regardless of storage selection
+And native activation SSH reconnect and the existing enabled host worker retire owned SSH and Desktop setup declarations after successful proof that both the recorded container ID and name are absent on the selected recorded target
+And stopped renamed replaced unreachable and different-target containers never authorize that cleanup
+And reused or legacy declarations with unknown ownership and all retained runtime data remain unchanged
 ```
 
 `workspace` means the complete `/workspace` tree; `codex_home` means the complete

@@ -10257,6 +10257,27 @@ done
         Ok(refreshed)
     }
 
+    /// A successful query must prove both the recorded immutable primary and
+    /// its name absent. Stopped, renamed and same-name replacement containers
+    /// retain client registrations; inspection failure never proves deletion.
+    pub fn primary_container_absent(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<bool, ProviderFailure> {
+        if !recorded_resource_contract_matches(recorded, &self.target) {
+            return Err(provider_contract());
+        }
+        let id = recorded
+            .compute_instance_id
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        if !valid_lower_hex(id.as_str(), 64) {
+            return Err(provider_contract());
+        }
+        Ok(!self.container_exists(id.as_str())?
+            && !self.container_exists(&recorded.container_name)?)
+    }
+
     /// Observe only the frozen removal set, accepting freshly proven absence
     /// of an already removed component. Every remaining component must retain
     /// its exact ownership. The returned ledger keeps all original identities.
@@ -19053,6 +19074,76 @@ mod tests {
                 .any(|argument| argument == "label=dev.spacesuit.environment=environment-1")
         }));
         assert!(calls[0].iter().any(|argument| argument == "--all"));
+    }
+
+    // TC-ACC-HOST-CONTROL-001: client retirement needs exact absence, never a
+    // stopped container, a renamed original, a replacement or a failed query.
+    #[test]
+    fn primary_absence_requires_success_on_the_recorded_target_id_and_name() {
+        struct Presence {
+            id: String,
+            name: String,
+            case: &'static str,
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for Presence {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(arguments.to_vec());
+                assert!(arguments.windows(2).any(|pair| pair == ["container", "ls"]));
+                assert!(arguments.iter().any(|argument| argument == "--all"));
+                if self.case == "unavailable" {
+                    return Err(());
+                }
+                let by_id = arguments
+                    .iter()
+                    .any(|argument| argument == &format!("id={}", self.id));
+                let stdout = match self.case {
+                    "stopped" | "renamed" if by_id => serde_json::to_vec(&self.id).unwrap(),
+                    "replacement" if !by_id => serde_json::to_vec(&self.name).unwrap(),
+                    "malformed" => b"not JSON".to_vec(),
+                    _ => Vec::new(),
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        for case in [
+            "absent",
+            "stopped",
+            "renamed",
+            "replacement",
+            "unavailable",
+            "malformed",
+            "other-target",
+        ] {
+            let (mut resources, ..) = recorded_resources();
+            let id = "a".repeat(64);
+            resources.compute_instance_id = Some(Id::new(&id).unwrap());
+            if case == "other-target" {
+                resources.target_fingerprint = Digest::of_text("another target");
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(Presence {
+                    id,
+                    name: resources.container_name.clone(),
+                    case,
+                    calls: Arc::clone(&calls),
+                }),
+            );
+            let result = provider.primary_container_absent(&resources);
+            match case {
+                "unavailable" | "malformed" | "other-target" => assert!(result.is_err(), "{case}"),
+                _ => assert_eq!(result.unwrap(), case == "absent", "{case}"),
+            }
+            if case == "other-target" {
+                assert!(calls.lock().unwrap().is_empty());
+            }
+        }
     }
 
     #[test]

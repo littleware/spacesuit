@@ -239,6 +239,17 @@ automated_by: []
     mismatched selectors/Host entries and unsafe or unsupported configuration
     without overwriting them. Explain manual removal of previously imported
     Desktop entries; do not claim an unreachable task's pin was removed.
+    Record created-connection, added-workspace and reused ownership. Retain
+    unknown legacy declarations and other projects on a created connection;
+    preserve ownership across repeated launch. After external deletion,
+    native activation, SSH reconnect and the existing enabled host worker must
+    retire generated registrations without a separate remove command. Prove
+    exact ID/name absence and target matching; stopped, renamed, same-name
+    replacement, offline and different-target cases retain registrations.
+    Automatic cleanup preserves recorded state, retained volumes and history.
+    Failed cleanup remains retryable and does not block unrelated activation.
+    Read-only commands and dry runs do not initiate reconciliation. Verify
+    interrupted declaration publication leaves unknown ownership conservative.
 
 14. In a disposable owned default-allow environment, establish authenticated SSH and seed
     workspace and Codex-history sentinels. Record its immutable container ID

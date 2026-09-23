@@ -1096,6 +1096,7 @@ fn reconcile_absent_environment(
             &state.project_id,
             record.environment_instance_id(),
             &state.environment_id,
+            record.desktop_declaration(),
         )?;
         runtime::stage_absent_docker_cleanup_finalization(store, state)?;
     }

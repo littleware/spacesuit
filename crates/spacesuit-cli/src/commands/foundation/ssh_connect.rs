@@ -149,6 +149,7 @@ fn recover_endpoint(
 ) -> Result<DockerDesktopSshEndpoint, CommandError> {
     let store = OperationsStore::for_current_user()?;
     let environment_set = lock_environment_set(&store)?;
+    desktop_ssh::reconcile_locked(&environment_set);
     let prepared = prepare_project(
         &selector.project_root,
         &ProjectConfigurationOverrides::default(),

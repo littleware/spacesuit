@@ -80,20 +80,34 @@ reported without overwriting it. Existing projectless tasks keep their original
 checkouts and client grouping; registration does not relocate or reassign them.
 
 Full `spacesuit remove --project NAME` also removes that environment's generated
-SSH alias and Desktop setup declaration. It works after the container has
+SSH alias and the Desktop setup declarations Spacesuit created. Reused manual
+connections, other projects on the same connection and older declarations with
+unrecorded ownership are preserved. It works after the container has
 already been deleted through Docker; repeat the same command if registration
 cleanup reports a failure. Stop, dry run and component-only removal retain
 these registrations so the environment can be reused. Other projects and named
 sessions are separate; add `--session NAME` to select a named environment.
 
+If a container is deleted through Docker, Spacesuit also retires its owned
+registrations during the next native activation or SSH reconnect. The existing
+optional Fresh/Delete host worker performs the same check while running. It
+requires successful proof that both the recorded container ID and name are
+absent on the selected recorded Docker target. Stopped containers, replacements,
+another Docker context and an unavailable daemon retain their registrations.
+This cleanup preserves retained volumes, repositories, history and recovery
+records. It adds no background process; when no native host process is running,
+cleanup waits for the next activation or reconnect. Read-only commands and dry
+runs do not trigger it.
+
 Desktop keeps imported connections, projects and task pins separately from the
 setup file. Its current importer does not remove them when a declaration is
 deleted. Remove the obsolete connection in Desktop's connection settings and
 remove the saved project using its three-dot menu, **Remove**. Removing a
-declaration prevents later setup imports from adding it again. If an orphaned
-task cannot be unpinned because its host no longer exists, that is an upstream
-Desktop limitation; Spacesuit does not rewrite private app state or report the
-pin as removed. See [Desktop troubleshooting](https://learn.chatgpt.com/docs/reference/troubleshooting).
+declaration prevents later setup imports from adding it again. Removing the
+obsolete saved connection resolved the reported unreachable pinned task too.
+Automatic removal of these saved app entries still needs a supported external
+Desktop operation; Spacesuit does not rewrite private app state or claim that
+the setup cleanup removed them. See [Desktop troubleshooting](https://learn.chatgpt.com/docs/reference/troubleshooting).
 
 To continue an existing task from the official terminal client, open its task
 picker and select the task:

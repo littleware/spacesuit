@@ -52,6 +52,32 @@ It may start only after every hard work-package dependency and entry gate listed
 
 ## Goals and non-goals
 
+### Automatic retirement after external deletion (2026-09-23)
+
+The owner authorized implementing and merging the next cleanup step. T016
+reuses native activation, SSH reconnect and the existing optional Fresh/Delete
+host worker to retire registrations after external container deletion. Inspect
+only recorded environments on the selected Docker target. Require successful
+absence of both the recorded immutable container and its recorded name; a
+stopped, renamed, replaced, unavailable or different-target environment retains
+its registrations. Serialize against native launch/removal using the existing
+environment-set lock. Registration cleanup never removes retained volumes,
+repositories, history, journals, Hub state or other runtime resources.
+
+Record whether the Desktop setup connection or just its workspace declaration
+was created, or was already present, in the existing native operation record.
+Preserve reused connections, unrelated projects and legacy declarations whose
+ownership was not recorded. Full removal and automatic retirement share the
+same ownership-aware cleanup. There is no new daemon, command, store or wire
+operation. Read-only commands and dry runs remain read-only. With no native
+host process running, cleanup occurs at the next activation or SSH reconnect.
+
+The installed Desktop build has no supported external forget operation. Its
+saved connection/project removal remains explicitly blocked upstream; this
+amendment does not authorize private app-state edits or claim that deleting
+the setup declaration removes an imported app entry. Accepted prerequisites
+and G1 remain the implementation basis for the available native behavior.
+
 ### Owner-requested Desktop registration cleanup (2026-09-23)
 
 T015 closes the missing inverse of T008. Full environment removal retires the
@@ -63,8 +89,9 @@ session using the existing operation record and saved SSH selector; preserve
 other aliases and sessions. Missing files are successful no-ops; unsafe,
 unsupported or mismatched input remains unchanged with a retryable error.
 
-Reuse the existing helpers, configuration lock and removal finalization. No new
-command, service, watcher, state field or dependency is authorized. Desktop's
+Reuse the existing helpers, configuration lock and removal finalization. T016
+adds ownership to the existing record; no new command, service, watcher or
+dependency is authorized. Desktop's
 current importer adds projects but does not remove its previously imported
 connections, projects or pins. Explain the supported manual cleanup of those
 saved entries; do not edit private Desktop state or claim that upstream cleanup

@@ -23,6 +23,7 @@ use super::CommandError;
 
 pub(crate) use controller::existing as existing_network_controller;
 pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
+pub(crate) use desktop_ssh::reconcile as reconcile_desktop_registrations;
 pub(crate) use desktop_ssh::unregister as unregister_desktop;
 pub use init::InitCommand;
 pub(crate) use launch::{

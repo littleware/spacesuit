@@ -12,14 +12,20 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id},
+    operations::{EnvironmentSetGuard, OperationsStore},
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
     },
 };
-use spacesuit_provider_docker::{DockerDesktopSshEndpoint, DockerDesktopSshReady};
+use spacesuit_provider_docker::{
+    DockerDesktopSshEndpoint, DockerDesktopSshReady, DockerFoundationProvider,
+};
 
-use crate::commands::CommandError;
+use crate::commands::{
+    CommandError,
+    runtime::{self, DesktopDeclaration, DesktopDeclarationOwnership},
+};
 
 use super::ssh_connect::ConnectionSelector;
 
@@ -97,27 +103,124 @@ fn validate_project(project: &str) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// The optional native worker uses the same reconciliation as activation.
+/// A concurrent launch/removal owns the lock and takes priority.
+pub(crate) fn reconcile() {
+    let attempt = || -> Result<(), CommandError> {
+        let store = OperationsStore::for_current_user()?;
+        let guard = match store.lock_environment_set() {
+            Ok(guard) => guard,
+            Err(error)
+                if error.message == "environment state is being changed by another operation" =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        reconcile_locked(&guard);
+        Ok(())
+    };
+    if let Err(error) = attempt() {
+        eprintln!("Spacesuit registration cleanup deferred: {error}");
+    }
+}
+
+pub(super) fn reconcile_locked(_environment_set: &EnvironmentSetGuard) {
+    let attempt = || -> Result<(), CommandError> {
+        let home = dirs::home_dir().ok_or_else(|| ssh_io("native user home discovery"))?;
+        let ssh = home.join(".ssh");
+        if !existing_directory(&ssh)? || !existing_directory(&ssh.join("spacesuit"))? {
+            return Ok(());
+        }
+        let store = OperationsStore::for_current_user()?;
+        let mut provider: Option<DockerFoundationProvider> = None;
+        for project in store.project_ids()? {
+            for environment in store.environment_ids(&project)? {
+                let Some(mut state) = store.read_environment(&project, &environment)? else {
+                    continue;
+                };
+                if state.image.is_none() || runtime::absent_docker_cleanup_is_staged(&state) {
+                    continue;
+                }
+                let record = runtime::load_docker_operation_record(&store, &state)?;
+                validate_project(project.as_str())?;
+                let (key, _) = identity_names(
+                    project.as_str(),
+                    record.environment_instance_id(),
+                    &environment,
+                );
+                if key.contains(':') {
+                    continue;
+                }
+                if read_regular_file(
+                    &ssh.join("spacesuit").join(format!("{key}.conf")),
+                    MAX_SSH_CONFIG_BYTES,
+                )?
+                .is_none()
+                    && record.desktop_declaration().is_none()
+                {
+                    continue;
+                }
+                let provider = match &mut provider {
+                    Some(provider) => provider,
+                    slot @ None => slot.insert(DockerFoundationProvider::new(
+                        runtime::selected_docker_target()?,
+                    )),
+                };
+                if provider.target() != record.target() {
+                    continue;
+                }
+                if provider
+                    .primary_container_absent(record.resources())
+                    .map_err(runtime::provider_failure)?
+                {
+                    unregister(
+                        &project,
+                        record.environment_instance_id(),
+                        &environment,
+                        record.desktop_declaration(),
+                    )?;
+                    runtime::retire_desktop_declaration(&store, &mut state, record)?;
+                }
+            }
+        }
+        Ok(())
+    };
+    if let Err(error) = attempt() {
+        // Unavailable Docker, corrupt metadata or a changed registration cannot
+        // authorize removal, and must not prevent another environment's launch.
+        eprintln!("Spacesuit registration cleanup deferred: {error}");
+    }
+}
+
 pub(crate) fn unregister(
     project: &Id,
     environment_instance: &EnvironmentInstanceId,
     environment_id: &Id,
+    declaration: Option<&DesktopDeclaration>,
 ) -> Result<(), CommandError> {
     let home = dirs::home_dir()
         .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
     let ssh = home.join(".ssh");
     existing_directory(&ssh)?;
-    let codex_home = super::desktop_project::codex_home()?;
-    existing_directory(&codex_home)?;
+    let desktop_directory = match declaration {
+        Some(declaration) => declaration.directory.clone(),
+        None => super::desktop_project::codex_home()?.join("codex-app"),
+    };
+    if let Some(parent) = desktop_directory.parent() {
+        existing_directory(parent)?;
+    }
     if unregister_at(
         &ssh.join("spacesuit"),
-        &codex_home.join("codex-app"),
+        &desktop_directory,
         project,
         environment_instance,
         environment_id,
+        declaration.map(|declaration| declaration.ownership),
     )? {
         let (_, alias) = identity_names(project.as_str(), environment_instance, environment_id);
         eprintln!(
-            "Removed SSH and Desktop setup registrations for {alias}. If Desktop still shows this environment, remove its saved connection and project there; setup cleanup does not unpin tasks."
+            "Removed Spacesuit-owned SSH/setup registrations for {alias}; reused or unproven Desktop declarations are preserved. If Codex Desktop still shows it, delete the saved connection in Settings > Connections; its importer has no automatic removal operation."
         );
     }
     Ok(())
@@ -129,6 +232,7 @@ fn unregister_at(
     project: &Id,
     environment_instance: &EnvironmentInstanceId,
     environment_id: &Id,
+    ownership: Option<DesktopDeclarationOwnership>,
 ) -> Result<bool, CommandError> {
     validate_project(project.as_str())?;
     let (key_id, alias) = identity_names(project.as_str(), environment_instance, environment_id);
@@ -163,7 +267,7 @@ fn unregister_at(
             .into());
         }
     }
-    let changed = super::desktop_project::unregister_at(desktop_directory, &alias)?;
+    let changed = super::desktop_project::unregister_at(desktop_directory, &alias, ownership)?;
     if previous.is_some() {
         // Keep the alias until the declaration is removed, so a failure can
         // retry with the same ownership proof. Do not delete an intervening edit.
@@ -716,6 +820,7 @@ mod tests {
                 &selector.project_id,
                 &selector.session,
                 &selector.environment_id,
+                Some(DesktopDeclarationOwnership::Connection),
             )
         }
     }
@@ -765,6 +870,7 @@ mod tests {
         super::super::desktop_project::unregister_at(
             &fixture.0.join("codex-app"),
             &selector_alias(&selected),
+            Some(DesktopDeclarationOwnership::Connection),
         )
         .unwrap();
         assert!(fixture.remove(&selected).unwrap());
@@ -905,10 +1011,27 @@ mod tests {
                 !ssh_path.exists(),
                 "the fixture must not replace an existing SSH alias"
             );
-            let active = crate::commands::runtime::activate_persistent_for_project_instance_with_configuration(
+            let mut active = crate::commands::runtime::activate_persistent_for_project_instance_with_configuration(
                 &root, configuration.clone(), &session, false, None,
             ).unwrap();
             let container = active.resources.container_name.clone();
+            let volumes: Vec<_> = [
+                &active.resources.volume_name,
+                &active.resources.codex_session_volume_name,
+            ]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+            {
+                let _guard = store.lock_environment_set().unwrap();
+                active
+                    .record_desktop_declaration(DesktopDeclaration {
+                        directory: fixture.0.join("codex-app"),
+                        ownership: DesktopDeclarationOwnership::Connection,
+                    })
+                    .unwrap();
+            }
             drop(active);
             fixture.declare(&selector);
             fs::OpenOptions::new()
@@ -942,12 +1065,108 @@ mod tests {
                     output.status.success(),
                     "owned fixture container deletion failed"
                 );
+                // Switching Docker context is not proof of deletion.
+                let output = std::process::Command::new(&executable)
+                    .args(["__ssh-connect", "--selector", &selector.encode().unwrap()])
+                    .env("CODEX_HOME", &fixture.0)
+                    .env("DOCKER_CONTEXT", "spacesuit-unselected-test-context")
+                    .output()
+                    .unwrap();
+                assert!(!output.status.success());
+                assert!(ssh_path.is_file());
+                assert_eq!(fs::read(&config_path).unwrap(), config_before);
+
+                // A reconnect retires registrations without a remove command,
+                // even when the host project checkout is no longer available.
+                let deleted_checkout = ConnectionSelector::new(
+                    &root.join("absent-checkout"),
+                    project.clone(),
+                    environment.clone(),
+                    session.clone(),
+                )
+                .unwrap();
+                fs::write(
+                    &ssh_path,
+                    format!(
+                        "{}  HostName 127.0.0.1\n  ProxyCommand {} __ssh-connect --selector {}\n",
+                        registration_text(&selector),
+                        quote_executable(&executable).unwrap(),
+                        deleted_checkout.encode().unwrap(),
+                    ),
+                )
+                .unwrap();
+                let output = std::process::Command::new(find_ssh_program("ssh").unwrap())
+                    .arg("-F")
+                    .arg(&ssh_path)
+                    .args([
+                        "-T",
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "ConnectTimeout=10",
+                        &selector_alias(&selector),
+                    ])
+                    .env("CODEX_HOME", fixture.0.join("another-client-home"))
+                    .output()
+                    .unwrap();
+                assert!(!output.status.success());
+                assert!(
+                    !ssh_path.exists(),
+                    "reconnect must retire the deleted environment's alias"
+                );
+                let config: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+                assert_eq!(config["remoteConnections"], serde_json::json!([]));
+                assert!(
+                    store
+                        .read_environment(&project, &environment)
+                        .unwrap()
+                        .is_some()
+                );
+                let current = store
+                    .read_environment(&project, &environment)
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    runtime::load_docker_operation_record(&store, &current)
+                        .unwrap()
+                        .desktop_declaration()
+                        .is_none()
+                );
+                assert_eq!(
+                    volumes.len(),
+                    2,
+                    "this acceptance fixture requires retained workspace and Codex volumes"
+                );
+                for volume in &volumes {
+                    assert!(
+                        std::process::Command::new("docker")
+                            .args(["volume", "inspect", "--format", "{{.Name}}", volume])
+                            .output()
+                            .unwrap()
+                            .status
+                            .success()
+                    );
+                }
+                // A later manual declaration using this alias is not ours.
+                fs::write(&config_path, serde_json::to_vec(&serde_json::json!({
+                    "version": 1,
+                    "remoteConnections": [{"sshAlias": selector_alias(&selector), "projects": [{"remotePath": "/manual"}]}]
+                })).unwrap()).unwrap();
             } else {
                 cli(&["stop", "--project", project.as_str(), "--format", "json"]);
                 assert_eq!(
                     fs::read_to_string(&ssh_path).unwrap(),
                     registration_text(&selector)
                 );
+                assert_eq!(fs::read(&config_path).unwrap(), config_before);
+                let output = std::process::Command::new(&executable)
+                    .args(["__ssh-connect", "--selector", &selector.encode().unwrap()])
+                    .env("CODEX_HOME", &fixture.0)
+                    .output()
+                    .unwrap();
+                assert!(!output.status.success());
+                assert!(ssh_path.is_file(), "a stopped container retains its alias");
                 assert_eq!(fs::read(&config_path).unwrap(), config_before);
                 if mode == "component" {
                     cli(&[
@@ -979,7 +1198,16 @@ mod tests {
             assert!(!ssh_path.exists());
             let config: serde_json::Value =
                 serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
-            assert_eq!(config["remoteConnections"], serde_json::json!([]));
+            if mode == "external" {
+                assert_eq!(
+                    config["remoteConnections"],
+                    serde_json::json!([
+                        {"sshAlias": selector_alias(&selector), "projects": [{"remotePath": "/manual"}]}
+                    ])
+                );
+            } else {
+                assert_eq!(config["remoteConnections"], serde_json::json!([]));
+            }
             assert!(
                 store
                     .read_environment(&project, &environment)

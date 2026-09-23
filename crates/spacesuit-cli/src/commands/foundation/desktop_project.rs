@@ -21,16 +21,39 @@ use super::desktop_ssh::ssh_command;
 use super::desktop_ssh::{
     ensure_directory, existing_directory, read_regular_file, regular_file, replace_file,
 };
-use crate::commands::CommandError;
+use crate::commands::{
+    CommandError,
+    runtime::{ActiveDockerEnvironment, DesktopDeclaration, DesktopDeclarationOwnership},
+};
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 #[cfg(any(windows, target_os = "macos"))]
 const APPLY_CONFIG_URL: &str = "codex://codex-app/apply-config";
 
-pub(super) fn register(alias: &str, label: &str) -> Result<(), CommandError> {
+pub(super) fn register(
+    alias: &str,
+    label: &str,
+    active: &mut ActiveDockerEnvironment,
+) -> Result<(), CommandError> {
     let home = codex_home()?;
     ensure_directory(&home, true)?;
-    if register_at(&home.join("codex-app"), alias, label)? {
+    let directory = home.join("codex-app");
+    let (changed, ownership) = register_at(
+        &directory,
+        alias,
+        label,
+        active
+            .desktop_declaration()
+            .filter(|declaration| declaration.directory == directory)
+            .map(|declaration| declaration.ownership),
+    )?;
+    // A crash before this write leaves unknown ownership, which cleanup
+    // conservatively preserves. Never adopt an existing manual declaration.
+    active.record_desktop_declaration(DesktopDeclaration {
+        directory,
+        ownership,
+    })?;
+    if changed {
         // The same importer also runs at Desktop startup. An absent optional
         // GUI application does not make an authenticated SSH session unusable.
         if let Err(error) = apply_config(&home) {
@@ -51,19 +74,55 @@ pub(super) fn codex_home() -> Result<PathBuf, CommandError> {
         .ok_or_else(|| invalid("the native Codex home must be an absolute path"))
 }
 
-fn register_at(directory: &Path, alias: &str, label: &str) -> Result<bool, CommandError> {
+fn register_at(
+    directory: &Path,
+    alias: &str,
+    label: &str,
+    previous: Option<DesktopDeclarationOwnership>,
+) -> Result<(bool, DesktopDeclarationOwnership), CommandError> {
     ensure_directory(directory, true)?;
     let _lock = lock_config(&directory.join("config.spacesuit.lock"))?;
     let path = directory.join("config.json");
     let mut config = read_config(&path)?.unwrap_or_else(|| json!({"version": 1}));
+    let connection = config
+        .get("remoteConnections")
+        .and_then(Value::as_array)
+        .and_then(|connections| {
+            connections
+                .iter()
+                .find(|connection| connection["sshAlias"].as_str().map(str::trim) == Some(alias))
+        });
+    let ownership = match connection {
+        None => DesktopDeclarationOwnership::Connection,
+        Some(connection)
+            if !connection
+                .get("projects")
+                .and_then(Value::as_array)
+                .is_some_and(|projects| projects.iter().any(is_workspace)) =>
+        {
+            if previous == Some(DesktopDeclarationOwnership::Connection) {
+                DesktopDeclarationOwnership::Connection
+            } else {
+                DesktopDeclarationOwnership::Workspace
+            }
+        }
+        Some(_) => previous.unwrap_or(DesktopDeclarationOwnership::Reused),
+    };
     if !merge_project(&mut config, alias, label) {
-        return Ok(false);
+        return Ok((false, ownership));
     }
     publish_config(&path, &config)?;
-    Ok(true)
+    Ok((true, ownership))
 }
 
-pub(super) fn unregister_at(directory: &Path, alias: &str) -> Result<bool, CommandError> {
+pub(super) fn unregister_at(
+    directory: &Path,
+    alias: &str,
+    ownership: Option<DesktopDeclarationOwnership>,
+) -> Result<bool, CommandError> {
+    if matches!(ownership, None | Some(DesktopDeclarationOwnership::Reused)) {
+        return Ok(false);
+    }
     if !existing_directory(directory)? {
         return Ok(false);
     }
@@ -78,15 +137,44 @@ pub(super) fn unregister_at(directory: &Path, alias: &str) -> Result<bool, Comma
     else {
         return Ok(false);
     };
-    let previous_count = connections.len();
-    connections.retain(|connection| connection["sshAlias"].as_str().map(str::trim) != Some(alias));
-    if connections.len() == previous_count {
+    let Some(index) = connections
+        .iter()
+        .position(|connection| connection["sshAlias"].as_str().map(str::trim) == Some(alias))
+    else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    if let Some(projects) = connections[index]
+        .get_mut("projects")
+        .and_then(Value::as_array_mut)
+    {
+        let count = projects.len();
+        projects.retain(|project| !is_workspace(project));
+        changed = projects.len() != count;
+    }
+    if ownership == Some(DesktopDeclarationOwnership::Connection)
+        && connections[index]
+            .get("projects")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    {
+        connections.remove(index);
+        changed = true;
+    }
+    if !changed {
         return Ok(false);
     }
     publish_config(&path, &config)?;
     // The current Desktop importer is additive. Opening it cannot remove
     // previously imported app entries and would reconnect unrelated hosts.
     Ok(true)
+}
+
+fn is_workspace(project: &Value) -> bool {
+    project["remotePath"]
+        .as_str()
+        .map(|path| path.trim().trim_end_matches('/'))
+        == Some("/workspace")
 }
 
 fn read_config(path: &Path) -> Result<Option<Value>, CommandError> {
@@ -139,12 +227,7 @@ fn merge_project(config: &mut Value, alias: &str, label: &str) -> bool {
         .or_insert_with(|| json!([]))
         .as_array_mut()
         .expect("validated projects array");
-    if projects.iter().any(|project| {
-        project["remotePath"]
-            .as_str()
-            .map(|path| path.trim().trim_end_matches('/'))
-            == Some("/workspace")
-    }) {
+    if projects.iter().any(is_workspace) {
         return false;
     }
     projects.push(json!({"remotePath": "/workspace", "label": label}));
@@ -319,6 +402,18 @@ mod tests {
 
     use super::*;
 
+    fn register_at(directory: &Path, alias: &str, label: &str) -> Result<bool, CommandError> {
+        super::register_at(directory, alias, label, None).map(|(changed, _)| changed)
+    }
+
+    fn unregister_at(directory: &Path, alias: &str) -> Result<bool, CommandError> {
+        super::unregister_at(
+            directory,
+            alias,
+            Some(DesktopDeclarationOwnership::Connection),
+        )
+    }
+
     struct Fixture(PathBuf);
 
     impl Fixture {
@@ -409,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn removal_retires_only_the_selected_alias_and_is_idempotent() {
+    fn removal_preserves_other_projects_and_is_idempotent() {
         let fixture = Fixture::new();
         let other = json!({"sshAlias": "spacesuit-example-review", "projects": [{"remotePath": "/workspace", "label": "Keep"}]});
         fs::write(fixture.path(), serde_json::to_vec(&json!({
@@ -421,7 +516,12 @@ mod tests {
             ]
         })).unwrap()).unwrap();
         assert!(unregister_at(&fixture.0, "spacesuit-example").unwrap());
-        assert_eq!(fixture.read()["remoteConnections"], json!([other]));
+        assert_eq!(
+            fixture.read()["remoteConnections"],
+            json!([
+                {"sshAlias": " spacesuit-example ", "projects": [{"remotePath": "/another-folder"}]}, other
+            ])
+        );
         assert_eq!(fixture.read()["sshConnectTimeoutSeconds"], 42);
         let bytes = fs::read(fixture.path()).unwrap();
         assert!(!unregister_at(&fixture.0, "spacesuit-example").unwrap());
@@ -452,6 +552,57 @@ mod tests {
                 {"sshAlias": "spacesuit-example-review", "projects": [{"remotePath": "/workspace", "label": "Review"}]}
             ])
         );
+    }
+
+    // TC-ACC-HOST-CONTROL-001: creation provenance determines the inverse;
+    // an existing manual declaration never becomes owned just by being reused.
+    #[test]
+    fn cleanup_uses_creation_ownership_and_preserves_legacy_declarations() {
+        for (initial, expected) in [
+            (
+                json!({"version": 1}),
+                DesktopDeclarationOwnership::Connection,
+            ),
+            (
+                json!({"remoteConnections": [{"sshAlias": "spacesuit-example", "projects": [{"remotePath": "/keep"}]}]}),
+                DesktopDeclarationOwnership::Workspace,
+            ),
+            (
+                json!({"remoteConnections": [{"sshAlias": "spacesuit-example", "projects": [{"remotePath": "/workspace", "label": "Manual"}]}]}),
+                DesktopDeclarationOwnership::Reused,
+            ),
+        ] {
+            let fixture = Fixture::new();
+            fs::write(fixture.path(), serde_json::to_vec(&initial).unwrap()).unwrap();
+            let (_, ownership) =
+                super::register_at(&fixture.0, "spacesuit-example", "Example", None).unwrap();
+            assert_eq!(ownership, expected);
+            let registered = fs::read(fixture.path()).unwrap();
+            assert!(!super::unregister_at(&fixture.0, "spacesuit-example", None).unwrap());
+            assert_eq!(fs::read(fixture.path()).unwrap(), registered);
+            assert_eq!(
+                super::register_at(&fixture.0, "spacesuit-example", "Renamed", Some(ownership))
+                    .unwrap(),
+                (false, ownership)
+            );
+            assert_eq!(fs::read(fixture.path()).unwrap(), registered);
+            assert_eq!(
+                super::unregister_at(&fixture.0, "spacesuit-example", Some(ownership)).unwrap(),
+                ownership != DesktopDeclarationOwnership::Reused
+            );
+            assert!(
+                !super::unregister_at(&fixture.0, "spacesuit-example", Some(ownership)).unwrap()
+            );
+            match ownership {
+                DesktopDeclarationOwnership::Connection => {
+                    assert_eq!(fixture.read()["remoteConnections"], json!([]))
+                }
+                DesktopDeclarationOwnership::Workspace => assert_eq!(fixture.read(), initial),
+                DesktopDeclarationOwnership::Reused => {
+                    assert_eq!(fs::read(fixture.path()).unwrap(), registered)
+                }
+            }
+        }
     }
 
     #[test]

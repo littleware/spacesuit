@@ -292,6 +292,7 @@ impl LaunchCommand {
             })
             .transpose()?;
         if prepared.configuration.network_control_enabled() {
+            desktop_ssh::reconcile();
             let controller = controller::ensure(
                 &prepared,
                 &overrides,
@@ -589,6 +590,7 @@ pub(crate) fn activate_prepared_project_locked(
     environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
     rebuild: bool,
 ) -> Result<LaunchedProject, CommandError> {
+    desktop_ssh::reconcile_locked(environment_set);
     if let Some(fresh) = &prepared.fresh {
         prepared = fresh.prepare()?;
     }
@@ -805,7 +807,7 @@ pub(super) fn activate_environment_clients(
         format!("{project} ({})", active.environment_instance_id().as_str())
     };
     active.register_remote_project(&process, &project_label)?;
-    super::desktop_project::register(desktop_ssh.host_alias(), &project_label)?;
+    super::desktop_project::register(desktop_ssh.host_alias(), &project_label, active)?;
     let (radio, remote_lifecycle) = match radio_preparation {
         RadioPreparation::Disabled => (
             RadioLaunchStatus::disabled(),
