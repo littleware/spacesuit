@@ -24,7 +24,7 @@ jobs:
   cargo:
     name: Cargo (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.package_precheck && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
