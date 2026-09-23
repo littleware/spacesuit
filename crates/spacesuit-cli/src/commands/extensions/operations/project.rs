@@ -300,7 +300,7 @@ fn stop_environment_with_control_plane(
         )?;
     }
     let mut provider = DockerFoundationProvider::new(record.target().clone());
-    if delete_claim.is_some() || state.lifecycle == LifecycleState::Failed {
+    if !fence_hub_route || state.lifecycle == LifecycleState::Failed {
         let resources = provider
             .observe_cleanup_resources(record.resources())
             .map_err(provider_failure)?;

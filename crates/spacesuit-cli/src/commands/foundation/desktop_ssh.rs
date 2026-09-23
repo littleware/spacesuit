@@ -11,7 +11,7 @@ use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     environment::EnvironmentInstanceId,
-    host_control::HostControlError,
+    host_control::{HostControlError, Id},
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
@@ -64,14 +64,7 @@ pub(crate) fn prepare_identity(
     environment_instance: &EnvironmentInstanceId,
     environment_id: &spacesuit_core::host_control::Id,
 ) -> Result<DesktopSshIdentity, CommandError> {
-    if project.is_empty()
-        || project.len() > 64
-        || !project
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    {
-        return Err(HostControlError::invalid("the Desktop SSH project name is invalid").into());
-    }
+    validate_project(project)?;
     let home = dirs::home_dir()
         .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
     let ssh = home.join(".ssh");
@@ -90,6 +83,98 @@ pub(crate) fn prepare_identity(
         directory,
         public_key: format!("{public_key}\n").into_bytes(),
     })
+}
+
+fn validate_project(project: &str) -> Result<(), CommandError> {
+    if project.is_empty()
+        || project.len() > 64
+        || !project
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(HostControlError::invalid("the Desktop SSH project name is invalid").into());
+    }
+    Ok(())
+}
+
+pub(crate) fn unregister(
+    project: &Id,
+    environment_instance: &EnvironmentInstanceId,
+    environment_id: &Id,
+) -> Result<(), CommandError> {
+    let home = dirs::home_dir()
+        .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
+    let ssh = home.join(".ssh");
+    existing_directory(&ssh)?;
+    let codex_home = super::desktop_project::codex_home()?;
+    existing_directory(&codex_home)?;
+    if unregister_at(
+        &ssh.join("spacesuit"),
+        &codex_home.join("codex-app"),
+        project,
+        environment_instance,
+        environment_id,
+    )? {
+        let (_, alias) = identity_names(project.as_str(), environment_instance, environment_id);
+        eprintln!(
+            "Removed SSH and Desktop setup registrations for {alias}. If Desktop still shows this environment, remove its saved connection and project there; setup cleanup does not unpin tasks."
+        );
+    }
+    Ok(())
+}
+
+fn unregister_at(
+    directory: &Path,
+    desktop_directory: &Path,
+    project: &Id,
+    environment_instance: &EnvironmentInstanceId,
+    environment_id: &Id,
+) -> Result<bool, CommandError> {
+    validate_project(project.as_str())?;
+    let (key_id, alias) = identity_names(project.as_str(), environment_instance, environment_id);
+    if key_id.contains(':') {
+        return Err(HostControlError::invalid("the SSH identity filename is unsafe").into());
+    }
+    existing_directory(directory)?;
+    let path = directory.join(format!("{key_id}.conf"));
+    let previous = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)?;
+    if let Some(bytes) = &previous {
+        let selector = read_selector(bytes)?;
+        let text = std::str::from_utf8(bytes).map_err(|_| ssh_io("SSH configuration decoding"))?;
+        let hosts = text
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                fields
+                    .next()
+                    .filter(|field| field.eq_ignore_ascii_case("Host"))?;
+                Some(fields.collect::<Vec<_>>())
+            })
+            .collect::<Vec<_>>();
+        if selector.as_ref().is_none_or(|selector| {
+            selector.project_id != *project
+                || selector.environment_id != *environment_id
+                || selector.session != *environment_instance
+        }) || hosts != vec![vec![alias.as_str()]]
+        {
+            return Err(HostControlError::invalid(
+                "the SSH registration no longer belongs to the selected environment",
+            )
+            .into());
+        }
+    }
+    let changed = super::desktop_project::unregister_at(desktop_directory, &alias)?;
+    if previous.is_some() {
+        // Keep the alias until the declaration is removed, so a failure can
+        // retry with the same ownership proof. Do not delete an intervening edit.
+        if read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? != previous {
+            return Err(
+                HostControlError::invalid("the SSH registration changed during cleanup").into(),
+            );
+        }
+        remove_owned_file(&path)?;
+    }
+    Ok(changed || previous.is_some())
 }
 
 fn identity_names(
@@ -481,6 +566,16 @@ pub(super) fn ensure_directory(path: &Path, private: bool) -> Result<(), Command
     Ok(())
 }
 
+pub(super) fn existing_directory(path: &Path) -> Result<bool, CommandError> {
+    match optional_metadata(path)? {
+        None => Ok(false),
+        Some(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
+        Some(_) => {
+            Err(HostControlError::invalid("an SSH or Desktop directory path is unsafe").into())
+        }
+    }
+}
+
 pub(super) fn read_regular_file(
     path: &Path,
     maximum: u64,
@@ -571,9 +666,165 @@ fn set_private_permissions(_path: &Path, _mode: u32) -> Result<(), CommandError>
 
 #[cfg(test)]
 mod tests {
-    use spacesuit_core::{environment::EnvironmentInstanceId, host_control::Id};
+    use spacesuit_core::environment::derive_environment_id;
 
-    use super::identity_names;
+    use super::*;
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = env::temp_dir().join(format!(
+                "spacesuit-ssh-cleanup-{}",
+                random_suffix().unwrap()
+            ));
+            fs::create_dir(&root).unwrap();
+            fs::create_dir(root.join("ssh")).unwrap();
+            fs::create_dir(root.join("codex-app")).unwrap();
+            Self(root)
+        }
+
+        fn selector(&self, session: EnvironmentInstanceId) -> ConnectionSelector {
+            ConnectionSelector::new(
+                &self.0,
+                Id::new("project-a").unwrap(),
+                Id::new(derive_environment_id("project-a", &session).unwrap()).unwrap(),
+                session,
+            )
+            .unwrap()
+        }
+
+        fn declare(&self, selector: &ConnectionSelector) -> PathBuf {
+            let (key, alias) = identity_names(
+                selector.project_id.as_str(),
+                &selector.session,
+                &selector.environment_id,
+            );
+            let path = self.0.join("ssh").join(format!("{key}.conf"));
+            fs::write(&path, registration_text(selector)).unwrap();
+            fs::write(self.0.join("codex-app/config.json"), serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "remoteConnections": [{"sshAlias": alias, "projects": [{"remotePath": "/workspace"}]}]
+            })).unwrap()).unwrap();
+            path
+        }
+
+        fn remove(&self, selector: &ConnectionSelector) -> Result<bool, CommandError> {
+            unregister_at(
+                &self.0.join("ssh"),
+                &self.0.join("codex-app"),
+                &selector.project_id,
+                &selector.session,
+                &selector.environment_id,
+            )
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    fn registration_text(selector: &ConnectionSelector) -> String {
+        format!(
+            "{CONNECTION_PREFIX}{}\nHost {}\n",
+            selector.encode().unwrap(),
+            selector_alias(selector)
+        )
+    }
+
+    // TC-ACC-HOST-CONTROL-001: cleanup uses retained ownership, not a live SSH
+    // connection, and preserves other sessions and reusable key material.
+    #[test]
+    fn cleanup_preserves_other_sessions_and_keys_and_repeats_without_files() {
+        let fixture = Fixture::new();
+        let default = fixture.selector(EnvironmentInstanceId::default());
+        let other = fixture.selector(EnvironmentInstanceId::new("review").unwrap());
+        let other_path = fixture.declare(&other);
+        let selected_path = fixture.declare(&default);
+        let key = fixture.0.join("ssh/project-a.key");
+        fs::write(&key, b"reusable test identity").unwrap();
+        assert!(fixture.remove(&default).unwrap());
+        assert!(!selected_path.exists());
+        assert_eq!(
+            fs::read_to_string(&other_path).unwrap(),
+            registration_text(&other)
+        );
+        assert_eq!(fs::read(&key).unwrap(), b"reusable test identity");
+        assert!(!fixture.remove(&default).unwrap());
+        assert!(fixture.remove(&other).unwrap());
+        assert!(!other_path.exists());
+    }
+
+    #[test]
+    fn cleanup_resumes_after_either_registration_is_already_absent() {
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let path = fixture.declare(&selected);
+        super::super::desktop_project::unregister_at(
+            &fixture.0.join("codex-app"),
+            &selector_alias(&selected),
+        )
+        .unwrap();
+        assert!(fixture.remove(&selected).unwrap());
+        assert!(!path.exists());
+        let path = fixture.declare(&selected);
+        fs::remove_file(path).unwrap();
+        assert!(fixture.remove(&selected).unwrap());
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixture.0.join("codex-app/config.json")).unwrap())
+                .unwrap();
+        assert_eq!(config["remoteConnections"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn mismatched_or_unsafe_registration_preserves_both_files() {
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let other = fixture.selector(EnvironmentInstanceId::new("other").unwrap());
+        let path = fixture.declare(&selected);
+        let config_path = fixture.0.join("codex-app/config.json");
+        let config = fs::read(&config_path).unwrap();
+        for text in [
+            registration_text(&other),
+            format!("{}Host unrelated\n", registration_text(&selected)),
+            format!("Host {}\n", selector_alias(&selected)),
+        ] {
+            fs::write(&path, &text).unwrap();
+            assert!(fixture.remove(&selected).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+            assert_eq!(fs::read(&config_path).unwrap(), config);
+        }
+        fs::write(&path, registration_text(&selected)).unwrap();
+        fs::write(&config_path, b"invalid configuration").unwrap();
+        assert!(fixture.remove(&selected).is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            registration_text(&selected)
+        );
+        assert_eq!(fs::read(&config_path).unwrap(), b"invalid configuration");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_rejects_linked_registration_and_directories() {
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let path = fixture.declare(&selected);
+        let outside = fixture.0.join("keep.conf");
+        fs::rename(&path, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        assert!(fixture.remove(&selected).is_err());
+        assert_eq!(
+            fs::read_to_string(&outside).unwrap(),
+            registration_text(&selected)
+        );
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(fixture.0.join("ssh")).unwrap();
+        std::os::unix::fs::symlink(&fixture.0, fixture.0.join("ssh")).unwrap();
+        assert!(fixture.remove(&selected).is_err());
+    }
 
     #[test]
     fn default_ssh_names_are_readable_and_named_instances_are_disjoint() {
@@ -602,5 +853,139 @@ mod tests {
         assert_ne!(isolated, other);
         assert_eq!(isolated.0, "env-review-a");
         assert_eq!(isolated.1, "spacesuit-project-a-review-a");
+    }
+
+    // TC-ACC-HOST-CONTROL-001: use one explicitly supplied disposable project,
+    // local image and CLI binary. Never import its project into Desktop.
+    #[test]
+    #[ignore = "requires SPACESUIT_DESKTOP_CLEANUP_PROJECT and SPACESUIT_DESKTOP_CLEANUP_EXE"]
+    fn native_removal_retires_registrations_after_stop_component_and_external_deletion() {
+        use spacesuit_core::{configuration::ConfigurationDocument, operations::OperationsStore};
+
+        let root = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_PROJECT").unwrap());
+        let executable = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_EXE").unwrap());
+        let configuration =
+            ConfigurationDocument::from_path(root.join(".devcontainer/spacesuit.yaml")).unwrap();
+        assert!(!configuration.radio_enabled());
+        let project = Id::new(configuration.project_id()).unwrap();
+        let session = EnvironmentInstanceId::default();
+        let environment =
+            Id::new(derive_environment_id(project.as_str(), &session).unwrap()).unwrap();
+        let selector =
+            ConnectionSelector::new(&root, project.clone(), environment.clone(), session.clone())
+                .unwrap();
+        let store = OperationsStore::for_current_user().unwrap();
+        let ssh_path = dirs::home_dir()
+            .unwrap()
+            .join(".ssh/spacesuit")
+            .join(format!("{project}.conf"));
+        let fixture = Fixture::new();
+        let config_path = fixture.0.join("codex-app/config.json");
+        let cli = |arguments: &[&str]| {
+            let output = std::process::Command::new(&executable)
+                .args(arguments)
+                .env("CODEX_HOME", &fixture.0)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "native operation {arguments:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        for mode in ["full", "component", "external"] {
+            assert!(
+                store
+                    .read_environment(&project, &environment)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                !ssh_path.exists(),
+                "the fixture must not replace an existing SSH alias"
+            );
+            let active = crate::commands::runtime::activate_persistent_for_project_instance_with_configuration(
+                &root, configuration.clone(), &session, false, None,
+            ).unwrap();
+            let container = active.resources.container_name.clone();
+            drop(active);
+            fixture.declare(&selector);
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&ssh_path)
+                .unwrap()
+                .write_all(registration_text(&selector).as_bytes())
+                .unwrap();
+            let config_before = fs::read(&config_path).unwrap();
+
+            cli(&[
+                "remove",
+                "--project",
+                project.as_str(),
+                "--dry-run",
+                "--format",
+                "json",
+            ]);
+            assert_eq!(
+                fs::read_to_string(&ssh_path).unwrap(),
+                registration_text(&selector)
+            );
+            assert_eq!(fs::read(&config_path).unwrap(), config_before);
+            if mode == "external" {
+                let output = std::process::Command::new("docker")
+                    .args(["container", "rm", "--force", &container])
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "owned fixture container deletion failed"
+                );
+            } else {
+                cli(&["stop", "--project", project.as_str(), "--format", "json"]);
+                assert_eq!(
+                    fs::read_to_string(&ssh_path).unwrap(),
+                    registration_text(&selector)
+                );
+                assert_eq!(fs::read(&config_path).unwrap(), config_before);
+                if mode == "component" {
+                    cli(&[
+                        "remove",
+                        "--project",
+                        project.as_str(),
+                        "--component",
+                        "compute",
+                        "--component",
+                        "workspace",
+                        "--component",
+                        "codex-session",
+                        "--yes",
+                        "--format",
+                        "json",
+                    ]);
+                    assert!(ssh_path.is_file());
+                    assert_eq!(fs::read(&config_path).unwrap(), config_before);
+                }
+            }
+            cli(&[
+                "remove",
+                "--project",
+                project.as_str(),
+                "--yes",
+                "--format",
+                "json",
+            ]);
+            assert!(!ssh_path.exists());
+            let config: serde_json::Value =
+                serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+            assert_eq!(config["remoteConnections"], serde_json::json!([]));
+            assert!(
+                store
+                    .read_environment(&project, &environment)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 }

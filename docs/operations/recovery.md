@@ -79,6 +79,22 @@ separate aliases and project entries. Unsupported or invalid configuration is
 reported without overwriting it. Existing projectless tasks keep their original
 checkouts and client grouping; registration does not relocate or reassign them.
 
+Full `spacesuit remove --project NAME` also removes that environment's generated
+SSH alias and Desktop setup declaration. It works after the container has
+already been deleted through Docker; repeat the same command if registration
+cleanup reports a failure. Stop, dry run and component-only removal retain
+these registrations so the environment can be reused. Other projects and named
+sessions are separate; add `--session NAME` to select a named environment.
+
+Desktop keeps imported connections, projects and task pins separately from the
+setup file. Its current importer does not remove them when a declaration is
+deleted. Remove the obsolete connection in Desktop's connection settings and
+remove the saved project using its three-dot menu, **Remove**. Removing a
+declaration prevents later setup imports from adding it again. If an orphaned
+task cannot be unpinned because its host no longer exists, that is an upstream
+Desktop limitation; Spacesuit does not rewrite private app state or report the
+pin as removed. See [Desktop troubleshooting](https://learn.chatgpt.com/docs/reference/troubleshooting).
+
 To continue an existing task from the official terminal client, open its task
 picker and select the task:
 
