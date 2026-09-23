@@ -202,6 +202,10 @@ The WP-021 plan defines the complete retained-state and rollback policy.
     authorization. Advancing runtime observations alone does not establish a
     failed or interrupted turn. Invalidate superseded pending interactions;
     recovery itself never sends an interrupt.
+    A refreshed plan or driver observation does not revoke observation of the
+    exact already-dispatched turn proven by the authoritative app-server.
+    Recover that turn and its result without replay. This exception grants no
+    authority to other queued, attachment-pending or uncertain commands.
 16. Download inbound provider files only in the Hub with provider credentials.
     Pin hosts and redirects, stream through existing limits, sniff media type,
     normalize metadata, assign random owned names, hash bytes, prohibit

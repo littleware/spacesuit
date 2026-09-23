@@ -83,6 +83,10 @@ automated_by: []
   active turn continues across those reconnects without `turn/start` or
   `turn/interrupt`; superseded pending interactions cannot authorize a reply.
   Missing terminal/active proof remains visibly uncertain without replay.
+  Include refreshed plan and driver-compatibility observations on the verified
+  same route: the proven dispatched turn remains observable and its terminal
+  result is delivered. Other waiting work must not inherit refreshed authority;
+  reject its dispatch and retain the original durable state.
 
 - On a ready shared environment, make a retained thread read/resume return a
   valid correlated upstream rejection while another task remains usable.

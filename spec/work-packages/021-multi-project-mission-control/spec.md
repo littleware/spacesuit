@@ -34,6 +34,14 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+## Issue 113 retained-result recovery correction (2026-09-22)
+
+Given an authenticated same-route reconnect proves the exact previously
+dispatched turn, when its plan or driver observation has refreshed, then keep
+observing that turn and deliver its proven result without replay or interrupt.
+This recovery does not authorize any other waiting command under changed
+authority. Preserve exact provider, project, environment and thread ownership.
+
 ## Context and problem statement
 
 The first Radio implementation proved real Slack-to-Codex control and manual
