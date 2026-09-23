@@ -1873,6 +1873,7 @@ impl DockerFoundationProvider {
         }
         self.observe_admission_supervisor(&observed, &pending.request)?;
         let host_gateway = self.observe_host_gateway(&observed)?;
+        let bridge_gateway = self.observe_bridge_gateway(&pending.expected)?;
         let radio_hub_attachment = if pending
             .request
             .plans
@@ -1887,6 +1888,7 @@ impl DockerFoundationProvider {
         let expected_program = compile_nftables_program(
             &pending.request,
             host_gateway,
+            bridge_gateway,
             radio_hub_attachment.as_ref(),
         )?;
         let observed_kernel =
@@ -5335,6 +5337,7 @@ done
 
         self.observe_admission_supervisor(resources, request)?;
         let host_gateway = self.observe_host_gateway(resources)?;
+        let bridge_gateway = self.observe_bridge_gateway(expected)?;
         let table_exists = self.network_table_exists(expected, request)?;
         let radio_hub_attachment = match compiled_private_control_ingress(
             &request.plans.policy.private_control_ingress,
@@ -5346,7 +5349,12 @@ done
             None if resources.private_control_ingress.is_none() => None,
             None => return Err(provider_contract()),
         };
-        let rules = compile_nftables_program(request, host_gateway, radio_hub_attachment.as_ref())?;
+        let rules = compile_nftables_program(
+            request,
+            host_gateway,
+            bridge_gateway,
+            radio_hub_attachment.as_ref(),
+        )?;
         let existing_kernel_digest = if table_exists && !started_here {
             self.inspect_matching_network_program(expected, request, &rules)?
         } else {
@@ -8046,6 +8054,18 @@ done
         }
     }
 
+    fn observe_bridge_gateway(
+        &mut self,
+        expected: &ExpectedWorkspace,
+    ) -> Result<std::net::Ipv4Addr, ProviderFailure> {
+        let expected = expected.network.as_ref().ok_or_else(provider_contract)?;
+        let observed = self
+            .observe_network(&expected.name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        expected.bridge_gateway(&observed)
+    }
+
     fn observe_host_gateway(
         &mut self,
         resources: &DockerResourceSet,
@@ -10496,6 +10516,7 @@ fn compiled_private_control_ingress(
 fn compile_nftables_program(
     request: &EnsureNetworkedWorkspaceRequest,
     host_gateway: std::net::Ipv4Addr,
+    bridge_gateway: std::net::Ipv4Addr,
     radio_hub_attachment: Option<&RadioHubAttachment>,
 ) -> Result<CompiledNftablesProgram, ProviderFailure> {
     let expected_private_control = request.plans.policy.private_control_ingress.as_slice();
@@ -10637,6 +10658,7 @@ fn compile_nftables_program(
     append_input_filter_rules(
         &mut program,
         host_gateway,
+        bridge_gateway,
         &realized_private_control_ingress,
         &request.plans.publications.requests,
     )?;
@@ -10671,6 +10693,7 @@ fn compile_nftables_program(
 fn append_input_filter_rules(
     program: &mut String,
     host_gateway: std::net::Ipv4Addr,
+    bridge_gateway: std::net::Ipv4Addr,
     private_control: &[RealizedPrivateControlIngress],
     publications: &[spacesuit_core::network_control::RequestedPublication],
 ) -> Result<(), ProviderFailure> {
@@ -10689,17 +10712,22 @@ fn append_input_filter_rules(
         )
         .expect("writing a string cannot fail");
     }
+    // Published host traffic can be translated through the owned bridge rather
+    // than the separate address used to reach host policy services.
+    let host_sources = BTreeSet::from([host_gateway, bridge_gateway]);
     for publication in publications {
         let protocol = match publication.protocol {
             PublicationProtocol::Tcp => "tcp",
             PublicationProtocol::Udp => "udp",
         };
-        writeln!(
-            program,
-            "add rule inet spacesuit input_filter ip saddr {host_gateway} {protocol} dport {} accept",
-            publication.environment_port,
-        )
-        .expect("writing a string cannot fail");
+        for source in &host_sources {
+            writeln!(
+                program,
+                "add rule inet spacesuit input_filter ip saddr {source} {protocol} dport {} accept",
+                publication.environment_port,
+            )
+            .expect("writing a string cannot fail");
+        }
     }
     Ok(())
 }
@@ -11861,6 +11889,32 @@ impl ExpectedWorkspace {
 }
 
 impl ExpectedNetwork {
+    fn bridge_gateway(
+        &self,
+        observed: &NetworkObservation,
+    ) -> Result<std::net::Ipv4Addr, ProviderFailure> {
+        if !self.structure_matches(observed, false) {
+            return Err(provider_contract());
+        }
+        // Structure verification proves exactly one provider-owned /28 subnet.
+        let config = &observed.ipam.config[0];
+        let subnet = config
+            .subnet
+            .strip_suffix("/28")
+            .ok_or_else(provider_contract)?
+            .parse::<std::net::Ipv4Addr>()
+            .map_err(|_| provider_contract())?;
+        let gateway = config
+            .gateway
+            .parse::<std::net::Ipv4Addr>()
+            .map_err(|_| provider_contract())?;
+        let network = u32::from(subnet);
+        if !(network + 1..network + 15).contains(&u32::from(gateway)) {
+            return Err(provider_contract());
+        }
+        Ok(gateway)
+    }
+
     fn structure_matches(&self, observed: &NetworkObservation, exact_creation: bool) -> bool {
         // An ordinary network belongs to the workspace, not to a particular
         // launch or replaceable compute template. Strong mode keeps its full
@@ -15622,6 +15676,8 @@ struct NetworkIpamObservation {
 #[serde(rename_all = "PascalCase")]
 struct NetworkIpamConfigObservation {
     subnet: String,
+    #[serde(default)]
+    gateway: String,
 }
 
 #[derive(Deserialize)]
@@ -16826,6 +16882,7 @@ mod tests {
             ipam: NetworkIpamObservation {
                 config: vec![NetworkIpamConfigObservation {
                     subnet: owned_network_subnet(&expected_network.name, 0),
+                    gateway: String::new(),
                 }],
             },
             labels: expected_network.labels.clone(),
@@ -17914,19 +17971,73 @@ mod tests {
         };
         let desktop =
             spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh().unwrap();
-        let mut program = String::new();
+        for bridge_gateway in ["198.18.1.1", "192.168.65.254"] {
+            let mut program = String::new();
+            super::append_input_filter_rules(
+                &mut program,
+                "192.168.65.254".parse().unwrap(),
+                bridge_gateway.parse().unwrap(),
+                std::slice::from_ref(&realized),
+                std::slice::from_ref(&desktop),
+            )
+            .unwrap();
+            let expected: BTreeSet<_> = ["198.18.1.14", "192.168.65.254", bridge_gateway]
+                .into_iter()
+                .map(|source| {
+                    format!("add rule inet spacesuit input_filter ip saddr {source} tcp dport 2222 accept")
+                })
+                .collect();
+            assert_eq!(program.lines().count(), expected.len());
+            assert_eq!(
+                program.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+                expected
+            );
+        }
+        let mut no_publication = String::new();
         super::append_input_filter_rules(
-            &mut program,
+            &mut no_publication,
+            "192.168.65.254".parse().unwrap(),
             "198.18.1.1".parse().unwrap(),
-            std::slice::from_ref(&realized),
-            std::slice::from_ref(&desktop),
+            &[],
+            &[],
         )
         .unwrap();
-
-        assert!(program.contains("input_filter ip saddr 198.18.1.14 tcp dport 2222 accept"));
-        assert!(program.contains("input_filter ip saddr 198.18.1.1 tcp dport 2222 accept"));
-        assert!(!program.contains("input_filter tcp dport 2222 accept"));
+        assert!(no_publication.is_empty());
         realized.validate_against(&route).unwrap();
+    }
+
+    #[test]
+    fn publication_gateway_requires_a_usable_address_on_the_verified_owned_network() {
+        let (_, _, _, _, network_output) = recorded_resources();
+        let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        let expected = super::ExpectedNetwork {
+            name: network.name.clone(),
+            restricted: None,
+            labels: network.labels.clone(),
+        };
+        // Missing gateway evidence is rejected even though ordinary inspection
+        // can read a network that has no publication gateway.
+        assert!(expected.bridge_gateway(&network).is_err());
+        let subnet = network.ipam.config[0].subnet.split_once('/').unwrap().0;
+        let subnet = u32::from(subnet.parse::<std::net::Ipv4Addr>().unwrap());
+        for offset in [0, 1, 7, 13, 15, 16] {
+            let gateway = std::net::Ipv4Addr::from(subnet + offset);
+            network.ipam.config[0].gateway = gateway.to_string();
+            let result = expected.bridge_gateway(&network);
+            assert_eq!(result.is_ok(), (1..15).contains(&offset), "{gateway}");
+            if let Ok(observed) = result {
+                assert_eq!(observed, gateway);
+            }
+        }
+        for gateway in ["not-an-address", "::1", "192.168.65.254"] {
+            network.ipam.config[0].gateway = gateway.to_owned();
+            assert!(expected.bridge_gateway(&network).is_err(), "{gateway}");
+        }
+        network.ipam.config[0].gateway = std::net::Ipv4Addr::from(subnet + 1).to_string();
+        network
+            .labels
+            .insert(super::LABEL_OWNER.to_owned(), "another-owner".to_owned());
+        assert!(expected.bridge_gateway(&network).is_err());
     }
 
     #[test]

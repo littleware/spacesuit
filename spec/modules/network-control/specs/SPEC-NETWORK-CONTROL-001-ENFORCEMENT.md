@@ -7,7 +7,7 @@ status: draft
 module: network-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 implements: [FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS, FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH, NFR-PLATFORM-REL-001, NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-001]
 interfaces:
   provides: [IFC-NETWORK-CONTROL-ENFORCEMENT-001]
@@ -168,7 +168,11 @@ policy gateway and resolver processes.
     health observation, and probe suite.
 15. Allocate user-declared service publications race-safely. Reject
     unacknowledged non-loopback binds, fail fixed-port conflicts without
-    substitution, and retry collisions only for automatic allocation. Never
+    substitution, and retry collisions only for automatic allocation. Derive
+    exact host-publication source addresses from the current host-service and
+    verified owned-network gateway observations; do not assume they coincide.
+    Restrict those sources to the declared ports and bind the realized rules
+    through fresh kernel-program inspection. Never
     publish an app-server port or publish the environment's restricted Radio
     session to the host or public network. The installation-scoped Hub reaches
     that session only on the private environment control network with its

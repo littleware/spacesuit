@@ -5,7 +5,7 @@ title: Network control
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 modules_touched: [network-control, host-control, configuration-policy, backend-docker]
 interfaces_touched: [IFC-BACKEND-DOCKER-PROVIDER-001, IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001]
 requirements_impacted:
@@ -180,6 +180,21 @@ The private native network-controller compatibility version advances to 1.7 so
 the existing managed replacement path retires a resident that still implements
 the fixed-count check. No public command, service, store or dependency is added.
 Physical Mac replay remains unproven until rerun on that host.
+
+## Issue 113 host publication correction (2026-09-22)
+
+An exact configured host publication must remain reachable when the runtime's
+host-service address differs from its bridge gateway. Inspect the verified
+owned Docker network's gateway instead of assuming both addresses coincide.
+Permit only these exact host sources on the declared publication ports; retain
+the independent exact private Hub source, all default-drop rules and the
+existing outbound resolver/gateway destination. Missing or invalid owned-network
+gateway evidence cannot open admission. Fresh inspection and the existing
+kernel-program digest bind the realized addresses without a new public field.
+
+Advance the private native controller compatibility version to 1.8 so launch
+replaces a resident using the incorrect publication rules and obtains fresh
+admission. This adds no service, store, dependency or public contract.
 
 ## Dependencies and gate
 

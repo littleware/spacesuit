@@ -5,7 +5,7 @@ title: Network control
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-22'
 plan_ref: spec/work-packages/010-network-control/plan.md
 ---
 
@@ -117,3 +117,19 @@ plan_ref: spec/work-packages/010-network-control/plan.md
 - Definition of done:
   - Default-deny admission accepts valid discovered runtime layouts and still rejects an ungoverned or changed path. No fixed interface name/count, new public receipt field, service, store or dependency is introduced; physical Mac replay remains explicitly unproven here.
 - Result: Source correction, focused cases, Windows live strong-mode replay, workspace tests and strict Clippy pass on 2026-09-21. Committed-source validation and the focused merge follow; consolidated native installation and physical Mac replay remain separate. See spec/reports/work-packages/WP-010/result.md.
+
+### T008 - Discover the owned host-publication source
+- Depends on: ["T007"]
+- Impacts:
+  - Requirements: ["FR-NETWORK-CONTROL-003-INGRESS", "FR-NETWORK-CONTROL-004-HEALTH"]
+  - Specs: ["SPEC-NETWORK-CONTROL-001-ENFORCEMENT"]
+  - Interfaces: ["IFC-NETWORK-CONTROL-ENFORCEMENT-001"]
+  - Tests: ["TC-CON-NETWORK-CONTROL-001", "TC-ACC-NETWORK-CONTROL-001"]
+- Steps:
+  1. Validate the bounded correction against the accepted package and G4 baseline.
+  2. Inspect and validate the owned network gateway, compile exact publication sources independently of outbound host services, and replace old resident controllers through the existing lifecycle.
+  3. Prove distinct and identical source addresses, invalid gateway rejection, exact port/source restrictions, and fresh program binding. Replay public launch, authenticated SSH, allow/deny probes and retained restart on the owned Windows fixture.
+  4. Complete package checks and committed validation, record concise results, remove exact test resources, and merge the focused PR. Report physical Mac replay separately.
+- Definition of done:
+  - Configured publications work when the observed bridge and host-service addresses differ, while undeclared sources and ports remain denied.
+- Result: Source correction, Windows/Linux unit checks, Windows public launch/SSH/model execution and retained restart, and the complete live network policy suite pass. Final committed validation and merge are recorded in the focused PR; physical Mac replay remains separate.
