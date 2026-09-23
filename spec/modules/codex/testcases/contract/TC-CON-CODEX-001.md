@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-23'
 level: contract
 verifies: [FR-CODEX-001-PAIR, FR-CODEX-002-REMOTE, FR-CODEX-003-INTERACTIVE, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, IFC-CODEX-SESSION-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CODEX-001-SESSION]
@@ -83,6 +83,12 @@ automated_by: []
    and reconnect to a retained container with a large developed workspace.
    Unrelated filesystem changes must not affect inspection or trigger workspace
    enumeration; retain the same container and workspace.
+8. Through the public managed native connection, exercise official new, explicit
+   resume, interactive `/resume`, and fork with the qualified client/runtime.
+   Verify saved task permissions remain authoritative, an active command
+   completes once on the same app-server, and a subsequent prompt has a visible
+   result. Spacesuit supplies no native approval or sandbox override. Explicit
+   user options remain literal, and the outer containment plan stays unchanged.
 
 Verify the native Remote bootstrap against the exact qualified project schema:
 repeated launch preserves one project's ID, name, and sole `/workspace` root;

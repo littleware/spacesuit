@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-23'
 implements:
 - FR-CODEX-001-PAIR
 - FR-CODEX-002-REMOTE
@@ -120,6 +120,10 @@ project data of record.
    only if the handshake/content rule selects it.
 5. Pass unknown Codex arguments byte-for-byte unless they conflict with the
    protected fields or a documented accepted-compatibility rule.
+   The native Remote invocation does not inject approval or sandbox overrides.
+   Official new, resume, interactive `/resume`, and fork retain server/task
+   permission semantics within the unchanged outer Spacesuit plan; explicit
+   user arguments remain upstream-owned and literal.
 6. Preserve official CLI and Desktop new, resume, fork, reconnect, interrupt, concurrent,
    approval, attachment, slash-command, MCP, skill, hook, shell, Git, search,
    status-line, and subagent behavior required by the production contract and

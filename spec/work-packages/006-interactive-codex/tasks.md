@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-23'
 plan_ref: spec/work-packages/006-interactive-codex/plan.md
 ---
 
@@ -137,3 +137,20 @@ Completed 2026-09-09 through PR 83. Native startup, one diagnostic model
      replacement container or bulk filesystem evidence is needed.
 - Definition of done:
   - retained-container reconnect and the direct runtime tests pass without replacing the workspace.
+
+### T007 - Restore managed Remote resume
+
+- Depends on: [T006]
+- Impacts:
+  - Requirements: [FR-CODEX-003-INTERACTIVE]
+  - Tests: [TC-CON-CODEX-001]
+- Steps:
+  1. Remove the injected native permission override for all managed Remote entry paths.
+  2. Exercise official new, explicit resume, interactive `/resume`, and fork;
+     retain saved permissions and observe active work finish once and a follow-up result.
+  3. Run package acceptance and trusted specification validation, record concise
+     exact-version evidence, and remove only the task's disposable resources.
+- Definition of done:
+  - the managed native path preserves official task behavior without an injected
+    permission policy, replacement compute, or app-server restart; physical Mac
+    replay remains explicitly unclaimed until performed there.

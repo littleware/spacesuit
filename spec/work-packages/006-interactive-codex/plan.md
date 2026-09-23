@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-09-23'
 spec_ref: spec/work-packages/006-interactive-codex/spec.md
 requirements_impacted:
 - FR-CODEX-001-PAIR
@@ -23,6 +23,23 @@ rollout_strategy: staged
 ---
 
 # Implementation plan: Interactive Codex foundation
+
+## 2026-09-23 managed Remote resume correction
+
+Remove the unconditional permission override in the existing Docker provider's
+native Remote invocation. Do not special-case command arguments: interactive
+`/resume` uses the same initial client options. Source-qualify the official
+0.155.1 startup and interactive resume checks, then exercise the public managed
+connection using that native client against one disposable local environment.
+Verify new task, explicit resume, interactive resume, fork, saved permissions,
+active-work continuity and a subsequent result. Record the exact native/runtime
+versions and distinguish Windows evidence from the owner's physical Mac cell.
+Retain the existing outer policy and user argument handling. Run the package
+Cargo checks and trusted specification validation. Remove only the disposable
+environment and qualification artifacts; leave the owner's existing work alone.
+The footprint is one existing production Rust file and directly affected
+canonical artifacts. There is no new runtime component or migration; rollback
+uses the previous native Spacesuit package.
 
 ## 2026-09-21 retained-runtime correction
 
