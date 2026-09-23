@@ -5,7 +5,7 @@ title: macOS conformance and distribution
 status: draft
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-22'
+updated: '2026-09-23'
 spec_ref: spec/work-packages/014-macos-conformance/spec.md
 requirements_impacted:
 - FR-PLATFORM-002-PLATFORM
@@ -34,6 +34,16 @@ rollout_strategy: big-bang
 Deliver the package outcome through contract fixtures, negative tests, and the exact package-cell evidence scope. Generate Bash/Zsh completion from the command registry, route Finder-originated paths through the typed path pipeline, and bind Developer ID, notarization, stapling, Gatekeeper, install/update, and owned-only uninstall receipts to each package artifact.
 
 ## Architecture and design
+
+### Issue 113 package-smoke cleanup correction (2026-09-23)
+
+Under existing T003, correct only `tests/platform/macos/package-smoke.sh`:
+retry normal DMG detach at most three times, remove scratch only after success,
+and otherwise retain the mount and report cleanup failure. Preserve any earlier
+test failure. This fixes the physical replay's cleanup error without changing
+the product or package trust policy. Validate shell syntax, run the existing
+hosted package precheck on both architectures, and record the exact outcomes
+in the existing WP-014 report and pull request. No new harness or dependency.
 
 ### System-level impacts
 
