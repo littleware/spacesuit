@@ -194,8 +194,7 @@ PY
 chmod 0644 "$root/release-manifest.json"
 
 dmg="$output/$name.dmg"
-hdiutil create -volname Spacesuit -srcfolder "$root" -format UDZO "$dmg" >&2 ||
-  fail "hdiutil create failed (exit $?); staged package retained at $root"
+hdiutil create -quiet -volname Spacesuit -srcfolder "$root" -format UDZO "$dmg"
 
 if [[ $unsigned_precheck == false ]]; then
   codesign --force --timestamp --sign "$signing_identity" "$dmg"
