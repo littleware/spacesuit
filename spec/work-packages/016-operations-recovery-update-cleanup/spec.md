@@ -557,6 +557,10 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
+- `FR-HOST-CONTROL-004-DURABILITY`, `SPEC-HOST-CONTROL-001-OPERATIONS` and
+  `TC-ACC-HOST-CONTROL-001`: include owned native client registration cleanup
+  in full removal, with retry and preservation boundaries and explicit Desktop
+  cache limitations.
 - `SPEC-HOST-CONTROL-001-OPERATIONS` and `TC-CON-HOST-CONTROL-001`: clarify retention of known partial resource proof and ownership-proven retry/stop/removal for the issue 113 correction.
 - Package-local automation is added only for the direct obligations: TC-ACC-HOST-CONTROL-001, TC-CON-HOST-CONTROL-001, TC-CON-PLATFORM-001, TC-PERF-PLATFORM-002, TC-SEC-PLATFORM-005, TC-SEC-PLATFORM-007. Other canonical TESTCASE linkage remains with WP-017.
 - Predecessor TESTCASE artifacts and reports remain unchanged; this package records only its direct test outcomes.
