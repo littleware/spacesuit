@@ -47,6 +47,41 @@ not a second host-controller subsystem.
 
 ## Architecture and design
 
+### Automatic registration retirement (2026-09-23)
+
+Reuse the existing operation record, native environment-set lock, SSH selector
+and Desktop configuration lock. Add one optional closed ownership enum to the
+record: created connection, added workspace, or reused declaration. Publish
+that fact after configuration publication; interruption before recording it
+leaves ownership unknown and conservatively retains the declaration. Preserve
+the fact across retained launches. Unknown legacy entries are never adopted
+merely because their alias has the Spacesuit prefix.
+
+On native activation, SSH reconnect and iterations of the existing enabled
+Fresh/Delete worker, inspect recorded environments with generated SSH files.
+Use a bounded Docker provider query for only the recorded container ID/name,
+on the recorded target after comparing the selected target. Successful absence
+of both permits the shared registration cleanup. Errors defer cleanup and do
+not block unrelated work. A busy environment-set lock defers background work.
+Keep stopped, renamed or same-name replacement containers, other targets and
+unproven registrations intact. Do not add polling to read-only CLI commands.
+
+Remove only the workspace declaration we added; remove its connection only
+when we created it and no other projects remain. Reused/unknown declarations
+remain. Keep operation records and all durable runtime resources for normal
+recovery/removal. Repeat cleanup safely after interruptions. The saved Desktop
+app entry remains an explicitly reported upstream gap until a supported
+forget operation exists; do not implement private-state mutation.
+
+Expected footprint: existing CLI foundation/activation/runtime/Fresh files,
+the Docker provider and adjacent tests, approximately 300-450 production Rust
+lines; no new module, dependency, process or store. Validate this canonical
+amendment before implementation. Test ownership, stopped/replaced/offline and
+different-target cases, concurrency and retry; use one disposable local Docker
+project to prove automatic cleanup after external deletion and retained volume
+survival. Complete package Rust checks and committed trusted validation,
+review, then merge the authorized PR. Preserve Project B throughout.
+
 ### Desktop registration cleanup (2026-09-23)
 
 Before staging full-removal finalization, derive the existing SSH file and alias
