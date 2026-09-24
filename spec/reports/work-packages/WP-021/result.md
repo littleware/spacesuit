@@ -3,8 +3,8 @@
 Current result (September 24): implementation and issue-113 repairs are merged;
 the owner-selected physical Apple Silicon/OrbStack replay is complete. The
 [release checkpoint](../WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence)
-reconciles later evidence and identifies the residual Settings,
-archived/deleted-conversation Stop and physical-mobile acceptance cells.
+reconciles later evidence: Settings/reply recovery is complete in PR 141;
+archived/deleted-conversation Stop and physical-mobile acceptance remain.
 G8R and G10 remain unaccepted.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
@@ -93,8 +93,20 @@ profile probe.
 The transient profile probes and all build/compatibility containers are
 removed. The single disposable environment is temporarily retained for the
 immediately following G check; installed Hub/Controller images remain in use.
-No owner workload was removed. Final trusted review validation and the
-consolidated post-merge hosted Mac run are recorded with the pull request.
+No owner workload was removed. The task's 173,159,119 bytes of disposable
+build files and its extra Slack browser tab are also removed.
+
+[PR 141](https://github.com/littleware/spacesuit/pull/141) merged as
+`2e555c4d062325e46d41375bf9006d1d35e6566f`. Final trusted validation of
+`7b508de1106f4f9d77bd04d1e03ae5ce09325704` against `ad093c6` passes
+with validator exit 0 in 385,103 ms and the unchanged enforcement root
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+The single consolidated [hosted Mac run 36037223244]([historical workflow run])
+checks the exact merged revision, including PR 140. Apple Silicon and Intel
+each pass formatting, strict workspace Clippy and 1,138 tests, with zero
+failures and 19 existing opt-in ignores each. Checkpoint E/T017's bounded
+behavior and review are complete. This adds no physical-platform,
+signed-package or aggregate gate claim; G retains the one disposable fixture.
 
 ## Archived-task Stop observation (2026-09-24)
 

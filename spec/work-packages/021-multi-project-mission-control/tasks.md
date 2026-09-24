@@ -878,5 +878,7 @@ and same-task file/permission retention across environment relaunch pass.
 PR 140 repairs the current official Codex updater prerequisite. The
 [current-Codex result](../../reports/work-packages/WP-021/result.md#current-codex-socket-and-permission-recovery-2026-09-24)
 records exact artifacts, the saved-profile compatibility boundary and the
-single fixture retained for G. Final trusted review and the consolidated
-post-merge hosted Mac run remain; no aggregate gate is accepted.
+single fixture retained for G. PR 141 is merged; final trusted review passes,
+and the consolidated hosted Mac run passes 1,138 tests on each architecture.
+T017/checkpoint E's bounded behavior and review are complete. G and owner-
+deferred physical mobile remain separate; no aggregate gate is accepted.
