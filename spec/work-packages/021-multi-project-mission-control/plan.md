@@ -15,6 +15,23 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+Checkpoint E uses the existing disposable project and local images for live
+Settings mutation/recovery and formatted replies under T004. Reuse the existing
+deterministic Settings and presentation tests for injected failure boundaries;
+record actual Web observations separately from those tests and deferred mobile.
+For the reproduced duplicate textual Stop/Restart guidance, carry the already
+normalized logical request ID through the existing private Hub selection enum
+to the existing notice sender; retain the transport ID for acknowledgement.
+Extend the existing text-lifecycle regression to compare distinct envelopes,
+message/app-mention forms, retries and distinct owner messages while proving
+no lifecycle or model admission. The production change is approximately ten
+lines in `hub.rs`, with its colocated regression and directly affected package,
+testcase, result and checkpoint files. No process, store, dependency, public
+field, interface, parser or security policy is added. A bounded native Slack
+check already confirms identical post IDs return one message timestamp.
+Validate before source changes, then rebuild/install the Hub, repeat the live
+request and complete T004's desktop cells. Remove only the fixture environment.
+
 Checkpoints B/C use the existing T007 lifecycle testing strategy and one disposable
 local project. Retain only concise outcomes in the package result, update its
 task and checkpoint references, and validate the authored specification changes.
