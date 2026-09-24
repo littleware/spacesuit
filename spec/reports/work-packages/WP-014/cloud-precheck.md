@@ -1,5 +1,11 @@
 # WP-014 hosted macOS precheck
 
+Current status (September 24): native Apple Silicon and Intel suites pass after
+PR #133; the owner-selected physical Apple Silicon/OrbStack replay also passes.
+Exact revisions and scope are in the
+[release checkpoint](../WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence).
+The dated observations below remain historical evidence, not a G2 verdict.
+
 ## 2026-09-22 Issue 113 mounted-DMG cleanup correction
 
 The physical retest reported successful package assertions followed by a busy

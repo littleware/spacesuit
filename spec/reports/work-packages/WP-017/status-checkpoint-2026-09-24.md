@@ -1,0 +1,109 @@
+# Release status checkpoint — 2026-09-24
+
+Owner direction: record the outstanding work, then address it alphabetically,
+one item at a time. This checkpoint preserves the earlier six-part release
+list: **1** reliability; **2** Slack and clients; **3** physical Mac;
+**4** pipeline, security and distribution; **5** sustained use;
+**6** final artifacts and publication. Missing evidence is not a known defect.
+
+Baseline: merged `87b6ebe44a704d35eb266e9298c5b19d1c2b204c`.
+GitHub was checked on September 24: Issue 113 is closed; PR 133 is merged;
+only the separately deferred WP-022 issue 91 and PR 92 remain open; there are
+no published GitHub releases. No aggregate G2, G8R, G10 or G9 verdict is added.
+
+## Work queue
+
+| ID | Outstanding item | Owning packages | Earlier list | Checkpoint status |
+|---|---|---|---|---|
+| A | Reconcile package reports with the completed Windows/Mac corrections and distinguish historical failures from missing evidence. | WP-017, consuming WP-014/020/021 | All | Completed by this reconciliation; validation recorded with its PR. |
+| B | Complete integrated stop/relaunch ordering and full-removal interruption/retry evidence across Hub, Controller and native cleanup. | WP-021; WP-016 cleanup | 1 | Next. Normal stop/restart, complete removal and several interruption boundaries already pass; the remaining boundaries are identified below. |
+| C | Remove the last environment, prove continued Hub responsiveness and subsequent launch; remove a retained registration when its route is absent. | WP-021; WP-016 | 1, 2 | Partial: physical removal to zero records passed. Continued ingress/no downstream work/relaunch and the integrated route-absent case remain unproved. |
+| D | Finish registered Fresh creation/retry/cancellation acceptance. | WP-021 T009/T010 | 1, 2 | Fresh, Reuse, Ready/first input, interrupted Fresh recovery and confirmed Delete have evidence. Reconcile the remaining complete journey before replay. |
+| E | Complete live Settings mutation/recovery and formatted-reply acceptance. | WP-021 T004 | 2 | Read-only Settings and ordinary replies have evidence; complete mutation/recovery and formatting remain unproved. |
+| F | Physical mobile App Home-to-conversation navigation, controls/notifications and phone Remote under default-deny. | WP-020; WP-021 T004/T008 | 2 | Native iPhone reply/mention and default-allow phone/CLI/Slack handoff already pass. Remaining physical-client cells need the owner. |
+| G | Verify retained Stop with an archived/deleted conversation on the current Codex version. | WP-021 | 1, 2 | The unresolved observation used an older Codex revision; no current defect is established. |
+| H | Complete dependency inventories, third-party license review and shipped notices for release artifacts. | WP-017; WP-014/015 packaging | 4, 6 | Initial metadata inventory exists; final artifact review/notices remain. |
+| I | Finish the Windows installer's pending removal of the previous executable. | WP-015 | 6 | New executable is installed; existing connection held the previous file. Use the normal installer once that handle is released. |
+| J | Select exact release version/packages/images and qualify install, upgrade, rollback and uninstall against them. | WP-017; WP-014/015 | 6 | Existing package checks remain evidence for their exact artifacts, not an unspecified final release. |
+| K | Final documentation, release notes, acceptance records and publication of verified packages/images. | WP-017 | 4, 6 | Not published; distribution prerequisites below remain visible. |
+
+## Previously deferred items
+
+These items remain in the alphabetical ledger. Recording them does not change
+the owner's earlier deferrals, create hardware/account access, or silently
+waive a written release criterion. Resolve each boundary when its turn is
+reached; do not represent unavailable evidence as a pass.
+
+| ID | Item | Packages | Earlier list | Existing boundary |
+|---|---|---|---|---|
+| L | Windows signing and Mac Developer ID/notarization. | WP-015/014/017 | 4, 6 | Owner has no signing access yet. |
+| M | Public registry access and user download verification. | WP-017 | 4, 6 | Owner directed use of local images for now. |
+| N | Further CVE remediation and final vulnerability checks. | WP-004/017 | 4 | Explicitly deferred by owner. |
+| O | Physical Intel/OrbStack and Apple Silicon/Intel Docker Desktop cells. | WP-014/017 | 3 | Outside the completed owner-selected Apple Silicon/OrbStack run. |
+| P | Hardware GPU execution. | WP-011/017 | 6 | Actual GPU execution remains unproved. |
+| Q | Sustained-use quotas in the old release specification. | WP-017; WP-014/015 evidence | 5 | Outside the narrowed defect-fixing work. Written scope still requires reconciliation; no quota is claimed complete. |
+| R | One Slack app across simultaneous Windows, Mac and cluster installations. | Follow-up affecting WP-021 | 2 | Owner deferred this design decision; not accepted by single-Hub tests. |
+
+WP-018 remains an inactive optional backend evaluation. WP-022 agent
+collaboration is preserved in [PR 92](https://github.com/littleware/spacesuit/pull/92)
+and [issue 91](https://github.com/littleware/spacesuit/issues/91), outside this
+release. WP-023 strong-network remote restart remains post-release work;
+default-deny retained environments currently restart through local launch.
+
+## A — reconciled evidence
+
+- **WP-014:** the original [physical report](../WP-014/physical-issue113.md)
+  describes September 20/21 findings. The [September 23 retest](https://github.com/littleware/spacesuit/issues/113#issuecomment-5801796098)
+  passes default-deny networking, mutable Codex configuration, failed-admission
+  cleanup/retry, Slack recovery across Hub restart and native registration
+  cleanup. The [subsequent managed-resume retest](https://github.com/littleware/spacesuit/issues/113#issuecomment-5804103975)
+  on `c621c7dcf808f32bde3317b232b3769681c62f88` passes fresh tasks, explicit and
+  interactive resume, active-work reconnect, saved permissions, fork and the
+  unsigned native package. This is physical Apple Silicon/OrbStack evidence,
+  not proof of every declared Mac cell. The Desktop startup observation remains
+  excluded by the owner. The one-time DMG creation failure did not recur;
+  no cause is claimed for it.
+- **WP-021:** [PR 78](https://github.com/littleware/spacesuit/pull/78) merged as
+  `43d19e5e920ad6caf3403ca0f34e9c9ebdbc535f`; its old open-PR and locally ignored
+  specification statements are historical. Later dated sections of its
+  [result](../WP-021/result.md) supersede earlier Fresh/Delete/attachment and
+  runtime-reconciliation failures. PRs 115–118 removed whole-container change
+  scanning and coupled runtime-observation rejection/duplicate state. The
+  issue-113 fixes through PR 130 are merged; current managed resume preserves
+  the task's saved permissions. These are delivered repairs, not open work.
+- **Mac test readiness:** [PR 133](https://github.com/littleware/spacesuit/pull/133)
+  repairs only a Unix test's premature socket connection. Both native Mac CI
+  jobs in [run 35936477804]([historical workflow run])
+  pass formatting, strict workspace Clippy and 1,130 tests, with 19 existing
+  opt-in ignores each. The jobs explicitly checked out source `9307575`;
+  the workflow dispatch itself was against `c621c7d`. Final review `c04dabc`
+  adds only a task note and passed full trusted validation. This changes no
+  production code or images. [Issue 113's closing result](https://github.com/littleware/spacesuit/issues/113#issuecomment-5805134468)
+  records the completed repair and bounded physical evidence.
+- **WP-020/G8R and WP-021/G10:** their historical Windows and phone evidence
+  remains useful; current topology is WP-021's installation Hub and optional
+  Controller. Physical Mac is no longer wholly untested. Aggregate verdicts
+  remain draft because the exact residual acceptance cells B–G have not all
+  been proved. The older contribution reports are evidence chronology, not
+  current implementation handoffs.
+- **B/C limits:** the existing WP-021 report proves normal stop/relaunch,
+  paused-Hub full-removal retry, real-store reopen at SSH/artifact and
+  Controller cleanup boundaries, and 32 deterministic empty/unavailable Hub
+  steps with zero downstream calls and continued Ping/Pong. It does not prove
+  the two integrated interruption points around route unavailability and
+  active-worker quiescence. The initial Mac report proves last removal reached
+  zero Hub environment/task/attachment records, then removed the Hub; it does
+  not prove a surviving empty Hub and subsequent relaunch. Keep these exact
+  gaps rather than repeating every already-passed lifecycle case.
+- **WP-017:** [local prequalification](local-chainguard-2026-09-18.md) and later
+  Windows/Mac package checks are bounded accepted observations. Candidate-only
+  tags and scans of all three images on both architectures are implemented.
+  Runtime images use Chainguard; CVE work is deferred. Final inventories,
+  signatures, public distribution and G9 are not complete. The installed
+  Windows production build is `b7deeaffc19e`; subsequent main changes are Mac
+  diagnostic removal and the Unix test/task-note fix, so a new Windows binary
+  is not needed for those changes.
+
+This reconciliation changes status and storage-policy wording only. It adds no
+runtime behavior, interface, dependency, process, gate acceptance or test claim.
+The source records retain their exact original outcomes and revision scopes.

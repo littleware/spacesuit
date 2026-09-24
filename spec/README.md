@@ -34,10 +34,11 @@ second authored or authoritative generated tree.
 On 2026-09-18, the owner superseded the temporary private-repository decision
 and selected the Spacesuit product repository for the complete specification
 and authoring tools. Track and review all authored `spec/` artifacts here,
-including draft packages and concise evidence reports. Track `spec-tools/`,
-`.skills/`, `bin/spec-tools`, and their policy files at their existing separate
-paths. The framework is authoring and validation tooling, not a duplicate
-product contract or a product runtime dependency.
+including draft packages and concise evidence reports. The later owner
+correction in PR #112 keeps `spec-tools/` local and ignored. `.skills/`,
+`bin/spec-tools`, and their policy files remain tracked at their separate paths.
+The framework is authoring and validation tooling, not a duplicate product
+contract or a product runtime dependency.
 
 Validation consumes the canonical files in the same checkout as the code.
 Record that checkout's revision and any local amendments with the result.
@@ -52,6 +53,10 @@ handoff instructions describe their original runs, not the current acquisition
 procedure. No release gate or acceptance claim changes with this migration.
 
 ## Lifecycle and trace rules
+
+The [September 24 release checkpoint](reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
+records current package evidence and the ordered remaining work. Older dated
+reports retain their original scope; they do not reopen repaired defects.
 
 - `draft` may contain explicit clarification markers and incomplete coverage.
 - `review` is unambiguous for its intended scope.

@@ -1,5 +1,10 @@
 # WP-017 release-qualification readiness
 
+Current status: see the [September 24 checkpoint](status-checkpoint-2026-09-24.md)
+for completed issue-113 repairs and the ordered residual work. The dated
+prequalification observations below retain their exact revision scopes;
+they are not a current release verdict.
+
 Result: current Windows/platform prequalification passed; G9 and v1 remain blocked
 
 The corrected package replays through WP-016 are complete, G3 through G8 are

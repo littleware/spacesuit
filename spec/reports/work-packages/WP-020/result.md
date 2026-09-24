@@ -1,5 +1,11 @@
 # WP-020 implementation result
 
+Current status (September 24): WP-021 supersedes the native Radio topology
+described by this original implementation report. Its installed Hub and
+physical Mac evidence, and the remaining shared acceptance cells, are
+reconciled in the [release checkpoint](../WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence).
+G8R remains unaccepted; do not duplicate WP-021 qualification as separate work.
+
 Result: production first cut merged; G8R is not asserted
 
 WP-020's production first cut is squash-merged as `0c02b73` through

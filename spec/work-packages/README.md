@@ -1,5 +1,11 @@
 # Work-package execution index
 
+Current qualification status and remaining work are reconciled in the
+[September 24 release checkpoint](../reports/work-packages/WP-017/status-checkpoint-2026-09-24.md).
+The owner-selected physical Apple Silicon/OrbStack checks and issue-113 repairs
+are complete. Broader package/gate acceptance is still distinct from those
+bounded results; the original dependency graph below is unchanged.
+
 Status: G0 is owner-accepted. WP-001's bounded CLI, Desktop, direct Radio, and
 same-app-server/same-thread feasibility checks passed in the frozen cell, and
 G1 is accepted. The corrected WP-005, WP-008, and WP-016 results pass and G4
@@ -12,9 +18,11 @@ accepted. The corrected WP-015 self-host replay passes and G3 is accepted.
 Full cross-platform containment remains
 release-blocking at G9. WP-019's bounded direct Radio
 app-server feasibility check passed and G1R is accepted; Slack/provider
-qualification is deferred. The owner has deferred the remaining native-macOS
-G2 and G8R proof while authorizing Windows and platform-independent WP-017
-prequalification. G2 and G8R remain mandatory dependencies of G9, so neither
+qualification was deferred at that feasibility stage. Physical
+Apple Silicon/OrbStack evidence has since been recorded; remaining G2 and G8R
+cells are identified in the checkpoint. Windows and platform-independent
+WP-017 prequalification remains authorized. G2 and G8R remain mandatory
+dependencies of G9, so neither
 G9 nor v1 can be accepted or published until those deferred cells pass.
 Every production package remains subject to its declared gates and hard
 dependencies.

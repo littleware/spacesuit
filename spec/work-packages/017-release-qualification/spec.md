@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-24'
 modules_touched:
 - platform
 - configuration-policy
@@ -380,8 +380,9 @@ The existing release-candidate workflow must publish only run-specific
 candidate tags, including for version-tag triggers. It must never assign
 `latest`, major, minor, or final version aliases or imply G9 acceptance.
 Resolve the selected official Codex release once before building so both
-architectures use the same release; fetch the latest private specification
-main for each validation run without a specification revision pin.
+architectures use the same release. Validate the canonical specification in
+the same checkout as the code, following the owner's subsequent restoration
+of tracked `spec/`; no separate specification repository or pin is used.
 
 Inspect immutable platform manifests and run vulnerability checks on the base,
 Radio Hub, and Runtime Controller for both Linux AMD64 and ARM64. Unknown or
