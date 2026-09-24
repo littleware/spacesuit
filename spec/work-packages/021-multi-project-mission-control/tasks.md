@@ -336,6 +336,13 @@ native qualification. This does not accept the broader T006/T007 gate cells.
   for race, expiry, failure and delivery cutpoints. Retain concise outcomes and
   remove the owned environment. Physical mobile remains owner-deferred F.
 
+**Progress (2026-09-24):** Live idle/active mutations, subsequent-turn selection,
+formatted replies, files, literal fallback, multipart delivery and the duplicate
+lifecycle-notice correction pass in the desktop venue. The bounded evidence and
+two interrupted follow-ups are recorded in the package result. E remains open
+on the reproduced session-capacity boundary and missing recovery from a proven
+native command ID; the proposed protocol amendment awaits owner direction.
+
 ### T005 - Add optional Runtime Controller and multiple environments
 
 - Depends on: [T004]

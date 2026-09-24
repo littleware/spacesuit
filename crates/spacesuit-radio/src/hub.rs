@@ -551,6 +551,7 @@ pub enum HubSlackPumpStep {
     LifecycleSelection {
         project: HubProjectRoute,
         delivery_id: RadioId,
+        request_id: RadioId,
         provider_thread_id: RadioId,
     },
     Lifecycle {
@@ -966,6 +967,7 @@ impl HubSlackRouter {
                 return Ok(HubSlackPumpStep::LifecycleSelection {
                     project,
                     delivery_id: delivery.delivery_id,
+                    request_id: delivery.job_id,
                     provider_thread_id: delivery.provider_thread_id,
                 });
             }
@@ -3765,6 +3767,7 @@ impl HubLiveSlack {
             HubSlackPumpStep::LifecycleSelection {
                 project,
                 delivery_id,
+                request_id,
                 provider_thread_id,
             } => {
                 self.mission_control_view = MissionControlViewState::Project {
@@ -3777,7 +3780,7 @@ impl HubLiveSlack {
                 self.next_app_home_refresh_check = Instant::now();
                 self.router.acknowledge(&delivery_id)?;
                 self.router.post_thread_notice(
-                    &project.conversation_id, &provider_thread_id, &delivery_id,
+                    &project.conversation_id, &provider_thread_id, &request_id,
                     "Open Mission Control, choose the environment, and select Stop or Restart to confirm the current target.",
                 )?;
             }
@@ -22484,35 +22487,54 @@ mod tests {
                 .unwrap(),
             HubSlackPumpStep::Idle
         ));
-        for action in ["stop", "restart"] {
-            server
-                .send(Message::text(slack_message_frame(
-                    "lifecycle-request",
-                    "1700000001.000001",
-                    "1700000001.000001",
-                    &format!("<@bot-user-1> {action}"),
-                    true,
-                )))
-                .unwrap();
-            let result = router
-                .route_once(
-                    observed.clone(),
-                    &mut state,
-                    &store,
-                    &BTreeMap::new(),
-                    &key,
-                    None,
-                )
-                .unwrap();
-            assert!(
-                matches!(result, HubSlackPumpStep::LifecycleSelection { .. }),
-                "{result:?}"
-            );
-            assert_eq!(state, before);
-            assert_eq!(router.queued_deliveries(), 0);
-            assert!(
-                matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
-            );
+        let mut distinct_requests = BTreeSet::new();
+        for (index, action) in ["stop", "restart", "stop"].into_iter().enumerate() {
+            let message_id = format!("170000000{}.000001", index + 1);
+            let mut logical_request = None;
+            for (copy, app_mention) in [false, true, true].into_iter().enumerate() {
+                let envelope_id = format!("lifecycle-{index}-{copy}");
+                server
+                    .send(Message::text(slack_message_frame(
+                        &envelope_id,
+                        &message_id,
+                        &message_id,
+                        &format!("<@bot-user-1> {action}"),
+                        app_mention,
+                    )))
+                    .unwrap();
+                let result = router
+                    .route_once(
+                        observed.clone(),
+                        &mut state,
+                        &store,
+                        &BTreeMap::new(),
+                        &key,
+                        None,
+                    )
+                    .unwrap();
+                let HubSlackPumpStep::LifecycleSelection {
+                    delivery_id,
+                    request_id,
+                    provider_thread_id,
+                    ..
+                } = result
+                else {
+                    panic!("expected lifecycle selection, got {result:?}");
+                };
+                assert_eq!(delivery_id.as_str(), envelope_id);
+                assert_eq!(provider_thread_id.as_str(), message_id);
+                if let Some(expected) = &logical_request {
+                    assert_eq!(&request_id, expected);
+                } else {
+                    logical_request = Some(request_id);
+                }
+                assert_eq!(state, before);
+                assert_eq!(router.queued_deliveries(), 0);
+                assert!(
+                    matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+                );
+            }
+            assert!(distinct_requests.insert(logical_request.unwrap()));
         }
         assert!(
             !config.state_root.exists(),
