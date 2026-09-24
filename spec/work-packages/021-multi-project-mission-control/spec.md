@@ -728,6 +728,9 @@ single WP-021 result.
 
 ## MODIFIED
 
+- `TC-ACC-WORKSPACE-001`: exercise non-default shallow-branch acquisition,
+  exact HEAD and normal upstream tracking for the Fresh source-selection fix.
+
 - `FR-RADIO-004-AGENT-DRIVER`, `SPEC-RADIO-001-CORE` and `TC-INT-RADIO-001`:
   isolate valid correlated thread recovery rejections while preserving retained
   work, visible task unavailability and existing environment-session protections.
