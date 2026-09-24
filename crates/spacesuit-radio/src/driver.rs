@@ -2471,7 +2471,7 @@ impl NativeCodexDriver {
                 json!({
                     "cwd": "/workspace",
                     "approvalPolicy": "never",
-                    "sandbox": "danger-full-access",
+                    "permissions": ":danger-full-access",
                     "ephemeral": false
                 }),
             )?;
@@ -5731,6 +5731,7 @@ mod tests {
             let sent = &state.lock().unwrap().outbound;
             assert_eq!(sent[0]["method"], "thread/start");
             assert_eq!(sent[0]["params"]["approvalPolicy"], "never");
+            assert_eq!(sent[0]["params"]["permissions"], ":danger-full-access");
             assert_eq!(sent[1]["method"], "turn/start");
         }
     }
