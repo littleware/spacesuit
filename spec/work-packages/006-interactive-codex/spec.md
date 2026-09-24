@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-24'
 modules_touched: [codex, host-control, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001]
 requirements_impacted:
@@ -31,6 +31,34 @@ official Codex path worked, but the package did not integrate the required VS
 Code Dev Containers entry with that same managed environment.
 
 ## Purpose
+
+### 2026-09-24 managed updater correction
+
+The live release check found that mutable Codex updates still require the old
+11-member archive although the maintained image already accepts the complete
+official package with native voice resources. Apply the same accepted package
+inventories and executable permissions to the existing updater. Preserve
+published-digest, target, metadata, member-type, quiescence and atomic-switch
+checks. A proven rejection before publication is a failed update, not an
+uncertain mutation of the active package.
+
+During retry, discover the exact currently owned app-server before a required
+configuration stop; a Controller restart may have refreshed its generation.
+An interrupted update may be finalized only from the exact journaled update
+intent and fresh verified runtime facts. Unknown mutations remain visible.
+Do not reset journals, replay native work or replace retained compute/data.
+
+```gherkin
+Given an owned environment has the previous valid Codex package
+When an authorized update receives the complete current official package
+Then it validates and atomically activates that package without an image rebuild
+And a rejected package preserves the previous runtime and permits ordinary retry and cleanup
+And a changed observed app-server generation alone does not prevent a verified stop
+```
+
+The expected footprint is the two existing provider/native runtime Rust files,
+adjacent tests and directly affected specification/evidence. There is no new
+service, store, process class, dependency, public interface or security policy.
 
 WP-006 implements the smallest production Codex boundary on top of the real
 WP-005 container: verify the exact official Linux app-server baked into the

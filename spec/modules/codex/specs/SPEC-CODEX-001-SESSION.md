@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-24'
 implements:
 - FR-CODEX-001-PAIR
 - FR-CODEX-002-REMOTE
@@ -208,6 +208,21 @@ project data of record.
   failures do not select, download, or retry another release silently.
 
 ## Failure modes and recovery
+
+- Managed updates accept the same complete known official package layouts as
+  the maintained image, including native resources and notices. Validate the
+  published digest, exact member inventory, regular-file/directory types,
+  metadata, target and reported version before atomic publication. An observed
+  rejection before publication leaves the valid current package authoritative;
+  automatic updates report deferral. Uncertain publication remains visible.
+- A retry may finalize a prior interrupted update only when the complete
+  recorded intent matches the retry and fresh ownership-checked inspection
+  proves the unchanged previous package is active and quiescent. A later exact
+  owned-container stop receipt must also prove no abandoned updater can still
+  publish. Append the
+  resulting failure to the existing journal; never discard other uncertainty.
+  Configuration refresh discovers the current single owned app-server before
+  stopping it instead of treating a saved generation as current authority.
 
 - What can go wrong: upstream release regression, missing or incompatible
   installed client, client crash, app-server crash, transport loss, auth rejection,

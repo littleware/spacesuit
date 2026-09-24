@@ -266,6 +266,77 @@ and generated-key cleanup as `blocked by policy`; those ignored local files
 remain, and deletion was not retried through another mechanism. No credentials
 or raw protocol traffic are committed.
 
+## Complete-package updater and retained-runtime correction (2026-09-24)
+
+Checkpoint E exposed an updater that still accepted only the old 11-member
+Codex archive, although the maintained image already accepted the complete
+54-member package. WP-006 T008 updates that existing inventory, helper modes
+and inactive-package cleanup. Proven rejection before publication retains the
+valid runtime; unknown outcomes remain visible. An older interrupted attempt
+is settled only by the matching full intent, unchanged/quiescent runtime and
+a subsequent exact owned-container stop receipt. No journal is reset.
+
+Implementation is `9e793ac59da263b7b6fc530d48d05782d72e38f5`, based on merged
+`a5cbd96dc4f146464f08e03ae03738491e11823f`. Only the existing provider and native
+runtime Rust files change; there is no new component, dependency or interface.
+Trusted preimplementation validation passed at
+`a4df8f665439b6e55161a6d1f74ede28390392ab` against that base.
+
+- `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings` and
+  `cargo test --workspace --all-features` pass on Windows: 1,035 tests, zero
+  failures and 19 existing opt-in ignores.
+- Linux `cargo test --locked --release -j 2 --package spacesuit-provider-docker`
+  passes 195 tests with zero failures and 14 existing opt-in ignores.
+  `cargo build --locked --release -j 2 --package spacesuit-provider-docker
+  --bin spacesuit-runtime-controller` and the native Windows
+  `cargo build --release -p spacesuit-cli --bin spacesuit` pass.
+- The exact updater shell script passes 13 disposable-container cases under
+  dropped capabilities and no-new-privileges: core and core-plus-voice layouts,
+  read-only inactive-target replacement, extra/missing/duplicate members,
+  symlink/hardlink/FIFO members, wrong digest/metadata/reported version, and
+  publication failure. Rejections retain the old active package; temporary
+  archives/stages are removed. Every script-test container was removed.
+- Public `spacesuit launch --format json`, using native candidate `c2b4f1892722`,
+  updates the existing Windows/Docker Desktop fixture from Codex 0.153.2 to
+  official 0.156.1 without replacing its container. Package SHA-256 is
+  `8b711520beddf385467b8da4d2c93736637c6ba1e46811cf0d8606b7c490b6f6`.
+  The workspace marker and native conversation remain; the prior active-turn
+  marker still has exactly one line. Codex and the voice helper are mode 555,
+  notices are mode 444, and no updater archive or stage remains.
+- `spacesuit recover inspect --format json` reports `actions: []` after that
+  retry. A normal Stop before the update had succeeded: the earlier lock
+  observation was transient and is not a permanently wedged environment.
+- Terminating only the disposable environment's owned app-server let the
+  Controller recover process 6 as process 7. A normal configuration change
+  then launched process 8 on the same compute and returned Ready, proving the
+  native refresh uses the observed owned process rather than a stale record.
+
+The subsequent Stop exposed a second current-version defect: official Codex
+0.156.1 makes the managed socket an alias. Executable, UID, PID lifetime and
+reciprocal socket-inode checks all passed, but the kernel reports the resolved
+path, so the final text comparison rejected the correct peer. The correction
+resolves the managed alias and verifies it again around the same kernel
+snapshot; all process and peer checks remain. The exact corrected observation
+script passes against the live official proxy. After installing the corrected
+local Controller, public `spacesuit stop --project release-checkpoint-live
+--format json` succeeds. Candidate `9e793ac59da2` then relaunches that same
+container with Codex 0.156.1, Ready Radio/Controller and `actions: []` from
+recovery inspection. The installed owner workspace and connection were preserved.
+
+Local Controller image SHA-256 is
+`d304beb8d2902d27c921635ff7452b5e84270e683fdda4f45f6fae89ddc1ca3d`;
+the candidate Windows executable is
+`d7b9b2c05fc3c2e734ad61d1ad8e395dd83572ccdd7b6f7723b52444da439e43`.
+The disposable Linux build container was removed. The Controller remains
+installed; the normal Windows command is still the separately tracked
+checkpoint-I installation task. Final committed-source validation is recorded
+with the pull request; one hosted two-architecture Mac Cargo run follows merge.
+
+The fixture remains intentionally retained for checkpoint E's file-recovery
+test. Physical Mac, final installation/distribution and checkpoint E itself
+are not accepted by these updater observations.
+
 ## Deliberately deferred
 
 - Authentication projection and an online model turn remain WP-008/WP-010.

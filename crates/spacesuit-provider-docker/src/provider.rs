@@ -384,10 +384,6 @@ target=$root/$target_name
 stage=$root/.codex-update-$suffix
 archive=/tmp/spacesuit-codex-update-$suffix.tar.gz
 link=$root/.codex-link-$suffix
-cleanup() {
-    rm -rf -- "$stage" "$archive" "$link"
-}
-trap cleanup EXIT HUP INT TERM
 
 for executable in /proc/[0-9]*/exe; do
     resolved=$(readlink "$executable" 2>/dev/null || true)
@@ -396,10 +392,26 @@ for executable in /proc/[0-9]*/exe; do
     esac
 done
 
+publication_started=false
+cleanup() {
+    result=$?
+    trap - EXIT HUP INT TERM
+    if test -d "$stage"; then chmod -R u+w -- "$stage"; fi
+    rm -rf -- "$stage" "$archive" "$link"
+    if test "$result" -ne 0; then
+        if test "$publication_started" = false; then exit 76; fi
+        exit 1
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 umask 077
 cat > "$archive"
 printf '%s  %s\n' "$expected_digest" "$archive" | sha256sum --check --strict
-test "$(tar --list --gzip --file "$archive")" = "$(printf '%s\n' \
+package_members=$(tar --list --gzip --file "$archive")
+package_members=$(printf '%s\n' "$package_members" | LC_ALL=C sort)
+core_members=$(printf '%s\n' \
     'bin/' \
     'bin/codex' \
     'bin/codex-code-mode-host' \
@@ -410,7 +422,55 @@ test "$(tar --list --gzip --file "$archive")" = "$(printf '%s\n' \
     'codex-resources/bwrap' \
     'codex-resources/zsh/' \
     'codex-resources/zsh/bin/' \
-    'codex-resources/zsh/bin/zsh')"
+    'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)
+voice_members=$(printf '%s\n' \
+    'codex-resources/voice/' \
+    'codex-resources/voice/NOTICE.md' \
+    'codex-resources/voice/bin/' \
+    'codex-resources/voice/bin/codex-voice-host' \
+    'codex-resources/voice/lib/' \
+    'codex-resources/voice/lib/gstreamer-1.0/' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstapp.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstcoreelements.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstopus.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstrtp.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstrtpmanager.so' \
+    'codex-resources/voice/lib/libffi.so.8' \
+    'codex-resources/voice/lib/libgio-2.0.so.0' \
+    'codex-resources/voice/lib/libglib-2.0.so.0' \
+    'codex-resources/voice/lib/libgmodule-2.0.so.0' \
+    'codex-resources/voice/lib/libgobject-2.0.so.0' \
+    'codex-resources/voice/lib/libgstallocators-1.0.so.0' \
+    'codex-resources/voice/lib/libgstapp-1.0.so.0' \
+    'codex-resources/voice/lib/libgstaudio-1.0.so.0' \
+    'codex-resources/voice/lib/libgstbase-1.0.so.0' \
+    'codex-resources/voice/lib/libgstnet-1.0.so.0' \
+    'codex-resources/voice/lib/libgstpbutils-1.0.so.0' \
+    'codex-resources/voice/lib/libgstreamer-1.0.so.0' \
+    'codex-resources/voice/lib/libgstrtp-1.0.so.0' \
+    'codex-resources/voice/lib/libgsttag-1.0.so.0' \
+    'codex-resources/voice/lib/libgstvideo-1.0.so.0' \
+    'codex-resources/voice/lib/libintl.so.8' \
+    'codex-resources/voice/lib/libopus.so.0' \
+    'codex-resources/voice/lib/libpcre2-8.so.0' \
+    'codex-resources/voice/lib/libz.so.1' \
+    'codex-resources/voice/licenses/' \
+    'codex-resources/voice/licenses/LGPL-2.1.txt' \
+    'codex-resources/voice/licenses/Opus.txt' \
+    'codex-resources/voice/licenses/PCRE2.md' \
+    'codex-resources/voice/licenses/libffi.txt' \
+    'codex-resources/voice/licenses/proxy-libintl.txt' \
+    'codex-resources/voice/licenses/sljit.txt' \
+    'codex-resources/voice/licenses/zlib.txt' \
+    'codex-resources/voice/manifest.json' \
+    'codex-resources/voice/runtime.json' \
+    'codex-resources/voice/sources.json')
+test "$package_members" = "$core_members" \
+    || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"
+package_listing=$(tar --list --verbose --gzip --file "$archive")
+test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"
 mkdir --mode 0700 -- "$stage"
 tar --extract --gzip --file "$archive" --directory "$stage" \
     --no-same-owner --no-same-permissions
@@ -435,11 +495,16 @@ chmod 0555 \
     "$stage/codex-path/rg" \
     "$stage/codex-resources/bwrap" \
     "$stage/codex-resources/zsh/bin/zsh"
+if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
+    chmod 0555 "$stage/codex-resources/voice/bin/codex-voice-host"
+fi
 
+publication_started=true
 if test -e "$target" || test -L "$target"; then
     test ! -L "$target"
     test -d "$target"
     test "$(readlink "$active")" != "$target_name"
+    chmod -R u+w -- "$target"
     rm -rf -- "$target"
 fi
 mv -T -- "$stage" "$target"
@@ -450,6 +515,7 @@ for old in "$root"/codex-package-runtime-*; do
     test "$old" = "$target" && continue
     test ! -L "$old"
     test -d "$old" || continue
+    chmod -R u+w -- "$old"
     rm -rf -- "$old"
 done
 "#;
@@ -6007,6 +6073,14 @@ done
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrProcessConflict,
                 "Codex update was deferred because the environment became active",
+            ));
+        }
+        if outcome.exit_code == Some(76) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the official Codex package could not be prepared; the active runtime was retained",
             ));
         }
         if outcome.exit_code != Some(0) {
@@ -14696,11 +14770,14 @@ runtime=$(/usr/bin/readlink -f -- "$1")
 proxy=$2
 listener=$3
 socket=$4
+resolved_socket=$(/usr/bin/readlink -f -- "$socket")
 start_time() {
     /usr/bin/awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$1/stat"
 }
 check_processes() {
     test "$runtime" = "$(/usr/bin/readlink -f -- "$1")"
+    test "$resolved_socket" = "$(/usr/bin/readlink -f -- "$socket")"
+    test -S "$resolved_socket"
     test "/proc/$proxy/exe" -ef "$runtime"
     test "/proc/$listener/exe" -ef "$runtime"
     test "$(/usr/bin/stat -c %u -- "/proc/$proxy")" = "$(/usr/bin/id -u)"
@@ -14718,7 +14795,7 @@ peers=$(/usr/bin/ss -Hxnp)
 check_processes "$1"
 test "$proxy_start" = "$(start_time "$proxy")"
 test "$listener_start" = "$(start_time "$listener")"
-printf '%s\n' "$peers"
+printf '%s\n' "$resolved_socket" "$peers"
 "#;
 
 fn app_server_proxy_peer_matches(
@@ -14729,7 +14806,13 @@ fn app_server_proxy_peer_matches(
     let Ok(output) = std::str::from_utf8(output) else {
         return false;
     };
-    let sockets = output
+    let Some((resolved_socket, peers)) = output.split_once('\n') else {
+        return false;
+    };
+    if !resolved_socket.starts_with('/') || resolved_socket.chars().any(char::is_control) {
+        return false;
+    }
+    let sockets = peers
         .lines()
         .filter_map(|line| {
             let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
@@ -14751,7 +14834,7 @@ fn app_server_proxy_peer_matches(
         path == "*"
             && pid == proxy_pid
             && sockets.iter().any(|&(path, other_inode, other_peer, pid)| {
-                path == listener.socket_path
+                path == resolved_socket
                     && pid == listener.pid
                     && other_inode == peer
                     && other_peer == inode
@@ -21344,9 +21427,20 @@ mod tests {
         }
 
         let listener = "41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n";
-        let peers = "u_str ESTAB 0 0 * 200 * 300 users:((\"codex\",pid=52,fd=10))\nu_str ESTAB 0 0 /tmp/spacesuit-app-server/abc-1.sock 300 * 200 users:((\"codex\",pid=41,fd=22))\n";
+        let peers = "/tmp/spacesuit-app-server/abc-1.sock\nu_str ESTAB 0 0 * 200 * 300 users:((\"codex\",pid=52,fd=10))\nu_str ESTAB 0 0 /tmp/spacesuit-app-server/abc-1.sock 300 * 200 users:((\"codex\",pid=41,fd=22))\n";
         for (metadata, valid) in [
             (Some(peers.as_bytes().to_vec()), true),
+            (
+                Some(
+                    peers
+                        .replace(
+                            "/tmp/spacesuit-app-server/abc-1.sock",
+                            "/tmp/codex-daemon-1000/owned-socket",
+                        )
+                        .into_bytes(),
+                ),
+                true,
+            ),
             (None, false), // Missing /proc, wrong executable/UID, or PID churn.
             (Some(Vec::new()), false), // Proxy has not connected or has exited.
             (
@@ -21355,7 +21449,7 @@ mod tests {
             ),
             (Some(peers.replace("pid=41", "pid=42").into_bytes()), false),
             (
-                Some(peers.replace("abc-1.sock", "other-1.sock").into_bytes()),
+                Some(peers.replacen("abc-1.sock", "other-1.sock", 1).into_bytes()),
                 false,
             ),
             (Some(peers.replace("ESTAB", "LISTEN").into_bytes()), false),
@@ -21580,6 +21674,7 @@ mod tests {
             socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
         };
         let peers = concat!(
+            "/tmp/spacesuit-app-server/abc-1.sock\n",
             "u_str ESTAB 0 0 * 200 * 300 users:((\"codex\",pid=52,fd=10))\n",
             "u_str ESTAB 0 0 /tmp/spacesuit-app-server/abc-1.sock 300 * 200 users:((\"codex\",pid=41,fd=30))\n",
         );
@@ -21594,7 +21689,7 @@ mod tests {
                 false,
             ),
             (
-                Some(peers.replace("abc-1.sock", "other-2.sock").into_bytes()),
+                Some(peers.replacen("abc-1.sock", "other-2.sock", 1).into_bytes()),
                 true,
                 false,
             ),
