@@ -110,6 +110,11 @@ automated_by: []
    reasoning, approval, and sandbox settings. The selected environment's bounded
    catalog must discover it, and owner-authorized resume, subsequent input, and
    fork must preserve that task's working directory and effective settings.
+   On the current official app-server, restart between turns and verify that
+   a new Radio task retains its native full-access profile and can still write
+   its owned result file. Also verify that a task with a saved read-only
+   profile retains that restriction. Record a legacy task without a saved
+   native profile separately; do not count it as migrated or override it.
    Repeat the selected-task resume through the official native CLI. Reject an
    attempt to select a task from another environment. Reject changed process or environment
    generation, wrong thread, stale turn, stale request, stale Radio fence, and

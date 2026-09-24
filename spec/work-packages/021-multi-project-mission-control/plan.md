@@ -29,6 +29,20 @@ retained disposable environment before closing E. Run the existing full
 repository and canonical checks; retain only concise evidence and clean up
 the temporary build resources.
 
+The same live check reproduces a permission reset after an app-server restart:
+current Codex restores a named permission profile, but its legacy sandbox flag
+does not record that profile. Request the equivalent built-in
+`:danger-full-access` profile for new Radio tasks in the existing driver. Keep
+resume free of policy overrides so Codex retains a task's own saved profile,
+including a more restrictive selection made by another client. Extend the
+existing start/resume tests and prove full-access and read-only restoration
+with the official current app-server, then repeat live file delivery after
+stop/relaunch. This is the same existing new-task permission policy, with no
+new authority, interface, store, history parser, dependency or process. Only
+the existing driver and directly affected specification/evidence files join
+the footprint above. Legacy tasks without a saved native profile are not
+silently assigned a new policy or represented as migrated.
+
 ## Checkpoint E session and lost-acceptance correction
 
 Implement owner-approved T017 after full canonical preflight. Replace the
