@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-20'
+updated: '2026-09-24'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
@@ -33,6 +33,10 @@ security_sensitive: true
 ---
 
 # Feature specification: Radio control plane and multi-project Mission Control
+
+The September 24 checkpoint B qualification exercises existing Scenario 7 and
+T007 without changing the product contract. Its bounded evidence and remaining
+cells are recorded in the [package result](../../reports/work-packages/WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24).
 
 ## Issue 113 retained-result recovery correction (2026-09-22)
 

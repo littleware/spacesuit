@@ -16,10 +16,10 @@ no published GitHub releases. No aggregate G2, G8R, G10 or G9 verdict is added.
 | ID | Outstanding item | Owning packages | Earlier list | Checkpoint status |
 |---|---|---|---|---|
 | A | Reconcile package reports with the completed Windows/Mac corrections and distinguish historical failures from missing evidence. | WP-017, consuming WP-014/020/021 | All | Completed by this reconciliation; validation recorded with its PR. |
-| B | Complete integrated stop/relaunch ordering and full-removal interruption/retry evidence across Hub, Controller and native cleanup. | WP-021; WP-016 cleanup | 1 | Next. Normal stop/restart, complete removal and several interruption boundaries already pass; the remaining boundaries are identified below. |
+| B | Complete integrated stop/relaunch ordering and full-removal interruption/retry evidence across Hub, Controller and native cleanup. | WP-021; WP-016 cleanup | 1 | Complete: [live caller-interruption, active Stop and native cleanup retry](../WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24), combined with the existing durable-store reopen tests. |
 | C | Remove the last environment, prove continued Hub responsiveness and subsequent launch; remove a retained registration when its route is absent. | WP-021; WP-016 | 1, 2 | Partial: physical removal to zero records passed. Continued ingress/no downstream work/relaunch and the integrated route-absent case remain unproved. |
 | D | Finish registered Fresh creation/retry/cancellation acceptance. | WP-021 T009/T010 | 1, 2 | Fresh, Reuse, Ready/first input, interrupted Fresh recovery and confirmed Delete have evidence. Reconcile the remaining complete journey before replay. |
-| E | Complete live Settings mutation/recovery and formatted-reply acceptance. | WP-021 T004 | 2 | Read-only Settings and ordinary replies have evidence; complete mutation/recovery and formatting remain unproved. |
+| E | Complete live Settings mutation/recovery and formatted-reply acceptance. | WP-021 T004 | 2 | Read-only Settings and ordinary replies have evidence; complete mutation/recovery and formatting remain unproved. B also observed duplicate guidance for one textual Stop request; correct that response duplication here. |
 | F | Physical mobile App Home-to-conversation navigation, controls/notifications and phone Remote under default-deny. | WP-020; WP-021 T004/T008 | 2 | Native iPhone reply/mention and default-allow phone/CLI/Slack handoff already pass. Remaining physical-client cells need the owner. |
 | G | Verify retained Stop with an archived/deleted conversation on the current Codex version. | WP-021 | 1, 2 | The unresolved observation used an older Codex revision; no current defect is established. |
 | H | Complete dependency inventories, third-party license review and shipped notices for release artifacts. | WP-017; WP-014/015 packaging | 4, 6 | Initial metadata inventory exists; final artifact review/notices remain. |
@@ -89,9 +89,11 @@ default-deny retained environments currently restart through local launch.
 - **B/C limits:** the existing WP-021 report proves normal stop/relaunch,
   paused-Hub full-removal retry, real-store reopen at SSH/artifact and
   Controller cleanup boundaries, and 32 deterministic empty/unavailable Hub
-  steps with zero downstream calls and continued Ping/Pong. It does not prove
-  the two integrated interruption points around route unavailability and
-  active-worker quiescence. The initial Mac report proves last removal reached
+  steps with zero downstream calls and continued Ping/Pong. The subsequent
+  [B verification](../WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24)
+  adds the two integrated caller-interruption points around route unavailability
+  and worker quiescence, active remote Stop and native cleanup retry.
+  The initial Mac report proves last removal reached
   zero Hub environment/task/attachment records, then removed the Hub; it does
   not prove a surviving empty Hub and subsequent relaunch. Keep these exact
   gaps rather than repeating every already-passed lifecycle case.

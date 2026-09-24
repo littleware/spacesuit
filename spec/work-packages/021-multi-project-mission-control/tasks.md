@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-20'
+updated: '2026-09-24'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -436,6 +436,13 @@ TC-INT-RADIO-001; add no runtime component, stored field or public interface.
   - Failure and strong-network journeys preserve their declared capability and blast-radius invariants.
 
 ### T007 - Qualify the complete control plane and submit gates
+
+The [September 24 lifecycle verification](../../reports/work-packages/WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24)
+completes checkpoint B's specified interruption/retry boundaries using existing
+public operations, live Slack and durable-store regressions. Record the exact
+installed artifacts and distinguish native caller interruption from Hub process
+loss. Empty-Hub, route-absent, mobile and archived/deleted-task journeys remain
+separate open cells; this evidence does not complete T007 or its aggregate gates.
 
 The 2026-09-23 issue 113 diagnosis established a native Unix Hub test-readiness
 race. In `unix_admin_round_trip_health_shutdown_and_permissions`, wait for a
