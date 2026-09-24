@@ -18,6 +18,65 @@ closes checkpoint C with live provider/relaunch/removal observations and the
 existing counted-I/O regression. Fresh, Settings, mobile and archived/deleted-task
 acceptance remain in the checkpoint; G8R and G10 are not yet accepted.
 
+## Fresh retry and cancellation verification (2026-09-24)
+
+Checkpoint D exercises existing T009/T010 and TC-ACC-RADIO-003. Source checkout:
+`8970d13a970e6a333f90da7279926fed67e3b3b6`. This increment adds qualification
+evidence, not product behavior. Installed CLI and local Hub/Controller/base
+images are the same artifacts identified in the B/C sections below. The venue
+is native Windows with Docker Desktop and actual Slack Web in Chrome; physical
+iPhone acceptance remains checkpoint F.
+
+The existing disposable project was temporarily registered for Fresh with a
+two-environment/one-running quota. The pre-existing template was preserved.
+The fixture used the local base image, remote repository `branch:main`, host
+authentication, default-allow networking, and no automatic Codex update.
+Credentials and raw state were not retained in this report.
+
+| Boundary | Direct observation |
+|---|---|
+| Worker absent; form opening and dismissal | New task defaulted to Fresh with no prompt field. Selecting the fixture showed unavailable guidance naming registration and worker. Cancel left zero environments, tasks, attachments, lifecycle jobs and outbox entries; the Controller retained only its two pre-existing creations. |
+| Safe configuration failure | After registration, only the disposable YAML's schema version was deliberately made invalid. Actual Slack Create produced one retryable `failed` receipt on attempt 1 and visible Setup failed/Retry/Cancel guidance. No fixture container, Codex task or model turn existed. |
+| Current configuration on exact retry | Restore the valid schema and change the fixture's registered `read-only` sandbox setting to `workspace-write`, without re-registering. Slack Retry retained the original creation, operation, environment and conversation, then reached `created` on attempt 2. Its independent container-local clone resolved main to `8970d13a970e6a333f90da7279926fed67e3b3b6`; the applied Codex configuration contained `workspace-write` and `on-request`. Registration remained generation 3. |
+| Ready and first ordinary input | Before input, the Hub had one blank attachment and no thread; the new Codex sessions directory contained zero files. One actual Ready reply preceded the first ordinary message. That message wrote the independently verified marker and returned `CHECKPOINT-D-RETRY-READY`; the Hub then had one task. |
+| Early input | A second Fresh conversation received an ordinary synthetic message while Starting. Slack explicitly rejected it as unsaved/unsent. After Ready, that environment still had no Codex session files and the Hub still had only the first task. This creation completed before the attempted cancellation, so it is not counted as cancellation proof; it was fully removed. |
+| Cancellation after native dispatch | For the next creation, first observe its exact owned primary container and write a small sentinel there. Actual Slack Cancel returned `reconciliation-required` while launch was in progress. Completion recorded `created` with `cancellationRequested: true`; Slack settled to Creation cancelled and disclosed retained resources. The original container and sentinel remained, with zero Codex session files and no additional Hub task or blank attachment. Hub admin health responded in 0.193 seconds during provisioning. |
+
+Focused current Windows checks:
+
+```text
+cargo test -p spacesuit-cli --all-features --locked -j 2 commands::fresh::tests::
+  6 passed
+cargo test -p spacesuit-core --all-features --locked -j 2 runtime_control::controller::tests::fresh_
+  9 passed
+cargo test -p spacesuit-radio --all-features --locked -j 2 creation_
+  19 passed
+```
+
+These existing regressions cover current-YAML retry and running-registration
+behavior, durable claims and recovery, before-claim cancellation, quota and
+revocation, exact duplicate/conflicting actions, Ready publication/readback,
+early-input filtering, and cancellation reservation cleanup. They remain
+deterministic evidence, distinct from the live observations above. The Unix-only
+`uncertain_fresh_observation_recovers_completion_without_another_attempt` filter
+ran zero tests on Windows and is not counted; its executed Linux regression and
+native recovery are recorded in the September 20 section.
+
+All three created environments were removed through public `spacesuit remove
+--project <fixture> --session <exact-instance> --yes --format json`. One removal
+reported concurrent environment-state ownership; an identical retry exited 0.
+The original competing operation was not identified. All removals ended with
+empty resource lists. The temporary worker was stopped only after settlement
+and cleanup. Its template was removed from the protected local registration,
+and ordinary `radio fresh register` republished the unchanged original template
+at forward generation 4. All ten pre-existing containers retained their IDs,
+images, states, ports and networks. Hub environment/task/attachment/outbox counts
+returned to zero, and Controller inventory returned to its original one
+environment/profile. The small project fixture remains for subsequent checks.
+
+Explicit Git-source overrides and registered default-deny Fresh launch still
+need direct qualification before D is complete. No aggregate gate is accepted.
+
 ## Lifecycle interruption and retry verification (2026-09-24)
 
 Owning task: T007 and WP-021 Scenario 7; test intent: TC-ACC-RADIO-003,

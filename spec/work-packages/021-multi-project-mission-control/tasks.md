@@ -568,6 +568,12 @@ The 2026-09-20 interrupted-creation increment in
 recovery, native Windows completion, and Slack Web Ready/first-input behavior.
 The complete T009 acceptance matrix remains open.
 
+The [September 24 Fresh verification](../../reports/work-packages/WP-021/result.md#fresh-retry-and-cancellation-verification-2026-09-24)
+adds live failure/retry with current YAML, Ready/first input, early-input
+rejection and cancellation after native dispatch. Explicit source overrides
+and registered default-deny launch remain in checkpoint D; physical mobile
+qualification remains checkpoint F. No package gate is accepted by this increment.
+
 ### T010 - Separately confirmed selected-environment Delete
 - Depends on: [T005]
 - Impacts:

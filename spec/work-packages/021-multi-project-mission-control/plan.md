@@ -20,6 +20,13 @@ local project. Retain only concise outcomes in the package result, update its
 task and checkpoint references, and validate the authored specification changes.
 No production code, interface, dependency, process or test framework is added.
 
+Checkpoint D applies T009/T010's existing Fresh/Reuse test intent to the same
+disposable project, with two total environments and at most one running.
+Use the existing native worker and local images; preserve and restore the
+pre-existing template registration, remove only fixture-owned environments,
+and record live observations separately from deterministic regressions.
+Only the package bundle, concise result and release checkpoint are authored.
+
 ## Issue 113 retained-result recovery correction (2026-09-22)
 
 Apply T007/T013's existing reconnect contract in the Radio controller and core.

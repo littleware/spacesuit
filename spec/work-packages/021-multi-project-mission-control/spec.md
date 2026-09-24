@@ -38,6 +38,12 @@ The September 24 checkpoint B/C qualification exercises existing Scenario 7 and
 T007 without changing the product contract. Its bounded evidence and remaining
 cells are recorded in the [package result](../../reports/work-packages/WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24).
 
+Checkpoint D qualifies the existing registered Fresh creation, retry and
+cancellation contract through T009/T010. It changes no requirement or runtime
+surface; [its result](../../reports/work-packages/WP-021/result.md#fresh-retry-and-cancellation-verification-2026-09-24)
+distinguishes live Windows/Slack observations, deterministic coverage and
+remaining qualification cells.
+
 ## Issue 113 retained-result recovery correction (2026-09-22)
 
 Given an authenticated same-route reconnect proves the exact previously
