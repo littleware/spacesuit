@@ -437,6 +437,13 @@ TC-INT-RADIO-001; add no runtime component, stored field or public interface.
 
 ### T007 - Qualify the complete control plane and submit gates
 
+The 2026-09-23 issue 113 diagnosis established a native Unix Hub test-readiness
+race. In `unix_admin_round_trip_health_shutdown_and_permissions`, wait for a
+successful ready status before the first mutation, retaining the existing
+100-attempt/10-ms budget and all subsequent assertions. Unexpected errors or
+server exit fail the test. This is a test-only TC-INT-RADIO-001 correction;
+qualify the committed source with the existing native Mac acceptance command.
+
 The owner-directed PR 119 review integrates the physically exercised OrbStack
 discovery and T002 approval corrections under this existing control-plane
 qualification. TC-ACC-BACKEND-DOCKER-001 checks the selected runtime using the

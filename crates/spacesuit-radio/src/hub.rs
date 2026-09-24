@@ -21157,12 +21157,26 @@ mod tests {
         let config = config("socket");
         let server_config = config.clone();
         let handle = thread::spawn(move || run_hub_with_signals(server_config, false).unwrap());
+        // TC-INT-RADIO-001: the socket path can exist before the Hub is listening.
+        let mut ready = false;
         for _ in 0..100 {
-            if config.socket.exists() {
-                break;
+            assert!(!handle.is_finished(), "Hub server exited before readiness");
+            match invoke_hub_admin(&config.socket, "status", &[]) {
+                Ok(response) => {
+                    assert!(response.ok, "{response:?}");
+                    let Some(HubAdminResult::Status { status }) = response.result else {
+                        panic!("expected Hub status response");
+                    };
+                    if status.ready {
+                        ready = true;
+                        break;
+                    }
+                }
+                Err(error) => assert_eq!(error.code(), "HUB_UNAVAILABLE", "{error}"),
             }
             thread::sleep(Duration::from_millis(10));
         }
+        assert!(ready, "Hub did not become ready within the retry budget");
         let enabled = invoke_hub_admin(&config.socket, "enable", &[]).unwrap();
         assert!(enabled.ok);
         let mut malformed = std::os::unix::net::UnixStream::connect(&config.socket).unwrap();
