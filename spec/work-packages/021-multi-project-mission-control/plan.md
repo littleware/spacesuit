@@ -15,6 +15,30 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## Checkpoint E session and lost-acceptance correction
+
+Implement owner-approved T017 after full canonical preflight. Replace the
+session engine's growing response map with one latest response and consecutive
+`request-N` validation under IFC-ENVIRONMENT-RADIO-SESSION-001 v3. Remove the
+client/Radio adapter's cumulative retirement checks. Keep strict frames,
+authenticated routes, poisoned uncertain exchanges and all file protections.
+Extend existing driver recovery to match a unique native user-message client ID
+to the durable start/continuation command when no turn reference was saved.
+Emit existing acceptance/terminal events and reconstruct only the exact owned
+result-drop mapping; never replay work or infer ownership from recency.
+
+Expected footprint: existing session engine/client/protocol/exports, Radio
+adapter/driver/controller and only necessary core recovery handling, their
+colocated/integration tests, this package and the directly affected IFC/schema,
+ADR, SPECs, testcases and concise result/checkpoint. No new process, service,
+store, dependency or persistent field. Qualify long sessions and fault recovery
+with deterministic tests, then matching locally built Hub/base/project images
+and one disposable Slack project. Test mixed-version rejection and retained
+upgrade/rollback without affecting other environments; remove owned fixtures.
+Run full workspace fmt/Clippy/tests, available platform CI and final canonical
+validation. Record exact sources/images and unproved cells. The Runtime
+Controller interface is unchanged; matching-peer rebuild/migration is in the IFC.
+
 Checkpoint E uses the existing disposable project and local images for live
 Settings mutation/recovery and formatted replies under T004. Reuse the existing
 deterministic Settings and presentation tests for injected failure boundaries;

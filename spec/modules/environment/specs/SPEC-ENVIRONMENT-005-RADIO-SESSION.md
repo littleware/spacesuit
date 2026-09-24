@@ -7,7 +7,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-19'
+updated: '2026-09-24'
 implements: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-ENVIRONMENT-RADIO-SESSION-001]
@@ -72,7 +72,14 @@ The stream uses a four-byte unsigned big-endian header length followed by a
 strict JSON header and the declared binary body. Header, body, aggregate,
 operation, and queue limits are frozen in the IFC schema. Every request has one
 monotonic connection-local correlation and receives exactly one response;
-app-server polling returns message, idle, or closed explicitly.
+app-server polling returns message, idle, or closed explicitly. Session v3
+accepts `request-1` followed by consecutive positive u64 sequences. Retain only
+the latest request digest and response, release it before dispatching the next
+sequence, and replay only an exact repeat of that latest request. Reject changed,
+older or skipped requests before effects. There is no cumulative response count
+or byte limit and no routine reconnect caused by successful traffic. Individual
+frame/file bounds, strict response validation and connection poisoning after an
+uncertain exchange remain.
 
 ## Error handling and recovery
 

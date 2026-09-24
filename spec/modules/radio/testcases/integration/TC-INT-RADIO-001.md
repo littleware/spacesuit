@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-20'
+updated: '2026-09-24'
 level: integration
 verifies: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-006-DELIVERY, FR-RADIO-007-LIFECYCLE, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -72,6 +72,14 @@ automated_by: []
    relaunch and exact-register/revalidate one route.
 
 ## Expected results
+
+- Lose a start/continuation acknowledgement after the native turn is accepted,
+  leaving a durable command ID and thread but no saved turn reference. Recover
+  only the unique turn whose user message contains that exact client ID; prove
+  active continuation, completed/failed delivery, result-file recovery and no
+  second dispatch. Repeat recovery after persisting acceptance and terminal
+  delivery. Missing, ambiguous, malformed, different-command and wrong-thread
+  evidence cannot settle the job. Ordinary external-client work stays separate.
 
 - Disconnect Radio while its exact retained turn completes or fails. Return
   the terminal text/error in the first read, resume response, or confirming
