@@ -848,3 +848,34 @@ candidate. Restoring the original history and prior matched peers preserves
 the retained data and native readiness. The existing result report records
 the exact source revisions and evidence. Canonical review validation and PR
 completion remain pending; broader package and release gates remain open.
+
+### T017 - Preserve replies across long sessions and lost acceptance
+
+- Depends on: [T002, T004, T006]
+- Impacts:
+  - Requirements: [FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, NFR-PLATFORM-REL-003]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-RADIO-001-CORE]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001]
+  - Tests: [TC-CON-ENVIRONMENT-002, TC-INT-RADIO-001]
+- Steps:
+  1. Validate the owner-approved v3 sequential/latest-response contract and
+     exact native command-ID recovery before source changes.
+  2. Simplify existing session retention and remove cumulative retirement.
+  3. Recover proven unacknowledged turns and their owned result files without
+     dispatch replay; test absent/ambiguous/crossed proof and repeated recovery.
+  4. Build and qualify matching local Hub/base/project images, long Slack
+     exchanges, preserved data and wrong-version/rollback behavior; clean up
+     owned resources and complete repository checks.
+- Definition of done:
+  - Successful traffic cannot prevent a later reply read. Proven native work
+    reaches normal durable delivery, and uncertain work is never rerun.
+    Record concise evidence and close checkpoint E only after live qualification.
+
+
+**T017 status (2026-09-24):** Implementation and bounded Windows/Linux/hosted
+Mac checks pass. Live long-session replies, data-preserving matched-peer
+upgrade/rollback and active Hub-restart reply recovery pass. The
+[dated result](../../reports/work-packages/WP-021/result.md#session-reply-and-command-recovery-verification-2026-09-24)
+records the incomplete artifact check and the newly reproduced official Codex
+package-update/recovery dependency. Do not mark T017 or checkpoint E complete
+until that dependency, final live file delivery and owned cleanup are resolved.

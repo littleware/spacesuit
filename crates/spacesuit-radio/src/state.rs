@@ -2314,13 +2314,14 @@ impl RadioCore {
         &mut self,
         target: LocalBindingTarget,
     ) -> Result<bool, RadioError> {
-        self.rebase_runtime_target_after_reconnect(target, None)
+        self.rebase_runtime_target_after_reconnect(target, None, None)
     }
 
     pub(crate) fn rebase_runtime_target_after_reconnect(
         &mut self,
         target: LocalBindingTarget,
         confirmed_turn: Option<&TurnTarget>,
+        confirmed_command_id: Option<&RadioId>,
     ) -> Result<bool, RadioError> {
         let current = &self.binding.target;
         if !current.same_stable_target(&target) {
@@ -2342,12 +2343,32 @@ impl RadioCore {
                 "replacement runtime generations moved backward or crossed",
             ));
         }
-        let retained = confirmed_turn.is_some_and(|confirmed| {
+        let retained_active = confirmed_turn.is_some_and(|confirmed| {
             self.active_turn.as_ref().is_some_and(|active| {
                 active.turn_ref == confirmed.turn_ref
                     && active.turn_generation == confirmed.turn_generation
             })
         });
+        let recovered_job = confirmed_command_id.and_then(|command_id| {
+            self.job_by_command_id(command_id)
+                .filter(|job| {
+                    self.active_turn.is_none()
+                        && job.state == JobState::Dispatched
+                        && matches!(job.action_kind, ActionKind::Message | ActionKind::NewThread)
+                        && confirmed_turn.is_some_and(|turn| {
+                            Some(turn.turn_generation) == self.thread_generation.checked_add(1)
+                        })
+                })
+                .map(|job| &job.job_id)
+        });
+        if confirmed_command_id.is_some() && recovered_job.is_none() {
+            return Err(RadioError::new(
+                RadioErrorCode::DriverConflict,
+                false,
+                "recovered command does not match dispatched work",
+            ));
+        }
+        let retained = retained_active || recovered_job.is_some();
         if !self.is_quiescent_for_environment_restart() && !retained {
             return Err(RadioError::new(
                 RadioErrorCode::DriverConflict,
@@ -2356,11 +2377,11 @@ impl RadioCore {
             ));
         }
         let plan_changed = current.plan_fingerprint != target.plan_fingerprint;
-        self.validate_runtime_authorization(&target, retained)?;
+        self.validate_runtime_authorization(&target, retained, recovered_job)?;
         if plan_changed {
             self.current_plan_fingerprint = target.plan_fingerprint.clone();
         }
-        if retained {
+        if retained_active {
             self.active_turn
                 .as_mut()
                 .expect("confirmed active turn")
@@ -2375,6 +2396,7 @@ impl RadioCore {
         &self,
         target: &LocalBindingTarget,
         retained: bool,
+        recovered_job: Option<&RadioId>,
     ) -> Result<(), RadioError> {
         let current = &self.binding.target;
         let authorization_changed = current.plan_fingerprint != target.plan_fingerprint
@@ -2385,7 +2407,8 @@ impl RadioCore {
             .active_turn
             .as_ref()
             .filter(|_| retained)
-            .and_then(|turn| turn.radio_job_id.as_ref());
+            .and_then(|turn| turn.radio_job_id.as_ref())
+            .or(recovered_job);
         if authorization_changed
             && ((self.active_turn.is_some() && !retained)
                 || self
@@ -4158,7 +4181,7 @@ mod tests {
         replacement.app_server_process_generation = 2;
         let crossed = TurnTarget::new(OpaqueRef::new("turn-reference-other").unwrap(), 1).unwrap();
         assert_eq!(
-            core.rebase_runtime_target_after_reconnect(replacement.clone(), Some(&crossed))
+            core.rebase_runtime_target_after_reconnect(replacement.clone(), Some(&crossed), None)
                 .unwrap_err()
                 .code,
             RadioErrorCode::DriverConflict
@@ -4178,14 +4201,14 @@ mod tests {
         let waiting_before = waiting.snapshot_bytes().unwrap();
         assert_eq!(
             waiting
-                .rebase_runtime_target_after_reconnect(replacement.clone(), Some(&confirmed))
+                .rebase_runtime_target_after_reconnect(replacement.clone(), Some(&confirmed), None)
                 .unwrap_err()
                 .code,
             RadioErrorCode::PlanDrift
         );
         assert_eq!(waiting.snapshot_bytes().unwrap(), waiting_before);
         assert!(
-            core.rebase_runtime_target_after_reconnect(replacement, Some(&confirmed))
+            core.rebase_runtime_target_after_reconnect(replacement, Some(&confirmed), None)
                 .unwrap()
         );
         assert_eq!(core.job(&id("job-1")).unwrap().state, JobState::Running);

@@ -8,7 +8,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-19'
+updated: '2026-09-24'
 verifies: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-ENVIRONMENT-005-RADIO-SESSION]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -28,7 +28,10 @@ automated_by: []
 
 1. Complete the exact handshake and exchange bounded app-server frames.
 2. Stage, verify, collect, and remove files at every accepted boundary.
-3. Replay exact and changed request IDs.
+3. Repeat the latest request with exact and changed content; send older, skipped,
+   malformed and overflowing sequences. Run thousands of idle polls followed
+   by a send and reply; stream individually valid results beyond one result's
+   byte allowance in aggregate while retaining only the latest response.
 4. Try wrong identities/generations, unsupported versions, arbitrary paths,
    links, escapes, changed bytes, malformed/truncated/extra frames, and every
    count/byte limit.
@@ -43,7 +46,11 @@ automated_by: []
 ## Expected results
 
 - The exact route succeeds and produces one response per request.
-- Exact duplicate requests do not duplicate effects; changed duplicates fail.
+- An exact repeat of the latest request does not duplicate effects; changed,
+  older and skipped sequences fail before effects. Malformed/overflowing IDs
+  fail explicitly. Response retention stays bounded to one response regardless
+  of successful traffic; a successful send can still poll its reply after a long
+  idle or output stream.
 - Every crossed, stale, malformed, unbounded, or unsafe operation fails before
   upstream or foreign-root mutation.
 - Reconnect exposes the existing app-server state but never replays the

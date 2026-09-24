@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::error::{SessionError, frame, limit};
 
-pub const CONTRACT_VERSION: &str = "2.0.0";
+pub const CONTRACT_VERSION: &str = "3.0.0";
 pub const HEADER_MAX: usize = 65_536;
 pub const APP_SERVER_FRAME_MAX: usize = 16 * 1024 * 1024;
 pub const REQUEST_BODY_MAX: usize = 100 * 1024 * 1024;
@@ -265,6 +265,22 @@ pub struct SessionRequest {
 }
 
 impl SessionRequest {
+    pub(crate) fn sequence(&self) -> Result<u64, SessionError> {
+        let suffix = self
+            .request_id
+            .as_str()
+            .strip_prefix("request-")
+            .filter(|value| {
+                !value.is_empty()
+                    && !value.starts_with('0')
+                    && value.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .ok_or_else(|| frame("request identifier is not a canonical sequence"))?;
+        suffix
+            .parse()
+            .map_err(|_| frame("request sequence is outside its bound"))
+    }
+
     pub fn new(
         request_id: Identifier,
         operation: Operation,

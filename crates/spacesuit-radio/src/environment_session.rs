@@ -59,15 +59,6 @@ impl<R: Read, W: Write> EnvironmentSession<R, W> {
         metadata: Option<Value>,
         body: &[u8],
     ) -> Result<SessionReply, RadioError> {
-        if self.client.replay_capacity_exhausted() {
-            // Retire locally before dispatch. The Hub's existing transport
-            // recovery reconnects and reconciles without replaying this request.
-            return Err(RadioError::new(
-                RadioErrorCode::DriverSession,
-                true,
-                "environment session needs to reconnect before continuing",
-            ));
-        }
         self.client
             .request(operation, metadata, body)
             .map_err(map_session_error)
@@ -155,7 +146,7 @@ impl<R: Read, W: Write> EnvironmentSession<R, W> {
             Some(json!({"resultDropId": result_drop_id})),
             &[],
         )?;
-        let expected_path = derived_environment_path(OUTBOX_ROOT, "result", &result_drop_id);
+        let expected_path = result_drop_path(owned_id)?;
         require_path_success(reply.outcome, &reply.body, reply.metadata, &expected_path)?;
         Ok(expected_path)
     }
@@ -319,6 +310,14 @@ fn derived_environment_path(root: &str, kind: &str, id: &Identifier) -> String {
     format!("{root}/{kind}-{}", digest.trim_start_matches("sha256:"))
 }
 
+pub(crate) fn result_drop_path(owned_id: &str) -> Result<String, RadioError> {
+    Ok(derived_environment_path(
+        OUTBOX_ROOT,
+        "result",
+        &derived_identifier("result", owned_id)?,
+    ))
+}
+
 fn require_empty_success(
     outcome: ResponseOutcome,
     body: &[u8],
@@ -474,57 +473,59 @@ mod tests {
     }
 
     #[test]
-    fn replay_capacity_retirement_precedes_dispatch_and_allows_fresh_session() {
-        // TC-CON-ENVIRONMENT-002: rotate the transport without replaying a command.
-        let capacity = spacesuit_agent_session::REPLAY_RESPONSE_COUNT_MAX;
-        for generation in [9, 10] {
-            let mut inbound = frame(
+    fn long_polling_session_keeps_send_and_reply_connected() {
+        // TC-CON-ENVIRONMENT-002: the Hub reads a reply after prolonged idle traffic.
+        let polls = 4_096;
+        let mut inbound = frame(
+            json!({
+                "kind":"session-accepted", "contractVersion":spacesuit_agent_session::CONTRACT_VERSION,
+                "identity":identity(), "connectionGeneration":9,
+            }),
+            &[],
+            0,
+        );
+        for index in 1..=polls {
+            inbound.extend(frame(
                 json!({
-                    "kind":"session-accepted", "contractVersion":spacesuit_agent_session::CONTRACT_VERSION,
-                    "identity":identity(), "connectionGeneration":generation,
+                    "kind":"session-response", "requestId":format!("request-{index}"),
+                    "outcome":"idle", "bodyLength":0,
                 }),
                 &[],
-                0,
-            );
-            for index in 1..=capacity {
-                inbound.extend(frame(
-                    json!({
-                        "kind":"session-response", "requestId":format!("request-{index}"),
-                        "outcome":"idle", "bodyLength":0,
-                    }),
-                    &[],
-                    spacesuit_agent_session::RESPONSE_BODY_MAX,
-                ));
-            }
-            let mut session =
-                EnvironmentSession::connect(Cursor::new(inbound), Vec::new(), identity()).unwrap();
-            assert_eq!(session.connection_generation(), generation);
-            for _ in 0..capacity {
-                assert!(matches!(
-                    session.poll_app_server().unwrap(),
-                    EnvironmentAppServerPoll::Idle
-                ));
-            }
-            let error = session
-                .send_app_server(&json!({
-                    "id":1, "method":"turn/start",
-                    "params":{"threadId":"codex-thread-retained", "input":[
-                        {"type":"text", "text":"Continue the retained thread"},
-                    ]},
-                }))
-                .unwrap_err();
-            assert_eq!(error.code, crate::RadioErrorCode::DriverSession);
-            assert!(error.retryable);
-            let (_, outbound) = session.client.into_parts();
-            let mut reader = FrameReader::new(Cursor::new(outbound));
-            let _: SessionHello = reader.read_header().unwrap().unwrap();
-            for _ in 0..capacity {
-                let request: SessionRequest = reader.read_header().unwrap().unwrap();
-                assert_eq!(request.operation, Operation::AppServerPoll);
-                assert_eq!(request.body_length, 0);
-            }
-            assert!(reader.read_header::<SessionRequest>().unwrap().is_none());
+                spacesuit_agent_session::RESPONSE_BODY_MAX,
+            ));
         }
+        inbound.extend(frame(
+            json!({
+                "kind":"session-response", "requestId":format!("request-{}", polls + 1),
+                "outcome":"succeeded", "bodyLength":0,
+            }),
+            &[],
+            spacesuit_agent_session::RESPONSE_BODY_MAX,
+        ));
+        let reply = br#"{"id":1,"result":{"done":true}}"#;
+        inbound.extend(frame(
+            json!({
+                "kind":"session-response", "requestId":format!("request-{}", polls + 2),
+                "outcome":"succeeded", "bodyLength":reply.len(),
+                "contentDigest":SessionDigest::of(reply),
+            }),
+            reply,
+            spacesuit_agent_session::RESPONSE_BODY_MAX,
+        ));
+        let mut session =
+            EnvironmentSession::connect(Cursor::new(inbound), Vec::new(), identity()).unwrap();
+        for _ in 0..polls {
+            assert!(matches!(
+                session.poll_app_server().unwrap(),
+                EnvironmentAppServerPoll::Idle
+            ));
+        }
+        session
+            .send_app_server(&json!({"id":1,"method":"thread/read"}))
+            .unwrap();
+        assert!(matches!(session.poll_app_server().unwrap(),
+            EnvironmentAppServerPoll::Message(value) if value["result"]["done"] == true));
+        assert_eq!(session.connection_generation(), 9);
     }
 
     #[test]

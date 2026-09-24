@@ -1421,19 +1421,31 @@ impl NativeCodexDriver {
         self.thread_generations
             .insert(thread_ref.clone(), thread_generation);
         self.attached_thread = Some((thread_ref.clone(), thread_generation));
-        let retained_turn = self.active.clone();
-        let retained_event_stream = self
-            .active
-            .as_ref()
-            .map(|active| (active.command_id.clone(), active.target.clone()));
+        let mut retained_turn = self.active.clone();
 
         let read = self.request(
             "thread/read",
             json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&read, thread_ref, "thread/read")?;
+        if retained_turn.is_none()
+            && let Some(command_id) = recovery_command_id
+        {
+            self.recover_unacknowledged_turn(&read, thread_ref, thread_generation, command_id)?;
+            retained_turn = self.active.clone();
+        }
+        let retained_event_stream = retained_turn
+            .as_ref()
+            .map(|active| (active.command_id.clone(), active.target.clone()));
+        let proven_recovery = recovery_command_id.is_none()
+            || retained_turn
+                .as_ref()
+                .is_some_and(|active| active.radio_owned);
+        let recovery_generation = retained_turn
+            .as_ref()
+            .map_or(thread_generation, |active| active.thread_generation);
         self.recover_terminal_turn(&read, retained_turn.as_ref())?;
-        let mut observed = self.observed_active_turn(&read, thread_generation)?;
+        let mut observed = self.observed_active_turn(&read, recovery_generation)?;
         let terminal_buffered =
             retained_event_stream
                 .as_ref()
@@ -1441,10 +1453,11 @@ impl NativeCodexDriver {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if !terminal_buffered {
-            if observed
-                .as_ref()
-                .is_some_and(|target| retained_active.is_some_and(|retained| retained != target))
-            {
+            if observed.as_ref().is_some_and(|target| {
+                retained_turn
+                    .as_ref()
+                    .is_some_and(|retained| &retained.target != target)
+            }) {
                 self.buffered_events.clear();
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
@@ -1479,7 +1492,7 @@ impl NativeCodexDriver {
         let attached_generation = self
             .active
             .as_ref()
-            .map_or(thread_generation, |active| active.thread_generation);
+            .map_or(recovery_generation, |active| active.thread_generation);
         self.thread_generations
             .insert(thread_ref.clone(), attached_generation);
         self.attached_thread = Some((thread_ref.clone(), attached_generation));
@@ -1503,7 +1516,7 @@ impl NativeCodexDriver {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if terminal_buffered {
-            return Ok(true);
+            return Ok(proven_recovery);
         }
         if observed.is_none() && resumed_active {
             self.buffered_events.clear();
@@ -1535,7 +1548,7 @@ impl NativeCodexDriver {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if terminal_buffered {
-            return Ok(true);
+            return Ok(proven_recovery);
         }
         if confirmed != observed {
             self.pending.clear();
@@ -1547,7 +1560,72 @@ impl NativeCodexDriver {
                 "active Codex turn changed during restart recovery",
             ));
         }
-        Ok(true)
+        Ok(proven_recovery)
+    }
+
+    fn recover_unacknowledged_turn(
+        &mut self,
+        response: &Value,
+        thread_ref: &OpaqueRef,
+        thread_generation: u64,
+        command_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        let Some(turns) = response.pointer("/thread/turns").and_then(Value::as_array) else {
+            return Ok(());
+        };
+        let mut matching = turns.iter().filter(|turn| {
+            turn.get("items")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.get("type").and_then(Value::as_str) == Some("userMessage")
+                            && item.get("clientId").and_then(Value::as_str)
+                                == Some(command_id.as_str())
+                    })
+                })
+        });
+        let Some(turn) = matching.next() else {
+            return Ok(());
+        };
+        if matching.next().is_some() {
+            return Ok(());
+        }
+        if !matches!(
+            turn.get("status").and_then(Value::as_str),
+            Some("inProgress" | "completed" | "failed" | "interrupted")
+        ) {
+            return Ok(());
+        }
+        let turn_ref = opaque_at(turn, "/id", "proven command turn omitted its identity")?;
+        if turns
+            .iter()
+            .filter(|candidate| {
+                candidate.get("id").and_then(Value::as_str) == Some(turn_ref.as_str())
+            })
+            .count()
+            != 1
+        {
+            return Ok(());
+        }
+        let generation = thread_generation.checked_add(1).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "thread generation overflowed during recovery",
+            )
+        })?;
+        let target = TurnTarget::new(turn_ref, generation)?;
+        self.active = Some(ActiveDriverTurn {
+            command_id: command_id.clone(),
+            radio_owned: true,
+            thread_ref: thread_ref.clone(),
+            thread_generation: generation,
+            target: target.clone(),
+            next_event_sequence: 0,
+        });
+        let accepted = self.event_for_active(DriverEvent::Accepted { turn: target })?;
+        self.buffered_events.push_back(accepted);
+        Ok(())
     }
 
     fn recover_terminal_turn(
@@ -1643,6 +1721,25 @@ impl NativeCodexDriver {
             };
         }
         let environment_path = self.wire.prepare_result_drop(&owned_id)?;
+        self.result_drops.insert(
+            command_id.clone(),
+            PreparedResultDrop {
+                owned_id,
+                environment_path,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn restore_result_drop(
+        &mut self,
+        command_id: &RadioId,
+        job_id: &RadioId,
+        binding_id: &RadioId,
+        plan_fingerprint: &Digest,
+    ) -> Result<(), RadioError> {
+        let owned_id = result_drop_owned_id(job_id, binding_id, plan_fingerprint)?;
+        let environment_path = crate::environment_session::result_drop_path(&owned_id)?;
         self.result_drops.insert(
             command_id.clone(),
             PreparedResultDrop {
@@ -5211,7 +5308,7 @@ mod tests {
                 }
                 let (mut driver, state, _) = driver(vec![reply]);
                 let error = driver
-                    .request(method, json!({"threadId":"retained-thread"}))
+                    .request(method, json!({"threadId":"retained-thread-0001"}))
                     .unwrap_err();
                 assert_eq!(error.code, RadioErrorCode::DriverSession);
                 assert!(!error.retryable);
@@ -5278,7 +5375,8 @@ mod tests {
                 }
                 let (mut driver, state, _) = driver(replies);
                 state.lock().unwrap().closed = true;
-                let result = driver.request("thread/read", json!({"threadId":"retained-thread"}));
+                let result =
+                    driver.request("thread/read", json!({"threadId":"retained-thread-0001"}));
                 if matching_result {
                     assert_eq!(result.unwrap(), json!({"exact":true}));
                 } else {
@@ -8645,6 +8743,218 @@ mod tests {
     #[test]
     fn different_async_turn_cannot_replace_an_observed_active_turn() {
         assert_different_async_turn_is_rejected(false);
+    }
+
+    #[test]
+    fn unacknowledged_turn_recovers_from_its_native_command_identity() {
+        // TC-INT-RADIO-001: no saved turn reference, no second turn/start.
+        let thread = "retained-native-thread";
+        let turn = "unacknowledged-native-turn";
+        let command = id("command-unacknowledged");
+        for status in ["inProgress", "completed", "failed", "interrupted"] {
+            let native_turn = json!({"id":turn,"status":status,"items":[
+                {"type":"userMessage","id":"native-input","clientId":command.as_str(),
+                 "content":[{"type":"text","text":"test input"}]},
+                {"type":"agentMessage","id":"native-output","text":"proven result"}
+            ],"error": if status == "failed" { json!({"message":"proven failure"}) } else { Value::Null }});
+            let native_thread = json!({"id":thread,
+                "status":{"type":if status == "inProgress" {"active"} else {"idle"},"activeFlags":[]},
+                "turns":[native_turn]});
+            let mut inbound = vec![
+                json!({"id":"spacesuit-radio-1","result":{"thread":native_thread}}),
+                json!({"id":"spacesuit-radio-2","result":{"thread":native_thread,
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}}),
+            ];
+            if status == "inProgress" {
+                inbound.push(json!({"id":"spacesuit-radio-3","result":{"thread":native_thread}}));
+            }
+            let (mut driver, state, _) = driver(inbound);
+            assert!(
+                driver
+                    .restore_after_app_server_restart(
+                        Some(&OpaqueRef::new(thread).unwrap()),
+                        3,
+                        Some(&command),
+                        None
+                    )
+                    .unwrap()
+            );
+            let accepted = driver.poll_event().unwrap().unwrap();
+            assert_eq!(accepted.command_id, command);
+            assert_eq!(accepted.thread_generation, Some(4));
+            assert!(
+                matches!(&accepted.event, DriverEvent::Accepted { turn: target }
+                if target.turn_ref.as_str() == turn && target.turn_generation == 4)
+            );
+            if status == "inProgress" {
+                assert!(driver.active.as_ref().unwrap().radio_owned);
+                assert_eq!(driver.active.as_ref().unwrap().command_id, command);
+            } else {
+                let terminal = driver.poll_event().unwrap().unwrap();
+                assert_eq!(terminal.command_id, command);
+                assert!(matches!(&terminal.event, DriverEvent::Terminal { text, .. }
+                    if text.as_str() == if status == "failed" { "proven failure" } else { "proven result" }));
+                assert!(driver.active.is_none());
+            }
+            assert!(driver.poll_event().unwrap().is_none());
+            let calls = state.lock().unwrap();
+            assert!(calls.outbound.iter().all(|value| matches!(
+                value["method"].as_str(),
+                Some("thread/read" | "thread/resume")
+            ) && value["params"]["threadId"] == thread));
+        }
+    }
+
+    #[test]
+    fn unacknowledged_recovery_requires_unique_exact_user_message_proof() {
+        let command = id("command-unacknowledged");
+        let matching = json!({"id":"native-turn-0001","status":"completed","items":[
+            {"type":"userMessage","clientId":command.as_str()},
+            {"type":"agentMessage","text":"must not be adopted without proof"}
+        ]});
+        let mut wrong_command = matching.clone();
+        wrong_command["items"][0]["clientId"] = json!("command-other");
+        let mut wrong_type = matching.clone();
+        wrong_type["items"][0]["type"] = json!("agentMessage");
+        let mut malformed = matching.clone();
+        malformed["items"][0]["clientId"] = json!({"value":command.as_str()});
+        let mut ambiguous = matching.clone();
+        ambiguous["id"] = json!("second-native-turn");
+        let mut duplicate_turn = matching.clone();
+        duplicate_turn["items"] = json!([]);
+        let mut external = wrong_command.clone();
+        external["status"] = json!("inProgress");
+        for turns in [
+            vec![],
+            vec![wrong_command],
+            vec![wrong_type],
+            vec![malformed],
+            vec![matching.clone(), ambiguous],
+            vec![matching.clone(), duplicate_turn],
+            vec![external],
+        ] {
+            let active = turns.iter().any(|turn| turn["status"] == "inProgress");
+            let native_thread = json!({"id":"retained-thread-0001",
+                "status":{"type":if active {"active"} else {"idle"},"activeFlags":[]},"turns":turns});
+            let mut inbound = vec![
+                json!({"id":"spacesuit-radio-1","result":{"thread":native_thread}}),
+                json!({"id":"spacesuit-radio-2","result":{"thread":native_thread,
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}}),
+            ];
+            if active {
+                inbound.push(json!({"id":"spacesuit-radio-3","result":{"thread":native_thread}}));
+            }
+            let (mut driver, state, _) = driver(inbound);
+            assert!(
+                !driver
+                    .restore_after_app_server_restart(
+                        Some(&OpaqueRef::new("retained-thread-0001").unwrap()),
+                        3,
+                        Some(&command),
+                        None
+                    )
+                    .unwrap()
+            );
+            while let Some(event) = driver.poll_event().unwrap() {
+                assert!(!matches!(event.event, DriverEvent::Accepted { .. }));
+                assert_ne!(event.command_id, command);
+            }
+            assert!(
+                driver
+                    .active
+                    .as_ref()
+                    .is_none_or(|active| !active.radio_owned)
+            );
+            assert!(
+                state
+                    .lock()
+                    .unwrap()
+                    .outbound
+                    .iter()
+                    .all(|value| value["method"] != "turn/start")
+            );
+        }
+        let (mut driver, state, _) =
+            driver(vec![json!({"id":"spacesuit-radio-1","result":{"thread":{
+                "id":"different-thread","status":{"type":"idle"},"turns":[matching]
+            }}})]);
+        assert_eq!(
+            driver
+                .restore_after_app_server_restart(
+                    Some(&OpaqueRef::new("retained-thread-0001").unwrap()),
+                    3,
+                    Some(&command),
+                    None
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::DriverConflict
+        );
+        assert!(driver.buffered_events.is_empty());
+        assert_eq!(state.lock().unwrap().outbound.len(), 1);
+    }
+
+    #[test]
+    fn recovered_result_mapping_collects_the_existing_owned_files() {
+        struct ResultWire {
+            inner: FakeWire,
+            owned_id: String,
+            collected: Arc<Mutex<bool>>,
+        }
+        impl AppServerWire for ResultWire {
+            fn send(&mut self, value: &Value) -> Result<(), RadioError> {
+                self.inner.send(value)
+            }
+            fn poll(&mut self) -> Result<WirePoll, RadioError> {
+                self.inner.poll()
+            }
+            fn prepare_result_drop(&mut self, _: &str) -> Result<String, RadioError> {
+                panic!("recovery must not create or replace the retained result directory")
+            }
+            fn collect_result_files(
+                &mut self,
+                owned_id: &str,
+            ) -> Result<Vec<crate::CollectedResultFile>, RadioError> {
+                assert_eq!(owned_id, self.owned_id);
+                *self.collected.lock().unwrap() = true;
+                Ok(vec![crate::CollectedResultFile {
+                    display_name: "recovered.txt".into(),
+                    bytes: b"recovered artifact".to_vec(),
+                    content_digest: Digest::of_bytes(b"recovered artifact"),
+                }])
+            }
+            fn remove_result_drop(&mut self, owned_id: &str) -> Result<(), RadioError> {
+                assert_eq!(owned_id, self.owned_id);
+                assert!(*self.collected.lock().unwrap());
+                Ok(())
+            }
+        }
+        let (mut driver, state, _) = driver(Vec::new());
+        let (command, job, binding) =
+            (id("command-result"), id("job-result"), id("binding-result"));
+        let plan = Digest::of_text("original-plan");
+        let owned_id = super::result_drop_owned_id(&job, &binding, &plan).unwrap();
+        let collected = Arc::new(Mutex::new(false));
+        driver.wire = Box::new(ResultWire {
+            inner: FakeWire(state),
+            owned_id,
+            collected: Arc::clone(&collected),
+        });
+        driver
+            .restore_result_drop(&command, &job, &binding, &plan)
+            .unwrap();
+        let descriptors = driver.collect_result_artifacts(&command, &job).unwrap();
+        assert!(*collected.lock().unwrap());
+        assert_eq!(descriptors.len(), 1);
+        let sources = driver.result_artifact_sources(&descriptors).unwrap();
+        assert_eq!(
+            std::fs::read(&sources[0].host_path).unwrap(),
+            b"recovered artifact"
+        );
+        driver.cleanup_result_artifacts(&descriptors).unwrap();
+        assert!(driver.result_drops.is_empty());
     }
 
     #[test]

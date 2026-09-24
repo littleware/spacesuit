@@ -34,6 +34,15 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+The owner approved checkpoint E's bounded session/reply recovery correction on
+2026-09-24. Given a successful app-server send after sustained polling/output,
+when its reply is polled, then no cumulative session allowance may prevent the
+read. Session v3 retains only the latest sequential response. Given lost native
+acceptance but an existing durable command ID and thread, when that exact ID
+uniquely identifies a native turn, then recover its state/result without replay;
+otherwise preserve visible uncertainty. T017 owns this correction and matching
+Hub/base image qualification under the existing accepted entry gates.
+
 Checkpoint E qualifies T004's existing Settings and ordinary formatted-reply
 behavior on Slack Web; physical mobile remains owner-deferred checkpoint F.
 A live textual Stop request produced two identical selection notices because

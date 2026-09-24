@@ -206,6 +206,14 @@ The WP-021 plan defines the complete retained-state and rollback policy.
     exact already-dispatched turn proven by the authoritative app-server.
     Recover that turn and its result without replay. This exception grants no
     authority to other queued, attachment-pending or uncertain commands.
+    If a dispatched start/continuation lacks a saved turn reference, an exact
+    `userMessage.clientId` matching its durable command ID in one unique turn
+    of the already-retained native thread proves that turn's ownership. Recover
+    its active or terminal state through the existing accepted/terminal events,
+    without sending the command again. Missing, ambiguous or crossed proof
+    stays uncertain; never adopt a turn merely because it is newest. Reconstruct
+    the exact job's transient result-drop mapping from its existing derived
+    identity before collecting recovered files. This creates no new durable state.
 16. Download inbound provider files only in the Hub with provider credentials.
     Pin hosts and redirects, stream through existing limits, sniff media type,
     normalize metadata, assign random owned names, hash bytes, prohibit

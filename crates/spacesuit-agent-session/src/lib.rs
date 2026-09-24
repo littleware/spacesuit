@@ -16,7 +16,7 @@ mod protocol;
 
 pub use app_server::{AppServerPoll, AppServerPort};
 pub use client::{SessionClient, SessionReply};
-pub use engine::{REPLAY_RESPONSE_BYTES_MAX, REPLAY_RESPONSE_COUNT_MAX, SessionEngine};
+pub use engine::SessionEngine;
 pub use error::{SessionError, SessionErrorCode};
 pub use files::{CollectedResult, OwnedFileStore, ResultFile};
 pub use protocol::{

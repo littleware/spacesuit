@@ -7,12 +7,12 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-19'
-version: 2.0.0
+updated: '2026-09-24'
+version: 3.0.0
 provided_by:
   module: environment
   spec: SPEC-ENVIRONMENT-005-RADIO-SESSION
-breaking_change_from: 1.x
+breaking_change_from: 2.x
 deprecation_date: null
 ---
 
@@ -75,10 +75,16 @@ The transport authentication and forced command select one
   most 100 MiB each and 250 MiB aggregate, with digest, length, media class,
   and untrusted display name. Links, escapes, changes, and collisions fail the
   whole collection.
-- INV-8: Each connection-local request ID receives one response. Duplicate IDs
-  with the same digest replay the response; a changed duplicate is a hard
-  conflict. Reconnect uses a new connection generation and never implies
-  command replay.
+- INV-8: Requests are sequential within one connection, starting at `request-1`.
+  The suffix is a positive unsigned 64-bit decimal integer without leading
+  zeroes. Only the next sequence or an exact repeat of the latest request is
+  accepted. The endpoint retains only the latest response: its exact duplicate
+  replays without effects; changed, older or skipped sequences fail with
+  `SES_CONFLICT` before effects. Malformed identifiers fail with `SES_FRAME`.
+  Advancing releases the previous response before dispatch. Per-frame and
+  per-result bounds remain, but successful traffic never exhausts a cumulative
+  response count or byte allowance. Sequence overflow fails before effects.
+  Reconnect starts a new sequence and never implies app-server command replay.
 - INV-9: Provider IDs, credentials, messages, lifecycle requests, engine data,
   and Kubernetes credentials never cross this contract.
 - INV-10: Environment output is untrusted. Typed errors and observations do
@@ -93,27 +99,32 @@ The transport authentication and forced command select one
 | `SES_IDENTITY` | Route identity or generation does not match. | No |
 | `SES_VERSION` | Contract version is unsupported. | No |
 | `SES_FRAME` | Framing, JSON, body length, or operation is invalid. | No |
-| `SES_CONFLICT` | A request ID was reused with changed content. | No |
+| `SES_CONFLICT` | A request sequence is older, skipped, or reused with changed content. | No |
 | `SES_APP_SERVER` | Exact app-server transport is unavailable or failed. | Yes when transport-only |
 | `SES_FILE` | Owned file validation, transfer, or cleanup failed. | Only from a fresh safe request |
 | `SES_LIMIT` | A frozen frame/file/count/aggregate bound was exceeded. | No |
 
 ## Compatibility notes
 
-Version 2 introduces verified attachment restaging across fresh requests and
-connections. Request-ID replay remains connection-local; this change grants
-no permission to replay an uncertain app-server command. Both peers require
-the exact supported version before any app-server or filesystem operation.
+Version 3 replaces arbitrary connection-local replay with sequential requests
+and one retained response. It removes cumulative response allowances that could
+prevent polling a reply after a successful send. Version 2's verified attachment
+restaging remains. This grants no permission to replay an uncertain app-server
+command. Both peers require the exact supported version before any app-server
+or filesystem operation. Failure responses may echo a malformed request ID
+that still satisfies the generic identifier grammar.
 
 ## Migration guidance
 
-Build and qualify matching Hub and environment-session artifacts, then upgrade
-them together before resuming Radio work. A mixed-version connection fails
+Rebuild the Hub, development base containing `spacesuit-agent-session`, and
+project images derived from that base; qualify and upgrade the matching peers
+together before resuming Radio work. The Runtime Controller contract is unchanged.
+A mixed-version connection fails
 closed before mutation; it must not reset or consume queued work. Preserve
 Hub intent, attachment descriptors, private staged bytes, route identities,
 workspace and Codex history. No new persistent format or migration store is
-introduced. Existing v1-owned inbox files may be reused only through the full
-v2 verification; permissions may then be tightened through that same verified
+introduced. Retained owned inbox files may be reused only through full
+verification; permissions may then be tightened through that same verified
 file handle. Mismatches remain visible failures without replacement.
 
 Roll back the matched peers together while retaining their existing data.

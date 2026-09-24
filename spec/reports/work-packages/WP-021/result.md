@@ -20,6 +20,92 @@ existing counted-I/O regression. The Fresh verification below closes D's
 desktop cells. Settings and archived/deleted-task acceptance remain in the
 checkpoint; physical mobile is owner-deferred F. G8R and G10 are not yet accepted.
 
+## Session reply and command recovery verification (2026-09-24)
+
+Checkpoint E/T017 implements the owner-approved bounded session amendment.
+The v3 endpoint retains only the latest response, accepts consecutive request
+IDs and rejects changed, older or skipped requests before effects. Successful
+traffic no longer retires the session by cumulative response count or bytes.
+Recovery adopts an unacknowledged turn only when one exact native user-message
+command ID proves ownership in the retained thread. It uses ordinary durable
+acceptance/delivery and reconstructs the existing job's result-file mapping.
+No service, dependency, store or persistent field is added.
+
+The canonical amendment at `443ce291099e53f6b270f3de32f47fa6e4c060cd`
+passed full trusted validation against merged `b423ca618f5b7921090b3168e672bf9747d6019e`
+before source changes. Implementation source is
+`2357f5677b8123a84f56cc285236da66c271e2a7`.
+
+- Windows: `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --all-features --locked --offline -j 2 -- -D warnings`
+  pass. `cargo test --workspace --all-features --locked --offline -j 2 --quiet`
+  passes 1,033 tests with zero failures and 19 existing opt-in ignores.
+- Linux: `cargo test --locked --release -j 2 -p spacesuit-agent-session -p spacesuit-radio`
+  passes 511 tests with zero failures and one existing opt-in ignore. The two
+  release binaries build with the same source and local builder image.
+- Hosted Apple Silicon and Intel: [run 36011323280]([historical workflow run])
+  checks out the exact implementation revision; formatting, strict Clippy and
+  1,135 tests pass on each architecture, with 19 existing opt-in ignores each.
+  This is hosted Rust evidence, not another physical runtime qualification.
+- Deterministic regressions cover 4,096 idle polls followed by a request and
+  reply, more than 250 MiB of cumulative valid output without retained output
+  accumulation, latest-request retry and invalid sequences. Native recovery
+  covers active/completed/failed/interrupted turns, missing/ambiguous/crossed
+  proof, unchanged and refreshed observations, protected waiting work, owned
+  result collection and durable reopen without a second acceptance/delivery.
+
+Local image identities:
+
+| Artifact | SHA-256 |
+|---|---|
+| Base, `spacesuit-base:checkpoint-e-session-v3` | `10d58ebeb2d8cef0579e8696ee2c1326222631a9b7e5b31dcb974af413543390` |
+| Hub, `spacesuit-radio-hub:checkpoint-e-session-v3` | `be5486813efa009c285937787c04322665ba2ddd978e1e248fb651d29cdb99b0` |
+| First derived project image | `2bd80d801dc25794c31c9c84f71d3e657a481b5704ae3ab21de0092d6bee9b3f` |
+
+A disposable Windows/Docker Desktop environment runs Codex 0.153.2 and actual
+Slack Web in Chrome. The old matching images completed a baseline turn. With
+the new Hub and old environment, a follow-up caused no new native turn; after
+`spacesuit launch --rebuild` installed the matching project image, that input
+completed once in the same conversation. A further turn read the retained
+workspace file and confirmed earlier conversation history. Returning both
+peers to the previous versions also completed a same-thread turn with the
+same retained file and history. Re-upgrade returned Ready with the same
+logical environment. These are local images; public distribution is deferred.
+
+A disposable, in-memory client also exercised the rebuilt environment endpoint
+through 4,096 consecutive real idle polls and then a successful exact-thread
+native read: 4,103 operations completed on the same accepted connection. The
+client used the existing session protocol, retained no helper or raw transcript,
+and created no native turn.
+
+The first active-work Hub restart completed the original shell wait and
+published its final reply, with exactly one line in the execution marker.
+Its requested attachment was not produced: after the earlier environment image
+replacement, Codex 0.153.2 had resumed this conversation with the configured
+Workspace sandbox rather than its initial full-container policy. The reply
+reported that the controlled result directory was read-only. This is not a
+successful attachment-recovery result or proof that permission selection
+survives image replacement. A fresh-task artifact check follows separately.
+
+The current official Codex release is 0.156.1. The normal automatic updater
+failed before changing the active package because its exact 11-entry archive
+list excludes the new official voice resources (54 entries in the verified
+package). SHA-256 is
+`8b711520beddf385467b8da4d2c93736637c6ba1e46811cf0d8606b7c490b6f6`.
+The original 0.153.2 installation remains active and temporary extraction files
+were removed. Recovery inspection exposes an uncertain update operation;
+subsequent ordinary launch refuses a different app-server socket observation,
+and Stop/removal report an operation in progress. These are current failures,
+not successful cleanup. Preserve the disposable fixture for the focused updater
+and recovery repair; do not reset its journal or weaken process ownership checks.
+
+E remains open for the final live artifact recovery check and fixture cleanup.
+The session changes have passed the bounded automated, hosted and live evidence
+above; the updater dependency and permission-reset observation are not fixed
+or waived by this change. Committed-source review validation belongs with its PR. The exact lost-acknowledgement cutpoint is
+proved by deterministic fault tests; successful live reruns do not establish
+the unavailable historical counters for the original interrupted turns.
+
 ## Settings and formatted-reply verification (2026-09-24)
 
 Checkpoint E exercises T004 and TC-ACC-RADIO-003 on native Windows, Docker
