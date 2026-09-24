@@ -10,21 +10,76 @@ supersede earlier failures, open-PR statements and storage-policy instructions.
 
 ## Remaining amended lifecycle proof
 
-- Complete the integrated local/remote stop, worker-quiescence, and relaunch
-  ordering matrix: durable exact-route unavailability and worker quiescence
-  must precede runtime mutation, and current generations must be revalidated
-  before work resumes. Successful live stop/restart and responsive local
-  administration are bounded evidence, not proof of every ordering boundary.
-- Complete the exact full-removal crash/retry matrix across Controller, Hub,
-  SSH/artifact, and local-record cleanup. The live paused-Hub retry and
-  deterministic route-absent/profile-only and artifact-failure reopen tests
-  below cover specific boundaries, not the complete integrated matrix.
+The [September 24 lifecycle verification](#lifecycle-interruption-and-retry-verification-2026-09-24)
+closes checkpoint B's identified interruption/retry boundaries, combining live
+installed-operation evidence with the existing durable-store reopen tests.
+The following checkpoint C journeys remain:
+
 - The live last-environment/profile removal, continued push ingress with zero
   downstream calls, and exact relaunch sequence remains unproved
   (`TC-ACC-RADIO-003` step 9; `TC-INT-RADIO-001` step 6). The real-provider
   route-absent retained-profile removal variant also remains unproved
   (`TC-ACC-HOST-CONTROL-001` step 4). The deterministic cases below retain their
   narrower evidence scope.
+
+## Lifecycle interruption and retry verification (2026-09-24)
+
+Owning task: T007 and WP-021 Scenario 7; test intent: TC-ACC-RADIO-003,
+TC-ACC-HOST-CONTROL-001 and TC-INT-RADIO-001. Source checkout:
+`f2eeac89aee2949bf6d023fcb77ab893eba87bf0`, with no product changes.
+The existing Windows installation ran CLI `b7deeaffc19e`, Docker Desktop
+Engine/CLI 29.8.0, Compose 5.5.1 and container Codex 0.153.2. Local image IDs:
+
+- Hub: `sha256:1690ccfa5fc5fdd806446edcc0688fe7ccf2357424e37417c2d3e8263c3de800`
+  (source `4400cab5e8b30478a3c44d2014701a6b0d979844`).
+- Controller: `sha256:16739e22a46bf8040e1e1f93006cade618d21d6e84fd98381f360dba03ce6c6d`
+  (source `ac4afe833d195fda721a50983a5405f74914c7d2`).
+- Development: `sha256:3553e3305334b178251eb7f3347704b213583d7d718cca83a72b2c49a0245c97`.
+
+One disposable default-allow project used normal launch and the existing Slack
+provider. Credentials stayed in process environment references. Its first
+image-only Compose fixture was incomplete; restoring the normal generated
+Compose shape allowed the same launch to recover. That setup error is not a
+product-failure claim. No image build, pull, service replacement or production
+test hook was needed.
+
+| Boundary exercised | Direct observation and recovery |
+|---|---|
+| Native caller exits after durable route unavailability, before worker acknowledgement | A single existing `admin mark-environment-unavailable` request returned `HUB_BUSY`; the caller exited without compute mutation. The route was durably unavailable, while the same container, start time and Codex task remained. A fresh public `spacesuit stop --project <project> --format json` and retained launch succeeded; a new Slack request in that exact task returned `CHECKPOINT-B-RETRY-1`. |
+| Native caller exits after worker quiescence, before compute mutation | The same admin request reached its existing successful acknowledgement; the caller exited while the original container was still running. Fresh public stop/relaunch succeeded, preserving the container, Codex task and one-line workspace marker. The same Slack task returned `CHECKPOINT-B-RETRY-2`. |
+| Remote retained Stop during active Codex work | After independent observation of a start marker and an unfinished 300-second command, the owner-authorized test selected the exact environment's Mission Control Stop action. Slack delivered the official interrupted-turn result, and the Controller receipt reported `stopped-retained`. Docker confirmed the original container stopped; its start marker existed and finish marker did not. Normal retained launch restored that container/task with Radio and Controller ready. A fresh Slack check returned `CHECKPOINT-B-STOP-RECOVERED`, verifying the original marker remained one line and the interrupted command had not finished or replayed. |
+| Native SSH cleanup fails after runtime and shared-registration retirement | Holding only the fixture's generated `.conf` file open with Windows read/write sharing prevented its deletion. Public full removal returned exit 2 and explicit registration-cleanup-pending guidance. The target container/network were absent, Hub environment/task/attachment records were empty, and native state was `absent` with no resources. Releasing the handle and repeating the identical public remove returned exit 0. |
+
+Final inspection confirmed the exact Controller registration/profile, generated
+SSH alias, owned Desktop setup declaration, native state/journal, container and
+network were absent. All ten pre-existing containers retained their original
+identity, image, state, ports and networks. The installation Hub/Controller and
+unrelated registrations remained. No paused process or held file handle was
+left behind. The small local project fixture is retained for checkpoint C.
+
+Current-checkout durable-boundary regressions passed:
+
+```text
+cargo test -p spacesuit-cli --all-features --locked -j 2 absent_cleanup
+cargo test -p spacesuit-provider-docker --all-features --locked -j 2 local_unregistration_resumes_after_backend_commit
+cargo test -p spacesuit-core --all-features --locked -j 2 delete_completion_survives_each_durable_cleanup_boundary
+```
+
+These produced 2, 1 and 1 passing tests respectively. They cover native staged
+state/operation-record finalization, backend commit before Controller retirement
+with unrelated registrations preserved, and four durable delete boundaries.
+The existing Hub SSH/artifact reopen and authoritative-drain tests also passed
+in the native Mac suites recorded with PR #133. Their bodies were inspected
+against these cutpoints. Together with the earlier paused-Hub full-removal
+retry, this closes B's named boundaries. The new live interruptions abandon the
+native caller; Hub process-loss evidence remains the separately recorded
+real-store/worker reopen and physical Mac restart results.
+
+During setup, a textual `@Spacesuit stop` request produced the same Mission
+Control guidance twice. It did not create a lifecycle job or stop compute.
+That observed response-duplication defect remains for checkpoint E's Slack
+response verification. No aggregate G8R/G10 verdict, phone acceptance,
+archived/deleted-task Stop or checkpoint C result is claimed here.
 
 ## Previously delivered behavior
 

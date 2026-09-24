@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-20'
+updated: '2026-09-24'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
 requirements_impacted: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
@@ -14,6 +14,11 @@ rollout_strategy: replacement-before-release
 ---
 
 # Implementation plan: Radio control plane and multi-project Mission Control
+
+Checkpoint B uses the existing T007 lifecycle testing strategy and one disposable
+local project. Retain only concise outcomes in the package result, update its
+task and checkpoint references, and validate the authored specification changes.
+No production code, interface, dependency, process or test framework is added.
 
 ## Issue 113 retained-result recovery correction (2026-09-22)
 
