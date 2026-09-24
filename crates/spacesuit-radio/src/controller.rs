@@ -116,6 +116,16 @@ pub trait CodexDriverPort {
         Ok(Vec::new())
     }
 
+    fn restore_result_drop(
+        &mut self,
+        _command_id: &RadioId,
+        _job_id: &RadioId,
+        _binding_id: &RadioId,
+        _plan_fingerprint: &Digest,
+    ) -> Result<(), RadioError> {
+        Ok(())
+    }
+
     fn discard_result_drop(&mut self, _command_id: &RadioId) -> Result<(), RadioError> {
         Ok(())
     }
@@ -167,6 +177,16 @@ pub trait CodexDriverPort {
 }
 
 impl CodexDriverPort for NativeCodexDriver {
+    fn restore_result_drop(
+        &mut self,
+        command_id: &RadioId,
+        job_id: &RadioId,
+        binding_id: &RadioId,
+        plan_fingerprint: &Digest,
+    ) -> Result<(), RadioError> {
+        Self::restore_result_drop(self, command_id, job_id, binding_id, plan_fingerprint)
+    }
+
     fn request_user_input_qualified(&self) -> bool {
         Self::request_user_input_qualified(self)
     }
@@ -429,6 +449,12 @@ impl<D: CodexDriverPort> RadioController<D> {
             uncertain_before
                 .first()
                 .and_then(|job_id| core.job(job_id))
+                .filter(|job| {
+                    matches!(
+                        job.action_kind,
+                        crate::ActionKind::Message | crate::ActionKind::NewThread
+                    )
+                })
                 .and_then(|job| job.command_id.clone())
         } else {
             None
@@ -452,6 +478,49 @@ impl<D: CodexDriverPort> RadioController<D> {
             recovery_command_id.as_ref(),
             retained_target.as_ref(),
         )?;
+        let recovered_event = if retained && retained_target.is_none() {
+            controller.driver.poll_event()?
+        } else {
+            None
+        };
+        let recovered_target = match recovered_event.as_ref() {
+            Some(
+                event @ DriverEventEnvelope {
+                    event: DriverEvent::Accepted { turn },
+                    ..
+                },
+            ) => {
+                if Some(&event.command_id) != recovery_command_id.as_ref()
+                    || event.thread_ref.as_ref() != thread_ref.as_ref()
+                {
+                    return Err(integrity(
+                        "recovered acceptance does not match the uncertain command",
+                    ));
+                }
+                if event.thread_generation != Some(turn.turn_generation) {
+                    return Err(integrity(
+                        "recovered acceptance has a contradictory generation",
+                    ));
+                }
+                Some(turn)
+            }
+            _ => None,
+        };
+        if retained
+            && let Some(command_id) = &recovery_command_id
+            && let Some(job) = core.job_by_command_id(command_id)
+            && matches!(
+                job.action_kind,
+                crate::ActionKind::Message | crate::ActionKind::NewThread
+            )
+        {
+            controller.driver.restore_result_drop(
+                command_id,
+                &job.job_id,
+                &core.binding().binding_id,
+                &core.binding().target.plan_fingerprint,
+            )?;
+        }
         let mut interrupted = Vec::new();
         if !retained {
             core.forget_observed_turn_for_reconnect();
@@ -461,7 +530,10 @@ impl<D: CodexDriverPort> RadioController<D> {
         }
         core.rebase_runtime_target_after_reconnect(
             replacement,
-            retained.then_some(retained_target.as_ref()).flatten(),
+            retained
+                .then_some(retained_target.as_ref().or(recovered_target))
+                .flatten(),
+            recovered_target.and(recovery_command_id.as_ref()),
         )?;
         validate_controller_route(core, &route)?;
 
@@ -494,6 +566,9 @@ impl<D: CodexDriverPort> RadioController<D> {
                 observed_at,
                 "app-server-restart-outcome-uncertain-v1",
             )?);
+        }
+        if let Some(event) = recovered_event {
+            attention.extend(controller.process_event(event, observed_at)?);
         }
         while let Some(event) = controller.driver.poll_event()? {
             attention.extend(controller.process_event(event, observed_at)?);
@@ -7518,6 +7593,160 @@ mod tests {
         .unwrap();
         assert!(repeated_attention.is_empty());
         assert_eq!(retried.core().pending_outbound().count(), outbox_count);
+    }
+
+    #[test]
+    fn reconnect_recovers_unacknowledged_acceptance_and_delivery_once() {
+        // TC-INT-RADIO-001: persist an uncertain continuation, then its proof.
+        for completed in [false, true] {
+            for refreshed in [false, true] {
+                for waiting in [false, true] {
+                    let root = TestRoot::new();
+                    let keys = MemoryKeyStore::new();
+                    let state_path = root.path().join("state");
+                    let spool_path = root.path().join("spool");
+                    let staging_path = root.path().join("staging");
+                    let mut original = binding();
+                    original.codex_thread_ref = Some(opaque("retained-thread-0001"));
+                    let mut controller = RadioController::create(
+                        crate::RadioCore::new(original.clone()),
+                        RadioStateStore::open(&state_path).unwrap(),
+                        EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+                        &staging_path,
+                        FakeDriver::new(),
+                    )
+                    .unwrap();
+                    controller.ingest(ingress(&original), timestamp()).unwrap();
+                    assert_eq!(controller.core.take_next_queued(), Some(id("job-1")));
+                    let command = id("command-unacknowledged");
+                    controller
+                        .core
+                        .assign_driver_command(&id("job-1"), command.clone())
+                        .unwrap();
+                    if waiting {
+                        controller
+                            .ingest(
+                                action_ingress(
+                                    &original,
+                                    "waiting",
+                                    InboundAction::message(
+                                        Some(BoundedText::new("waiting work").unwrap()),
+                                        vec![],
+                                    )
+                                    .unwrap(),
+                                ),
+                                timestamp(),
+                            )
+                            .unwrap();
+                    }
+                    controller.state_store.write(&controller.core).unwrap();
+                    let before = controller.core.snapshot_bytes().unwrap();
+                    drop(controller);
+                    let mut expected = original;
+                    let mut route = driver_route();
+                    if refreshed {
+                        expected.target.plan_fingerprint = Digest::of_text("refreshed-plan");
+                        expected.target.driver_compatibility_key =
+                            Digest::of_text("refreshed-driver");
+                        expected.target.app_server_process_generation = 2;
+                        route.plan_fingerprint = expected.target.plan_fingerprint.clone();
+                        route.driver_compatibility_digest =
+                            expected.target.driver_compatibility_key.clone();
+                        route.app_server_process_generation = 2;
+                    }
+                    let target = TurnTarget::new(opaque("proven-native-turn"), 2).unwrap();
+                    let (mut driver, _) = RestartDriver::new(route.clone(), true);
+                    driver.events.push_back(
+                        DriverEventEnvelope::new_thread(
+                            command.clone(),
+                            0,
+                            &route,
+                            opaque("retained-thread-0001"),
+                            2,
+                            DriverEvent::Accepted {
+                                turn: target.clone(),
+                            },
+                            timestamp(),
+                        )
+                        .unwrap(),
+                    );
+                    if completed {
+                        driver.events.push_back(
+                            DriverEventEnvelope::new_thread(
+                                command,
+                                1,
+                                &route,
+                                opaque("retained-thread-0001"),
+                                2,
+                                DriverEvent::Terminal {
+                                    target,
+                                    outcome: DriverTerminalOutcome::Succeeded,
+                                    text: BoundedText::new("proven completion").unwrap(),
+                                    error_code: None,
+                                },
+                                timestamp(),
+                            )
+                            .unwrap(),
+                        );
+                    }
+                    let result = RadioController::restore_after_app_server_restart(
+                        RadioStateStore::open(&state_path).unwrap(),
+                        EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+                        &staging_path,
+                        driver,
+                        &expected,
+                        &timestamp(),
+                    );
+                    if refreshed && waiting {
+                        assert!(
+                            matches!(result, Err(error) if error.code == RadioErrorCode::PlanDrift)
+                        );
+                        assert_eq!(
+                            RadioStateStore::open(&state_path)
+                                .unwrap()
+                                .read()
+                                .unwrap()
+                                .unwrap()
+                                .snapshot_bytes()
+                                .unwrap(),
+                            before
+                        );
+                        continue;
+                    }
+                    let (restored, output) = result.unwrap();
+                    assert_eq!(
+                        restored.core.job(&id("job-1")).unwrap().state,
+                        if completed {
+                            JobState::Succeeded
+                        } else {
+                            JobState::Running
+                        }
+                    );
+                    assert_eq!(restored.core.thread_generation(), 2);
+                    assert_eq!(restored.core.binding().target, expected.target);
+                    assert_eq!(output.iter().filter(|envelope| matches!(&envelope.presentation,
+                        OutboundPresentation::Final { text, .. } if text.as_str() == "proven completion")).count(), usize::from(completed));
+                    assert!(!output.iter().any(|envelope| matches!(
+                        envelope.presentation,
+                        OutboundPresentation::Failure { .. }
+                    )));
+                    let pending = restored.core.pending_outbound().count();
+                    drop(restored);
+                    let (driver, _) = RestartDriver::new(route, !completed);
+                    let (retried, repeated) = RadioController::restore_after_app_server_restart(
+                        RadioStateStore::open(&state_path).unwrap(),
+                        EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+                        &staging_path,
+                        driver,
+                        &expected,
+                        &timestamp(),
+                    )
+                    .unwrap();
+                    assert!(repeated.is_empty());
+                    assert_eq!(retried.core.pending_outbound().count(), pending);
+                }
+            }
+        }
     }
 
     #[test]

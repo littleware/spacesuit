@@ -1,7 +1,4 @@
-use std::{
-    collections::HashMap,
-    io::{Read, Write},
-};
+use std::io::{Read, Write};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,13 +10,8 @@ use crate::{
     SessionHello, SessionRequest, SessionResponse, decode_strict_json,
 };
 
-/// Maximum number of replayable responses retained by one connection.
-pub const REPLAY_RESPONSE_COUNT_MAX: usize = 1_024;
-/// Maximum aggregate response-body bytes retained by one connection.
-pub const REPLAY_RESPONSE_BYTES_MAX: usize = RESPONSE_BODY_MAX;
-
-#[derive(Clone)]
 struct CachedResponse {
+    sequence: u64,
     request_digest: Digest,
     header: SessionResponse,
     body: Vec<u8>,
@@ -31,8 +23,7 @@ pub struct SessionEngine<P> {
     connection_generation: u64,
     app_server: P,
     files: OwnedFileStore,
-    responses: HashMap<Identifier, CachedResponse>,
-    response_bytes: usize,
+    response: Option<CachedResponse>,
 }
 
 impl<P: AppServerPort> SessionEngine<P> {
@@ -55,8 +46,7 @@ impl<P: AppServerPort> SessionEngine<P> {
             connection_generation,
             app_server,
             files,
-            responses: HashMap::new(),
-            response_bytes: 0,
+            response: None,
         })
     }
 
@@ -94,12 +84,17 @@ impl<P: AppServerPort> SessionEngine<P> {
                 return Ok(());
             };
             let body = reader.read_body(request.body_length, REQUEST_BODY_MAX)?;
-            if let Err(error) = request.validate(&body) {
-                let failure = SessionResponse::failure(request.request_id, &error);
-                writer.write(&failure, &[], 0, RESPONSE_BODY_MAX)?;
-                return Err(error);
-            }
-            if let Some(cached) = self.responses.get(&request.request_id) {
+            let sequence = match request.validate(&body).and_then(|()| request.sequence()) {
+                Ok(sequence) => sequence,
+                Err(error) => {
+                    let failure = SessionResponse::failure(request.request_id, &error);
+                    writer.write(&failure, &[], 0, RESPONSE_BODY_MAX)?;
+                    return Err(error);
+                }
+            };
+            if let Some(cached) = &self.response
+                && sequence == cached.sequence
+            {
                 if cached.request_digest != request.content_digest {
                     let error = protocol_error(
                         SessionErrorCode::Conflict,
@@ -117,10 +112,14 @@ impl<P: AppServerPort> SessionEngine<P> {
                 )?;
                 continue;
             }
-            if self.responses.len() >= REPLAY_RESPONSE_COUNT_MAX {
+            let expected = self
+                .response
+                .as_ref()
+                .map_or(Some(1), |cached| cached.sequence.checked_add(1));
+            if Some(sequence) != expected {
                 let error = protocol_error(
-                    SessionErrorCode::Limit,
-                    "connection replay entry bound is exhausted",
+                    SessionErrorCode::Conflict,
+                    "request sequence is older or skips the next request",
                 );
                 let failure = SessionResponse::failure(request.request_id, &error);
                 writer.write(&failure, &[], 0, RESPONSE_BODY_MAX)?;
@@ -129,6 +128,9 @@ impl<P: AppServerPort> SessionEngine<P> {
 
             let request_id = request.request_id.clone();
             let request_digest = request.content_digest;
+            // Sequential callers have consumed the previous response. Release
+            // it before dispatch so retained output never accumulates.
+            self.response = None;
             let (header, response_body) = match self.dispatch(request, body) {
                 Ok(response) => response,
                 Err(error) => (
@@ -142,17 +144,12 @@ impl<P: AppServerPort> SessionEngine<P> {
                 header.body_length,
                 RESPONSE_BODY_MAX,
             )?;
-            let next_response_bytes =
-                reserve_replay_bytes(self.response_bytes, response_body.len())?;
-            self.response_bytes = next_response_bytes;
-            self.responses.insert(
-                request_id,
-                CachedResponse {
-                    request_digest,
-                    header,
-                    body: response_body,
-                },
-            );
+            self.response = Some(CachedResponse {
+                sequence,
+                request_digest,
+                header,
+                body: response_body,
+            });
         }
     }
 
@@ -350,40 +347,4 @@ fn success(
 
 fn protocol_error(code: SessionErrorCode, message: &'static str) -> SessionError {
     SessionError::new(code, false, message)
-}
-
-fn reserve_replay_bytes(current: usize, additional: usize) -> Result<usize, SessionError> {
-    let next = current.checked_add(additional).ok_or_else(|| {
-        protocol_error(
-            SessionErrorCode::Limit,
-            "connection replay byte bound cannot be represented",
-        )
-    })?;
-    if next > REPLAY_RESPONSE_BYTES_MAX {
-        return Err(protocol_error(
-            SessionErrorCode::Limit,
-            "connection replay byte bound is exhausted",
-        ));
-    }
-    Ok(next)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{REPLAY_RESPONSE_BYTES_MAX, reserve_replay_bytes};
-    use crate::SessionErrorCode;
-
-    #[test]
-    fn replay_body_accounting_rejects_aggregate_overflow() {
-        assert_eq!(
-            reserve_replay_bytes(REPLAY_RESPONSE_BYTES_MAX, 1)
-                .unwrap_err()
-                .code(),
-            SessionErrorCode::Limit
-        );
-        assert_eq!(
-            reserve_replay_bytes(1, usize::MAX).unwrap_err().code(),
-            SessionErrorCode::Limit
-        );
-    }
 }

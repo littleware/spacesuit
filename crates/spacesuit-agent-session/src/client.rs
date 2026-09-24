@@ -4,9 +4,8 @@ use serde_json::Value;
 
 use crate::{
     AgentSessionIdentity, Digest, FrameReader, FrameWriter, Identifier, Operation,
-    REPLAY_RESPONSE_BYTES_MAX, REPLAY_RESPONSE_COUNT_MAX, REQUEST_BODY_MAX, RESPONSE_BODY_MAX,
-    ResponseOutcome, SessionAccepted, SessionError, SessionErrorCode, SessionHello, SessionRequest,
-    SessionResponse,
+    REQUEST_BODY_MAX, RESPONSE_BODY_MAX, ResponseOutcome, SessionAccepted, SessionError,
+    SessionErrorCode, SessionHello, SessionRequest, SessionResponse,
 };
 
 /// One validated response from the exact authenticated environment session.
@@ -27,8 +26,7 @@ pub struct SessionClient<R, W> {
     writer: FrameWriter<W>,
     identity: AgentSessionIdentity,
     connection_generation: u64,
-    next_request: u64,
-    response_bytes: usize,
+    last_request: u64,
     usable: bool,
 }
 
@@ -67,8 +65,7 @@ impl<R: Read, W: Write> SessionClient<R, W> {
             writer,
             identity: expected_identity,
             connection_generation: accepted.connection_generation,
-            next_request: 1,
-            response_bytes: 0,
+            last_request: 0,
             usable: true,
         })
     }
@@ -81,15 +78,6 @@ impl<R: Read, W: Write> SessionClient<R, W> {
     #[must_use]
     pub const fn connection_generation(&self) -> u64 {
         self.connection_generation
-    }
-
-    /// Let consumers retire the transport before another request exceeds the
-    /// endpoint's connection-local replay capacity. This does not change errors
-    /// returned by the endpoint or retry any prior operation.
-    #[must_use]
-    pub const fn replay_capacity_exhausted(&self) -> bool {
-        self.next_request > REPLAY_RESPONSE_COUNT_MAX as u64
-            || self.response_bytes >= REPLAY_RESPONSE_BYTES_MAX
     }
 
     /// Execute one bounded operation. Any uncertain transport/protocol failure
@@ -109,8 +97,7 @@ impl<R: Read, W: Write> SessionClient<R, W> {
                 "environment session is no longer usable",
             ));
         }
-        let request_id = Identifier::new(format!("request-{}", self.next_request))?;
-        self.next_request = self.next_request.checked_add(1).ok_or_else(|| {
+        let sequence = self.last_request.checked_add(1).ok_or_else(|| {
             self.usable = false;
             SessionError::new(
                 SessionErrorCode::Limit,
@@ -118,8 +105,10 @@ impl<R: Read, W: Write> SessionClient<R, W> {
                 "environment session request sequence is exhausted",
             )
         })?;
+        let request_id = Identifier::new(format!("request-{sequence}"))?;
         let request = SessionRequest::new(request_id.clone(), operation, metadata, body)?;
 
+        self.last_request = sequence;
         self.usable = false;
         self.writer
             .write(&request, body, request.body_length, REQUEST_BODY_MAX)?;
@@ -134,7 +123,6 @@ impl<R: Read, W: Write> SessionClient<R, W> {
             .reader
             .read_body(response.body_length, RESPONSE_BODY_MAX)?;
         validate_response(&request_id, &response, &response_body)?;
-        self.response_bytes = self.response_bytes.saturating_add(response_body.len());
         self.usable = true;
 
         if response.outcome == ResponseOutcome::Failed {
@@ -314,28 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_capacity_tracks_count_and_observed_bytes_without_changing_errors() {
-        let mut inbound = encode(&accepted(identity()), &[], 0);
-        let response =
-            SessionResponse::success(id("request-1"), ResponseOutcome::Succeeded, b"one", None)
-                .unwrap();
-        inbound.extend(encode(&response, b"one", RESPONSE_BODY_MAX));
-        let mut client =
-            SessionClient::connect(Cursor::new(inbound), Vec::new(), identity()).unwrap();
-        assert!(!client.replay_capacity_exhausted());
-        client.request(Operation::AppServerPoll, None, &[]).unwrap();
-        assert_eq!(client.response_bytes, 3);
-        assert!(!client.replay_capacity_exhausted());
-        client.next_request = crate::REPLAY_RESPONSE_COUNT_MAX as u64;
-        assert!(!client.replay_capacity_exhausted());
-        client.next_request += 1;
-        assert!(client.replay_capacity_exhausted());
-        client.next_request = 2;
-        client.response_bytes = crate::REPLAY_RESPONSE_BYTES_MAX - 1;
-        assert!(!client.replay_capacity_exhausted());
-        client.response_bytes += 1;
-        assert!(client.replay_capacity_exhausted());
-
+    fn endpoint_limit_failures_remain_nonretryable() {
         let error = crate::SessionError::new(SessionErrorCode::Limit, false, "bound exceeded");
         let failure = SessionResponse::failure(id("request-1"), &error);
         let mut inbound = encode(&accepted(identity()), &[], 0);

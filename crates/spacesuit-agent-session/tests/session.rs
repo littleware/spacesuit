@@ -17,8 +17,8 @@ use serde_json::json;
 use spacesuit_agent_session::{
     APP_SERVER_FRAME_MAX, AgentSessionIdentity, AppServerPoll, AppServerPort, CONTRACT_VERSION,
     Digest, FrameReader, FrameWriter, HEADER_MAX, Identifier, Operation, OwnedFileStore,
-    REPLAY_RESPONSE_COUNT_MAX, REQUEST_BODY_MAX, ResponseOutcome, SessionAccepted, SessionEngine,
-    SessionError, SessionErrorCode, SessionHello, SessionRequest, SessionResponse,
+    REQUEST_BODY_MAX, ResponseOutcome, SessionAccepted, SessionEngine, SessionError,
+    SessionErrorCode, SessionHello, SessionRequest, SessionResponse,
 };
 
 static TEMP_ID: AtomicU64 = AtomicU64::new(1);
@@ -306,8 +306,8 @@ fn app_server_send_poll_and_duplicate_replay_are_exact() {
         .polls
         .push_back(AppServerPoll::Message(br#"{"event":"ready"}"#.to_vec()));
     let sent = br#"{"method":"thread/list"}"#.to_vec();
-    let send = request("1", Operation::AppServerSend, None, &sent);
-    let poll = request("2", Operation::AppServerPoll, None, &[]);
+    let send = request("request-1", Operation::AppServerSend, None, &sent);
+    let poll = request("request-2", Operation::AppServerPoll, None, &[]);
     let input = encode_session(
         &SessionHello::new(identity(1)),
         &[
@@ -338,11 +338,11 @@ fn changed_duplicate_is_a_hard_conflict() {
         &SessionHello::new(identity(1)),
         &[
             (
-                request("same", Operation::AppServerSend, None, &first_body),
+                request("request-1", Operation::AppServerSend, None, &first_body),
                 first_body,
             ),
             (
-                request("same", Operation::AppServerSend, None, &changed_body),
+                request("request-1", Operation::AppServerSend, None, &changed_body),
                 changed_body,
             ),
         ],
@@ -373,7 +373,7 @@ fn reconnect_starts_a_fresh_duplicate_domain_without_replay() {
         let input = encode_session(
             &SessionHello::new(identity(1)),
             &[(
-                request("same", Operation::AppServerSend, None, body),
+                request("request-1", Operation::AppServerSend, None, body),
                 body.to_vec(),
             )],
         );
@@ -488,37 +488,140 @@ fn reconnect_reads_accepted_app_server_state_without_replaying_lost_request() {
 }
 
 #[test]
-fn connection_local_replay_retention_has_a_hard_entry_bound() {
+fn long_polling_session_can_send_and_read_its_reply() {
+    // TC-CON-ENVIRONMENT-002: idle traffic cannot strand a successful send.
     let roots = TestRoots::new();
-    let mut requests = Vec::with_capacity(REPLAY_RESPONSE_COUNT_MAX + 1);
-    for index in 0..=REPLAY_RESPONSE_COUNT_MAX {
-        requests.push((
-            request(
-                &format!("request-{index}"),
-                Operation::AppServerPoll,
-                None,
-                &[],
-            ),
-            Vec::new(),
-        ));
-    }
+    let port = FakePort::default();
+    let polls = 4_096;
+    port.0
+        .borrow_mut()
+        .polls
+        .extend((0..polls).map(|_| AppServerPoll::Idle));
+    port.0
+        .borrow_mut()
+        .polls
+        .push_back(AppServerPoll::Message(br#"{"result":"done"}"#.to_vec()));
+    let mut requests = (1..=polls)
+        .map(|index| {
+            (
+                request(
+                    &format!("request-{index}"),
+                    Operation::AppServerPoll,
+                    None,
+                    &[],
+                ),
+                Vec::new(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let body = br#"{"method":"thread/read"}"#.to_vec();
+    requests.push((
+        request(
+            &format!("request-{}", polls + 1),
+            Operation::AppServerSend,
+            None,
+            &body,
+        ),
+        body.clone(),
+    ));
+    requests.push((
+        request(
+            &format!("request-{}", polls + 2),
+            Operation::AppServerPoll,
+            None,
+            &[],
+        ),
+        Vec::new(),
+    ));
     let input = encode_session(&SessionHello::new(identity(1)), &requests);
     let mut output = Vec::new();
-    let mut engine =
-        SessionEngine::new(identity(1), 1, FakePort::default(), roots.store()).unwrap();
-    assert_eq!(
-        engine
-            .serve(Cursor::new(input), &mut output)
-            .unwrap_err()
-            .code(),
-        SessionErrorCode::Limit
-    );
+    SessionEngine::new(identity(1), 1, port.clone(), roots.store())
+        .unwrap()
+        .serve(Cursor::new(input), &mut output)
+        .unwrap();
     let (_, responses) = decode_session(output);
-    assert_eq!(responses.len(), REPLAY_RESPONSE_COUNT_MAX + 1);
-    assert_eq!(
-        responses.last().unwrap().0.error_code,
-        Some(SessionErrorCode::Limit)
-    );
+    assert_eq!(responses.len(), polls + 2);
+    assert_eq!(responses.last().unwrap().1, br#"{"result":"done"}"#);
+    assert_eq!(port.0.borrow().sent, vec![body]);
+}
+
+#[test]
+fn old_skipped_and_malformed_sequences_fail_before_effects() {
+    for (prefix, attempted, expected) in [
+        (2, "request-1", SessionErrorCode::Conflict),
+        (1, "request-3", SessionErrorCode::Conflict),
+        (0, "request-2", SessionErrorCode::Conflict),
+        (0, "request-0", SessionErrorCode::Frame),
+        (0, "request-01", SessionErrorCode::Frame),
+        (0, "request-a", SessionErrorCode::Frame),
+        (0, "request-18446744073709551616", SessionErrorCode::Frame),
+    ] {
+        let roots = TestRoots::new();
+        let port = FakePort::default();
+        let mut requests = (1..=prefix)
+            .map(|index| {
+                (
+                    request(
+                        &format!("request-{index}"),
+                        Operation::AppServerPoll,
+                        None,
+                        &[],
+                    ),
+                    Vec::new(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let body = br#"{"method":"turn/start"}"#.to_vec();
+        requests.push((
+            request(attempted, Operation::AppServerSend, None, &body),
+            body,
+        ));
+        let mut output = Vec::new();
+        let input = encode_session(&SessionHello::new(identity(1)), &requests);
+        let error = SessionEngine::new(identity(1), 1, port.clone(), roots.store())
+            .unwrap()
+            .serve(Cursor::new(input), &mut output)
+            .unwrap_err();
+        assert_eq!(error.code(), expected, "{attempted}");
+        assert!(port.0.borrow().sent.is_empty());
+        let (_, responses) = decode_session(output);
+        assert_eq!(responses.last().unwrap().0.error_code, Some(expected));
+    }
+}
+
+#[test]
+fn repeated_bounded_output_does_not_exhaust_the_session() {
+    struct RepeatedOutput(Vec<u8>);
+    impl AppServerPort for RepeatedOutput {
+        fn send(&mut self, _: &[u8]) -> Result<(), SessionError> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Result<AppServerPoll, SessionError> {
+            Ok(AppServerPoll::Message(self.0.clone()))
+        }
+    }
+    let roots = TestRoots::new();
+    let body = serde_json::to_vec(&json!({"text": "x".repeat(2 * 1024 * 1024)})).unwrap();
+    let count = spacesuit_agent_session::RESPONSE_BODY_MAX / body.len() + 2;
+    let requests = (1..=count)
+        .map(|index| {
+            (
+                request(
+                    &format!("request-{index}"),
+                    Operation::AppServerPoll,
+                    None,
+                    &[],
+                ),
+                Vec::new(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let input = encode_session(&SessionHello::new(identity(1)), &requests);
+    // Stream output to a sink: the test itself must not retain a result corpus.
+    SessionEngine::new(identity(1), 1, RepeatedOutput(body), roots.store())
+        .unwrap()
+        .serve(Cursor::new(input), std::io::sink())
+        .unwrap();
 }
 
 #[test]
@@ -529,7 +632,7 @@ fn app_server_frame_limit_and_json_are_enforced_without_upstream_send() {
     let input = encode_session(
         &SessionHello::new(identity(1)),
         &[(
-            request("1", Operation::AppServerSend, None, &oversized),
+            request("request-1", Operation::AppServerSend, None, &oversized),
             oversized,
         )],
     );
@@ -547,7 +650,7 @@ fn app_server_frame_limit_and_json_are_enforced_without_upstream_send() {
     let input = encode_session(
         &SessionHello::new(identity(1)),
         &[(
-            request("2", Operation::AppServerSend, None, &bad_json),
+            request("request-1", Operation::AppServerSend, None, &bad_json),
             bad_json,
         )],
     );
@@ -630,7 +733,7 @@ fn attachment_restaging_recovers_after_a_lost_response_and_new_connection() {
     };
     let input = encode_session(
         &SessionHello::new(identity(1)),
-        &[(stage("1"), body.clone())],
+        &[(stage("request-1"), body.clone())],
     );
     let mut disconnected = DisconnectAfterHandshake::default();
     assert_eq!(
@@ -646,7 +749,10 @@ fn attachment_restaging_recovers_after_a_lost_response_and_new_connection() {
     for generation in [2, 3] {
         let input = encode_session(
             &SessionHello::new(identity(1)),
-            &[(stage("1"), body.clone()), (stage("2"), body.clone())],
+            &[
+                (stage("request-1"), body.clone()),
+                (stage("request-2"), body.clone()),
+            ],
         );
         let mut output = Vec::new();
         SessionEngine::new(identity(1), generation, port.clone(), roots.store())
@@ -898,7 +1004,12 @@ fn operation_metadata_is_strict() {
     let input = encode_session(
         &SessionHello::new(identity(1)),
         &[(
-            request("1", Operation::StageAttachment, Some(metadata), &body),
+            request(
+                "request-1",
+                Operation::StageAttachment,
+                Some(metadata),
+                &body,
+            ),
             body,
         )],
     );
