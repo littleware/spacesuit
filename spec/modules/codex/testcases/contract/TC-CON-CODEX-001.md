@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-24'
 level: contract
 verifies: [FR-CODEX-001-PAIR, FR-CODEX-002-REMOTE, FR-CODEX-003-INTERACTIVE, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, IFC-CODEX-SESSION-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CODEX-001-SESSION]
@@ -89,6 +89,17 @@ automated_by: []
    completes once on the same app-server, and a subsequent prompt has a visible
    result. Spacesuit supplies no native approval or sandbox override. Explicit
    user options remain literal, and the outer containment plan stays unchanged.
+9. Update an owned environment with the verified complete official package,
+   covering both accepted core and core-plus-voice layouts. Reject unexpected,
+   duplicate, missing, linked or special archive members and inconsistent
+   digest/metadata/version before publication. Confirm native helpers retain
+   executable permissions and resources/notices remain present. Distinguish
+   proven rejection from uncertain publication; a rejected automatic update
+   reports deferral and retains the valid prior runtime. Reopen the journal
+   and reconcile only a matching full interrupted-update intent with fresh
+   unchanged/quiescent runtime proof. Mismatched intents and unknown effects
+   stay unresolved. Observe a Controller-restarted process before configuration
+   stop, retain the same compute/workspace, and prove retry and normal cleanup.
 
 Verify the native Remote bootstrap against the exact qualified project schema:
 repeated launch preserves one project's ID, name, and sole `/workspace` root;

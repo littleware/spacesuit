@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-24'
 spec_ref: spec/work-packages/006-interactive-codex/spec.md
 requirements_impacted:
 - FR-CODEX-001-PAIR
@@ -23,6 +23,32 @@ rollout_strategy: staged
 ---
 
 # Implementation plan: Interactive Codex foundation
+
+## 2026-09-24 managed updater correction
+
+Bring the existing updater's exact core and core-plus-voice archive inventories
+and executable modes into agreement with WP-004's accepted image build. Reject
+missing, duplicate, unexpected and non-regular members before extraction;
+verify package metadata and reported version before the atomic active-link
+switch. Distinguish an observed pre-publication rejection from a transport loss
+or uncertain publication using existing provider result types. Preserve and
+report the valid current runtime when an automatic update is deferred.
+
+For retained configuration refresh, use the provider's existing owned process
+discovery before stopping that process. Keep exact container, runtime, socket
+and process checks; do not guess from a stale saved generation. Reconcile an
+older interrupted update only when its full recorded intent matches this
+retry and fresh inspection proves the previous package remains active and
+quiescent. Use the existing append-only journal; unrelated uncertainty remains.
+
+Add adjacent tests for both accepted layouts, malformed archives, failure
+before publication versus uncertain effects, refreshed process observations
+and exact interrupted-intent matching. Exercise the actual verified official
+package in the existing disposable Windows environment, then prove ordinary
+launch, retained data and owned cleanup. Run the package Cargo commands and
+full trusted specification validation. Keep only concise evidence and remove
+task-owned package/test resources. The production footprint is two existing
+Rust files; no interface, dependency, store or persistent component is added.
 
 ## 2026-09-23 managed Remote resume correction
 

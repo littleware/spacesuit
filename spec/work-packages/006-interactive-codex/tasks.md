@@ -5,7 +5,7 @@ title: Interactive Codex foundation
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-24'
 plan_ref: spec/work-packages/006-interactive-codex/plan.md
 ---
 
@@ -154,3 +154,18 @@ Completed 2026-09-09 through PR 83. Native startup, one diagnostic model
   - the managed native path preserves official task behavior without an injected
     permission policy, replacement compute, or app-server restart; physical Mac
     replay remains explicitly unclaimed until performed there.
+
+### T008 - Restore current official updates and failed-update recovery
+
+- Depends on: [T007]
+- Impacts:
+  - Requirements: [FR-CODEX-001-PAIR]
+  - Tests: [TC-CON-CODEX-001]
+- Steps:
+  1. Accept the same complete verified package layouts and executable modes as the maintained image.
+  2. Classify proven pre-publication rejection without leaving an uncertain active-runtime mutation.
+  3. Discover the exact owned app-server before configuration stop and reconcile only an interrupted update whose full intent and unchanged active runtime are proven.
+  4. Run focused negative tests, the current official-package update and retained-runtime retry/cleanup, package Cargo checks and trusted specification validation.
+- Definition of done:
+  - the verified current package updates without rebuilding compute; rejection retains the valid package and ordinary lifecycle operations remain usable.
+  - exact ownership checks remain enforced and unrelated uncertain operations remain unresolved.
