@@ -74,8 +74,24 @@ images, states, ports and networks. Hub environment/task/attachment/outbox count
 returned to zero, and Controller inventory returned to its original one
 environment/profile. The small project fixture remains for subsequent checks.
 
-Explicit Git-source overrides and registered default-deny Fresh launch still
-need direct qualification before D is complete. No aggregate gate is accepted.
+The subsequent source-override pass registered the same fixture at forward
+generation 5. A default-deny Fresh launch selecting PR 136 reached Ready at its
+exact head `6543a074cd6c4839145e817d6e05a1ed94c1b9f6`, created no Codex session
+before input, and returned that commit in its first ordinary Slack reply. An
+undeclared `example.com` request failed DNS resolution; this is a bounded DNS
+denial observation, not the complete network-containment matrix. The environment
+was stopped and retained for cleanup.
+
+A subsequent explicit non-default branch override, with current YAML changed
+to default-allow/read-only without re-registration, failed twice before primary
+container creation. Both attempts preserved one creation identity and reported
+`uncertain`. Read-only inspection of its owned staging volume proved exact HEAD
+`bcffd20393768aea7686a5f39550c192330fe85c` on the selected branch, while
+`remote.origin.fetch` covered only `main`. The attempted upstream setup returned
+Git exit 128: its remote-tracking ref was not recognized as a branch. The bounded
+initializer correction and exact Fresh retry remain open; no aggregate gate is
+accepted. The existing `new_task_` test filter also passes 11 tests for source
+selection and form bounds.
 
 ## Lifecycle interruption and retry verification (2026-09-24)
 

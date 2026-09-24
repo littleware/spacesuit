@@ -39,8 +39,14 @@ T007 without changing the product contract. Its bounded evidence and remaining
 cells are recorded in the [package result](../../reports/work-packages/WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24).
 
 Checkpoint D qualifies the existing registered Fresh creation, retry and
-cancellation contract through T009/T010. It changes no requirement or runtime
-surface; [its result](../../reports/work-packages/WP-021/result.md#fresh-retry-and-cancellation-verification-2026-09-24)
+cancellation contract through T009/T010. Its explicit-branch check exposed a
+shallow clone that tracked only the repository default and could not set the
+selected branch's upstream. Given a supported non-default branch and shallow
+acquisition, when Fresh prepares its workspace, then checkout the exact resolved
+commit on that branch with its ordinary origin upstream before declaring Ready.
+Correct only the existing Docker Git initializer under FR-WORKSPACE-002-REFS;
+no requirement, authority or interface changes.
+[Its result](../../reports/work-packages/WP-021/result.md#fresh-retry-and-cancellation-verification-2026-09-24)
 distinguishes live Windows/Slack observations, deterministic coverage and
 remaining qualification cells.
 
