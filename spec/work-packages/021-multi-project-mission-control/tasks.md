@@ -872,10 +872,11 @@ completion remain pending; broader package and release gates remain open.
     Record concise evidence and close checkpoint E only after live qualification.
 
 
-**T017 status (2026-09-24):** Implementation and bounded Windows/Linux/hosted
-Mac checks pass. Live long-session replies, data-preserving matched-peer
-upgrade/rollback and active Hub-restart reply recovery pass. The
-[dated result](../../reports/work-packages/WP-021/result.md#session-reply-and-command-recovery-verification-2026-09-24)
-records the incomplete artifact check and the newly reproduced official Codex
-package-update/recovery dependency. Do not mark T017 or checkpoint E complete
-until that dependency, final live file delivery and owned cleanup are resolved.
+**T017 status (2026-09-24):** Source, Windows/Linux checks, real long-session
+replies, matched-peer upgrade/rollback, active Hub-restart reply/file delivery,
+and same-task file/permission retention across environment relaunch pass.
+PR 140 repairs the current official Codex updater prerequisite. The
+[current-Codex result](../../reports/work-packages/WP-021/result.md#current-codex-socket-and-permission-recovery-2026-09-24)
+records exact artifacts, the saved-profile compatibility boundary and the
+single fixture retained for G. Final trusted review and the consolidated
+post-merge hosted Mac run remain; no aggregate gate is accepted.
