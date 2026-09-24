@@ -748,6 +748,10 @@ single WP-021 result.
 
 ## MODIFIED
 
+- `TC-ACC-RADIO-001` and `SPEC-RADIO-001-CORE`: create new Radio tasks with
+  the equivalent native permission profile and verify saved full-access and
+  read-only profiles after app-server restart without resume overrides.
+
 - `TC-ACC-RADIO-003`: textual lifecycle guidance reuses its logical notice
   identity across message/app-mention delivery and retry, without admitting work.
 

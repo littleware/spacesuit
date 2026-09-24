@@ -93,16 +93,17 @@ impl PlatformAppServerPort {
         if self.socket.is_none() {
             use std::os::unix::fs::FileTypeExt as _;
 
-            let metadata = std::fs::symlink_metadata(&self.path).map_err(|_| app_server_error())?;
+            let path = std::fs::canonicalize(&self.path).map_err(|_| app_server_error())?;
+            let metadata = std::fs::symlink_metadata(&path).map_err(|_| app_server_error())?;
             if metadata.file_type().is_symlink() || !metadata.file_type().is_socket() {
                 return Err(SessionError::new(
                     SessionErrorCode::AppServer,
                     false,
-                    "explicit app-server path is not a direct Unix socket",
+                    "explicit app-server path does not resolve to a Unix socket",
                 ));
             }
-            let stream = std::os::unix::net::UnixStream::connect(&self.path)
-                .map_err(|_| app_server_error())?;
+            let stream =
+                std::os::unix::net::UnixStream::connect(&path).map_err(|_| app_server_error())?;
             let configuration = tungstenite::protocol::WebSocketConfig::default()
                 .max_frame_size(Some(spacesuit_agent_session::APP_SERVER_FRAME_MAX))
                 .max_message_size(Some(spacesuit_agent_session::APP_SERVER_FRAME_MAX));
@@ -203,5 +204,96 @@ impl AppServerPort for PlatformAppServerPort {
     fn poll(&mut self) -> Result<AppServerPoll, SessionError> {
         self.send(&[])?;
         unreachable!("unsupported platform always returns an error")
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{
+        fs,
+        os::unix::{fs::symlink, net::UnixListener},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use super::{AppServerPoll, AppServerPort, PlatformAppServerPort, SessionErrorCode};
+
+    // TC-CON-ENVIRONMENT-002: connect to the configured endpoint, including
+    // an official socket alias, and exchange actual WebSocket frames.
+    #[test]
+    fn configured_unix_socket_and_alias_exchange_frames_but_other_targets_fail() {
+        struct Root(std::path::PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let mut nonce = [0_u8; 8];
+        getrandom::getrandom(&mut nonce).unwrap();
+        let path = std::env::temp_dir().join(format!("ss-{:x}", u64::from_ne_bytes(nonce)));
+        fs::create_dir(&path).unwrap();
+        let root = Root(path);
+
+        for alias in [false, true] {
+            let socket_path = root.0.join(if alias { "aliased" } else { "direct" });
+            let listener = UnixListener::bind(&socket_path).unwrap();
+            let endpoint = if alias {
+                let link = root.0.join("link");
+                symlink(&socket_path, &link).unwrap();
+                link
+            } else {
+                socket_path
+            };
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                assert_eq!(socket.read().unwrap().into_text().unwrap(), r#"{"id":1}"#);
+                socket
+                    .send(tungstenite::Message::Text(
+                        r#"{"id":1,"result":true}"#.into(),
+                    ))
+                    .unwrap();
+            });
+            let mut port = PlatformAppServerPort::new(endpoint);
+            port.send(br#"{"id":1}"#).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match port.poll().unwrap() {
+                    AppServerPoll::Message(frame) => {
+                        assert_eq!(frame, br#"{"id":1,"result":true}"#);
+                        break;
+                    }
+                    AppServerPoll::Idle if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    other => panic!("expected the server reply, got {other:?}"),
+                }
+            }
+            server.join().unwrap();
+        }
+
+        fs::write(root.0.join("file"), b"not a socket").unwrap();
+        symlink(root.0.join("file"), root.0.join("file-link")).unwrap();
+        symlink(root.0.join("absent"), root.0.join("broken-link")).unwrap();
+        for path in [
+            root.0.clone(),
+            root.0.join("file"),
+            root.0.join("file-link"),
+            root.0.join("broken-link"),
+        ] {
+            assert_eq!(
+                PlatformAppServerPort::new(path)
+                    .send(br#"{"id":1}"#)
+                    .unwrap_err()
+                    .code(),
+                SessionErrorCode::AppServer
+            );
+        }
     }
 }

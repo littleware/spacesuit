@@ -95,7 +95,12 @@ The WP-021 plan defines the complete retained-state and rollback policy.
    one eligible ready environment, starts one Codex thread through its exact
    agent session, and atomically creates one attachment to the returned opaque
    thread reference. Replies continue only that thread. Container/runtime IDs
-   remain observations, never identity. With a registered but unavailable
+   remain observations, never identity. New Radio tasks select Codex's built-in
+   full-access permission profile so Codex can preserve that same selection
+   across app-server restarts. Resuming a task does not override its saved
+   native permission profile, including a restrictive selection from another
+   client. Do not infer or silently assign a profile to legacy tasks that lack
+   one. With a registered but unavailable
    retained environment, report the exact unavailable state and open no agent
    session, app-server poll, or unsolicited Controller probe/mutation; Socket
    Mode may remain connected so the owner can inspect it or, for default-allow

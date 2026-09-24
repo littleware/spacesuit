@@ -17,8 +17,104 @@ installed-operation evidence with the existing durable-store reopen tests.
 The [empty-Hub and absent-route verification](#empty-hub-and-absent-route-verification-2026-09-24)
 closes checkpoint C with live provider/relaunch/removal observations and the
 existing counted-I/O regression. The Fresh verification below closes D's
-desktop cells. Settings and archived/deleted-task acceptance remain in the
-checkpoint; physical mobile is owner-deferred F. G8R and G10 are not yet accepted.
+desktop cells. The current-Codex section below completes Settings, reply/file
+and permission-recovery behavior for E. Archived/deleted-task Stop remains G;
+physical mobile is owner-deferred F. G8R and G10 are not yet accepted.
+
+## Current Codex socket and permission recovery (2026-09-24)
+
+This supersedes the updater prerequisite reported in the session-verification
+section below. PR 140 is merged as `ad093c62f1a2483665b6dba32441744ee4844fcf`.
+Its normal updater installs official Codex 0.156.1, resolves the retained
+operation through the existing journal, and supports Stop/relaunch on the
+same workspace/history. The earlier lock observation was transient; it is
+not a remaining permanent cleanup failure.
+
+Codex 0.156.1 exposes the managed socket through an alias. The session adapter
+now resolves its controller-authored endpoint and still requires a Unix
+socket. An actual local WebSocket test covers direct and aliased endpoints
+and rejects regular files, directories and dangling aliases. No session
+contract, file-transfer protection, authority or dependency changes.
+
+Helper source is `f73d3be0c71a905c3cf27ec2e3e09955a25fe7f4`; its binary SHA-256
+is `f0db2557339edfd27f0371622c05e5923de16ed69eda0c8f8119c594e340ca20`.
+The local base image is `spacesuit-base:checkpoint-e-socket-alias`,
+SHA-256 `06a85134b0a88a06cd752fa37fddf9c125dea182452aef5f92dff937f0b17047`.
+Public `launch --rebuild` retained the fixture's workspace and original
+history, installed current Codex, and returned native, Radio and lifecycle
+Ready. The derived project image is
+`9c2ac6b85b2891e9034d8d5b1d452744d0d1f5fab49f7a3c89e66994005a7636`.
+
+A real Slack task wrote a synthetic result file and entered a bounded wait.
+After its execution marker appeared, public `radio stop` and `radio ensure`
+restarted only the Hub. The original conversation received exactly one final
+reply and one 23-byte attachment with the expected bytes; its execution marker
+still contained one line. This passes active-work artifact recovery. The exact
+lost-acceptance cutpoint remains covered by the deterministic tests, not
+inferred from this live restart.
+
+A subsequent environment Stop/relaunch exposed a separate native permission
+reset: the legacy sandbox selection resumed as Workspace, and the task could
+not write its result directory. An isolated current-Codex probe reproduced
+that reset and proved that named Full Access and Read Only profiles both
+survive app-server restart. Radio therefore selects the equivalent built-in
+`:danger-full-access` profile when creating a task. Resume remains free of
+policy overrides and uses Codex's saved selection. No permission store,
+history parser, migration or broader authority is added. Official Codex
+0.153.2 also accepts this same profile request.
+
+The profile change is in source `b4dc05a1f66a0e6ccbea115a7defea63b6ac2af4`.
+Its canonical amendment `1aaba4f7b0725541e5eb3d7f8dad0e91d634ba09` passed full
+trusted validation against `ad093c6` before implementation (370,856 ms).
+The first preflight caught a missing testcase reference; it was corrected,
+without tooling or policy changes. Windows formatting, strict workspace
+Clippy and all 1,035 tests pass, with zero failures and 19 existing opt-in
+ignores. The existing start/resume regression tests also pass.
+
+Linux strict Clippy for the two affected crates passes. Their release tests
+pass 512 tests with zero failures and one existing opt-in ignore. The Hub
+release binary SHA-256 is
+`27d9be69ebc2fcf79c6d660383efd805dc7426d567c4c585f4fd8f3633ba3ed3`;
+the installed local image `spacesuit-radio-hub:checkpoint-e-native-profile`
+is `sha256:3792e6f312f3818cd242770cbf004b09396ac7e97c02ec5c7c5276db780d6913`.
+
+A new real Slack task created under the named profile produced its first
+20-byte result attachment. Normal Stop/relaunch returned native, Radio and
+lifecycle Ready; a second request in the same Slack/native task produced
+the second 20-byte attachment. Both match SHA-256
+`6594f9698b401f441ba01fc89d0a1db437eea318a692f9d0e9ff4fd9d2b5f938`.
+There is exactly one before and one after execution marker, one corresponding
+reply/file per request, and two native turn contexts, both retaining the
+same named Full Access profile. This passes E's same-task file and permission
+recovery. It does not silently migrate the earlier task that lacked a saved
+profile, or claim a live filesystem-denial test for the isolated Read Only
+profile probe.
+
+The transient profile probes and all build/compatibility containers are
+removed. The single disposable environment is temporarily retained for the
+immediately following G check; installed Hub/Controller images remain in use.
+No owner workload was removed. Final trusted review validation and the
+consolidated post-merge hosted Mac run are recorded with the pull request.
+
+## Archived-task Stop observation (2026-09-24)
+
+Checkpoint G now has a current reproduction. On the same Codex 0.156.1
+environment, App Home successfully archived the completed disposable task;
+its native rollout moved to archived sessions and it disappeared from active
+work. App Home then admitted retained Stop, fenced the route and displayed
+Stop pending. The durable lifecycle job remained at zero Controller cycles,
+and the compute container continued running. Thus G is a real current defect,
+not merely an old unverified observation.
+
+The existing contract requires fresh strict native Idle for every attached
+task. Archived/deleted records cannot provide that proof, and the current
+upstream archive/delete implementation can finish after a shutdown timeout.
+Neither a historical terminal state nor an absent loaded-thread entry proves
+that stronger invariant. No exception, fabricated settlement or journal edit
+has been introduced. The bounded proposal is to preserve live-work draining
+and use normal graceful container shutdown without requiring retired history
+to return to Idle. Owner direction is pending; deleted-task acceptance and G
+remain open.
 
 ## Session reply and command recovery verification (2026-09-24)
 

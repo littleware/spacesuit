@@ -26,7 +26,10 @@ automated_by: []
 
 ## Steps
 
-1. Complete the exact handshake and exchange bounded app-server frames.
+1. Complete the exact handshake and exchange bounded app-server frames. Exercise
+   the real Unix/WebSocket adapter through both a direct configured socket and
+   its configured alias. Missing targets, regular files and directories must
+   fail without an app-server exchange.
 2. Stage, verify, collect, and remove files at every accepted boundary.
 3. Repeat the latest request with exact and changed content; send older, skipped,
    malformed and overflowing sequences. Run thousands of idle polls followed

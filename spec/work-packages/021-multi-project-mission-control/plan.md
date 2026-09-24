@@ -15,6 +15,34 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## Checkpoint E current Codex socket compatibility
+
+Codex 0.156.1 publishes the managed socket as an alias. Resolve the existing
+controller-authored endpoint before the session adapter's Unix-socket check and
+connect to that resolved path. Keep the restricted SSH command, exact route
+identity and file-transfer protections. This changes only the existing
+`spacesuit-agent-session` binary entry point and its colocated Unix tests;
+there is no new interface, field, dependency, process or store. Test real
+WebSocket frames through direct and aliased sockets plus invalid targets,
+rebuild the local image helper, and verify Slack Ready/file delivery in the
+retained disposable environment before closing E. Run the existing full
+repository and canonical checks; retain only concise evidence and clean up
+the temporary build resources.
+
+The same live check reproduces a permission reset after an app-server restart:
+current Codex restores a named permission profile, but its legacy sandbox flag
+does not record that profile. Request the equivalent built-in
+`:danger-full-access` profile for new Radio tasks in the existing driver. Keep
+resume free of policy overrides so Codex retains a task's own saved profile,
+including a more restrictive selection made by another client. Extend the
+existing start/resume tests and prove full-access and read-only restoration
+with the official current app-server, then repeat live file delivery after
+stop/relaunch. This is the same existing new-task permission policy, with no
+new authority, interface, store, history parser, dependency or process. Only
+the existing driver and directly affected specification/evidence files join
+the footprint above. Legacy tasks without a saved native profile are not
+silently assigned a new policy or represented as migrated.
+
 ## Checkpoint E session and lost-acceptance correction
 
 Implement owner-approved T017 after full canonical preflight. Replace the
