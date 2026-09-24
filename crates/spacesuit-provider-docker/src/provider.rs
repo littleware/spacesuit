@@ -21689,7 +21689,7 @@ mod tests {
                 false,
             ),
             (
-                Some(peers.replace("abc-1.sock", "other-2.sock").into_bytes()),
+                Some(peers.replacen("abc-1.sock", "other-2.sock", 1).into_bytes()),
                 true,
                 false,
             ),
