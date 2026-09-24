@@ -103,6 +103,9 @@ automated_by: []
    Mismatched intents and unknown effects
    stay unresolved. Observe a Controller-restarted process before configuration
    stop, retain the same compute/workspace, and prove retry and normal cleanup.
+   Include an official proxy connected through the managed socket's resolved
+   alias. Crossed peers, changed aliases, wrong executable/UID and PID reuse
+   must still fail ownership verification.
 
 Verify the native Remote bootstrap against the exact qualified project schema:
 repeated launch preserves one project's ID, name, and sole `/workspace` root;

@@ -44,7 +44,10 @@ retry and fresh inspection proves the previous package remains active and
 quiescent. Require a later exact owned-container stop receipt to prove that an
 abandoned updater cannot still publish. Save a newly observed process generation
 before stopping it. Use the existing append-only journal; unrelated uncertainty
-remains.
+remains. When an official client connects through a managed socket alias,
+resolve that alias in the existing kernel observation and check it again after
+the snapshot. Continue proving executable, UID, PID lifetime and reciprocal
+socket inodes against the exact listener; path spelling is not process identity.
 
 Add adjacent regression tests for deferral and exact interrupted-intent matching.
 Exercise the real updater script with both accepted layouts, malformed archives,
