@@ -217,7 +217,9 @@ project data of record.
   automatic updates report deferral. Uncertain publication remains visible.
 - A retry may finalize a prior interrupted update only when the complete
   recorded intent matches the retry and fresh ownership-checked inspection
-  proves the unchanged previous package is active and quiescent. Append the
+  proves the unchanged previous package is active and quiescent. A later exact
+  owned-container stop receipt must also prove no abandoned updater can still
+  publish. Append the
   resulting failure to the existing journal; never discard other uncertainty.
   Configuration refresh discovers the current single owned app-server before
   stopping it instead of treating a saved generation as current authority.

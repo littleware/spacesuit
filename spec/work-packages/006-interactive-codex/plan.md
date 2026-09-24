@@ -32,18 +32,24 @@ missing, duplicate, unexpected and non-regular members before extraction;
 verify package metadata and reported version before the atomic active-link
 switch. Distinguish an observed pre-publication rejection from a transport loss
 or uncertain publication using existing provider result types. Preserve and
-report the valid current runtime when an automatic update is deferred.
+report the valid current runtime when an automatic update is deferred. Cleanup
+makes only owned inactive package/staging directories writable before removing
+them, so it works with all container capabilities dropped.
 
 For retained configuration refresh, use the provider's existing owned process
 discovery before stopping that process. Keep exact container, runtime, socket
 and process checks; do not guess from a stale saved generation. Reconcile an
 older interrupted update only when its full recorded intent matches this
 retry and fresh inspection proves the previous package remains active and
-quiescent. Use the existing append-only journal; unrelated uncertainty remains.
+quiescent. Require a later exact owned-container stop receipt to prove that an
+abandoned updater cannot still publish. Save a newly observed process generation
+before stopping it. Use the existing append-only journal; unrelated uncertainty
+remains.
 
-Add adjacent tests for both accepted layouts, malformed archives, failure
-before publication versus uncertain effects, refreshed process observations
-and exact interrupted-intent matching. Exercise the actual verified official
+Add adjacent regression tests for deferral and exact interrupted-intent matching.
+Exercise the real updater script with both accepted layouts, malformed archives,
+failure before publication versus uncertain effects and owned cleanup under
+dropped capabilities. Verify refreshed process observations and the official
 package in the existing disposable Windows environment, then prove ordinary
 launch, retained data and owned cleanup. Run the package Cargo commands and
 full trusted specification validation. Keep only concise evidence and remove

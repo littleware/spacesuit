@@ -384,10 +384,6 @@ target=$root/$target_name
 stage=$root/.codex-update-$suffix
 archive=/tmp/spacesuit-codex-update-$suffix.tar.gz
 link=$root/.codex-link-$suffix
-cleanup() {
-    rm -rf -- "$stage" "$archive" "$link"
-}
-trap cleanup EXIT HUP INT TERM
 
 for executable in /proc/[0-9]*/exe; do
     resolved=$(readlink "$executable" 2>/dev/null || true)
@@ -396,10 +392,26 @@ for executable in /proc/[0-9]*/exe; do
     esac
 done
 
+publication_started=false
+cleanup() {
+    result=$?
+    trap - EXIT HUP INT TERM
+    if test -d "$stage"; then chmod -R u+w -- "$stage"; fi
+    rm -rf -- "$stage" "$archive" "$link"
+    if test "$result" -ne 0; then
+        if test "$publication_started" = false; then exit 76; fi
+        exit 1
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 umask 077
 cat > "$archive"
 printf '%s  %s\n' "$expected_digest" "$archive" | sha256sum --check --strict
-test "$(tar --list --gzip --file "$archive")" = "$(printf '%s\n' \
+package_members=$(tar --list --gzip --file "$archive")
+package_members=$(printf '%s\n' "$package_members" | LC_ALL=C sort)
+core_members=$(printf '%s\n' \
     'bin/' \
     'bin/codex' \
     'bin/codex-code-mode-host' \
@@ -410,7 +422,55 @@ test "$(tar --list --gzip --file "$archive")" = "$(printf '%s\n' \
     'codex-resources/bwrap' \
     'codex-resources/zsh/' \
     'codex-resources/zsh/bin/' \
-    'codex-resources/zsh/bin/zsh')"
+    'codex-resources/zsh/bin/zsh' | LC_ALL=C sort)
+voice_members=$(printf '%s\n' \
+    'codex-resources/voice/' \
+    'codex-resources/voice/NOTICE.md' \
+    'codex-resources/voice/bin/' \
+    'codex-resources/voice/bin/codex-voice-host' \
+    'codex-resources/voice/lib/' \
+    'codex-resources/voice/lib/gstreamer-1.0/' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstapp.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstcoreelements.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstopus.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstrtp.so' \
+    'codex-resources/voice/lib/gstreamer-1.0/libgstrtpmanager.so' \
+    'codex-resources/voice/lib/libffi.so.8' \
+    'codex-resources/voice/lib/libgio-2.0.so.0' \
+    'codex-resources/voice/lib/libglib-2.0.so.0' \
+    'codex-resources/voice/lib/libgmodule-2.0.so.0' \
+    'codex-resources/voice/lib/libgobject-2.0.so.0' \
+    'codex-resources/voice/lib/libgstallocators-1.0.so.0' \
+    'codex-resources/voice/lib/libgstapp-1.0.so.0' \
+    'codex-resources/voice/lib/libgstaudio-1.0.so.0' \
+    'codex-resources/voice/lib/libgstbase-1.0.so.0' \
+    'codex-resources/voice/lib/libgstnet-1.0.so.0' \
+    'codex-resources/voice/lib/libgstpbutils-1.0.so.0' \
+    'codex-resources/voice/lib/libgstreamer-1.0.so.0' \
+    'codex-resources/voice/lib/libgstrtp-1.0.so.0' \
+    'codex-resources/voice/lib/libgsttag-1.0.so.0' \
+    'codex-resources/voice/lib/libgstvideo-1.0.so.0' \
+    'codex-resources/voice/lib/libintl.so.8' \
+    'codex-resources/voice/lib/libopus.so.0' \
+    'codex-resources/voice/lib/libpcre2-8.so.0' \
+    'codex-resources/voice/lib/libz.so.1' \
+    'codex-resources/voice/licenses/' \
+    'codex-resources/voice/licenses/LGPL-2.1.txt' \
+    'codex-resources/voice/licenses/Opus.txt' \
+    'codex-resources/voice/licenses/PCRE2.md' \
+    'codex-resources/voice/licenses/libffi.txt' \
+    'codex-resources/voice/licenses/proxy-libintl.txt' \
+    'codex-resources/voice/licenses/sljit.txt' \
+    'codex-resources/voice/licenses/zlib.txt' \
+    'codex-resources/voice/manifest.json' \
+    'codex-resources/voice/runtime.json' \
+    'codex-resources/voice/sources.json')
+test "$package_members" = "$core_members" \
+    || test "$package_members" = "$(printf '%s\n' "$core_members" "$voice_members" | LC_ALL=C sort)"
+package_listing=$(tar --list --verbose --gzip --file "$archive")
+test "$(printf '%s\n' "$package_listing" | cut -c1 | LC_ALL=C sort -u)" = "$(printf '%s\n' - d)"
 mkdir --mode 0700 -- "$stage"
 tar --extract --gzip --file "$archive" --directory "$stage" \
     --no-same-owner --no-same-permissions
@@ -435,11 +495,16 @@ chmod 0555 \
     "$stage/codex-path/rg" \
     "$stage/codex-resources/bwrap" \
     "$stage/codex-resources/zsh/bin/zsh"
+if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
+    chmod 0555 "$stage/codex-resources/voice/bin/codex-voice-host"
+fi
 
+publication_started=true
 if test -e "$target" || test -L "$target"; then
     test ! -L "$target"
     test -d "$target"
     test "$(readlink "$active")" != "$target_name"
+    chmod -R u+w -- "$target"
     rm -rf -- "$target"
 fi
 mv -T -- "$stage" "$target"
@@ -450,6 +515,7 @@ for old in "$root"/codex-package-runtime-*; do
     test "$old" = "$target" && continue
     test ! -L "$old"
     test -d "$old" || continue
+    chmod -R u+w -- "$old"
     rm -rf -- "$old"
 done
 "#;
@@ -6007,6 +6073,14 @@ done
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrProcessConflict,
                 "Codex update was deferred because the environment became active",
+            ));
+        }
+        if outcome.exit_code == Some(76) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the official Codex package could not be prepared; the active runtime was retained",
             ));
         }
         if outcome.exit_code != Some(0) {

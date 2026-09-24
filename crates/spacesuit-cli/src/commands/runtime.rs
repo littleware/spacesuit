@@ -1929,7 +1929,15 @@ impl ActiveDockerEnvironment {
             "toRelease": &latest.release,
             "packageDigest": &latest.package_digest,
         }))?;
-        let response = invoke_foundation(
+        if self.inspect_codex_runtime()? == current
+            && self
+                .provider
+                .codex_runtime_is_quiescent(&self.resources)
+                .map_err(provider_failure)?
+        {
+            settle_interrupted_codex_updates(&mut self.journal, &self.resources, &intent)?;
+        }
+        let response = invoke_foundation_response(
             &mut self.provider,
             &mut self.journal,
             &format!(
@@ -1939,7 +1947,19 @@ impl ActiveDockerEnvironment {
             intent,
             DockerFoundationRequest::UpdateCodex(Box::new(request)),
         )?;
-        let updated = match response.payload {
+        if !explicit
+            && let Some(reason) = codex_update_deferral_reason(&response)
+            && self.inspect_codex_runtime()? == current
+        {
+            self.codex_update_result = Some(CodexUpdateResult {
+                disposition: CodexUpdateDisposition::Deferred,
+                previous_release: current.release.clone(),
+                release: current.release.clone(),
+                reason: Some(reason.to_owned()),
+            });
+            return Ok(current);
+        }
+        let updated = match accept_foundation_response(response)?.payload {
             DockerFoundationResponse::CodexRuntime(runtime) => runtime,
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
@@ -3206,29 +3226,62 @@ fn activate_for_project_with_configuration(
             };
             (resources, None, None)
         };
-    if let Some(prior) = &prior_operation_record
+    if let Some(prior) = &mut prior_operation_record
         && compute_instance_was_reused(&prior.resources, &resources)
         && prior.projection_sources_digest.as_ref() != Some(&projection_sources_digest)
-        && let (Some(runtime), Some(generation)) =
-            (&prior.codex_runtime, prior.app_server_process_generation())
+        && prior.codex_runtime.is_some()
     {
-        let request = AppServerRequest::new(
-            resources.clone(),
-            Id::new(format!("app-server-{environment_id}"))?,
-            generation,
-            runtime.runtime_digest.clone(),
-        )?;
-        let intent = Digest::of_json(
-            &json!({ "kind": "configuration-stop-app-server", "environment": environment_id,
-            "generation": generation, "runtime": runtime.runtime_digest, "configuration": configuration.configuration_digest() }),
-        )?;
-        invoke_foundation(
+        // A Controller may have restarted the server since the saved record.
+        // Discover its exact owned runtime/socket before requesting a stop.
+        let inspection = invoke_foundation(
             &mut provider,
             &mut journal,
-            "configuration-stop-app-server",
-            intent,
-            DockerFoundationRequest::StopAppServer(request),
+            "inspect-image-codex",
+            Digest::of_json(&json!({"kind": "inspect-image-codex", "resources": &resources}))?,
+            DockerFoundationRequest::InspectCodex(resources.clone()),
         )?;
+        let DockerFoundationResponse::CodexRuntime(runtime) = inspection.payload else {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        };
+        let instance = Id::new(format!("app-server-{environment_id}"))?;
+        if let Some(process) = provider
+            .discover_app_server(&resources, &instance, &runtime.runtime_digest)
+            .map_err(provider_failure)?
+        {
+            prior.app_server_process_generation = Some(
+                prior
+                    .app_server_process_generation()
+                    .unwrap_or(0)
+                    .max(process.process_generation),
+            );
+            prior.set_codex_runtime(runtime.clone())?;
+            prior.replace_resources(resources.clone())?;
+            persist_docker_operation_state(
+                &store,
+                prior_state
+                    .as_mut()
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?,
+                prior,
+                LifecycleState::Ready,
+            )?;
+            let request = AppServerRequest::new(
+                resources.clone(),
+                instance,
+                process.process_generation,
+                runtime.runtime_digest.clone(),
+            )?;
+            let intent = Digest::of_json(
+                &json!({ "kind": "configuration-stop-app-server", "environment": environment_id,
+                "generation": process.process_generation, "runtime": runtime.runtime_digest, "configuration": configuration.configuration_digest() }),
+            )?;
+            invoke_foundation(
+                &mut provider,
+                &mut journal,
+                "configuration-stop-app-server",
+                intent,
+                DockerFoundationRequest::StopAppServer(request),
+            )?;
+        }
     }
     let prior_projection_files = prior_operation_record
         .as_ref()
@@ -3455,6 +3508,85 @@ pub(crate) fn settle_failed_network_attempts(
     let digest = Digest::of_json(&json!(resources))?;
     for (operation_id, receipt) in pending {
         if receipt.as_ref() == Some(&digest) {
+            journal.append(
+                current_timestamp(),
+                JournalEvent::Terminal {
+                    operation_id,
+                    disposition: TerminalDisposition::Failed,
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn codex_update_deferral_reason(
+    response: &ProviderResponse<DockerFoundationResponse>,
+) -> Option<&str> {
+    match (
+        &response.status,
+        &response.receipt_digest,
+        &response.payload,
+    ) {
+        (ProviderStatus::Failed, None, DockerFoundationResponse::Rejected(rejection))
+            if matches!(
+                rejection.code,
+                FoundationRejectionCode::DkrArtifactIntegrity
+                    | FoundationRejectionCode::DkrProcessConflict
+            ) =>
+        {
+            Some(&rejection.message)
+        }
+        _ => None,
+    }
+}
+
+/// Called only after fresh inspection proves the prior package is still active
+/// and quiescent. A later exact container stop also proves an abandoned updater
+/// cannot still publish after that observation. Never infer this from an ID.
+fn settle_interrupted_codex_updates(
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+    retry_intent: &Digest,
+) -> Result<(), CommandError> {
+    let mut stopped = resources.clone();
+    stopped.running = false;
+    if let Some(engine) = &mut stopped.private_engine {
+        engine.running = false;
+    }
+    let stopped_digest = Digest::of_json(&json!(stopped))?;
+    let mut pending = BTreeMap::<Id, bool>::new();
+    for record in journal.records() {
+        match &record.event {
+            JournalEvent::Intent {
+                operation_id,
+                intent_digest,
+                ..
+            } if operation_id.as_str().starts_with("update-codex-runtime-")
+                && intent_digest == retry_intent =>
+            {
+                pending.insert(operation_id.clone(), false);
+            }
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition: ProviderDisposition::Succeeded,
+                receipt_digest: Some(receipt),
+            } if operation_id.as_str().starts_with("stop-workspace-")
+                && receipt == &stopped_digest =>
+            {
+                pending.values_mut().for_each(|stopped| *stopped = true);
+            }
+            JournalEvent::Terminal {
+                operation_id,
+                disposition: TerminalDisposition::Succeeded | TerminalDisposition::Failed,
+            } => {
+                pending.remove(operation_id);
+            }
+            _ => {}
+        }
+    }
+    for (operation_id, was_stopped) in pending {
+        if was_stopped {
             journal.append(
                 current_timestamp(),
                 JournalEvent::Terminal {
@@ -5639,6 +5771,189 @@ mod tests {
         assert!(inspection.actions.iter().all(|action| !action.applicable));
         drop(journal);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn codex_update_deferral_requires_a_proven_nonmutating_rejection() {
+        // TC-CON-CODEX-001: an unknown update must not become a fallback.
+        for status in [
+            ProviderStatus::Failed,
+            ProviderStatus::Partial,
+            ProviderStatus::Unsupported,
+            ProviderStatus::Succeeded,
+        ] {
+            for code in [
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                FoundationRejectionCode::DkrProcessConflict,
+                FoundationRejectionCode::DkrOwnershipMismatch,
+                FoundationRejectionCode::DkrContractMismatch,
+            ] {
+                for receipt in [None, Some(Digest::of_text("mutation"))] {
+                    let mut response =
+                        app_server_inspection_response(1, &inspected_app_server(true));
+                    response.status = status;
+                    response.receipt_digest = receipt.clone();
+                    response.payload = DockerFoundationResponse::Rejected(FoundationRejection {
+                        code,
+                        message: "rejected before publication".to_owned(),
+                    });
+                    assert_eq!(
+                        super::codex_update_deferral_reason(&response).is_some(),
+                        status == ProviderStatus::Failed
+                            && receipt.is_none()
+                            && matches!(
+                                code,
+                                FoundationRejectionCode::DkrArtifactIntegrity
+                                    | FoundationRejectionCode::DkrProcessConflict
+                            )
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_codex_update_requires_exact_intent_and_subsequent_owned_stop() {
+        // TC-CON-CODEX-001: reopen actual journal bytes; do not reset history.
+        for stop_case in ["exact", "crossed", "uncertain", "absent"] {
+            let (root, store, state, record) = registered_native_environment_fixture();
+            let intent = Digest::of_text("exact-update-intent");
+            let mut journal = store
+                .open_or_create_journal(&state.project_id, &state.environment_id)
+                .unwrap();
+            for (name, digest) in [
+                ("update-codex-runtime-matching", intent.clone()),
+                (
+                    "update-codex-runtime-other",
+                    Digest::of_text("other-update"),
+                ),
+                ("other-mutation", intent.clone()),
+            ] {
+                let operation_id = Id::new(name).unwrap();
+                journal
+                    .append(
+                        super::current_timestamp(),
+                        JournalEvent::Intent {
+                            operation_id: operation_id.clone(),
+                            idempotency_key: operation_id.clone(),
+                            intent_digest: digest,
+                        },
+                    )
+                    .unwrap();
+                journal
+                    .append(
+                        super::current_timestamp(),
+                        JournalEvent::Terminal {
+                            operation_id,
+                            disposition: TerminalDisposition::Partial,
+                        },
+                    )
+                    .unwrap();
+            }
+            if stop_case != "absent" {
+                let mut stopped = record.resources.clone();
+                stopped.running = false;
+                if let Some(engine) = &mut stopped.private_engine {
+                    engine.running = false;
+                }
+                if stop_case == "crossed" {
+                    stopped.container_ownership.resource_id = Id::new("another-container").unwrap();
+                }
+                let operation_id = Id::new("stop-workspace-1").unwrap();
+                journal
+                    .append(
+                        super::current_timestamp(),
+                        JournalEvent::Intent {
+                            operation_id: operation_id.clone(),
+                            idempotency_key: operation_id.clone(),
+                            intent_digest: Digest::of_text("stop-intent"),
+                        },
+                    )
+                    .unwrap();
+                journal
+                    .append(
+                        super::current_timestamp(),
+                        JournalEvent::ProviderObserved {
+                            operation_id: operation_id.clone(),
+                            disposition: if stop_case == "uncertain" {
+                                ProviderDisposition::Partial
+                            } else {
+                                ProviderDisposition::Succeeded
+                            },
+                            receipt_digest: Some(Digest::of_json(&json!(stopped)).unwrap()),
+                        },
+                    )
+                    .unwrap();
+                journal
+                    .append(
+                        super::current_timestamp(),
+                        JournalEvent::Terminal {
+                            operation_id,
+                            disposition: if stop_case == "uncertain" {
+                                TerminalDisposition::Partial
+                            } else {
+                                TerminalDisposition::Succeeded
+                            },
+                        },
+                    )
+                    .unwrap();
+            }
+            let later = Id::new("update-codex-runtime-after-stop").unwrap();
+            journal
+                .append(
+                    super::current_timestamp(),
+                    JournalEvent::Intent {
+                        operation_id: later.clone(),
+                        idempotency_key: later,
+                        intent_digest: intent.clone(),
+                    },
+                )
+                .unwrap();
+            let count = journal.records().len();
+            drop(journal);
+            let mut journal = store
+                .open_existing_journal(&state.project_id, &state.environment_id)
+                .unwrap()
+                .unwrap();
+            super::settle_interrupted_codex_updates(&mut journal, &record.resources, &intent)
+                .unwrap();
+            assert_eq!(
+                journal.records().len(),
+                count + usize::from(stop_case == "exact")
+            );
+            let inspection = spacesuit_core::operations::RecoveryInspection::inspect(
+                &journal,
+                record.plan_fingerprint.clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                inspection
+                    .actions
+                    .iter()
+                    .any(|action| action.operation_id.as_str() == "update-codex-runtime-matching"),
+                stop_case != "exact"
+            );
+            for unresolved in [
+                "update-codex-runtime-other",
+                "other-mutation",
+                "update-codex-runtime-after-stop",
+            ] {
+                assert!(
+                    inspection
+                        .actions
+                        .iter()
+                        .any(|action| action.operation_id.as_str() == unresolved)
+                );
+            }
+            super::settle_interrupted_codex_updates(&mut journal, &record.resources, &intent)
+                .unwrap();
+            assert_eq!(
+                journal.records().len(),
+                count + usize::from(stop_case == "exact")
+            );
+            drop(journal);
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     // TC-ACC-HOST-CONTROL-001: opt-in fault injection uses only this initialized

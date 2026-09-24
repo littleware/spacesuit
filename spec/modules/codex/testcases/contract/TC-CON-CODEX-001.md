@@ -97,7 +97,10 @@ automated_by: []
    proven rejection from uncertain publication; a rejected automatic update
    reports deferral and retains the valid prior runtime. Reopen the journal
    and reconcile only a matching full interrupted-update intent with fresh
-   unchanged/quiescent runtime proof. Mismatched intents and unknown effects
+   unchanged/quiescent runtime proof plus a subsequent exact container-stop
+   receipt. Cover a crossed, uncertain, absent or earlier stop. Verify read-only
+   inactive-package cleanup with all container capabilities dropped.
+   Mismatched intents and unknown effects
    stay unresolved. Observe a Controller-restarted process before configuration
    stop, retain the same compute/workspace, and prove retry and normal cleanup.
 
