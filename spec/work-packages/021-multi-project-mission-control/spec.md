@@ -34,6 +34,17 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+Checkpoint E qualifies T004's existing Settings and ordinary formatted-reply
+behavior on Slack Web; physical mobile remains owner-deferred checkpoint F.
+A live textual Stop request produced two identical selection notices because
+Slack's message and app-mention deliveries used different transport identities.
+Given duplicate representations of one authorized logical Stop or Restart
+message, when the Hub presents selection guidance, then reuse one stable notice
+identity while acknowledging each transport delivery separately. Preserve the
+existing selection-only behavior and provider-delivery uncertainty. This is a
+bounded correction under FR-RADIO-006-DELIVERY, with no interface or authority
+change.
+
 The September 24 checkpoint B/C qualification exercises existing Scenario 7 and
 T007 without changing the product contract. Its bounded evidence and remaining
 cells are recorded in the [package result](../../reports/work-packages/WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24).
@@ -727,6 +738,9 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- `TC-ACC-RADIO-003`: textual lifecycle guidance reuses its logical notice
+  identity across message/app-mention delivery and retry, without admitting work.
 
 - `TC-ACC-WORKSPACE-001`: exercise non-default shallow-branch acquisition,
   exact HEAD and normal upstream tracking for the Fresh source-selection fix.

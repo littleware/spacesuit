@@ -322,6 +322,27 @@ native qualification. This does not accept the broader T006/T007 gate cells.
   Use existing colocated tests and the guide, run complete package acceptance
   commands, and record native Slack Web/iPhone journeys separately.
 
+#### T004 desktop qualification continuation (2026-09-24)
+
+- Reproduce the observed duplicate textual Stop guidance and apply the bounded
+  logical-notice-identity correction in the plan. Validate the direct amendment
+  before source; extend the existing regression for message/app-mention
+  duplication, transport retry and distinct logical messages. Keep the view
+  action free of lifecycle or model work and preserve provider uncertainty.
+- Qualify actual idle and active Settings changes, confirmed current values,
+  read-only open/close, reopen after recovery and subsequent-turn behavior.
+  Exercise ordinary native formatting, exact multipart source and verified
+  files through the existing reply path; use current deterministic regressions
+  for race, expiry, failure and delivery cutpoints. Retain concise outcomes and
+  remove the owned environment. Physical mobile remains owner-deferred F.
+
+**Progress (2026-09-24):** Live idle/active mutations, subsequent-turn selection,
+formatted replies, files, literal fallback, multipart delivery and the duplicate
+lifecycle-notice correction pass in the desktop venue. The bounded evidence and
+two interrupted follow-ups are recorded in the package result. E remains open
+on the reproduced session-capacity boundary and missing recovery from a proven
+native command ID; the proposed protocol amendment awaits owner direction.
+
 ### T005 - Add optional Runtime Controller and multiple environments
 
 - Depends on: [T004]

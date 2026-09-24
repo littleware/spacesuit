@@ -8,11 +8,12 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-20'
+updated: '2026-09-24'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
 - FR-RADIO-004-AGENT-DRIVER
+- FR-RADIO-006-DELIVERY
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
 - FR-RADIO-009-CONCURRENT-AGENTS
@@ -21,7 +22,7 @@ verifies:
 - NFR-PLATFORM-REL-003
 spec_refs: [SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-RADIO-001-CORE, SPEC-RADIO-003-MISSION-CONTROL]
 use_case_refs: [UC-MISSION-CONTROL-001]
-automated_by: []
+automated_by: ['crates/spacesuit-radio/src/hub.rs::text_lifecycle_requests_open_selection_without_admitting_a_mutation']
 ---
 
 # TC-ACC-RADIO-003: Operate the multi-project Mission Control journey
@@ -134,6 +135,11 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    slash-looking prompt. Verify status is the documented Codex result for the
    selected thread while Hub/provider/session/Controller health is separately
    labeled.
+   Textual Stop/Restart opens selection guidance without admitting lifecycle
+   or model work. Message and app-mention representations and transport retries
+   of the same logical message reuse one notice identity; a distinct owner
+   message has its own identity. Acknowledge each transport delivery separately
+   and retain the existing provider-delivery uncertainty.
    Open native Settings for exact ready threads with and without an active
    turn. Compare displayed current model/effort with authoritative settings and
    choices with each server's live ordered catalog, including hidden/removed

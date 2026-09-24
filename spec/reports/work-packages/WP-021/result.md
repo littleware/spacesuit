@@ -20,6 +20,66 @@ existing counted-I/O regression. The Fresh verification below closes D's
 desktop cells. Settings and archived/deleted-task acceptance remain in the
 checkpoint; physical mobile is owner-deferred F. G8R and G10 are not yet accepted.
 
+## Settings and formatted-reply verification (2026-09-24)
+
+Checkpoint E exercises T004 and TC-ACC-RADIO-003 on native Windows, Docker
+Desktop and actual Slack Web in Chrome. The canonical amendment at
+`955dd28e74f093d197ac1d449c7ce25084aa96be` passed full trusted validation
+against `272cde5323c92d4d5c76365a9f539d10c4072ef1` before implementation.
+The disposable environment uses Codex 0.153.2 and the existing local images;
+the native CLI is D's separately built `255900fc4520` candidate. Mobile remains
+owner-deferred F. This section does not accept G8R or G10.
+
+| Check | Observed result |
+|---|---|
+| Read-only Settings | Open, Refresh and Close preserved the existing job, selection revision 0, empty queue/outbox and absent active turn. |
+| Idle mutations | Native effort selection changed Unset to low, then native model selection changed Astra to Sol while preserving low. Each produced one successful Settings job; revision advanced to 2 without a model turn or success chat message. |
+| Active mutations | A bounded synthetic shell wait held one turn active. Native Settings changed effort to high and then model to Astra, preserving high. Revision advanced to 4 while the exact same active turn remained. Releasing the wait completed that turn normally, with no extra turn or interruption. |
+| Next turn and recovery | The next real turn's native context used `gpt-6-astra` and `high`. Actual transport renewals preserved the active waits and their final replies. Reopening Settings after Hub replacement displayed the previously confirmed Sol/low values before the active changes. This proves those observed recoveries, not the unresolved dispatch boundary below. |
+| Native formatting and files | A real response displayed a heading, list, fenced code, two-column table and link. The following file delivery showed a 32-by-32 PNG (99 bytes) and a text attachment (17 bytes). |
+| Literal fallback | Native source contained raw mention-like strings. Slack displayed the literal label and inert plain text, with no active mention link. Entity-decoded plain-text block content matched the 53-character native source; the notification fallback contained neither raw control string. An earlier attempt emitted already-escaped source and is not counted as this proof. |
+| Multipart reply | One native final response contained 16,799 characters in 160 numbered lines. Slack delivered two ordered body posts covering lines 001–114 and 115–160. Their rendered text, joined by the paragraph boundary, matched the entire native response; line 160 remained present. Source SHA-256: `10e357344e14c064edad191b1161383df12e922050af91c26a8948717a13f360`. Exact stored-chunk identity remains separately covered by deterministic tests. |
+| Textual lifecycle guidance | Before correction, one actual app mention produced two identical notices. After carrying the existing logical request ID to the notice sender, a new actual app mention produced exactly one guidance reply; the environment remained running. The colocated regression also proves no lifecycle/model admission, identity reuse across message/app-mention forms and retries, and distinct identities for distinct owner messages. |
+
+Focused commands and results:
+
+```text
+cargo fmt --all -- --check
+cargo test --locked --offline -j 2 -p spacesuit-radio --lib native_settings -- --nocapture
+cargo test --locked --offline -j 2 -p spacesuit-radio --lib final_ -- --nocapture
+# Existing local Linux build image, with the same working source:
+cargo test --locked --release -j 2 -p spacesuit-radio --lib hub::tests::text_lifecycle_requests_open_selection_without_admitting_a_mutation -- --exact
+cargo build --locked --release -j 2 --package spacesuit-radio --bin spacesuit-radio-hub
+```
+
+Formatting, 13 native-Settings tests, nine tests matching `final_`, the single
+Linux lifecycle-notice regression and the Linux Hub build passed. Windows
+`cargo clippy --workspace --all-targets --all-features --locked --offline -j 2 -- -D warnings`
+passed, followed by
+`cargo test --workspace --all-features --locked --offline -j 2 --quiet`:
+1,028 passed, zero failures and 19 existing opt-in ignores. The
+`final_` filter includes one lifecycle test; the remaining eight exercise reply
+formatting/delivery. Full package checks and final committed-source validation
+are recorded with the correction PR.
+
+**Open recovery defect:** two ordinary follow-ups were marked interrupted
+after reconnect. Native inspection showed no turn for the first and a completed
+turn for the second. A read-only native `thread/read` confirmed that the second
+turn retains a `userMessage.clientId` exactly equal to its durable Radio command
+ID. Current recovery does not use this proof when the turn/start reply was lost.
+Later successful reruns do not explain or repair either earlier failure.
+
+A bounded read-only probe using the existing SessionClient and the exact test
+environment endpoint reproduced another concrete failure: after idle polls
+consume all but one of the 1,024 connection responses, `app-server-send` accepts
+a native read request, but the client refuses the response poll; the endpoint
+also returns `SES_LIMIT` if that poll is attempted. Temporary method/error-only
+diagnostics observed repeated capacity renewals during ordinary live use. This
+establishes the failure mechanism, not the unavailable historical connection
+counter for either original interruption. The proposed session simplification
+and command-ID recovery require owner direction before their scope is added;
+they are not implemented or claimed fixed here. E remains open on this defect.
+
 ## Fresh retry and cancellation verification (2026-09-24)
 
 Checkpoint D exercises existing T009/T010 and TC-ACC-RADIO-003. Source checkout:
