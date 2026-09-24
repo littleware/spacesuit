@@ -571,15 +571,16 @@ The complete T009 acceptance matrix remains open.
 The [September 24 Fresh verification](../../reports/work-packages/WP-021/result.md#fresh-retry-and-cancellation-verification-2026-09-24)
 adds live failure/retry with current YAML, Ready/first input, early-input
 rejection and cancellation after native dispatch. The subsequent PR-source
-default-deny launch reaches Ready and answers its first message. Explicit
-non-default branch creation fails while setting the shallow clone's upstream.
-Correct the existing Docker initializer under FR-WORKSPACE-002-REFS and
-SPEC-WORKSPACE-001-MANAGED, with TC-ACC-WORKSPACE-001's focused shallow-branch
-regression in the existing SSH acquisition test. Validate the bounded amendment
-before source changes, demonstrate failure then success with real Git/Docker,
-rebuild the native CLI, and retry the same Slack creation through Ready and
-first input. Preserve exact source verification and cleanup ownership. Physical
-mobile remains checkpoint F; no package gate is accepted by this increment.
+default-deny launch reaches Ready and answers its first message. The shallow
+non-default branch defect is repaired in the existing Docker initializer under
+FR-WORKSPACE-002-REFS and SPEC-WORKSPACE-001-MANAGED. TC-ACC-WORKSPACE-001's existing
+SSH acquisition regression demonstrates real Git/Docker failure before the
+repair and success after it. The rebuilt CLI retries the original Slack creation
+through Ready and first input on attempt 3, preserving exact source and creation
+identity. Explicit main and omitted-ref source cells also pass. All owned test
+environments are removed and the original template restored. This completes D's
+desktop cells; physical mobile is owner-deferred F. No package gate is accepted
+by this increment.
 
 ### T010 - Separately confirmed selected-environment Delete
 - Depends on: [T005]
