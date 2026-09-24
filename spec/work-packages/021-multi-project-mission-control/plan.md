@@ -15,6 +15,20 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
+## Checkpoint E current Codex socket compatibility
+
+Codex 0.156.1 publishes the managed socket as an alias. Resolve the existing
+controller-authored endpoint before the session adapter's Unix-socket check and
+connect to that resolved path. Keep the restricted SSH command, exact route
+identity and file-transfer protections. This changes only the existing
+`spacesuit-agent-session` binary entry point and its colocated Unix tests;
+there is no new interface, field, dependency, process or store. Test real
+WebSocket frames through direct and aliased sockets plus invalid targets,
+rebuild the local image helper, and verify Slack Ready/file delivery in the
+retained disposable environment before closing E. Run the existing full
+repository and canonical checks; retain only concise evidence and clean up
+the temporary build resources.
+
 ## Checkpoint E session and lost-acceptance correction
 
 Implement owner-approved T017 after full canonical preflight. Replace the

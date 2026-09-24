@@ -53,6 +53,9 @@ attachment/result operations over one framed byte stream.
    returned identity with its trusted route before sending a frame or bytes.
 5. App-server send/poll operations connect only to the exact existing official
    app-server Unix socket. The endpoint does not start a second app-server.
+   Resolve the controller-authored socket path, including an upstream-created
+   socket alias, and require the resolved target to be a Unix socket before
+   connecting to that resolved path. Session requests cannot choose a target.
 6. Attachment and result operations accept only controller-derived paths below
    fixed owned roots. Writes are staged, length/digest checked, and atomically
    published read-only. Session v2 verifies and reuses an identical owned inbox
