@@ -15,7 +15,7 @@ rollout_strategy: replacement-before-release
 
 # Implementation plan: Radio control plane and multi-project Mission Control
 
-Checkpoint B uses the existing T007 lifecycle testing strategy and one disposable
+Checkpoints B/C use the existing T007 lifecycle testing strategy and one disposable
 local project. Retain only concise outcomes in the package result, update its
 task and checkpoint references, and validate the authored specification changes.
 No production code, interface, dependency, process or test framework is added.

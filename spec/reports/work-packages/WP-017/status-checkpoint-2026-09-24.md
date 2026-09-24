@@ -17,7 +17,7 @@ no published GitHub releases. No aggregate G2, G8R, G10 or G9 verdict is added.
 |---|---|---|---|---|
 | A | Reconcile package reports with the completed Windows/Mac corrections and distinguish historical failures from missing evidence. | WP-017, consuming WP-014/020/021 | All | Completed by this reconciliation; validation recorded with its PR. |
 | B | Complete integrated stop/relaunch ordering and full-removal interruption/retry evidence across Hub, Controller and native cleanup. | WP-021; WP-016 cleanup | 1 | Complete: [live caller-interruption, active Stop and native cleanup retry](../WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24), combined with the existing durable-store reopen tests. |
-| C | Remove the last environment, prove continued Hub responsiveness and subsequent launch; remove a retained registration when its route is absent. | WP-021; WP-016 | 1, 2 | Partial: physical removal to zero records passed. Continued ingress/no downstream work/relaunch and the integrated route-absent case remain unproved. |
+| C | Remove the last environment, prove continued Hub responsiveness and subsequent launch; remove a retained registration when its route is absent. | WP-021; WP-016 | 1, 2 | Complete: [live empty-Hub navigation, new launch/task and absent-route cleanup](../WP-021/result.md#empty-hub-and-absent-route-verification-2026-09-24), with the existing counted idle-I/O regression. |
 | D | Finish registered Fresh creation/retry/cancellation acceptance. | WP-021 T009/T010 | 1, 2 | Fresh, Reuse, Ready/first input, interrupted Fresh recovery and confirmed Delete have evidence. Reconcile the remaining complete journey before replay. |
 | E | Complete live Settings mutation/recovery and formatted-reply acceptance. | WP-021 T004 | 2 | Read-only Settings and ordinary replies have evidence; complete mutation/recovery and formatting remain unproved. B also observed duplicate guidance for one textual Stop request; correct that response duplication here. |
 | F | Physical mobile App Home-to-conversation navigation, controls/notifications and phone Remote under default-deny. | WP-020; WP-021 T004/T008 | 2 | Native iPhone reply/mention and default-allow phone/CLI/Slack handoff already pass. Remaining physical-client cells need the owner. |
@@ -93,10 +93,10 @@ default-deny retained environments currently restart through local launch.
   [B verification](../WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24)
   adds the two integrated caller-interruption points around route unavailability
   and worker quiescence, active remote Stop and native cleanup retry.
-  The initial Mac report proves last removal reached
-  zero Hub environment/task/attachment records, then removed the Hub; it does
-  not prove a surviving empty Hub and subsequent relaunch. Keep these exact
-  gaps rather than repeating every already-passed lifecycle case.
+  The subsequent [C verification](../WP-021/result.md#empty-hub-and-absent-route-verification-2026-09-24)
+  proves the surviving empty Hub responds through live Slack, supports a new
+  launch/task, and cleans up an absent route's retained Controller profile.
+  Idle call counts retain their explicit instrumented-test venue and scope.
 - **WP-017:** [local prequalification](local-chainguard-2026-09-18.md) and later
   Windows/Mac package checks are bounded accepted observations. Candidate-only
   tags and scans of all three images on both architectures are implemented.

@@ -441,8 +441,11 @@ The [September 24 lifecycle verification](../../reports/work-packages/WP-021/res
 completes checkpoint B's specified interruption/retry boundaries using existing
 public operations, live Slack and durable-store regressions. Record the exact
 installed artifacts and distinguish native caller interruption from Hub process
-loss. Empty-Hub, route-absent, mobile and archived/deleted-task journeys remain
-separate open cells; this evidence does not complete T007 or its aggregate gates.
+loss. The [empty-Hub and absent-route verification](../../reports/work-packages/WP-021/result.md#empty-hub-and-absent-route-verification-2026-09-24)
+completes checkpoint C's live ingress/relaunch/removal sequence alongside the
+existing counted idle-I/O regression. Fresh, Settings, mobile and archived/
+deleted-task acceptance remain separate open cells; these results do not
+complete T007 or its aggregate gates.
 
 The 2026-09-23 issue 113 diagnosis established a native Unix Hub test-readiness
 race. In `unix_admin_round_trip_health_shutdown_and_permissions`, wait for a
