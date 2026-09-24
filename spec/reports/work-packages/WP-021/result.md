@@ -1,13 +1,12 @@
 # WP-021 implementation and qualification result
 
-Result: reopened by the accepted 2026-09-02 Radio lifecycle alignment; bounded
-retained-recovery and stalled-I/O evidence is recorded below, while complete
-qualification of the amended clauses remains pending. The previously recorded
-Windows T001-through-T007 evidence remains bounded evidence for the behavior it
-actually exercised, but it does not prove the new lifecycle invariants below.
-Physical macOS conformance remains deferred, and native iPhone Slack visual
-qualification awaits the native retest of the App Home navigation repair below. This
-result does not assert an aggregate G8R or G10 verdict.
+Current result (September 24): implementation and issue-113 repairs are merged;
+the owner-selected physical Apple Silicon/OrbStack replay is complete. The
+[release checkpoint](../WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence)
+reconciles later evidence and identifies the residual lifecycle, Settings,
+Fresh and physical-mobile acceptance cells. G8R and G10 remain unaccepted.
+The dated sections below preserve their original observations; later results
+supersede earlier failures, open-PR statements and storage-policy instructions.
 
 ## Remaining amended lifecycle proof
 
@@ -1089,7 +1088,7 @@ raw provider transcript was retained. This proves the bounded read-only Web
 journey, not actual setting mutation, delayed confirmation, stale/replay
 handling in Slack, or native iPhone behavior. Those native cells remain open.
 
-## Current implementation handoff
+## Historical implementation handoff (September 6)
 
 The live Settings and registered Fresh/Reuse increments are implemented,
 validated and installed as recorded in their dated sections. The current source

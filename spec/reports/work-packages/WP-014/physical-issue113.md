@@ -1,5 +1,11 @@
 # Issue 113 physical Mac verification — partial qualification
 
+Current status (September 24): issue 113 is closed after the subsequent
+physical retests and merged fixes. See the
+[release checkpoint](../WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence)
+for those results and the remaining platform scope. The failures and cleanup
+state below describe the original September 20/21 run, not current defects.
+
 Date: 2026-09-20/21. This report records completed checks and unresolved findings
 for Issue 113 at the owner's request. It is a partial qualification, not a G2
 verdict: phone Remote is untested, product failures remain, and the earlier

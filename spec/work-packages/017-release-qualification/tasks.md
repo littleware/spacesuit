@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-24'
 plan_ref: spec/work-packages/017-release-qualification/plan.md
 ---
 
@@ -23,8 +23,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
 - Steps:
   1. Verify every hard work-package dependency is implementation-complete and
      G1R/G3/G4/G5/G6/G7/G8 are accepted, including WP-021 implementation.
-     Record remaining G2/G8R/G10 cells as pending finalization inputs; physical
-     Mac and signing access are owner-deferred, not passes.
+     Record remaining G2/G8R/G10 cells as pending finalization inputs; the
+     owner-selected physical Apple Silicon/OrbStack replay is complete, while
+     other Mac cells and signing access remain separate inputs.
+     Use the [September 24 checkpoint](../../reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
+     to reconcile historical status before addressing residual items A–R in
+     order. Preserve existing deferrals and exact evidence scopes.
   2. Freeze interface fingerprints, requirement/test IDs, package cells, fixtures, and owned paths.
   3. Record any discovered planning conflict before code changes.
 - Definition of done:

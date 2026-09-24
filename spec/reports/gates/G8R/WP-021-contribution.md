@@ -2,6 +2,12 @@
 
 Status: draft contribution; this is not an aggregate G8R verdict.
 
+September 24 reconciliation: issue-113 repairs and the selected physical
+Apple Silicon/OrbStack replay are complete; PR #78 is merged. The
+[release checkpoint](../../work-packages/WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence)
+identifies the exact remaining acceptance cells. The observations below are
+historical evidence at their recorded revisions, not a current PR handoff.
+
 WP-021's previously recorded Windows Radio/control-plane cells passed at signed revision
 `9ab1d51738ec89544f04f2f8e96a4a87beb6e844`. One unprivileged Hub serves two
 projects and several exact threads without engine authority. A separately

@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-24'
 spec_ref: spec/work-packages/017-release-qualification/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -117,6 +117,16 @@ Begin with already-eligible native-Windows and platform-independent release
 checks, then add the owner-deferred native-macOS cells when suitable hosts are
 available. Every realization is derived from the one resolved plan and
 inspected against typed receipts. Partial prequalification never implies G9.
+
+## Status reconciliation
+
+The owner-directed September 24 checkpoint first reconciles existing evidence,
+then addresses the remaining items alphabetically. Keep one concise WP-017
+ledger; add current-status pointers to directly affected package/gate reports
+without changing their historical evidence or accepting a gate. Correct stale
+storage instructions to the already-approved same-checkout policy. This
+bounded documentation step adds no product code, generated evidence system,
+process, dependency or test fixture.
 
 ## Candidate pipeline correction
 
