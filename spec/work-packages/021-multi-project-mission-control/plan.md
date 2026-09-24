@@ -20,6 +20,23 @@ local project. Retain only concise outcomes in the package result, update its
 task and checkpoint references, and validate the authored specification changes.
 No production code, interface, dependency, process or test framework is added.
 
+Checkpoint D applies T009/T010's existing Fresh/Reuse test intent to the same
+disposable project, with two total environments and at most one running.
+Use the existing native worker and local images; preserve and restore the
+pre-existing template registration, remove only fixture-owned environments,
+and record live observations separately from deterministic regressions.
+The observed non-default shallow-branch failure requires a bounded correction
+in `initialize_remote_git` in the existing Docker provider: select the resolved
+branch at clone time so Git establishes its normal fetch/upstream configuration.
+Keep the selected depth, subsequent exact-commit verification and retained
+workspace behavior. Extend the existing native SSH acquisition test in
+`docker_foundation_smoke.rs` to exercise shallow acquisition and assert the
+actual branch/upstream. Retest the original Slack creation after rebuilding the
+native CLI. Beyond those two existing Rust files, author only this package
+bundle, the direct workspace testcase, concise result and release checkpoint.
+No new component, process, store, dependency, interface or security policy is
+needed; temporary test resources use the existing ownership-checked cleanup.
+
 ## Issue 113 retained-result recovery correction (2026-09-22)
 
 Apply T007/T013's existing reconnect contract in the Radio controller and core.

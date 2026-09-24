@@ -3,8 +3,9 @@
 Current result (September 24): implementation and issue-113 repairs are merged;
 the owner-selected physical Apple Silicon/OrbStack replay is complete. The
 [release checkpoint](../WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence)
-reconciles later evidence and identifies the residual lifecycle, Settings,
-Fresh and physical-mobile acceptance cells. G8R and G10 remain unaccepted.
+reconciles later evidence and identifies the residual Settings,
+archived/deleted-conversation Stop and physical-mobile acceptance cells.
+G8R and G10 remain unaccepted.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
@@ -15,8 +16,127 @@ closes checkpoint B's identified interruption/retry boundaries, combining live
 installed-operation evidence with the existing durable-store reopen tests.
 The [empty-Hub and absent-route verification](#empty-hub-and-absent-route-verification-2026-09-24)
 closes checkpoint C with live provider/relaunch/removal observations and the
-existing counted-I/O regression. Fresh, Settings, mobile and archived/deleted-task
-acceptance remain in the checkpoint; G8R and G10 are not yet accepted.
+existing counted-I/O regression. The Fresh verification below closes D's
+desktop cells. Settings and archived/deleted-task acceptance remain in the
+checkpoint; physical mobile is owner-deferred F. G8R and G10 are not yet accepted.
+
+## Fresh retry and cancellation verification (2026-09-24)
+
+Checkpoint D exercises existing T009/T010 and TC-ACC-RADIO-003. Source checkout:
+`8970d13a970e6a333f90da7279926fed67e3b3b6`. The initial pass adds qualification
+evidence; the subsequent source pass below repairs the observed Git initializer.
+Installed CLI and local Hub/Controller/base
+images are the same artifacts identified in the B/C sections below. The venue
+is native Windows with Docker Desktop and actual Slack Web in Chrome; physical
+iPhone acceptance remains checkpoint F.
+
+The existing disposable project was temporarily registered for Fresh with a
+two-environment/one-running quota. The pre-existing template was preserved.
+The fixture used the local base image, remote repository `branch:main`, host
+authentication, default-allow networking, and no automatic Codex update.
+Credentials and raw state were not retained in this report.
+
+| Boundary | Direct observation |
+|---|---|
+| Worker absent; form opening and dismissal | New task defaulted to Fresh with no prompt field. Selecting the fixture showed unavailable guidance naming registration and worker. Cancel left zero environments, tasks, attachments, lifecycle jobs and outbox entries; the Controller retained only its two pre-existing creations. |
+| Safe configuration failure | After registration, only the disposable YAML's schema version was deliberately made invalid. Actual Slack Create produced one retryable `failed` receipt on attempt 1 and visible Setup failed/Retry/Cancel guidance. No fixture container, Codex task or model turn existed. |
+| Current configuration on exact retry | Restore the valid schema and change the fixture's registered `read-only` sandbox setting to `workspace-write`, without re-registering. Slack Retry retained the original creation, operation, environment and conversation, then reached `created` on attempt 2. Its independent container-local clone resolved main to `8970d13a970e6a333f90da7279926fed67e3b3b6`; the applied Codex configuration contained `workspace-write` and `on-request`. Registration remained generation 3. |
+| Ready and first ordinary input | Before input, the Hub had one blank attachment and no thread; the new Codex sessions directory contained zero files. One actual Ready reply preceded the first ordinary message. That message wrote the independently verified marker and returned `CHECKPOINT-D-RETRY-READY`; the Hub then had one task. |
+| Early input | A second Fresh conversation received an ordinary synthetic message while Starting. Slack explicitly rejected it as unsaved/unsent. After Ready, that environment still had no Codex session files and the Hub still had only the first task. This creation completed before the attempted cancellation, so it is not counted as cancellation proof; it was fully removed. |
+| Cancellation after native dispatch | For the next creation, first observe its exact owned primary container and write a small sentinel there. Actual Slack Cancel returned `reconciliation-required` while launch was in progress. Completion recorded `created` with `cancellationRequested: true`; Slack settled to Creation cancelled and disclosed retained resources. The original container and sentinel remained, with zero Codex session files and no additional Hub task or blank attachment. Hub admin health responded in 0.193 seconds during provisioning. |
+
+Focused current Windows checks:
+
+```text
+cargo test -p spacesuit-cli --all-features --locked -j 2 commands::fresh::tests::
+  6 passed
+cargo test -p spacesuit-core --all-features --locked -j 2 runtime_control::controller::tests::fresh_
+  9 passed
+cargo test -p spacesuit-radio --all-features --locked -j 2 creation_
+  19 passed
+```
+
+These existing regressions cover current-YAML retry and running-registration
+behavior, durable claims and recovery, before-claim cancellation, quota and
+revocation, exact duplicate/conflicting actions, Ready publication/readback,
+early-input filtering, and cancellation reservation cleanup. They remain
+deterministic evidence, distinct from the live observations above. The Unix-only
+`uncertain_fresh_observation_recovers_completion_without_another_attempt` filter
+ran zero tests on Windows and is not counted; its executed Linux regression and
+native recovery are recorded in the September 20 section.
+
+All three created environments were removed through public `spacesuit remove
+--project <fixture> --session <exact-instance> --yes --format json`. One removal
+reported concurrent environment-state ownership; an identical retry exited 0.
+The original competing operation was not identified. All removals ended with
+empty resource lists. The temporary worker was stopped only after settlement
+and cleanup. Its template was removed from the protected local registration,
+and ordinary `radio fresh register` republished the unchanged original template
+at forward generation 4. All ten pre-existing containers retained their IDs,
+images, states, ports and networks. Hub environment/task/attachment/outbox counts
+returned to zero, and Controller inventory returned to its original one
+environment/profile. The small project fixture remains for subsequent checks.
+
+The subsequent source-override pass registered the same fixture at forward
+generation 5. A default-deny Fresh launch selecting PR 136 reached Ready at its
+exact head `6543a074cd6c4839145e817d6e05a1ed94c1b9f6`, created no Codex session
+before input, and returned that commit in its first ordinary Slack reply. An
+undeclared `example.com` request failed DNS resolution; this is a bounded DNS
+denial observation, not the complete network-containment matrix. The environment
+was stopped and retained for cleanup.
+
+A subsequent explicit non-default branch override, with current YAML changed
+to default-allow/read-only without re-registration, failed twice before primary
+container creation. Both attempts preserved one creation identity and reported
+`uncertain`. Read-only inspection of its owned staging volume proved exact HEAD
+`bcffd20393768aea7686a5f39550c192330fe85c` on the selected branch, while
+`remote.origin.fetch` covered only `main`. The attempted upstream setup returned
+Git exit 128: its remote-tracking ref was not recognized as a branch.
+
+The bounded initializer repair selects the resolved branch at clone time,
+preserving selected depth and the subsequent exact-commit check. The existing
+native SSH acquisition regression now uses depth one and checks actual HEAD,
+attached branch, origin upstream and shallow state. With real Docker and the
+same non-default remote branch, this test failed before the repair and passed
+after it; its owned container, volumes and network were removed.
+
+Native release CLI `255900fc4520ad8d4ec55d511d37121bd34f2550` then retried the
+original Slack creation. Attempt 3 reached Ready with the same creation,
+environment and conversation, exact commit `bcffd20393768aea7686a5f39550c192330fe85c`,
+the selected branch and its ordinary origin upstream. Current YAML's
+`read-only` setting was applied without re-registration. There were zero Codex
+session files before input; the first later ordinary Slack message returned
+`CHECKPOINT-D-BRANCH-READY` with the independently verified Git values. Both
+this environment and the retained PR-source environment were fully removed
+through the public command, each exiting 0 with no remaining resources.
+
+The remaining source cells also pass with this candidate and unchanged
+generation 5 registration. An explicit Slack `main` override ignored the
+fixture YAML's non-default branch and cloned exact main commit
+`8970d13a970e6a333f90da7279926fed67e3b3b6`. Removing the configured ref and choosing
+Use spacesuit.yaml at launch likewise resolved the repository default `main`
+to that commit. Both reached Slack Ready with attached `main`, `origin/main`
+upstream and zero Codex session files before any input.
+
+Both final environments were removed through the public command with exit 0
+and empty remaining-resource lists. The owned worker was stopped after all
+claims settled. The exact original template was restored locally and published
+at forward generation 6; no checkpoint template remains. All ten original
+containers retain their IDs, images, states, ports and networks. The fixture
+owns no containers, volumes or networks; Hub environment/task/attachment/outbox
+and pending-cleanup counts are zero; Controller inventory is its original one
+environment/profile with no pending Fresh claim. The small fixture remains for
+E/G. The ordinary installed CLI is unchanged; candidate installation is I.
+
+Validation of source `255900fc4520`: Windows formatting, strict workspace
+Clippy, 1,028 tests and the native release build pass. Both Apple Silicon and
+Intel jobs in [Mac CI run 35954875542]([historical workflow run])
+pass formatting, strict Clippy and 1,130 tests each, with 19 existing opt-in
+ignores on every host. The existing `new_task_` filter also passes 11 tests for
+source selection and form bounds. Full trusted specification validation passed
+before implementation at `30bc12f9b6b0547e44e4e096f07625f4dd8e1498`.
+Physical mobile remains owner-deferred checkpoint F; no aggregate gate is
+accepted by this increment.
 
 ## Lifecycle interruption and retry verification (2026-09-24)
 

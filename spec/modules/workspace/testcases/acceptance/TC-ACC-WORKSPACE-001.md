@@ -7,12 +7,12 @@ status: draft
 module: workspace
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-26'
+updated: '2026-09-24'
 level: acceptance
 verifies: [FR-WORKSPACE-001-ACQUIRE, FR-WORKSPACE-002-REFS, FR-WORKSPACE-003-DURABILITY, FR-WORKSPACE-004-BOUNDARY, NFR-PLATFORM-REL-001]
 spec_refs: [SPEC-WORKSPACE-001-MANAGED]
 use_case_refs: [UC-CONCURRENCY-001, UC-OPEN-001, UC-RECOVERY-001]
-automated_by: []
+automated_by: ['crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key']
 ---
 
 # TC-ACC-WORKSPACE-001: Acquire independent managed Git workspaces without host-checkout exposure
@@ -27,7 +27,9 @@ automated_by: []
 
 1. Acquire each configured remote/ref combination and a repository-only
    configuration into stable /workspace; verify repository identity before
-   resolving either the configured ref or advertised remote default.
+   resolving either the configured ref or advertised remote default. Include
+   a depth-one clone of a non-default branch and verify exact HEAD, attached
+   branch, ordinary origin upstream and shallow-repository state.
 2. Create a local-only workspace and verify an empty repository on main with push disabled.
 3. Search provider mounts, layers, volumes, state, logs, and workspace bytes for every host-checkout sentinel.
 4. Edit and acknowledge workspace state, then detach, stop, restart controllers/runtimes/hosts, replace compute, export, and recover.

@@ -1338,7 +1338,8 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
 }
 
 #[test]
-#[ignore = "requires a disposable SSH Git fixture, the WP-008 image, and a selected Docker context"]
+// TC-ACC-WORKSPACE-001: shallow non-default branches retain ordinary Git tracking.
+#[ignore = "requires a non-default SSH Git branch, the WP-008 image, and a selected Docker context"]
 fn native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key() {
     let context = std::env::var("SPACESUIT_WP008_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP008_DOCKER_CONTEXT is required");
@@ -1387,6 +1388,8 @@ fn native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key() {
         submodules,
         lfs,
     )
+    .unwrap()
+    .with_clone_depth(true, 1)
     .unwrap();
     let request = EnsureWorkspaceRequest::new(
         owner,
@@ -1441,6 +1444,36 @@ fn native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key() {
             ["git", "rev-parse", "HEAD"],
         )),
         commit.as_bytes()
+    );
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "wp008-ssh-branch",
+            started.clone(),
+            ["git", "symbolic-ref", "--short", "HEAD"],
+        )),
+        branch.as_bytes()
+    );
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "wp008-ssh-upstream",
+            started.clone(),
+            ["git", "rev-parse", "--abbrev-ref", "@{upstream}"],
+        )),
+        format!("origin/{branch}").as_bytes()
+    );
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "wp008-ssh-shallow",
+            started.clone(),
+            ["git", "rev-parse", "--is-shallow-repository"],
+        )),
+        b"true"
     );
     if submodules {
         assert_eq!(
