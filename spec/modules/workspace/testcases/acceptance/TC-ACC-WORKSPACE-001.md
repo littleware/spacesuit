@@ -12,7 +12,7 @@ level: acceptance
 verifies: [FR-WORKSPACE-001-ACQUIRE, FR-WORKSPACE-002-REFS, FR-WORKSPACE-003-DURABILITY, FR-WORKSPACE-004-BOUNDARY, NFR-PLATFORM-REL-001]
 spec_refs: [SPEC-WORKSPACE-001-MANAGED]
 use_case_refs: [UC-CONCURRENCY-001, UC-OPEN-001, UC-RECOVERY-001]
-automated_by: []
+automated_by: ['crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key']
 ---
 
 # TC-ACC-WORKSPACE-001: Acquire independent managed Git workspaces without host-checkout exposure

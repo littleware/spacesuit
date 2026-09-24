@@ -8697,6 +8697,7 @@ done
         expected: &ExpectedWorkspace,
         remote: &RemoteAcquisition,
     ) -> Result<(), ProviderFailure> {
+        let selected = remote.resolution.selected();
         let url = remote.repository.canonical_remote().url();
         let mut clone_arguments = strings([
             "clone",
@@ -8706,6 +8707,10 @@ done
             "--no-checkout",
             "--no-recurse-submodules",
         ]);
+        if selected.kind() == WorkspaceRefKind::Branch {
+            // A shallow clone otherwise tracks only the advertised default branch.
+            clone_arguments.push(format!("--branch={}", selected.value()));
+        }
         if remote.shallow {
             clone_arguments.push(format!("--depth={}", remote.depth));
         }
@@ -8718,7 +8723,6 @@ done
             true,
         )?;
 
-        let selected = remote.resolution.selected();
         let (fetch_source, fetch_destination) = match selected.kind() {
             WorkspaceRefKind::Commit => (selected.value().to_owned(), None),
             WorkspaceRefKind::Branch => (
