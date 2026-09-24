@@ -8,19 +8,15 @@ Fresh and physical-mobile acceptance cells. G8R and G10 remain unaccepted.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
 
-## Remaining amended lifecycle proof
+## Amended lifecycle proof and remaining acceptance
 
 The [September 24 lifecycle verification](#lifecycle-interruption-and-retry-verification-2026-09-24)
 closes checkpoint B's identified interruption/retry boundaries, combining live
 installed-operation evidence with the existing durable-store reopen tests.
-The following checkpoint C journeys remain:
-
-- The live last-environment/profile removal, continued push ingress with zero
-  downstream calls, and exact relaunch sequence remains unproved
-  (`TC-ACC-RADIO-003` step 9; `TC-INT-RADIO-001` step 6). The real-provider
-  route-absent retained-profile removal variant also remains unproved
-  (`TC-ACC-HOST-CONTROL-001` step 4). The deterministic cases below retain their
-  narrower evidence scope.
+The [empty-Hub and absent-route verification](#empty-hub-and-absent-route-verification-2026-09-24)
+closes checkpoint C with live provider/relaunch/removal observations and the
+existing counted-I/O regression. Fresh, Settings, mobile and archived/deleted-task
+acceptance remain in the checkpoint; G8R and G10 are not yet accepted.
 
 ## Lifecycle interruption and retry verification (2026-09-24)
 
@@ -80,6 +76,60 @@ Control guidance twice. It did not create a lifecycle job or stop compute.
 That observed response-duplication defect remains for checkpoint E's Slack
 response verification. No aggregate G8R/G10 verdict, phone acceptance,
 archived/deleted-task Stop or checkpoint C result is claimed here.
+
+## Empty Hub and absent-route verification (2026-09-24)
+
+Owning task: T007. Test intent: TC-ACC-RADIO-003 step 9,
+TC-INT-RADIO-001 step 6 and TC-ACC-HOST-CONTROL-001 step 4. Checkout:
+`1f54fbf2bc4e485d1ddbd6df3354a8daf71f8fb5`; installed artifacts and the single
+disposable project are unchanged from checkpoint B above. No product code,
+test hook, image, process or dependency was added.
+
+- After the final environment was removed, the surviving Hub reported ready
+  and enabled, with one provider, three project registrations and zero
+  environments, tasks, attachments or outbox entries. A new Projects action
+  in Slack App Home completed through live ingress and displayed all three
+  projects with zero environments.
+- `spacesuit launch --project <fixture-root> --format json` returned ready,
+  with Radio and Controller ready at environment/app-server generation 1.
+  A new Slack root requested one workspace write. It returned
+  `CHECKPOINT-C-READY`; independent container inspection found the exact
+  `checkpoint-c` marker. Old deleted tasks were not reused.
+- To exercise an absent route with a retained Controller profile, the existing
+  Hub admin operations marked only the fixture unavailable, awaited worker
+  acknowledgement and unregistered its exact route/credential. Inspection
+  proved that the Controller's environment and profile records remained
+  identical, and the same container stayed running with its original start
+  time. Direct unregister of an available route had correctly rejected without
+  mutation before that required quiescence sequence.
+- Normal `spacesuit remove --project <project> --yes --format json` then
+  returned exit 0 with no remaining resources. The exact container, Controller
+  environment/profile, Hub route/task/attachment/outbox, generated SSH alias,
+  native state and journal records were absent. Other Controller profile/environment/receipt
+  records, provider registrations, other project records and the notification
+  revision were equal before and after. All ten pre-existing containers retained
+  their identities, images, states, ports and networks. The Hub stayed ready
+  with zero environments.
+
+Zero idle downstream calls are proved by the existing
+`live_idle_steps_do_no_downstream_work_and_keep_accepting_provider_events`
+regression: sixteen actual live-loop steps with an unavailable retained route
+and sixteen after its final removal, with deadlines forced due, make zero HTTP,
+agent-session or Controller calls; both states still answer Ping with Pong.
+The pushed Home positive control makes its first projection HTTP request and
+one explicitly requested Fresh-host capability check. These are demanded
+operations, distinct from idle polling. This test's source is byte-identical
+to the native Mac checkout `9307575` that passed both full suites in PR #133.
+The live Slack observations above supply the previously missing real-provider
+empty-Hub, relaunch and absent-route removal sequence; no live network trace
+or arbitrary-duration zero-call measurement is claimed.
+
+Current-checkout command:
+`cargo test -p spacesuit-cli --all-features --locked -j 2 remote_restart_removal_uses_the_retained_credential_even_when_the_route_is_absent`
+passed one test, covering retained credential selection with both a present and
+absent route. The small fixture definition/channel remains for later Slack
+acceptance, with no test environment left running. Checkpoint C is complete;
+this does not complete T007 or grant an aggregate release verdict.
 
 ## Previously delivered behavior
 

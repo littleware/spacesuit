@@ -34,7 +34,7 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
-The September 24 checkpoint B qualification exercises existing Scenario 7 and
+The September 24 checkpoint B/C qualification exercises existing Scenario 7 and
 T007 without changing the product contract. Its bounded evidence and remaining
 cells are recorded in the [package result](../../reports/work-packages/WP-021/result.md#lifecycle-interruption-and-retry-verification-2026-09-24).
 
