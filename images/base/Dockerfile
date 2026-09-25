@@ -125,7 +125,7 @@ RUN set -eux; \
     codex_source="$(curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
         "https://api.github.com/repos/openai/codex/commits/${codex_tag}" \
         | jq -er '.sha | strings | select(test("^[0-9a-f]{40}$"))')"; \
-    for notice in LICENSE NOTICE codex-rs/vendor/bubblewrap/LICENSE third_party/wezterm/LICENSE; do \
+    for notice in LICENSE NOTICE codex-rs/vendor/bubblewrap/COPYING third_party/wezterm/LICENSE; do \
         destination="/usr/share/licenses/codex/${notice}"; \
         install -d -m 0755 "$(dirname "$destination")"; \
         curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
