@@ -9526,7 +9526,7 @@ fn mission_control_snapshot(
                             } else { MissionControlEnvironmentState::DeletePending }
                         } else if stop_pending {
                             MissionControlEnvironmentState::StopPending
-                        } else if stopped {
+                        } else if stopped && !state.environment_ready(&environment_id) {
                             MissionControlEnvironmentState::Stopped
                         } else if state.environment(&environment_id).is_none()
                             || !state.environment_ready(&environment_id)
@@ -21894,6 +21894,58 @@ mod tests {
             http_proxy.accept().unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
+        if action == HubLifecycleAction::Stop {
+            let mut next = runtime.state.clone();
+            next.complete_lifecycle_controller(
+                &job.job_id,
+                HubLifecycleResult::Controller {
+                    receipt: Box::new(receipt),
+                    recovery_complete: false,
+                },
+            )
+            .unwrap();
+            next.record_lifecycle_delivery_attempt(&job.job_id, true)
+                .unwrap();
+            next.complete_lifecycle_delivery(
+                &job.job_id,
+                RadioId::new("teardown-delivered").unwrap(),
+            )
+            .unwrap();
+            let snapshot = |state: &HubState| {
+                mission_control_snapshot(
+                    state,
+                    &BTreeMap::new(),
+                    &MissionControlCorrelationKey::from_bytes([7_u8; 32]),
+                    &provider().provider_registration_id,
+                    &binding.owner_user_id,
+                    &RadioTimestamp::new("2026-09-24T00:00:00Z").unwrap(),
+                    Some(&controller_capability_snapshot(
+                        &environment,
+                        &profile,
+                        true,
+                    )),
+                )
+                .unwrap()
+            };
+            let stopped = snapshot(&next);
+            assert_eq!(
+                stopped.projects[0].environments[0].state,
+                MissionControlEnvironmentState::Stopped
+            );
+            assert!(
+                stopped.projects[0].environments[0]
+                    .stop_correlation
+                    .is_none()
+            );
+            next.bind_environment(Some(environment.route_generation), environment.clone())
+                .unwrap();
+            let ready = snapshot(&next);
+            assert_eq!(
+                ready.projects[0].environments[0].state,
+                MissionControlEnvironmentState::Available
+            );
+            assert!(ready.projects[0].environments[0].stop_correlation.is_some());
+        }
         drop(connection);
         drop(live);
         drop(runtime);
