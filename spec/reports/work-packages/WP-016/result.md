@@ -325,3 +325,54 @@ The cleanup guide now states the complete manual sequence. Future live tests
 that import a Desktop entry must verify that entry's removal separately or
 report it as pending. This documentation correction adds no runtime behavior
 and does not claim automatic removal of saved Desktop entries.
+
+### Desktop cleanup known issue and owner deferral (2026-09-25)
+
+The owner accepted automatic saved Desktop connection/project cleanup as a
+known issue with a manual workaround until a suitable programmatic operation
+is available. It no longer blocks the current release. Automatic registration
+and the delivered T015/T016 cleanup of owned native declarations remain in
+scope. The seven manually removed test connections and their vanished sidebar
+projects prove the workaround, not automatic cleanup.
+
+Read-only investigation of the updated installed Desktop 26.924.20706, build
+11431, found internal saved-connection and saved-project Delete handlers, but
+no corresponding external operation in its CLI arguments, deep-link routes or
+native app-tools channel. A valid `tools/list` request with
+`threadStartKind: "all"` to the existing app-tools pipe returned 51 operations;
+none deletes saved SSH connections or project registrations. Its configuration
+importer still adds/updates declarations without pruning removed entries.
+The handlers use Desktop's own window bridge. No app state, registrations,
+installed app code or production Spacesuit code was changed by this audit.
+
+The earlier isolated importer probe also showed retention: three add/remove
+declaration cycles left 1, 2 and 3 saved connections/projects in a fixture store.
+That in-memory probe created no real connections or projects. These results
+identify the limitation in the inspected builds, not proof that every future
+Desktop integration is impossible.
+
+The [cleanup guide](../../../../docs/operations/cleanup.md#codex-desktop-connections)
+documents the workaround: complete native declaration cleanup, delete the stale
+SSH connection in Desktop, wait for deletion to finish, and remove any obsolete
+project that remains. Preserve active environments and manually managed entries.
+Turning a connection off alone does not delete it.
+
+Resume the deferred work when a suitable programmatic operation exists. Prove
+exact owned-entry removal and repeated create/remove cycles with Desktop open
+and closed/reopened, including externally deleted containers, while preserving
+unrelated entries. The owner excludes Desktop modifications, private-state
+edits, UI automation and Computer Use/accessibility requirements.
+
+This is a documentation/acceptance amendment based on checkout
+`b277879866409b92be7b22b9bad908d30b5d9a23`, including the local amendments from
+this investigation. It adds no runtime behavior or new release acceptance.
+
+Validation: `python -B spec-tools/specs/tools/validate_schema.py --repo-root .`,
+`python -B spec-tools/specs/tools/validate_traces.py --repo-root .`,
+`python -B spec-tools/specs/tools/check_coverage.py --repo-root .` and
+`git diff --check` pass. An inline `python -I -B -` static check passes the
+public manifest schema, all 51 declared paths and punctuation, and 218 local
+links including 15 anchors across public pages and changed Markdown. The
+existing content fingerprint is refreshed using its declared algorithm.
+Final committed specification validation is recorded with the pull request;
+no runtime retest or automatic Desktop cleanup pass is claimed.

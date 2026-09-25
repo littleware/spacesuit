@@ -70,11 +70,13 @@ unproven registrations intact. Do not add polling to read-only CLI commands.
 Remove only the workspace declaration we added; remove its connection only
 when we created it and no other projects remain. Reused/unknown declarations
 remain. Keep operation records and all durable runtime resources for normal
-recovery/removal. Clear the creation metadata after retirement, without changing
-recorded lifecycle/resource facts; retry if files were retired before this write.
-Repeat cleanup safely after interruptions. The saved Desktop
-app entry remains an explicitly reported upstream gap until a supported
-forget operation exists; do not implement private-state mutation.
+recovery/removal. Clear the creation metadata after native declaration retirement,
+without changing recorded lifecycle/resource facts; retry if files were retired
+before this write. Repeat cleanup safely after interruptions. The owner deferred
+saved Desktop entry removal on 2026-09-25 until a suitable programmatic operation
+exists. Preserve automatic registration and document the manual workaround as
+a known issue that does not block this release. No runtime change, private-state
+mutation or UI automation is authorized by this documentation amendment.
 
 Expected footprint: existing CLI foundation/activation/runtime files and
 `crates/spacesuit-cli/src/commands/fresh.rs`,
@@ -102,10 +104,11 @@ export and `extensions/operations/{mod,project}.rs`, with adjacent regression te
 the existing recovery guide/result. Expected footprint is about 100-180
 production Rust lines plus focused tests. Retain reusable SSH key material.
 No private Desktop-state mutation or additional process/store is involved.
-The installed importer is additive, so report the remaining manual removal of
-imported Desktop connections/projects; a missing-host pin failure is an
-upstream limitation, not a successful cleanup claim. Validate the canonical
-amendment before implementation and complete package Rust checks afterward.
+The installed importer is additive. Automatic removal of imported Desktop
+connections/projects remains deferred under the owner's known-issue decision;
+manual cleanup of test leftovers must not be called automatic cleanup passing.
+For runtime changes, validate the canonical amendment before implementation and
+complete package Rust checks afterward.
 
 ### Issue 113 failed network admission recovery (2026-09-21)
 

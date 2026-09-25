@@ -21,8 +21,15 @@ launch, authenticated Codex operation, same-task CLI/Desktop/Slack handoff,
 workspace and permission recovery, and the integrated Mission Control
 lifecycle journeys. The current [Mission Control evidence](../../spec/reports/work-packages/WP-021/result.md)
 records Fresh creation/retry/cancellation, Settings, formatted replies and
-attachments, Hub recovery, active Stop/Delete and registration cleanup.
+attachments, Hub recovery, active Stop/Delete and native registration cleanup.
 These dated results retain their tested source and artifact identities.
+
+Saved Codex Desktop connections and projects can remain after container
+removal. The owner accepted this as a known issue for the current release,
+with the [manual cleanup workaround](../operations/cleanup.md#codex-desktop-connections).
+Automatic registration remains enabled. Automatic saved-entry cleanup is
+deferred until a suitable programmatic operation is available, not claimed
+as passing qualification.
 
 Physical Apple Silicon with OrbStack has also completed the owner-selected
 Mac retests, including network admission, mutable Codex configuration, failed

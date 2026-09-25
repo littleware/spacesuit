@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-25'
 derived_from: [HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-001]
@@ -56,6 +56,7 @@ And a supplied --component list removes only the named independently realizable 
 And full omission-based removal also generation-fenced and idempotently removes that environment's exact Hub routes records bounded artifacts Hub-owned SSH identity and Runtime Controller registration
 And a route-absent retained lifecycle profile is still removed when its exact recorded identity and generations match
 And full removal retires its exact native SSH alias and Desktop setup declaration even when the container is already absent, preserving other environments and reporting any remaining manual Desktop cleanup
+And automatic Desktop registration remains enabled while saved connection and project cleanup is an owner-deferred known issue with a documented manual workaround
 And the Radio Hub Runtime Controller workloads unrelated environments and shared installation state remain unchanged
 ```
 
@@ -81,6 +82,12 @@ And native activation SSH reconnect and the existing enabled host worker retire 
 And stopped renamed replaced unreachable and different-target containers never authorize that cleanup
 And reused or legacy declarations with unknown ownership and all retained runtime data remain unchanged
 ```
+
+On 2026-09-25 the owner deferred automatic cleanup of saved Desktop connections
+and projects until a suitable programmatic operation is available. This known
+issue does not block the current release. Native declaration cleanup remains
+required; manual removal of saved entries is a workaround, not evidence that
+automatic saved-entry cleanup has passed.
 
 `workspace` means the complete `/workspace` tree; `codex_home` means the complete
 environment `~/.codex` tree. Worktrees follow their actual containing tree;

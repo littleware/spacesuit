@@ -253,10 +253,10 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   1. Validate this bounded owner-requested correction against accepted prerequisites before implementation.
   2. Retire the exact native SSH alias and Desktop setup declaration in the existing full-removal finalization, preserving retry ownership evidence until both steps succeed.
   3. Verify default/named isolation, already absent compute, repeated/interrupted cleanup, other aliases and options, unsafe/mismatched input, and retention during stop/component removal/dry run.
-  4. Complete package checks, document manual Desktop cache cleanup and the unresolved upstream pin limitation, and record concise evidence. Wait for each Desktop deletion to finish before deleting another; switching a connection off alone does not remove it. A live test that imports a Desktop entry must verify its removal separately or report that cleanup as pending.
+  4. Complete package checks and document the owner-deferred known issue and manual workaround for saved Desktop connections/projects. Live tests that import entries must verify manual removal separately or report leftovers; manual cleanup is not automatic cleanup acceptance.
 - Definition of done:
-  - Full removal does not leave the selected environment's owned setup declarations behind; partial failure remains retryable. Previously imported Desktop entries are not falsely reported removed.
-- Follow-up evidence: [September 25 Desktop saved-entry finding and manual cleanup](../../reports/work-packages/WP-016/result.md#desktop-saved-entry-cleanup-follow-up-2026-09-25). Native file retirement and subsequent manual Desktop removal passed; automatic removal of imported Desktop entries remains unsupported.
+  - Automatic registration remains enabled and full removal retires the selected environment's owned native declarations; partial failure remains retryable. Saved Desktop cleanup remains unimplemented and owner-deferred until a suitable programmatic operation is available, without blocking the current release.
+- Follow-up evidence: [September 25 known-issue decision](../../reports/work-packages/WP-016/result.md#desktop-cleanup-known-issue-and-owner-deferral-2026-09-25). Native file retirement and manual removal passed; automatic saved-entry cleanup is deferred, not passed.
 
 ## Task list
 
@@ -271,6 +271,6 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   1. Validate the owner-authorized bounded amendment against accepted prerequisites.
   2. Track created versus reused Desktop declarations in the existing operation record and share ownership-aware retirement between full removal and native reconciliation.
   3. Reconcile on native activation, SSH reconnect and the existing optional host worker; require proven absence on the selected recorded target and preserve all durable runtime resources.
-  4. Prove manual/legacy preservation, stop/offline/replacement/target boundaries, retries and a real external deletion with retained volumes. Complete package checks and committed validation, review and merge.
+  4. Prove manual/legacy preservation, stop/offline/replacement/target boundaries, retries and a real external deletion with retained volumes. Complete package checks and record saved Desktop cleanup as the owner-deferred known issue with its manual workaround.
 - Definition of done:
-  - Native owned registrations retire without a separate remove command after proven external deletion. Saved Desktop entries remain a visible upstream limitation, never a false success claim.
+  - Native owned declarations retire automatically after proven external deletion without a separate remove command. Saved Desktop entry cleanup remains deferred under the same known issue as T015; the native result must not claim those saved entries were removed.

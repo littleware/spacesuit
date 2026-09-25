@@ -23,7 +23,7 @@ candidate incorporates the completed Windows and physical Mac repair work:
   replies, attachments and active-reply recovery have completed live checks.
 - Stop/Delete no longer wait for active tasks or archived task history to finish.
   They retain ownership checks and recovery of interrupted cleanup.
-- Removal retires Spacesuit-owned local SSH and Desktop registrations while
+- Removal retires Spacesuit-owned local SSH and Desktop setup declarations while
   preserving manually supplied entries. Local SSH preparation exits before
   OpenSSH carries the connection, so it does not keep the native executable open.
 - Native packages and all three runtime images include the reviewed third-party
@@ -32,6 +32,18 @@ candidate incorporates the completed Windows and physical Mac repair work:
 Runtime images use Chainguard Wolfi. Custom Dockerfiles that install packages
 with Debian `apt` commands need corresponding `apk` changes when adopting this
 base. Existing local-only image use remains the selected distribution mode.
+
+### Known issue: saved Desktop connections and projects
+
+Saved Codex Desktop connections and sidebar projects can remain after their
+container is removed. Automatic registration stays enabled; automatic cleanup
+of saved entries is owner-deferred until a suitable programmatic operation is
+available and does not block this release. Complete Spacesuit's native
+declaration cleanup, then delete the stale connection in Desktop and any
+obsolete project that remains. Follow the
+[cleanup guide](../../../../docs/operations/cleanup.md#codex-desktop-connections)
+and wait for each Desktop deletion to finish before starting another. This
+manual workaround does not prove automatic saved-entry cleanup.
 
 ## Documentation review
 

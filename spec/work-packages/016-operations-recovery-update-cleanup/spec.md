@@ -52,6 +52,19 @@ It may start only after every hard work-package dependency and entry gate listed
 
 ## Goals and non-goals
 
+### Known issue: saved Desktop entry cleanup (2026-09-25)
+
+The owner deferred automatic cleanup of saved Desktop connections and projects
+until a suitable programmatic operation is available, accepting a known issue
+with a manual workaround for the current release. Automatic registration and
+the delivered T015/T016 cleanup of owned native SSH/setup declarations remain
+required. The saved-entry part remains unimplemented and deferred, not passed
+or release-blocking. After native declaration cleanup, users delete stale
+connections in Desktop and remove any remaining obsolete project entries.
+This amendment changes acceptance scope only; it adds no runtime behavior,
+interface, process or store. Future automatic cleanup must preserve unrelated
+entries without modifying Desktop, editing private state or automating its UI.
+
 ### Automatic retirement after external deletion (2026-09-23)
 
 The owner authorized implementing and merging the next cleanup step. T016
@@ -73,18 +86,18 @@ operation. Read-only Spacesuit commands and dry runs remain read-only. With no n
 host process running, cleanup occurs at the next activation or SSH reconnect.
 
 The installed Desktop build has no supported external forget operation. Its
-saved connection/project removal remains explicitly blocked upstream; this
+saved connection/project removal is the owner-deferred known issue above; this
 amendment does not authorize private app-state edits or claim that deleting
 the setup declaration removes an imported app entry. Accepted prerequisites
 and G1 remain the implementation basis for the available native behavior.
 
 ### Owner-requested Desktop registration cleanup (2026-09-23)
 
-T015 closes the missing inverse of T008. Full environment removal retires the
-selected environment's generated native SSH alias and its Desktop setup
-declaration before discarding the existing cleanup record. This also applies
-when Docker already deleted the container. Ordinary stop and component-only
-removal retain the registrations. Prove the exact project, environment and
+T015 closes the native declaration part of T008's inverse. Full environment
+removal retires the selected environment's generated native SSH alias and
+Desktop setup declaration before discarding the existing cleanup record.
+This also applies when Docker already deleted the container. Ordinary stop and
+component-only removal retain the registrations. Prove the exact project, environment and
 session using the existing operation record and saved SSH selector; preserve
 other aliases and sessions. Missing files are successful no-ops; unsafe,
 unsupported or mismatched input remains unchanged with a retryable error.
@@ -93,9 +106,9 @@ Reuse the existing helpers, configuration lock and removal finalization. T016
 adds ownership to the existing record; no new command, service, watcher or
 dependency is authorized. Desktop's
 current importer adds projects but does not remove its previously imported
-connections, projects or pins. Explain the supported manual cleanup of those
-saved entries; do not edit private Desktop state or claim that upstream cleanup
-has happened. Accepted prerequisites and G1 remain the implementation basis.
+connections, projects or pins. Document the owner-accepted manual workaround;
+do not edit private Desktop state or claim automatic saved-entry cleanup has
+happened. Accepted prerequisites and G1 remain the implementation basis.
 
 ### Issue 113 failed network admission recovery (2026-09-21)
 
