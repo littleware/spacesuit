@@ -11,35 +11,40 @@ transcripts, caches, or copied binaries.
 
 ## Current qualification
 
-The current Windows development candidate has been exercised on native
-Windows 10 x64 with Docker Desktop Linux containers. The completed journeys
-cover:
+The development, Radio Hub and Runtime Controller images use Chainguard Wolfi
+runtime bases. Debian appears only in discarded Rust build stages. The
+[release checkpoint](../../spec/reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
+records the current results and the remaining owner-deferred work.
 
-- project initialization and launch from the project-local settings and
-  Compose service;
-- the project-agnostic Debian base, project image, and official Codex
-  app-server;
-- native Codex CLI connection, same-thread reconnect, steer, and interrupt;
-- Codex Desktop connection, same-thread reconnect across container stop and
-  relaunch, and CLI-to-Desktop same-thread handoff;
-- VS Code Dev Containers attachment to the managed environment; and
-- Slack Radio ordinary turns, status, steer, interrupt, and independent
-  verification of the requested workspace effects.
+Native Windows 10 x64 with Docker Desktop Linux containers has passed project
+launch, authenticated Codex operation, same-task CLI/Desktop/Slack handoff,
+workspace and permission recovery, and the integrated Mission Control
+lifecycle journeys. The current [Mission Control evidence](../../spec/reports/work-packages/WP-021/result.md)
+records Fresh creation/retry/cancellation, Settings, formatted replies and
+attachments, Hub recovery, active Stop/Delete and registration cleanup.
+These dated results retain their tested source and artifact identities.
 
-These results refer to the Debian candidate that was exercised. The replacement
-Chainguard candidate has separately passed native AMD64/ARM64 builds and SSH,
-all six high/critical and secret scans, service health checks, and native
-Windows authenticated app-server reconnect, storage-mode deletion/recovery,
-and replacement network-admission tests. Its project toolchain builds and
-executes on AMD64. These checks do not carry forward the Debian candidate's
-CLI/Desktop/Slack journeys or qualify unrelated combinations. The exact inputs,
-commands, results, and limitations are recorded in the tracked WP-004
-`chainguard-migration-2026-09-18.md` report.
+Physical Apple Silicon with OrbStack has also completed the owner-selected
+Mac retests, including network admission, mutable Codex configuration, failed
+launch cleanup/retry, Hub recovery, managed resume, active-work reconnect,
+permissions and the unsigned package. The checkpoint links the exact issue-113
+results. Those observations do not qualify the other physical Mac/runtime
+combinations.
 
-Physical macOS conformance is deferred. Hosted macOS builds and package smoke
-checks may catch build and packaging defects, but they do not substitute for
-the planned Apple Silicon and Intel host/runtime journeys. No physical macOS
-qualification is claimed here.
+The [fixed-artifact report](../../spec/reports/work-packages/WP-017/fixed-artifacts-2026-09-25.md)
+identifies the local Windows 0.1.0 package built from merged `935a78753ba3`
+and the three audited local AMD64 images. Windows fresh/repeated installation,
+rollback, upgrade and uninstall pass. The normal installed command uses that
+build; an existing active Desktop task survived client reconnection without
+restarting its container or Codex server. The three fixed images pass the
+existing executable and authenticated SSH checks. Hosted Apple Silicon and
+Intel pass Rust and unsigned package checks at the same native source.
+
+Hosted Mac package checks are ephemeral unsigned prechecks. They do not
+supply retained final Mac packages, Developer ID trust, notarization or
+physical runtime evidence. Signing, public download/registry verification,
+remaining physical/mobile cells and final vulnerability checks remain open
+under the owner's recorded deferrals.
 
 ## Candidate automation
 
@@ -64,13 +69,13 @@ digests, provenance and SBOM attestations still require separate verification.
 Windows archives produced
 by this workflow remain explicitly unsigned prechecks.
 
-Final publication requires the exact qualified artifacts, signatures and Mac
-notarization, complete dependency/license inventories, physical platform and
-mobile checks, Mission Control/G10 acceptance, installation/upgrade/rollback/
-uninstall results, and sustained-use evidence. The current contract requires
-ten Mac daily-use days, five substantive Windows workflows, and 100 active
-agent-hours across the declared real-project corpus. Candidate automation
-alone cannot satisfy those requirements or accept G9.
+Final publication requires accepted release evidence for the exact artifacts,
+including signatures, Mac notarization, dependency inventories and notices,
+platform/client behavior, and installation/upgrade/rollback/uninstall. The
+checkpoint records the owner-deferred boundaries, including the older
+sustained-use criteria that still await specification reconciliation. No
+missing result is silently waived or counted as passed. Candidate automation
+alone cannot accept the final release gate, G9.
 
 ## Release rule
 

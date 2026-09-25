@@ -90,6 +90,10 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   3. Update owned public-content records and shared claim aggregation, then
      validate the final README, page map, examples, assets, and evidence
      bindings without adding a maturity note or legend.
+     The [0.1.0 release-note draft and publication handoff](../../reports/work-packages/WP-017/release-notes-0.1.0-draft.md)
+     record checkpoint K's current evidence-page refresh, public-content
+     fingerprint and static documentation checks. Final acceptance and
+     publication remain open under the ordered ledger's recorded boundaries.
   4. Validate that required results have no skips or quarantines and every
      diagnostic quarantine has a bounded owner, issue, reason, trace set, and
      expiry.
