@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-25'
 spec_ref: spec/work-packages/017-release-qualification/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -129,6 +129,23 @@ bounded documentation step adds no product code, generated evidence system,
 process, dependency or test fixture.
 
 ## Candidate pipeline correction
+
+For checkpoint J's Windows-only run, add one boolean `windows_only` input to
+the existing workflow. Validate its incompatibility with `publish_image`
+before building. Skip Codex release lookup and the image jobs when selected;
+otherwise retain existing image behavior. Let the unsigned Windows package
+depend only on the source and Windows checks, and build it on nonpublishing
+runs too. Existing image failures remain failures of the overall mixed run.
+
+Reuse the already expanded archive for a short hosted installation check:
+capture current-user and machine PATH, install twice into an exact disposable
+root, verify the installed CLI's source identity, uninstall and compare PATH.
+Use the package's existing installer for cleanup, including failed checks.
+Keep the artifact explicitly unsigned and preserve its existing retention.
+Expected implementation is one workflow edit with no new executable, helper,
+process, dependency or evidence system. Validate the input/job boundaries and
+run the actual Windows-only workflow on its exact committed source; record the
+result separately from native Windows 10 and signed-release qualification.
 
 Change only `.github/workflows/release-candidate.yml` and
 `docs/project/release-evidence.md`. Use ordinary GitHub Actions and existing

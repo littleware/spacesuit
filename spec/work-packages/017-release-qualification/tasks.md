@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-25'
 plan_ref: spec/work-packages/017-release-qualification/plan.md
 ---
 
@@ -144,7 +144,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   - All checks pass, the package report is frozen, and the owner records an accepted, blocked, or rejected G9 verdict without automatically starting dependents.
 
 
-### T007 - Correct candidate image publication and scan coverage
+### T007 - Qualify candidate images and independent Windows packages
 - Depends on: ["T001"]
 - Impacts:
   - Requirements: ["FR-PLATFORM-003-RELEASE", "NFR-PLATFORM-SEC-002"]
@@ -156,8 +156,9 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   2. Resolve exact AMD64 and ARM64 manifests for all three images; reject missing, duplicate, or malformed platform identities.
   3. Scan every image/platform pair, including unfixed high/critical findings; preserve visible failures and explicit unsigned-precheck naming.
   4. Validate workflow syntax and boundary behavior, run a real candidate build and scans, and record concise results and remaining release blockers.
+  5. Add a Windows-only precheck selection that rejects simultaneous image publication and skips image work and image-release lookup. Make Windows archive creation independent of the image jobs and publication toggle. Verify the actual expanded package through fresh/repeated installation, source identity, uninstall and PATH restoration on the hosted Windows runner; preserve earlier native Windows and rollback evidence without broadening that hosted result.
 - Definition of done:
-  - Candidate runs cannot publish final release aliases, all six image/platform scans execute with valid inputs, and no partial result implies release qualification.
+  - Candidate runs cannot publish final release aliases, all six image/platform scans execute on image-including runs with valid inputs, and Windows-only runs produce a verified explicitly unsigned package without registry or image work. Failed image scans remain failed in mixed runs, and no partial result implies release qualification.
 
 ### T008 - Complete release dependency inventories and notices
 - Depends on: ["T001"]

@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-25'
 modules_touched:
 - platform
 - configuration-policy
@@ -376,6 +376,29 @@ And no dependent package or contributed gate is unlocked
   metadata rather than user content.
 - A later provider package replays shared suites on its own origins; an earlier package never claims evidence for a provider that does not yet exist.
 - One branch, worktree, issue, and pull request are used for this package.
+
+## Independent Windows candidate precheck (2026-09-25)
+
+The owner's Windows-only release work continues checkpoint J using the existing
+candidate workflow. Windows package construction and qualification must not
+require image publication, registry access or completion of image scans. Add a
+manual `windows_only` selection, default false, that skips image builds, image
+scans and official Codex image-release lookup. Reject combining it with image
+publication. Normal image-including runs retain all existing scan failures and
+candidate-only publication rules; a successful Windows artifact does not turn
+a failed image qualification into a successful release.
+
+The existing Windows jobs freeze one source revision, run the existing Rust
+checks, build and verify the unsigned archive, then exercise its setup and CLI
+from the expanded archive in a disposable installation root. Check fresh and
+repeated installation, version identity, owned-only uninstall and exact PATH
+restoration. This is a hosted Windows precheck, not native Windows 10, signing,
+different-version rollback, image qualification or final release acceptance.
+Keep the existing local I/J results and fixed artifacts intact.
+
+Scope is the existing candidate workflow, its direct supply-chain test intent,
+package planning, release-evidence page and concise WP-017 result. No new
+workflow, runtime code, service, signing provider or public release is added.
 
 ## 2026-09-18 candidate pipeline correction
 
