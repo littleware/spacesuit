@@ -81,6 +81,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
      records the installed CLI identity and fresh/repeated installation,
      rollback, upgrade and uninstall checks after PRs #103 through #105.
      Signing and the remaining release cells are still outstanding.
+     The [September 25 fixed-artifact result](../../reports/work-packages/WP-017/fixed-artifacts-2026-09-25.md)
+     records the updated normal Windows installation, retained active-work
+     reconnect, exact-package lifecycle checks, both hosted Mac unsigned
+     prechecks and smoke checks against the three audited local image IDs.
+     These complete checkpoint I and the available local portion of J;
+     final signed cross-platform artifacts and distribution remain open.
   3. Update owned public-content records and shared claim aggregation, then
      validate the final README, page map, examples, assets, and evidence
      bindings without adding a maturity note or legend.

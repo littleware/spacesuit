@@ -23,8 +23,8 @@ no published GitHub releases. No aggregate G2, G8R, G10 or G9 verdict is added.
 | F | Physical mobile App Home-to-conversation navigation, controls/notifications and phone Remote under default-deny. | WP-020; WP-021 T004/T008 | 2 | Deferred by the owner on September 24; the owner will perform the remaining physical mobile checks later. Continue the other queue items without waiting for F. Native iPhone reply/mention and default-allow phone/CLI/Slack handoff already pass; the remaining cells are not claimed complete. |
 | G | Stop/Delete without waiting for task completion or retired task history. | WP-021 T018 | 1, 2 | Complete in [PR 142](https://github.com/littleware/spacesuit/pull/142), merged as `3aac7abbdd18e3041fc28df26cb57cf1e06ee94b`: [archived/active Stop, retained relaunch, native full removal and deterministic remote Delete](../WP-021/result.md#stop-and-delete-teardown-verification-2026-09-24). Windows, Linux, both hosted Mac jobs and final trusted validation pass. Actual worker I/O release, ownership and durable recovery remain enforced. |
 | H | Complete dependency inventories, third-party license review and shipped notices for release artifacts. | WP-017; WP-014/015 packaging | 4, 6 | Complete for the recorded artifact inputs: native notices and Windows/both hosted Mac checks in [PR 144](https://github.com/littleware/spacesuit/pull/144), [image and upstream notices](upstream-notices-2026-09-25.md), and [OS source/notice review with all three local builds, byte audits and existing smoke passing](os-notices-2026-09-25.md). The final artifact cohort must be rechecked under J; public source/attestation delivery remains M. No G9 verdict is claimed. |
-| I | Finish the Windows installer's pending removal of the previous executable and install the current verified build. | WP-015 | 6 | The normal command still uses `b7deeaffc19e`; an existing connection held its predecessor file. D's repaired `255900fc4520` candidate was built and tested separately. Use the normal installer once that handle is released, then verify the normal command's identity. |
-| J | Select exact release version/packages/images and qualify install, upgrade, rollback and uninstall against them. | WP-017; WP-014/015 | 6 | Existing package checks remain evidence for their exact artifacts, not an unspecified final release. |
+| I | Finish the Windows installer's pending removal of the previous executable and install the current verified build. | WP-015; WP-016 | 6 | Complete: the normal command reports merged `935a78753ba3`; the previous executable and installer transaction are removed. [Active-work reconnect and pin restoration](fixed-artifacts-2026-09-25.md#i--normal-windows-installation-and-active-work-reconnect) pass without restarting the container or Codex server. No persistent native CLI remains. |
+| J | Select exact release version/packages/images and qualify install, upgrade, rollback and uninstall against them. | WP-017; WP-014/015 | 6 | [Fixed-artifact results](fixed-artifacts-2026-09-25.md): Windows 0.1.0 at `935a78753ba3` passes fresh/repeated installation, rollback, upgrade and uninstall; the three exact H AMD64 images pass the existing smoke. Both hosted Mac Rust suites and unsigned package prechecks pass on the same source. Final signed cross-platform artifacts and distribution remain open; these local results do not accept G9. |
 | K | Final documentation, release notes, acceptance records and publication of verified packages/images. | WP-017 | 4, 6 | Not published; distribution prerequisites below remain visible. |
 
 The updater defect found before H is corrected under **WP-006 T008** in
@@ -35,8 +35,9 @@ Codex 0.157.0, retained-container/file identity, a successful shell-tool result
 and full runtime cleanup. Windows and both hosted Mac checks pass; final
 committed-source validation is recorded with the PR. E and G retain their
 original artifact scopes. H's native and local image notice/source review now
-passes for its recorded inputs; I is next. Final artifact qualification and
-public distribution remain J/M.
+passes for its recorded inputs. I is complete; J records the fixed local
+artifact checks. Final cross-platform qualification and public distribution
+remain J/M.
 
 ## Previously deferred items
 
@@ -112,10 +113,10 @@ default-deny retained environments currently restart through local launch.
   Windows/Mac package checks are bounded accepted observations. Candidate-only
   tags and scans of all three images on both architectures are implemented.
   Runtime images use Chainguard; CVE work is deferred. Final inventories,
-  signatures, public distribution and G9 are not complete. The installed
-  Windows production build is `b7deeaffc19e`; subsequent main changes are Mac
-  diagnostic removal and the Unix test/task-note fix, so a new Windows binary
-  is not needed for those changes.
+  signatures, public distribution and G9 are not complete. The subsequent
+  [I/J result](fixed-artifacts-2026-09-25.md) supersedes this checkpoint's
+  installed-build observation: the normal Windows command now uses merged
+  `935a78753ba3`, including finite SSH preparation.
 
 This reconciliation changes status and storage-policy wording only. It adds no
 runtime behavior, interface, dependency, process, gate acceptance or test claim.
