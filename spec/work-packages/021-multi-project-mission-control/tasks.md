@@ -858,3 +858,11 @@ deferred physical mobile remain separate; no aggregate gate is accepted.
   - Stop/Delete reaches runtime shutdown without awaiting task completion or
     delivery. Stop retains saved data, Delete cleanup converges and unrelated
     work remains intact. No uncertain command is replayed.
+
+**T018 status (2026-09-24):** Implementation, Windows/Linux checks, both hosted
+Mac jobs and live archived/active Stop, retained relaunch and native full
+removal pass. The [teardown result](../../reports/work-packages/WP-021/result.md#stop-and-delete-teardown-verification-2026-09-24)
+records exact source/artifacts, deterministic remote Delete coverage and
+cleanup. Final trusted review and merge remain pending. The separately
+observed Codex updater quiescence defect belongs to WP-006 T008; physical
+mobile and aggregate gates remain outside this result.

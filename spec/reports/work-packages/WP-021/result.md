@@ -4,7 +4,9 @@ Current result (September 24): implementation and issue-113 repairs are merged;
 the owner-selected physical Apple Silicon/OrbStack replay is complete. The
 [release checkpoint](../WP-017/status-checkpoint-2026-09-24.md#a--reconciled-evidence)
 reconciles later evidence: Settings/reply recovery is complete in PR 141;
-archived/deleted-conversation Stop and physical-mobile acceptance remain.
+Stop/Delete qualification passes below, with repository review pending.
+Physical mobile remains owner-deferred. A subsequent official Codex update
+exposed a separate WP-006 quiescence defect, recorded below for correction.
 G8R and G10 remain unaccepted.
 The dated sections below preserve their original observations; later results
 supersede earlier failures, open-PR statements and storage-policy instructions.
@@ -18,8 +20,95 @@ The [empty-Hub and absent-route verification](#empty-hub-and-absent-route-verifi
 closes checkpoint C with live provider/relaunch/removal observations and the
 existing counted-I/O regression. The Fresh verification below closes D's
 desktop cells. The current-Codex section below completes Settings, reply/file
-and permission-recovery behavior for E. Archived/deleted-task Stop remains G;
-physical mobile is owner-deferred F. G8R and G10 are not yet accepted.
+and permission-recovery behavior for E. The teardown verification below
+completes G's functional checks; physical mobile is owner-deferred F.
+G8R and G10 are not yet accepted.
+
+## Stop and Delete teardown verification (2026-09-24)
+
+T018 implements the owner's direction to terminate unfinished work during
+teardown. Stop/Delete now fence the selected route, release actual Hub worker
+I/O and invoke the existing runtime operation. They do not query every task's
+history, send automatic per-task interrupts, or await Idle, approvals or Slack
+delivery. Ownership, original-request reconciliation and saved-state durability
+remain enforced. Restart retains its existing behavior. No service, dependency,
+store or wire field is added; the interface document's behavior revision is
+4.0.0 while the unchanged wire contract remains 3.0.0.
+
+Canonical revision `5f878713626d59f281af6b0abf4e093a32696639` passed full
+trusted validation before implementation, with exit 0 in 394,106 ms and the
+unchanged enforcement root recorded for PR 141 above. Implementation is
+`b39fe0f20bf8ff0dcd21e9b6731b6ce7ac4f58f8`; final source
+`42cbc7396a8795b04d32d8465f787f6a9203c174` also restores App Home's Available
+state and Stop control after an exact retained relaunch. Its regression failed
+before the one-line correction and passes afterward.
+
+- Windows: `cargo fmt --all -- --check`, strict workspace Clippy and
+  `cargo test --workspace --all-targets --all-features --locked --offline -j 2 --quiet`
+  pass: 1,025 tests, zero failures and 19 existing opt-in ignores.
+- Linux: release Radio library tests pass 469 tests, zero failures and one
+  existing opt-in ignore; strict all-target/all-feature Radio Clippy and the
+  release Hub build pass at the final source revision.
+- Hosted Apple Silicon and Intel: [run 36093670839]([historical workflow run])
+  checks out that exact final source. Formatting, strict workspace Clippy and
+  1,127 tests pass on each architecture, with zero failures and 19 existing
+  opt-in ignores each. This is not a new physical-runtime or packaging claim.
+- Deterministic Stop/Delete tests cover active, archived, deleted and
+  unavailable tasks, plus absent compute for Delete. A real session and
+  Controller transport observe released services and the exact request,
+  with no additional task/HTTP calls or fabricated task settlement. Pending
+  approval, queue and delivery state remains unchanged.
+
+The installed local Hub image `spacesuit-radio-hub:checkpoint-g-teardown` is
+`sha256:221c22c42f74b525084270c4b99cc1eeef9dda39cd12b92004fbe93484a85907`;
+its binary SHA-256 is
+`423a39f503c5f8da581563544753952e4bd16c1dbcf5a777a215fbc925b5811e`.
+Only the Hub binary changed; the already qualified local base and Controller
+were retained.
+
+Live Slack qualification first completed the original archived-task Stop
+request after installing the correction, with one Controller cycle and no
+journal reset. A second Stop on final source ended an actively sleeping
+Codex 0.157.0 task: its result arrived about 1.68 seconds after admission,
+without waiting for its five-minute command. Normal
+`spacesuit launch --project <fixture> --format json` returned Ready in
+40.19 seconds. The start marker appeared exactly once, its finish marker was
+absent, previous workspace/permission-test files survived, and the same
+task was not replayed. App Home returned to Available with lifecycle controls.
+
+Final native `spacesuit remove --project release-checkpoint-live --yes --format json`
+completed in 14.41 seconds. The container, network, contained workspace/history,
+native active record, Hub route/attachments and Controller environment/profile
+were absent. Owned SSH/setup registrations were removed, and App Home showed
+zero environments and tasks. This final live deletion used the native command;
+the fixture was not a registered Fresh template, so its App Home did not offer
+Delete. Confirmed remote Delete's task-state permutations are the deterministic
+evidence above, alongside the earlier live deletion and interruption evidence.
+
+The task-owned Fresh worker exited through `radio fresh disable`; the build
+container, superseded Hub image, 25,692,049 bytes of build files and extra Slack
+tab are absent. The installed Hub and unrelated owner workloads remain intact.
+The small local fixture configuration remains for the immediately following
+WP-006 updater reproduction. Final trusted review and merge remain pending.
+
+## Updater defect exposed by the next official release (2026-09-24)
+
+During G, a normal launch advanced official Codex from 0.156.1 to 0.157.0 while
+the prior app-server was still running. The old package was removed; the first
+subsequent tool command failed because its code-mode host no longer existed.
+The command had not executed. Native Stop then failed with
+`OPS_BACKEND_FAILURE`; stopping the exact disposable container and relaunching
+restored a working current app-server. This recovery is not counted as a normal
+Stop pass.
+
+The existing updater's root quiescence probe cannot read the developer-owned
+process's `/proc/<pid>/exe` link with all container capabilities dropped. The
+same read as the developer succeeds, while root's failed read is suppressed
+and incorrectly treated as no running Codex. Both the preflight and publication
+guard need correction under WP-006 T008's existing active-update deferral
+requirement. No capability or permission expansion is approved or needed for
+the diagnosis. This newly observed defect does not invalidate the earlier
+0.156.1 task/file evidence, but current-release updater qualification is open.
 
 ## Current Codex socket and permission recovery (2026-09-24)
 
@@ -124,8 +213,8 @@ active work need not finish either. T018 replaces per-task interruption and
 settlement with route fencing, actual Hub worker I/O release and normal runtime
 shutdown. Stop retains saved data; Delete removes only confirmed owned data.
 No task completion or delivery is promised for work cut short by teardown.
-Implementation and live Stop/Delete qualification remain open; no journal reset
-or fabricated settlement has been used.
+The subsequent teardown verification above supersedes this failure. No journal
+reset or fabricated settlement was used.
 
 ## Session reply and command recovery verification (2026-09-24)
 
