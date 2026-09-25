@@ -81,7 +81,7 @@ command, invitation, registration code or SSH-key operation. Literal tokens are
 supported, but remain plaintext in `.devcontainer/spacesuit.yaml`; do not
 commit that form.
 Prefer an `env://NAME` reference or a 1Password `op://vault/item/field` secret
-reference. References must occupy the complete value—Spacesuit does not run a
+reference. References must occupy the complete value: Spacesuit does not run a
 general string-template language.
 
 ```yaml
@@ -200,8 +200,8 @@ formatting that spans messages may change. A part containing Slack mention
 control syntax appears as labeled literal text to keep it inert. Images and
 files use the existing verified result-file path. Native Slack Web and iPhone
 rendering are still being qualified.
-Successful internal acceptance, acquisition, and queue stages—and opaque job
-IDs—do not clutter the ordinary transcript. Exact job IDs remain available
+Successful internal acceptance, acquisition, and queue stages, along with opaque
+job IDs, do not clutter the ordinary transcript. Exact job IDs remain available
 through explicit status or diagnostics when named cancellation needs one. If that final prose
 asks a question, an ordinary reply is the next resumed turn. Native inner
 approval requests are required by G1R. Experimental `requestUserInput`

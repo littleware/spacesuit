@@ -1,5 +1,5 @@
 contractVersion: "1.0.0"
-contentRevision: "sha256:b437614f301ad67848a5870772d2c18151e0cb0be0ceaad0b8ceec27d79ad69c"
+contentRevision: "sha256:d6318d088176dbf2e2274cd50c0d8f13fe821d1b3a9394186b33d5dd0fac4f5b"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -325,7 +325,7 @@ claims:
     ownerWorkPackage: "WP-012"
     sourcePageId: "PAGE-GUIDE-KUBERNETES-TARGETS"
     sourceAnchor: "kubernetes-development-from-spacesuit"
-    basis: "production-kubeconfig-path-and-two-phase-qualification"
+    basis: "ratified-target-contract"
     requirementRefs: ["HLR-PLATFORM-004", "FR-KUBERNETES-TARGETS-001-PREFLIGHT", "FR-KUBERNETES-TARGETS-002-BOUNDARY", "FR-KUBERNETES-TARGETS-003-POLICY"]
     evidenceBindings:
       - gate: "G7"
