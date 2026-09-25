@@ -1,9 +1,22 @@
 FROM rust:1.94-bookworm AS build
 
+RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY schemas ./schemas
+COPY LICENSE ./
+COPY release/about.toml release/third-party-notices.hbs ./release/
+RUN install -d -m 0755 /notices/spacesuit \
+    && cargo about generate --workspace --all-features --locked --fail \
+        --config release/about.toml --output-file /notices/spacesuit/THIRD_PARTY_NOTICES.txt \
+        release/third-party-notices.hbs \
+    && test -s /notices/spacesuit/THIRD_PARTY_NOTICES.txt \
+    && ! grep -Fq '<copyright holders>' /notices/spacesuit/THIRD_PARTY_NOTICES.txt \
+    && cp LICENSE /notices/spacesuit/LICENSE \
+    && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/spacesuit/RUST_LIBRARY_LICENSES.html \
+    && chmod 0444 /notices/spacesuit/*
 RUN cargo build --locked --release --package spacesuit-radio --bin spacesuit-radio-hub
 
 FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d
@@ -17,6 +30,7 @@ RUN apk upgrade --no-cache \
     && chmod 0700 /var/lib/spacesuit/state /var/lib/spacesuit/secrets
 
 COPY --from=build /src/target/release/spacesuit-radio-hub /usr/local/bin/spacesuit-radio-hub
+COPY --from=build /notices/ /usr/share/licenses/
 
 LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
 LABEL org.opencontainers.image.title="Spacesuit Radio Hub"

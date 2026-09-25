@@ -289,6 +289,12 @@ And no dependent package or contributed gate is unlocked
   `tests/platform/macos/package-smoke.sh`. This consumes the completed
   WP-014/WP-015 distribution paths; it changes no installer ownership,
   runtime behavior, public interface or security policy.
+- Checkpoint H may also add attribution data to the three existing image
+  assemblers and their closed build contexts: `images/base/Dockerfile`,
+  `images/radio-hub/Dockerfile`, `images/runtime-controller/Dockerfile`, and
+  their adjacent `Dockerfile.dockerignore` files. Build-only license tooling
+  and upstream source inputs must not enter the runtime images. This changes
+  no runtime code, activation rule, service, privilege or network policy.
 - This package may make only the bounded additive Rust integration edits defined in the work-package registry when required by its owned implementation; it cannot refactor or change behavior owned by WP-002 or WP-003.
 - State and evidence use versioned typed contracts; secret values and user content never enter test reports.
 - Retention follows the applicable durability, log, diagnostic, and release-evidence contracts.
@@ -506,8 +512,8 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
-- `TC-SEC-PLATFORM-009`: add the direct native notice presence, attribution,
-  manifest-binding and missing-input checks for checkpoint H.
+- `TC-SEC-PLATFORM-009`: add the direct native/image notice presence,
+  attribution, manifest-binding and missing-input checks for checkpoint H.
 
 - WP-017 and its registry now name the already-required WP-021/G10 release
   dependency and current candidate-only pipeline correction. No product
