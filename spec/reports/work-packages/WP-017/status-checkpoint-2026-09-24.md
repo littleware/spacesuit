@@ -27,13 +27,14 @@ no published GitHub releases. No aggregate G2, G8R, G10 or G9 verdict is added.
 | J | Select exact release version/packages/images and qualify install, upgrade, rollback and uninstall against them. | WP-017; WP-014/015 | 6 | Existing package checks remain evidence for their exact artifacts, not an unspecified final release. |
 | K | Final documentation, release notes, acceptance records and publication of verified packages/images. | WP-017 | 4, 6 | Not published; distribution prerequisites below remain visible. |
 
-Before H, correct the newly reproduced updater defect under **WP-006 T008**:
-the next official release, Codex 0.157.0, exposed a false quiescence result that
-allowed removal of a package still used by an app-server. The
-[diagnosis and recovery](../WP-021/result.md#updater-defect-exposed-by-the-next-official-release-2026-09-24)
-are recorded separately from G. E's existing task/file checks passed on their
-stated artifacts; current-release updater qualification is open until this
-existing active-update deferral requirement is repaired.
+The updater defect found before H is corrected under **WP-006 T008** in
+[PR 143](https://github.com/littleware/spacesuit/pull/143). Its
+[live-process updater result](../WP-006/result.md#live-process-updater-protection-2026-09-24)
+proves initial and late update deferral, an ordinary stopped retry to official
+Codex 0.157.0, retained-container/file identity, a successful shell-tool result
+and full runtime cleanup. Windows and both hosted Mac checks pass; final
+committed-source validation is recorded with the PR. E and G retain their
+original artifact scopes. H is the next queue item.
 
 ## Previously deferred items
 
