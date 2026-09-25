@@ -164,3 +164,4 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   5. Record native evidence and any remaining image notice/source obligations separately; complete those against the final selected image inputs before accepting H.
 - Definition of done:
   - Each claimed artifact has its dependency inventory and applicable license/notices/source disposition; incomplete image or distribution evidence remains visible and does not accept G9.
+- Evidence: [Native package notices and Windows/both hosted Mac checks](../../reports/work-packages/WP-017/result.md#native-dependency-notices--2026-09-24) pass for their recorded source revisions. Image notice/source review remains open.
