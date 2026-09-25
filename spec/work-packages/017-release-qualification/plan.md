@@ -181,6 +181,39 @@ including missing-notice rejection, and the ordinary package acceptance
 commands. Complete the image OS/upstream-binary inventory and notice/source
 review separately within H; native notices alone do not accept all of H or G9.
 
+### Checkpoint H: image inventories and attribution
+
+Reuse the existing Rust notice configuration/template in each image's current
+Rust build stage. Copy the generated notices, Spacesuit's license and that
+builder's Rust library attribution into a read-only data directory in the
+final image. Keep the existing closed build contexts explicit. No runtime
+executable, capability, service or activation check is added or changed.
+
+Review the exact bundled upstream components separately from Spacesuit's own
+Rust code and the OS packages. Preserve original supplier licenses/notices and
+their exact source/version references, including Docker CLI's vendored license
+files and the resources already carried in the official Codex package. A root
+project license alone is not evidence of complete transitive attribution.
+Use the existing standard notice tool where dependency attribution must be
+generated; do not add a bespoke license scanner or a new compiler toolchain.
+Unresolved attribution or source availability stays visible and prevents an
+H completion claim; it does not add a runtime refusal or block Codex updates.
+
+Expected authored footprint: the three Dockerfiles and their allowlists,
+small release configuration or source-identity data when required, the direct
+test intent, and concise evidence. Generated notice data belongs in image
+outputs, not Git; keep it below five MiB per image. Upstream source archives
+and ordinary tool/build caches remain disposable build inputs, never a raw
+evidence corpus or part of a final runtime image. Before generating vendor
+notices, inspect the source/package graph and report any need to exceed this
+bounded approach rather than silently introducing more tools or machinery.
+
+Build and inspect local candidates using the owner's existing local-image
+direction. Verify actual final-image attribution contents and original file
+hashes, inventory all bundled components, and run the existing image smoke
+commands. Retain image package SBOMs/source references. Record any unavailable
+public-distribution attestation step with M, without claiming it has passed.
+
 ### System-level impacts
 
 - Hard work-package dependencies: WP-002, WP-003, WP-004, WP-005, WP-006,

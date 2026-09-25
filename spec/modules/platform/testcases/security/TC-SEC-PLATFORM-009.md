@@ -54,6 +54,12 @@ automated_by: []
    actual archive, and verify a missing notice input prevents assembly.
    Review real attribution text and source links; placeholder copyright
    holders or license identifiers alone do not prove notice completeness.
+8. Inspect all three final images for Spacesuit/Rust attributions, original
+   notices for bundled upstream binaries and resources, and the OS package
+   inventory/source references. Verify attribution bytes against the selected
+   source inputs. Missing vendor coverage remains an incomplete release check;
+   image builds must not copy license-generation tools or source caches into
+   the runtime payload.
 
 ## Expected results
 
