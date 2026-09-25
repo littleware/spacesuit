@@ -8,11 +8,11 @@ module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
 updated: '2026-09-24'
-version: 3.0.0
+version: 4.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
-breaking_change_from: '2.x'
+breaking_change_from: '3.x'
 deprecation_date: null
 ---
 
@@ -544,6 +544,14 @@ in the current capability; missing/false/unavailable capability grants no
 creation permission. Retained default-deny restart remains deferred to WP-023.
 
 ## Migration guidance
+
+Contract revision 4 removes the caller's promise to settle native tasks before
+Stop/Delete. This is a behavioral contract revision only: wire requests,
+capabilities, receipts and stored versions remain 3.0.0. The Controller already
+accepts these operations without task-state inspection; only the Hub's
+pre-dispatch behavior changes. Upgrade the Hub to apply the new teardown
+semantics. Retained lifecycle requests keep their original identity/version;
+no peer migration, journal reset or automatic turn replay is required.
 
 Upgrade Controller, Hub consumer and native admin adapter with the following
 bounded transition; no state reset, journal deletion or receipt rewrite is
