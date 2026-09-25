@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: medium
 created: '2026-07-20'
-updated: '2026-09-10'
+updated: '2026-09-25'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-006]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-OPS-002, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-002]
@@ -120,7 +120,9 @@ Then the connection reuses current local launch and admission checks to restore 
 And unchanged configuration preserves the retained container workspace history and selected session
 And port reassignment does not invalidate the alias or weaken host-key authentication
 And malformed or mismatched selectors fail before lifecycle mutation
-And SSH configuration inspection alone performs no lifecycle operation
+And native preparation exits before OpenSSH carries the connection without a Spacesuit relay
+And selected SSH configuration inspection may perform the same finite preparation while unrelated host inspection does not
+And Codex Desktop and native client lifetime are not prerequisites for ordinary runtime operation or server-side recovery
 And a stopped removed or ownership-mismatched container is not started or recreated by SSH reconnect
 ```
 

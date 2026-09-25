@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-25'
 spec_ref: spec/work-packages/016-operations-recovery-update-cleanup/spec.md
 requirements_impacted:
 - FR-CODEX-003-INTERACTIVE
@@ -163,7 +163,7 @@ Delete, or explicit lifecycle operations retain priority and their own intent.
 Automatic recovery uses the imported applied configuration and public-key
 identities, never current host YAML or credentials. Report failed readiness
 without claiming a healthy environment. Reuse the registered host key and let
-the existing native SSH ProxyCommand resolve the current published port.
+finite native SSH preparation resolve the current published port.
 No new wire variant, persistent catalog, worker process, or service is needed.
 
 Test provider policy creation and exact in-place legacy adoption, healthy reuse,
@@ -200,16 +200,18 @@ private app state, move task checkouts, or send task prompts. Cover preservation
 idempotency, concurrency, unsupported input, and failed authentication beside
 these helpers; prove the installed Desktop actually lists the remote project.
 
-### 2026-09-10 SSH reconnect recovery
+### Owner-approved 2026-09-25 finite SSH preparation
 
-Use OpenSSH's existing `ProxyCommand` invocation to enter one private native
-connection helper. Its bounded versioned selector contains only the native
+Use OpenSSH's `Match originalhost ... exec` invocation to run one finite native
+preparation command before reading the current endpoint through an owned include.
+Its bounded versioned selector contains only the native
 project root, project identity, environment ID, and session; encode it as URL-safe base64 JSON
 in the existing owned SSH file so paths and names never become shell syntax.
 Quote the trusted native executable for the host OpenSSH implementation and
 escape its percent expansions. Reject malformed, unsupported, mismatched,
-relative-root, or oversized selectors before activation. Configuration lookup
-such as `ssh -G` must remain read-only and must not activate the helper.
+relative-root, or oversized selectors before activation. The owner permits this
+preparation during configuration lookup such as `ssh -G`; unrelated host lookups
+must not activate it. Read-only Spacesuit commands remain read-only.
 
 Prepare current saved project configuration, verify the selected project, and
 read the exact environment's ownership record under the environment-set lock.
@@ -218,22 +220,41 @@ retained container is still present and running. Missing, mismatched, or stopped
 compute fails without creation or start. Call existing retained launch for
 default-allow; restricted connections use only a current native controller and
 require explicit local launch if admission is unavailable.
-Obtain the ready endpoint from the returned typed registration, require a
-nonzero loopback socket address, and copy stdin/stdout bytes through one TCP
-connection. Close owned transport resources on disconnect. Do not parse,
-rewrite, retain, or log SSH traffic. Pin the SSH host key under the stable alias;
-dynamic port changes do not change that identity. The inner readiness probe
-explicitly disables the connection helper to avoid recursive activation while
-retaining exact alias selection, strict host-key checking, and public-key
-authentication. Authentication refresh preserves the saved selector.
+Obtain the ready endpoint from the typed registration and require a nonzero
+loopback address. Finish preparation before OpenSSH reads the endpoint and
+connects directly. A failed preparation must not use the previous endpoint.
+Pin the SSH host key under the stable alias; dynamic port changes do not change
+that identity. The inner readiness probe reads only the endpoint include, bypassing
+the preparation hook while retaining exact alias selection, strict host-key
+checking and public-key authentication. Authentication refresh preserves the
+saved selector. Publish the include atomically and retire only a selector-proven
+owned include, preserving foreign files and retaining retryable cleanup.
+
+Architecture delta: replace the existing native byte relay with finite Rust
+preparation; add no process type, resident process, dependency, service, store,
+protocol or public interface. The only additional artifact is one small SSH
+include per alias, needed because OpenSSH must read the endpoint after preparation
+can change it. Reuse existing publication, ownership and locking helpers. Expected
+production footprint is roughly 100-180 changed Rust lines in the existing helper,
+SSH registration and command/launch wiring, plus adjacent tests. Native launch
+migrates generated aliases; already connected clients retain their current session.
+
+Keep runtime recovery independent of clients: the existing server-side Controller
+restores registered services without any local Spacesuit process or Codex Desktop.
+Do not introduce a client prerequisite or change the strong-network controller.
 
 Use only a disposable owned test environment for the restart regression:
 create workspace/history sentinels, restart it through Docker, then execute a
 real command through the unchanged alias and verify current port selection,
 one successor app-server generation, unchanged container identity, and intact
 sentinels. Exercise consecutive and concurrent connections, malformed selectors,
-wrong host keys, EOF, connection failure, a stale configured port, and stopped
-or deleted compute remaining absent or stopped after reconnect. The two
+wrong host keys, connection failure, a stale configured port, and stopped
+or deleted compute remaining absent or stopped after reconnect. Keep a real SSH
+command open after preparation exits and prove the tested Spacesuit executable
+can be replaced while that command remains usable. Check finite preparation from
+`ssh -G`, unrelated-host isolation, include cleanup and failure without stale-port
+fallback. Reuse T012's owned headless recovery test with no client preparation
+during recovery. The two
 active user containers must never be stopped or used for restart injection.
 
 ### 2026-09-10 client continuity correction
@@ -497,7 +518,7 @@ and final committed validation; report physical Mac replay separately.
 - `crates/spacesuit-cli/src/commands/foundation/mod.rs` (approved authentication, reconnect, and Desktop corrections)
 - `crates/spacesuit-cli/src/commands/foundation/desktop_ssh.rs` (Desktop readiness and reconnect registration)
 - `crates/spacesuit-cli/src/commands/foundation/desktop_project.rs` (Desktop project declaration and import)
-- `crates/spacesuit-cli/src/commands/foundation/ssh_connect.rs` (private retained SSH connection helper)
+- `crates/spacesuit-cli/src/commands/foundation/ssh_prepare.rs` (finite retained SSH preparation)
 - `crates/spacesuit-cli/src/commands/mod.rs` (additive private SSH command registration only)
 - `crates/spacesuit-provider-docker/src/tunnel.rs` (authentication correction only)
 - `crates/spacesuit-provider-docker/src/provider.rs` (approved creation/shutdown, authentication comparison, and ordinary restart-policy adoption corrections)

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-25'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -326,6 +326,15 @@ The existing app configuration importer applies declarations when available.
 No task relocation, private Desktop-state editing, new daemon, or app-server
 protocol driver is involved; absence of the optional Desktop application does
 not make authenticated SSH unavailable.
+
+The generated SSH alias performs finite native preparation before direct OpenSSH
+transport. The owner permits preparation during selected SSH settings inspection.
+Only successful preparation admits the current endpoint include; failure cannot
+fall back to a stale address. The include retains the alias's strict host-key pin
+and is retired using the same selector ownership proof. The native executable
+exits before the connection persists. Ordinary runtime operation and server-side
+recovery do not require Codex Desktop or a native Spacesuit client; the accepted
+native strong-network controller lifetime is unchanged.
 
 Full environment removal retires the selected generated native SSH alias and
 that alias's Desktop setup declaration before finalizing its ownership record.

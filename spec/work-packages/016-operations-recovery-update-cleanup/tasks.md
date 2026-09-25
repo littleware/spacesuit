@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-25'
 plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
 ---
 
@@ -160,11 +160,11 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   - Tests: ["TC-ACC-HOST-CONTROL-001"]
 - Steps:
   1. Validate the bounded existing-boundary implementation contract before changing the connection path.
-  2. Add the private OpenSSH connection helper, safe selector encoding, current launch/controller reuse, stable host-key identity, and nonrecursive authenticated readiness.
-  3. Prove real SSH recovery after a disposable container restart with unchanged alias, exact retained state, and one app-server; cover concurrency, invalid selectors, strict pin failure, disconnect, and stale port.
+  2. Run finite preparation before direct OpenSSH, with safe selector encoding, current launch/controller reuse, stable host-key identity, nonrecursive authenticated readiness, and an ownership-bound endpoint include. Refresh existing aliases through native launch.
+  3. Prove real SSH recovery after a disposable container restart with unchanged alias, exact retained state, and one app-server; cover concurrency, invalid selectors, strict pin failure, stale port, preparation failure, settings inspection, unrelated hosts, and owned include cleanup. Keep SSH usable after preparation exits and while replacing the native executable. Reuse T012's headless recovery proof without a native client.
   4. Complete package acceptance and trusted validation, record concise evidence, review and merge the authorized pull request, and preserve the two active user containers.
 - Definition of done:
-  - Desktop/native SSH reconnect recovers services and current endpoint automatically through existing local lifecycle checks, without changing unrelated or acknowledged state or adding a resident process.
+  - Codex Desktop/native SSH preparation recovers services and current endpoint through existing local lifecycle checks and exits before direct SSH transport. Settings inspection may prepare the selected environment. Runtime operation and server-side recovery do not depend on Codex Desktop or a native Spacesuit client; the accepted strong-network controller exception is unchanged.
 
 
 ### T010 - Preserve exact task context across existing clients

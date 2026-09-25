@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-25'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -248,7 +248,7 @@ automated_by: []
     replacement, offline and different-target cases retain registrations.
     Automatic cleanup preserves recorded state, retained volumes and history.
     Failed cleanup remains retryable and does not block unrelated activation.
-    Read-only commands and dry runs do not initiate reconciliation. Verify
+    Read-only Spacesuit commands and dry runs do not initiate reconciliation. Verify
     interrupted declaration publication leaves unknown ownership conservative.
 
 14. In a disposable owned default-allow environment, establish authenticated SSH and seed
@@ -261,12 +261,17 @@ automated_by: []
     Deliberately stale the alias's Port setting and prove host-key-verified
     access still reaches the selected environment. Cover malformed, oversized,
     wrong-project, and unsupported selectors with zero activation; verify
-    `ssh -G` is read-only. Wrong pins must fail, not disable host-key checks.
+    `ssh -G` may perform finite preparation for the selected alias, while an
+    unrelated host does not. Preparation failure cannot fall back to a saved
+    endpoint. Wrong pins must fail, not disable host-key checks.
     Stop and then remove the disposable compute and prove reconnect fails
     without starting or recreating it. Reject an altered immutable compute
     identity even when its display name matches.
-    Exercise half-close and connection failure without retained payloads or
-    leaked helper processes. Existing admission tests remain required; this
+    Keep a real SSH command open after preparation exits; replace the tested
+    native executable and prove the command is still usable. Retire only owned
+    endpoint includes and preserve unrelated files. Verify server-side recovery
+    without client preparation using the owned runtime-interruption fixture.
+    Existing admission tests remain required; this
     native reconnect path does not authorize remote strong-network restart.
 
 Verify the native Remote bootstrap against the exact qualified project schema:
