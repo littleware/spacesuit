@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-17'
+updated: '2026-09-24'
 implements:
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
@@ -268,12 +268,10 @@ starting, restarting, or silently changing its controller.
    Hub sends only the closed Controller
    request. A missing, stale, or disabled capability fails before runtime
    mutation and never falls back to a shared environment.
-   Accepting remote retained Stop durably marks the exact route unavailable
-   and starts only the bounded drain specified below. The Hub automatically
-   interrupts its exact active targets, drains authoritative settlement and
-   required presentations, and proves every route worker/service quiescent
-   before sending the Controller request. Sending an interrupt is not evidence
-   of quiescence; unconfirmed settlement is visibly pending or failed.
+   Accepting retained Stop durably fences the exact route and releases its live
+   Hub services before the Controller request. Runtime shutdown terminates
+   remaining work without waiting for native task settlement or Slack delivery.
+   Stop pending describes the runtime operation; task history is not a gate.
    A successful local relaunch exact-registers the current
    realization and revalidates session/app-server/generation readiness before
    controls or agent work return.
@@ -502,91 +500,39 @@ claim that those shapes satisfy the v4 provider boundary.
   strict older binaries cannot read the amended private snapshot; do not claim
   in-place downgrade support or reset retained authority to enable it.
 
-### Remote retained Stop drain
+### Owner-directed Stop and Delete teardown
 
-The bounded 2026-09-06 amendment implements the owner's explicit Stop choice
-through the existing pending `HubLifecycleJob`, per-attachment Radio jobs and
-native `interrupt-turn` command. It adds no public interface, stored field,
-schema, store, process or Controller authority. Generic route unavailability,
-Restart, local stop and recovery are not automatic interrupt authorization.
+The owner-approved 2026-09-24 amendment removes per-task completion barriers.
+The existing lifecycle job, route fence, live worker and Controller operation
+suffice; no new wire field, service, store or timer is introduced.
 
-- Admit only the current registered owner's exact remote Stop or separately
-  confirmed v3 Delete against the
-  existing provider/project, route, environment and app-server generations,
-  plan and Controller capability. Preserve that lifecycle identity throughout
-  drain and recovery. Fence the route unavailable before any automatic
-  interrupt, and revalidate current authority before each mutation. An
-  unavailable route can admit a fresh authorized Stop after a terminal failed
-  Stop without reopening ordinary work.
-- For each existing exact attachment, freeze the first authoritative current
-  active-turn target observed after Stop admission. Use that attachment and
-  lifecycle-job identity to admit at most one existing durable Interrupt Radio
-  job. Freeze its existing `TargetedControl` fields: optional Radio job ID,
-  turn reference/generation, app-server process generation and Radio writer
-  fence. Compare those fields with the current active turn before dispatch;
-  also validate the exact current core/driver route, session, environment,
-  app-server, thread, plan and generations, and the Hub's admitted lifecycle
-  profile/environment authority. Persist command identity and dispatch
-  disposition before upstream I/O. No later turn can replace that target.
-  If the thread is already authoritatively idle, no interrupt is needed.
-- Recover the same durable command and target after a Hub or session
-  reconnect. Keep generic ingress reconciliation out of this Stop recovery
-  path. Before recreating a Radio job, inspect any exact retained orphan
-  ingress and apply its original scope, digest and existing admission/expiry
-  bounds; an expired or mismatched record fails the attempt and cannot be
-  discarded to admit a fresh automatic interrupt. A command recorded
-  Dispatched with an uncertain outcome is never
-  automatically replayed, reset to Authorized, or replaced by another
-  automatic interrupt within that Stop. Existing jobs do not persist the
-  original full driver connection binding; recovery must not reconstruct
-  interrupt authority by substituting the new connection's binding.
-  Reconciliation may still establish authoritative settlement without an
-  interrupt acknowledgement. A rejected
-  or unconfirmed attempt may close through the existing durable lifecycle
-  failure path; preserve the unavailable route and expose the failure so a
-  fresh owner Stop can admit a new attempt.
-- While this Stop is pending, use only the private exact-route recovery/drain
-  path: reconcile current thread state, poll authoritative events, dispatch
-  this Stop's interrupt and process terminal effects and the existing outbox.
-  Hold ordinary queued jobs, other Authorized controls and attachment-pending
-  jobs unchanged; do not start a new or queued turn, dispatch another held
-  control, poll provider history/ingress through the route service, or perform
-  attachment acquisition. The installation provider connection and unrelated
-  routes continue under their existing rules. Before any held targeted
-  control later dispatches, compare all its persisted `TargetedControl` fields
-  with the current active target and validate exact current core/driver
-  route, session, app-server, thread, generation, plan and writer-fence
-  authority. These are existing per-command target and current route facts,
-  not a new historical per-job session/connection/plan snapshot. Stale work
-  fails before I/O and is never rebound to a new turn.
-- Before compute mutation, successfully read each exact current upstream
-  thread and require strict native Idle with no `inProgress` turn. Synchronize
-  the current attachment/route and core, drain authoritative events and
-  pending-request resolution, and process terminal result/presentation effects
-  through the existing durable outbox boundary. Require the core's active
-  turn, pending requests and dispatched/running/cancel-requested work to be
-  settled, then acknowledge the live worker boundary and drop the drained
-  route services. Held queued, Authorized and attachment-pending jobs are not
-  active work. Provider delivery retains its existing policy, ordering,
-  acknowledgement and retry rules; durable delivery-pending is not claimed as
-  delivered.
-- Cached core emptiness, a Mission Control Idle projection, native NotLoaded,
-  service absence, a locally synthesized terminal event, an interrupt send or
-  its acknowledgement alone cannot establish quiescence. Missing core or
-  connection, failed exact read, changed generation/fence, pending native
-  request or a later observed active turn invalidates the proof. Do not infer
-  upstream settlement by clearing local state. A successful interrupt whose
-  settlement is not yet authoritative remains visibly pending under existing
-  bounds, without a new settlement timer or automatic retry. No Controller
-  mutation occurs while the required proof remains absent.
-- Project/environment detail derives `Stop pending` transiently from the
-  exact pending Stop lifecycle job. Hide Stop and Restart while it is pending,
-  and reject duplicate or conflicting admission even from an older control.
-  After terminal failure, show the failure and a fresh Stop when current
-  authority permits it. After the lifecycle finishes or fails, suspend its
-  drain and all idle downstream work; readiness still requires exact local
-  relaunch/revalidation. Neither this display nor a Controller lease supplies
-  local stop authority or exclusion of official clients.
+- Admit only the registered owner's exact Stop or separately confirmed Delete
+  against current project/environment/Controller authority. Preserve the
+  original request and idempotency identity across uncertain outcomes.
+- Fence new/queued work before compute mutation. The live worker finishes or
+  cancels its current bounded I/O, drops the target route's services/connections,
+  and dispatches the Controller operation. Local stop/removal still waits for
+  the worker's observed revision so cleanup cannot race file operations.
+  Unrelated routes remain usable.
+- Do not open/resume task history, read native Idle, dispatch automatic per-task
+  interrupts, acquire files or await task completion, pending requests, terminal
+  output or Slack deliveries. Active, archived, deleted and unavailable tasks
+  cannot block teardown. Normal runtime shutdown terminates remaining processes,
+  including work submitted by other clients.
+- Retained Stop preserves saved files/history and already durable Radio state.
+  It does not promise completion or delivery of work cut short by shutdown.
+  Never synthesize successful task results or replay uncertain native commands.
+  Held controls still require current exact target, route, generation and
+  writer-fence validation before dispatch.
+- Delete removes only separately confirmed data through common native removal,
+  with the same worker release boundary whether compute runs or is absent.
+  Controller/native ownership checks remain mandatory; task state is irrelevant.
+- Pending describes the existing lifecycle job's actual runtime operation.
+  Reject conflicting lifecycle actions and publish Stopped/Deleted only from
+  the corresponding authoritative receipt. Terminal failure leaves ordinary
+  work fenced and permits a fresh currently authorized owner attempt. Relaunch
+  revalidates readiness. Restart retains its existing behavior; generic
+  unavailability does not grant teardown authority.
 
 ### Current descriptive notification context
 
@@ -595,7 +541,7 @@ agent and reason notification requirement through private render inputs. It
 does not add a public interface, event-time label snapshot or durable record.
 
 - Immediately before every provider delivery batch, including normal,
-  environment-drain/Stop, recovery and attachment-acquisition paths, refresh or
+  environment-drain, recovery and attachment-acquisition paths, refresh or
   clear the existing route's private descriptive context. Use only the exact
   current registered project and provider attachment joined to the current
   core/driver target, session, app-server, Codex thread, plan, generations and
@@ -924,11 +870,9 @@ provider-specific launch/render handling; no public interface or schema changes.
   upstream co-subscription or clean displacement, exact-thread reconnect,
   one-active-turn and first-response arbitration,
   controller-disabled behavior, registered retained lifecycle
-  with automatic remote-Stop interruption, frozen durable attempt identity,
-  no uncertain replay, held-work isolation and complete target/current-route
-  revalidation before later dispatch, strict fresh upstream quiescence proof,
-  terminal/outbox drain and
-  visible pending/failure before compute stop, exact relaunch revalidation, no remote
+  with fencing and live-worker release before runtime shutdown,
+  active/archived/deleted/unavailable task independence, retained state and
+  uncertain-command non-replay, exact relaunch revalidation, no remote
   creation surface, route-present and route-absent full-removal retries, Hub
   and environment restart, zero idle downstream work for an unavailable
   retained environment, zero history/downstream work after final environment/
@@ -946,14 +890,11 @@ Opening and cancelling confirmation change no runtime state. Submission
 revalidates the same owner, current generation, profile and capability;
 copied/stale controls and model-authored labels grant no authority.
 
-Create one bounded existing lifecycle job with action Delete. Its automatic
-interruption and authoritative drain follow every rule in Remote retained Stop
-drain above, with the admitted Delete identity replacing Stop throughout.
-Pending Delete holds new work and excludes Stop, Restart and another Delete.
-No service absence or interrupt acknowledgement proves quiescence. For an
-already stopped/absent compute target, use the Delete-only fresh exact
-Controller/provider observation plus Hub worker quiescence boundary from
-IFC-HOST-CONTROL-RUNTIME-002; do not synthesize a settled retained turn.
+Create one existing lifecycle job with action Delete and apply Owner-directed
+Stop and Delete teardown above. Fence new work, release actual Hub route I/O
+and dispatch independently of task state or history availability. Pending
+Delete excludes Stop, Restart and another Delete. Exact Controller/native
+ownership checks apply whether compute runs or is absent.
 
 Dispatch only the closed v3 request after that boundary. The existing native
 worker performs common full environment cleanup under Controller claim and

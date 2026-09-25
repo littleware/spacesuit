@@ -263,21 +263,16 @@ determine either state. Tasks in one environment share its writable workspace;
 opening or forking a task does not create a separate environment.
 
 With the Runtime Controller enabled, project details offer **Stop** for a
-registered environment. Stop retains its files and Codex history. It holds
-queued work, interrupts the exact active turns on its attached tasks, and
-waits for verified settlement before stopping compute. **Stop pending** stays
-visible during that wait; another Stop or Restart is unavailable until the
-attempt finishes or fails.
+registered environment. Stop ends running work and retains files already
+written and saved Codex history. It does not wait for tasks, approvals or Slack
+deliveries to finish. Archived, deleted or unavailable tasks do not prevent
+stopping. Queued work and already recorded state remain available for recovery
+after relaunch; unfinished work is not reported as completed.
 
-An interrupt acknowledgement is not a completed Stop. If interruption or
-current task state cannot be verified, the environment stays unavailable and
-Spacesuit reports the failure. Refresh Projects and review the affected tasks
-before retrying Stop. Reconnecting does not automatically repeat an uncertain
-interrupt. Queued work remains retained for exact relaunch and recovery.
-
-Archived or deleted Codex tasks can prevent remote Stop when Codex cannot
-provide the required current settlement proof. Spacesuit then reports that
-Stop was not completed; it does not infer settlement from missing task data.
+**Stop pending** means Spacesuit is releasing its connection and stopping the
+container. Conflicting lifecycle controls stay unavailable until the operation
+succeeds or fails. A failed runtime operation stays visible and can be retried
+with a fresh current control.
 
 Project details also offer **Delete** for an environment when the Runtime
 Controller and the current native worker support it. Its confirmation names
@@ -285,9 +280,8 @@ the exact environment and explains that its workspace files, Codex history,
 and every contained task will be permanently removed. **Cancel** has no
 effects. The project registration and its other environments remain available.
 
-Running compute requires the same verified interruption and settlement as
-Stop. Already stopped or absent compute requires a fresh ownership check and
-Hub quiescence. **Delete pending** means cleanup is in progress. **Delete
+Delete also ends unfinished work without waiting for task completion. Spacesuit
+releases its connections and checks ownership before removing the selected data. **Delete pending** means cleanup is in progress. **Delete
 uncertain** means the original cleanup still needs reconciliation; reconnecting
 continues that same operation. Other lifecycle controls stay unavailable for
 that environment until it settles. Spacesuit reports **Deleted** only after

@@ -742,7 +742,7 @@ FR-RADIO-011-NOTIFICATIONS already owns exact project/agent/reason and bounded
 optional descriptive content. Run focused authoring checks, review the exact
 footprint and pass full canonical validation before source implementation.
 Refresh or clear context before every delivery batch, including normal,
-drain/Stop, recovery and acquisition branches, using exact current route,
+drain, recovery and acquisition branches, using exact current route,
 attachment, core/driver, session, thread and fence authority. Derive the reason
 from the original presentation. Decorate only the first already-rendered
 request and its existing block card or file initial comment. Preserve the
@@ -852,49 +852,22 @@ Use literal `default` for omitted session selection while adding explicit enviro
 independent workspace/Codex volumes, SSH/session credentials, ports, networks,
 and generations through local launch. The initial remote interface exposes no
 new-container or override operation.
-Before retained stop, persistently mark the exact Hub route unavailable and
-prove actual route quiescence before compute mutation. For an admitted remote
-Stop, use the existing lifecycle job and per-attachment Radio jobs to durably
-dispatch one native interrupt for the first authoritative current active
-target observed after admission. Freeze the existing targeted-control Radio
-job ID, turn reference/generation, app-server process generation and Radio
-writer fence. Validate those fields against the current active turn, the exact
-current core/driver route and the Hub's admitted lifecycle job/environment
-authority before dispatch. After reconnect, never replay a command recorded
-Dispatched with uncertain outcome or substitute another target within that
-attempt. Hold queued jobs, other
-Authorized controls and attachment acquisition unchanged while the private
-drain path reconciles exact current state, polls authoritative events and
-processes terminal/pending-request effects through the existing durable
-outbox boundary. It performs no route-service provider history/ingress poll
-or new/queued turn dispatch. Before any held targeted control later
-dispatches, compare all its persisted target fields with the current active
-turn and validate exact current core/driver route, session, app-server, thread,
-plan, generation and writer-fence authority; reject drift before I/O. Do not
-claim an original per-job session/connection/plan snapshot: those fields are
-not persisted, and a refreshed driver binding cannot authorize replay.
+Checkpoint G's owner-approved Stop/Delete correction fences the exact route,
+finishes or cancels its live worker's current bounded I/O, drops its services,
+and dispatches the existing Controller operation. Runtime shutdown terminates
+unfinished work without task contact or waiting for completion, approvals or
+delivery. Remove automatic per-task Stop jobs/ingress, fresh native Idle proof,
+and the Delete-only observation used to bypass that proof. Keep exact ownership,
+durable original-request recovery, retained saved data, uncertain-command
+non-replay and local worker-revision acknowledgement. Restart keeps its behavior.
 
-Require a fresh successful read of each exact current upstream thread with
-strict Idle and no in-progress turn, synchronize current route/attachment/core
-state, drain required effects, and acknowledge the worker boundary before
-dropping the drained services and sending Controller Stop. Cached Idle,
-NotLoaded, synthesized failure, missing connection/core or an interrupt
-acknowledgement cannot replace that proof. Provider delivery retains its
-existing policy and retry rules. Derive the visible Stop pending state from
-the exact pending lifecycle job; hide and reject another Stop or Restart until
-it finishes or fails. Missing authoritative settlement after a successful
-interrupt remains visibly pending under existing bounds, with no new timer.
-A rejected or unconfirmed attempt can durably fail, leaving the route
-unavailable and allowing a fresh owner-authorized Stop. This authority does
-not extend to Restart, generic unavailability, local stop or recovery.
-
-Keep this increment within the existing Radio `controller.rs`, `hub_state.rs`,
-`service.rs`, `hub.rs`, `driver.rs` and `mission_control.rs` production files,
-their existing test modules and `docs/guides/radio-and-slack.md`. Reuse existing
-lifecycle/Radio job records, bounds and dispatch states. Add no stored field,
-schema, public interface, dependency, store, process, service or evidence
-system; retain only concise testcase outcomes. Validate the seven directly
-affected canonical artifacts fully before these source edits.
+Expected footprint: removals and focused regressions in existing Radio
+Hub/controller/service/driver and directly unused helpers, directly affected
+canonical Stop/Delete text and the existing user guide. No new production file,
+wire format, process, store, dependency, timer or evidence corpus. Reuse the
+owned fixture and remove it normally after live qualification. Validate before
+source edits. Existing installed artifacts remain the rollback option; never
+reset durable state to manufacture success.
 
 Successful local relaunch exact-registers and revalidates the route before it
 is ready. Full environment removal first completes exact owned runtime cleanup,
@@ -961,19 +934,13 @@ from the remaining package qualification journeys.
   commands; record Slack Web/native iPhone and any unmet context cases
   separately without a guaranteed-push claim.
 
-- Remote Stop tests cover one durable automatic interrupt per exact
-  attachment/lifecycle job, frozen first authoritative target, reconnect before
-  and after dispatch, no uncertain replay, held queued/Authorized/acquisition
-  work, and complete target/current-route rejection before later held-control
-  dispatch. Prove
-  event/pending-request/result/outbox drain, strict fresh upstream Idle without
-  an in-progress turn, synchronized core/route and worker quiescence before
-  Controller mutation. Include cached or synthesized idle/failure, NotLoaded,
-  missing core/connection, changed generation/fence, acknowledged but unsettled
-  interruption, visible pending, duplicate/conflicting lifecycle admission and
-  terminal failure followed by a fresh owner Stop. Restart and unrelated
-  routes acquire no automatic interruption. Record the live Slack Stop
-  journey separately from deterministic acceptance.
+- Stop/Delete tests cover current authority, durable route fencing, actual
+  worker I/O release and Controller dispatch with active/approval-waiting or
+  archived/deleted/unavailable tasks and pending delivery. Preserve saved data,
+  held-control validation, uncertain-command non-replay, original lifecycle
+  recovery and conflicting admission. Test runtime failure, running/absent
+  compute Delete and live Slack Stop/relaunch/Delete.
+
 - Project preference tests cover the three choices, current saved display,
   empty/unavailable projects, disabled/unhealthy Controller and zero downstream
   calls; exact native owner/installation/registration and signed selected-policy
@@ -1100,7 +1067,7 @@ acceptance chain; retain only concise evidence in the existing WP-021 report.
    duplicate checks after registrations are removed.
 4. Add separate native Slack Delete confirmation using existing signed opaque
    lifecycle scope. Revalidate current owner/capability/generations, reuse
-   exact interruption/drain/quiescence, show pending/uncertain state and reject
+   route fencing and worker I/O release, show pending/uncertain state and reject
    conflicting lifecycle actions. Preserve only this Delete's bounded result
    record through environment unregister, and publish Deleted only after the
    complete authoritative receipt.

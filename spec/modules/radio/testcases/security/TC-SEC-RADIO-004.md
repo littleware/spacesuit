@@ -201,7 +201,7 @@ resource, path, command or cleanup policy.
 
 Race Stop/Restart/another Delete, claim loss, process restart, registration
 changes, foreign resource labels and partial cleanup. Require exact frozen
-ownership, one original-host claim, strict authoritative Hub drain and common
+ownership, one original-host claim, actual Hub worker I/O release and common
 native cleanup. A matching claimed Delete's local deregistration exception
 cannot retire another environment/profile or bypass provider absence checks.
 Controller and Hub result bookkeeping must survive exact registration removal;

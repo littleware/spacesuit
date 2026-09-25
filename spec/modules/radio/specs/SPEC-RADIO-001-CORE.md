@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-20'
+updated: '2026-09-24'
 implements:
 - FR-RADIO-001-BINDING
 - FR-RADIO-003-AUTHORITY
@@ -253,27 +253,21 @@ The WP-021 plan defines the complete retained-state and rollback policy.
     message text. Only a structurally valid error for the exact request receives
     this scope. Malformed responses, transport loss and runtime identity or
     enforcement failures keep their current protections.
-21. Retained stop first commits exact project/environment/route-generation
-    unavailability. The live worker observes that revision and proves actual
-    route quiescence before local host control or the Runtime Controller may
-    stop compute; dropping a service or clearing cached state is not proof.
-    For an already-admitted remote retained Stop or separately confirmed Delete,
-    keep only the bounded
-    exact-route drain defined by SPEC-RADIO-003-MISSION-CONTROL: recover the
-    existing durable attempt, interrupt its frozen exact active targets, and
-    process authoritative events and their required durable presentations.
-    Hold queued jobs, other authorized controls, new dispatch and attachment
-    acquisition. Before any held targeted control later dispatches, compare
-    every persisted target field with the current active turn and validate the
-    exact current core/driver route, generations, plan and Radio writer fence.
-    Require fresh exact upstream idle/no-in-progress state, synchronized
-    current route and Radio-core state, and the worker boundary before dropping
-    the drained route services and allowing compute mutation. Generic
-    unavailability, Restart, local stop and recovery grant no automatic
-    interruption authority. Once the admitted lifecycle finishes or fails,
-    the unavailable route performs no idle downstream work. A successful local
-    relaunch exact-registers the route and revalidates environment, session,
-    app-server, plan, and generation facts before clearing unavailability.
+21. Retained Stop and separately confirmed Delete first commit exact route
+    unavailability. Before compute mutation the live Hub worker finishes or
+    cancels its current bounded I/O and drops that route's services. Local
+    administration acknowledges the observed revision; remote lifecycle
+    dispatch runs on that same worker after release. Do not read/resume tasks,
+    dispatch per-task interrupts or require native Idle, task completion,
+    pending-request resolution or provider delivery. Normal runtime shutdown
+    terminates remaining work, including work from other clients. Retained Stop
+    preserves saved files/history and durable Radio state without claiming
+    unfinished work completed or replaying uncertain commands. Held targeted
+    controls still require exact current target, route, generation and
+    writer-fence validation before dispatch. Archived, deleted and unavailable
+    tasks cannot block teardown. After lifecycle completion/failure the fenced
+    route performs no idle downstream work. Local relaunch revalidates current
+    runtime readiness before making the route available.
 22. Full environment removal, initiated locally or through separately confirmed
     v3 Delete, runs only after exact owned runtime cleanup.
     It generation-fenced and idempotently removes the target environment's

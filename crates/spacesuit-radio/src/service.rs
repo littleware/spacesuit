@@ -181,9 +181,8 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     }
 
     /// Recovery for a fenced lifecycle only drains existing events and outbox.
-    /// Keep orphan ingress intact so Stop cannot forget its first durable target.
     #[cfg(any(unix, test))]
-    pub(crate) fn recover_for_environment_stop<F>(
+    pub(crate) fn recover_for_environment_drain<F>(
         &mut self,
         observed_at: RadioTimestamp,
         mut before_delivery: F,
@@ -199,26 +198,6 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             .pump_for_environment_drain(observed_at.clone())?;
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
         self.deliver_with_pre_delivery(pending, &observed_at, &mut before_delivery)
-    }
-
-    #[cfg(any(unix, test))]
-    pub(crate) fn step_for_environment_stop_with_pre_delivery<F>(
-        &mut self,
-        lifecycle_job_id: &RadioId,
-        observed_at: RadioTimestamp,
-        before_driver_delivery: F,
-    ) -> Result<RadioServiceStep, RadioError>
-    where
-        F: FnMut(
-            &RadioController<D>,
-            &mut P,
-            &[ProviderOutboundEnvelope],
-        ) -> Result<(), RadioError>,
-    {
-        let drained = self
-            .controller
-            .pump_for_environment_stop(lifecycle_job_id, observed_at.clone());
-        self.finish_environment_drain(drained, observed_at, before_driver_delivery)
     }
 
     #[cfg(any(unix, test))]
@@ -259,7 +238,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
         before_driver_delivery(&self.controller, &mut self.provider, &pending)?;
         let delivered = self.deliver(pending, &observed_at);
-        // A publication failure must not hide a refused or uncertain Stop.
+        // A publication failure must not hide an event-processing failure.
         drained?;
         let presentations = delivered?;
         if presentations == 0 {
@@ -1010,8 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_stop_service_holds_ingress_history_and_acquisition_and_retains_failed_delivery()
-    {
+    fn environment_drain_holds_ingress_history_and_acquisition() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore(Mutex::new(None));
         let binding = binding();
@@ -1068,7 +1046,7 @@ mod tests {
         let mut service = RadioService::new(controller, provider).unwrap();
         assert_eq!(
             service
-                .recover_for_environment_stop(timestamp(), prepare_presentations)
+                .recover_for_environment_drain(timestamp(), prepare_presentations)
                 .unwrap(),
             0
         );
@@ -1083,45 +1061,6 @@ mod tests {
                 )
                 .unwrap(),
             RadioServiceStep::Idle
-        );
-        let mut synchronized = false;
-        let error = service
-            .step_for_environment_stop_with_pre_delivery(
-                &id("lifecycle-stop-service"),
-                timestamp(),
-                |controller, provider, output| {
-                    synchronized = true;
-                    assert!(controller.core().active_turn().is_some());
-                    assert!(!output.is_empty());
-                    prepare_presentations(controller, provider, output)
-                },
-            )
-            .unwrap_err();
-        assert!(synchronized);
-        assert_eq!(error.code, RadioErrorCode::DriverConflict);
-        assert!(service.provider.presented.is_empty());
-        assert!(
-            service
-                .controller
-                .core()
-                .pending_outbound()
-                .next()
-                .is_some()
-        );
-        assert_eq!(
-            service
-                .recover_for_environment_stop(timestamp(), prepare_presentations)
-                .unwrap(),
-            1
-        );
-        assert_eq!(service.provider.presented.len(), 1);
-        assert!(
-            service
-                .controller
-                .core()
-                .pending_outbound()
-                .next()
-                .is_none()
         );
         assert!(service.controller.core().active_turn().is_some());
         for job in held {

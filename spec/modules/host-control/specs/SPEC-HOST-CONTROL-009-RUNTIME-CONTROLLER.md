@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-17'
+updated: '2026-09-24'
 implements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-HOST-CONTROL-RUNTIME-002]
@@ -191,10 +191,10 @@ capability, exact runtime/project/environment and profile/environment
 generations, idempotency, and `retainState=false`. Delete availability requires
 the existing matching live native worker and a current local project/runtime
 mapping. It is independent of source-ref choices and grants no launch authority.
-Running compute requires the existing strict Stop drain before Delete. Already
-stopped/absent compute instead requires fresh exact provider observation of
-no running owned compute plus actual Hub worker quiescence as specified by
-v3; cached status or a missing service cannot establish this boundary.
+Delete uses the same route fence and actual Hub worker I/O release as Stop,
+whether compute runs or is absent. Runtime shutdown terminates unfinished work
+without task-completion proof. Controller/native ownership checks remain
+mandatory for each removed resource; task state/history is irrelevant.
 
 Keep one deletion in the existing pending-mutation record. Before claim,
 freeze its request/digest, host generation, profile identity and immutable
