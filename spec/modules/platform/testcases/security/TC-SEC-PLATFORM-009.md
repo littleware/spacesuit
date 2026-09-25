@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-21'
+updated: '2026-09-24'
 level: security
 verifies: [CTRL-SEC-009, FR-CODEX-001-PAIR, FR-ENVIRONMENT-004-BUILD, FR-PLATFORM-003-RELEASE, NFR-PLATFORM-SEC-002]
 spec_refs: [SPEC-CODEX-001-SESSION, SPEC-ENVIRONMENT-001-DEFINITION, SPEC-PLATFORM-001-RELEASE]
@@ -49,6 +49,11 @@ automated_by: []
    vulnerability.
 6. Attempt to bundle an external prerequisite without recorded redistribution
    rights and owner authorization.
+7. Assemble each native package with the locked dependency notices and Rust
+   library attribution, verify their presence and manifest hashes in the
+   actual archive, and verify a missing notice input prevents assembly.
+   Review real attribution text and source links; placeholder copyright
+   holders or license identifiers alone do not prove notice completeness.
 
 ## Expected results
 

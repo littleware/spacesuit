@@ -148,3 +148,19 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   4. Validate workflow syntax and boundary behavior, run a real candidate build and scans, and record concise results and remaining release blockers.
 - Definition of done:
   - Candidate runs cannot publish final release aliases, all six image/platform scans execute with valid inputs, and no partial result implies release qualification.
+
+### T008 - Complete release dependency inventories and notices
+- Depends on: ["T001"]
+- Impacts:
+  - Requirements: ["FR-PLATFORM-003-RELEASE", "NFR-PLATFORM-SEC-002"]
+  - Specs: ["SPEC-PLATFORM-001-RELEASE"]
+  - Interfaces: []
+  - Tests: ["TC-SEC-PLATFORM-009"]
+- Steps:
+  1. Inventory the locked Rust dependencies and the exact image OS/upstream components; distinguish runtime artifacts from unbundled prerequisites.
+  2. Review native dependency licenses and actual notices, including source availability for the unchanged MPL-covered crate; reject attribution placeholders.
+  3. Generate native notices with the standard pinned packaging tool, include Rust library attributions, and bind both files into each existing native release manifest.
+  4. Verify Windows and both hosted Mac package contents and existing installation/uninstall behavior, missing-notice rejection, package acceptance and trusted specification validation.
+  5. Record native evidence and any remaining image notice/source obligations separately; complete those against the final selected image inputs before accepting H.
+- Definition of done:
+  - Each claimed artifact has its dependency inventory and applicable license/notices/source disposition; incomplete image or distribution evidence remains visible and does not accept G9.

@@ -283,6 +283,12 @@ And no dependent package or contributed gate is unlocked
   docs/security/limitations.md, docs/security/model.md,
   docs/security/reporting.md, spec/reports/work-packages/WP-017/**, and
   spec/reports/gates/G9/**.
+- Checkpoint H may add dependency notices to the existing native package
+  assemblers and their packaging-only CI/test steps: `packaging/windows/**`,
+  `packaging/macos/**`, `.github/workflows/quick-macos.yml`, and
+  `tests/platform/macos/package-smoke.sh`. This consumes the completed
+  WP-014/WP-015 distribution paths; it changes no installer ownership,
+  runtime behavior, public interface or security policy.
 - This package may make only the bounded additive Rust integration edits defined in the work-package registry when required by its owned implementation; it cannot refactor or change behavior owned by WP-002 or WP-003.
 - State and evidence use versioned typed contracts; secret values and user content never enter test reports.
 - Retention follows the applicable durability, log, diagnostic, and release-evidence contracts.
