@@ -1,0 +1,229 @@
+accepted = ["Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0", "CDLA-Permissive-2.0", "ISC", "MIT", "MIT-0", "MPL-2.0", "OpenSSL", "Unicode-3.0", "Unlicense", "Zlib"]
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+ignore-dev-dependencies = true
+workarounds = ["ring"]
+
+[async-stream.clarify]
+license = "MIT"
+[[async-stream.clarify.files]]
+path = "LICENSE"
+checksum = "157d381f6304eba77459fc10dfb5b1b22fc0d04e384a32865f32d8e67a34c0eb"
+
+[async-stream-impl.clarify]
+license = "MIT"
+[[async-stream-impl.clarify.files]]
+path = "LICENSE"
+checksum = "157d381f6304eba77459fc10dfb5b1b22fc0d04e384a32865f32d8e67a34c0eb"
+
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+[curve25519-dalek.clarify]
+license = "BSD-3-Clause"
+[[curve25519-dalek.clarify.files]]
+path = "LICENSE"
+checksum = "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f"
+
+[sha1_smol.clarify]
+license = "BSD-3-Clause AND MIT"
+[[sha1_smol.clarify.files]]
+path = "LICENSE"
+checksum = "282a21b0710441c364025461a447362daf18f5798a7b72ae2f801a2aa536da51"
+
+[[sha1_smol.clarify.files]]
+path = "AUTHORS"
+license = "BSD-3-Clause"
+checksum = "613ce6df827bdbab4f498700a141548396b6ff26488f263654159ada4b04f78e"
+
+[libm.clarify]
+license = "MIT"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+[mxc_config_contract.clarify]
+license = "MIT"
+[[mxc_config_contract.clarify.files]]
+path = "../../../LICENSE.md"
+checksum = "d9a1b1e30d633d5732ea18e3cba9538d293ebc53e1a9e4e96ab739e0c5c4f1cb"
+
+[mxc_telemetry.clarify]
+license = "MIT"
+[[mxc_telemetry.clarify.files]]
+path = "../../LICENSE.md"
+checksum = "d9a1b1e30d633d5732ea18e3cba9538d293ebc53e1a9e4e96ab739e0c5c4f1cb"
+
+[wxc_common.clarify]
+license = "MIT"
+[[wxc_common.clarify.files]]
+path = "../../../LICENSE.md"
+checksum = "d9a1b1e30d633d5732ea18e3cba9538d293ebc53e1a9e4e96ab739e0c5c4f1cb"
+
+[bech32.clarify]
+license = "MIT"
+[[bech32.clarify.files]]
+path = "src/lib.rs"
+checksum = "68a08745d969d8efd2eaaff0004277e1dde163e12438d5651df867ddd7c3e45e"
+start = "// Copyright (c) 2017 Clark Moody"
+end = "// THE SOFTWARE."
+
+[Inflector.clarify]
+license = "BSD-2-Clause"
+[[Inflector.clarify.git]]
+path = "LICENSE.md"
+checksum = "03d1bd5bfbee8d44651e7f57faf9e5b4eda4233f0d4eda36a716f2f0533d230b"
+
+[base64-simd.clarify]
+license = "MIT"
+[[base64-simd.clarify.git]]
+path = "LICENSE"
+checksum = "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+
+[vsimd.clarify]
+license = "MIT"
+[[vsimd.clarify.git]]
+path = "LICENSE"
+checksum = "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+
+[cookie-factory.clarify]
+license = "MIT"
+[[cookie-factory.clarify.git]]
+path = "LICENSES/MIT.txt"
+checksum = "d09216dc1ea5f273997667935a8d6514d80f00b89fb6954ecc3a43e0a6e360de"
+
+[include_dir.clarify]
+license = "MIT"
+[[include_dir.clarify.git]]
+path = "LICENSE"
+checksum = "9369f62987b3a116111f2edfdc4cc72633e44ddc94d5d0c68659cf537b76a31f"
+
+[include_dir_macros.clarify]
+license = "MIT"
+[[include_dir_macros.clarify.git]]
+path = "LICENSE"
+checksum = "9369f62987b3a116111f2edfdc4cc72633e44ddc94d5d0c68659cf537b76a31f"
+
+[protoc-bin-vendored.clarify]
+license = "MIT"
+[[protoc-bin-vendored.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-linux-aarch_64.clarify]
+license = "MIT"
+[[protoc-bin-vendored-linux-aarch_64.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-linux-ppcle_64.clarify]
+license = "MIT"
+[[protoc-bin-vendored-linux-ppcle_64.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-linux-s390_64.clarify]
+license = "MIT"
+[[protoc-bin-vendored-linux-s390_64.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-linux-x86_32.clarify]
+license = "MIT"
+[[protoc-bin-vendored-linux-x86_32.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-linux-x86_64.clarify]
+license = "MIT"
+[[protoc-bin-vendored-linux-x86_64.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-macos-aarch_64.clarify]
+license = "MIT"
+[[protoc-bin-vendored-macos-aarch_64.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-macos-x86_64.clarify]
+license = "MIT"
+[[protoc-bin-vendored-macos-x86_64.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[protoc-bin-vendored-win32.clarify]
+license = "MIT"
+[[protoc-bin-vendored-win32.clarify.git]]
+path = "LICENSE.txt"
+checksum = "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a"
+
+[schemafy_core.clarify]
+license = "MIT"
+[[schemafy_core.clarify.git]]
+path = "LICENSE"
+checksum = "a11232911aa0d746688b560af367728021184084eeb6328a1922d60925c5eda0"
+
+[schemafy_lib.clarify]
+license = "MIT"
+[[schemafy_lib.clarify.git]]
+path = "LICENSE"
+checksum = "a11232911aa0d746688b560af367728021184084eeb6328a1922d60925c5eda0"
+
+[tonic-prost.clarify]
+license = "MIT"
+[[tonic-prost.clarify.git]]
+path = "LICENSE"
+checksum = "e24a56698aa6feaf3a02272b3624f9dc255d982970c5ed97ac4525a95056a5b3"
+
+[tonic-prost-build.clarify]
+license = "MIT"
+[[tonic-prost-build.clarify.git]]
+path = "LICENSE"
+checksum = "e24a56698aa6feaf3a02272b3624f9dc255d982970c5ed97ac4525a95056a5b3"
+
+[tree-sitter.clarify]
+license = "MIT"
+[[tree-sitter.clarify.git]]
+path = "LICENSE"
+checksum = "5f9cf9fb6acb1972b35ae29119ce563bb60ec097656bc4b69b9bac2d04c7a147"
+
+[ts-rs.clarify]
+license = "MIT"
+[[ts-rs.clarify.git]]
+path = "LICENSE"
+checksum = "db7f7f8e7236a2d0b41b855b2501b7b913caebbcda6ce498637a304ad1706ce1"
+
+[ts-rs-macros.clarify]
+license = "MIT"
+[[ts-rs-macros.clarify.git]]
+path = "LICENSE"
+checksum = "db7f7f8e7236a2d0b41b855b2501b7b913caebbcda6ce498637a304ad1706ce1"
+
+[v8.clarify]
+license = "MIT"
+[[v8.clarify.git]]
+path = "LICENSE"
+checksum = "1c6356fb751d45f0c53093ebf8a7f5e580e802f51999178e19d60f3ec39e147d"
+
+# The selected source publishes an MIT declaration and authors, but no
+# separate license file. Preserve that declaration; the notice template
+# reproduces the standard MIT permission terms without inventing a copyright.
+[debugserver-types.clarify]
+license = "MIT"
+[[debugserver-types.clarify.git]]
+path = "Cargo.toml"
+license = "MIT"
+checksum = "4411fbf0de2c84a137d47de1c127f418f07ed41a361ae89f4f28bcfdabe304ce"
+
+# The selected source publishes an MIT declaration and authors, but no
+# separate license file. Preserve that declaration; the notice template
+# reproduces the standard MIT permission terms without inventing a copyright.
+[deno_core_icudata.clarify]
+license = "MIT"
+[[deno_core_icudata.clarify.git]]
+path = "Cargo.toml"
+license = "MIT"
+checksum = "424ad83d0fb170939e3be8d84ff3b3c46c8bbd860a85e82998427ca9dbb70db3"
