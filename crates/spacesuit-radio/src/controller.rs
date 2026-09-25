@@ -1440,164 +1440,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         Ok(outbound)
     }
 
-    /// The Hub supplies an already-authorized, exact pending remote Stop.
-    /// Its first durable target is never replaced, and uncertain dispatch is
-    /// never replayed through a replacement driver connection.
-    #[cfg(any(unix, test))]
-    pub(crate) fn pump_for_environment_stop(
-        &mut self,
-        lifecycle_job_id: &RadioId,
-        observed_at: RadioTimestamp,
-    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
-        let mut outbound = self.pump_for_environment_drain(observed_at.clone())?;
-        let job_id = stable_id(
-            "environment-stop",
-            &[
-                lifecycle_job_id.as_str(),
-                self.core.binding().binding_id.as_str(),
-            ],
-        )?;
-        if self.core.job(&job_id).is_none()
-            && let Some(ingress) =
-                self.environment_stop_ingress(&job_id, lifecycle_job_id, &observed_at)?
-        {
-            let (_, immediate) = self.ingest(ingress, observed_at.clone())?;
-            outbound.extend(immediate);
-        }
-        let Some(mut job) = self.core.job(&job_id).cloned() else {
-            return Ok(outbound);
-        };
-        if job.action_kind != crate::ActionKind::Interrupt
-            || job.correlation_id.as_ref() != Some(lifecycle_job_id)
-        {
-            return Err(integrity("remote Stop control identity was reused"));
-        }
-        if job.state == JobState::Authorized && self.core.active_turn().is_some() {
-            outbound.extend(self.dispatch_job(job_id.clone(), &observed_at)?);
-            outbound.extend(self.pump_for_environment_drain(observed_at.clone())?);
-            job = self
-                .core
-                .job(&job_id)
-                .cloned()
-                .ok_or_else(|| unknown_job("remote Stop control disappeared"))?;
-        }
-        if job.state == JobState::Dispatched {
-            // The stored command identity is durable, but its original full
-            // connection envelope is not. A fresh binding cannot justify replay.
-            self.core.complete_driver_command(&job_id, false)?;
-            outbound.push(self.stage_job_presentation(
-                &job,
-                job.command_id.clone(),
-                OutboundPresentation::Failure {
-                    text: bounded(
-                        "The remote Stop interrupt outcome is uncertain. It was not replayed; inspect the task and retry Stop if it is still active.",
-                    )?,
-                },
-                NotificationHint::Attention,
-                &observed_at,
-                "environment-stop-outcome-uncertain",
-            )?);
-            self.release_ingress(&job_id)?;
-            job.state = JobState::Failed;
-        }
-        if self.core.is_quiescent_for_environment_restart() {
-            return Ok(outbound);
-        }
-        let target_changed =
-            self.core.active_turn().is_some() && self.ensure_dispatch_control_target(&job).is_err();
-        if terminal_job_state(job.state) && job.state != JobState::Succeeded || target_changed {
-            if !self
-                .core
-                .pending_outbound()
-                .any(|pending| pending.job_id == job_id)
-            {
-                // Also repairs a crash after a refusal reached core but before
-                // its normal failure presentation was persisted.
-                outbound.push(self.stage_job_presentation(
-                    &job,
-                    job.command_id.clone(),
-                    OutboundPresentation::Failure {
-                        text: bounded(
-                            "Remote Stop could not settle its exact active task. Refresh the task and retry Stop; no later turn was interrupted.",
-                        )?,
-                    },
-                    NotificationHint::Attention,
-                    &observed_at,
-                    "environment-stop-failed",
-                )?);
-            }
-            return Err(RadioError::new(
-                if target_changed {
-                    RadioErrorCode::StaleTurn
-                } else {
-                    RadioErrorCode::DriverConflict
-                },
-                false,
-                "remote Stop interrupt did not settle its exact active task",
-            ));
-        }
-        Ok(outbound)
-    }
-
-    #[cfg(any(unix, test))]
-    fn environment_stop_ingress(
-        &self,
-        job_id: &RadioId,
-        lifecycle_job_id: &RadioId,
-        observed_at: &RadioTimestamp,
-    ) -> Result<Option<ProviderInboundEnvelope>, RadioError> {
-        let existing = self
-            .spool
-            .identities(SpoolScope::Ingress)?
-            .contains(&self.ingress_identity(job_id))
-            .then(|| self.read_ingress(job_id, observed_at))
-            .transpose()?;
-        let Some(active) = self.core.active_turn() else {
-            return Ok(None);
-        };
-        validate_controller_route(&self.core, self.driver.route_binding())?;
-        let binding = self.core.binding();
-        let content_digest = Digest::of_json(&serde_json::json!({
-            "lifecycleJobId": lifecycle_job_id,
-            "bindingId": &binding.binding_id,
-            "target": crate::TargetedControl::from(active),
-        }))
-        .map_err(|_| integrity("remote Stop target could not be canonicalized"))?;
-        let provider_timestamp = existing.as_ref().map_or_else(
-            || observed_at.clone(),
-            |ingress| ingress.provider_timestamp.clone(),
-        );
-        let ingress = ProviderInboundEnvelope::new(
-            job_id.clone(),
-            stable_id("environment-stop-delivery", &[job_id.as_str()])?,
-            stable_id("environment-stop-message", &[job_id.as_str()])?,
-            lifecycle_job_id.clone(),
-            observed_at.clone(),
-            provider_timestamp,
-            crate::RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
-            crate::ProviderConversation::private(
-                binding.provider.clone(),
-                binding.conversation_id.clone(),
-                binding.provider_thread_id.clone(),
-            ),
-            crate::ActionSource::TextCommand,
-            InboundAction::interrupt(),
-            content_digest,
-        )?
-        .authorize_lifecycle_record()?;
-        if existing
-            .as_ref()
-            .is_some_and(|existing| !same_logical_ingress(existing, &ingress))
-        {
-            return Err(RadioError::new(
-                RadioErrorCode::StaleTurn,
-                false,
-                "remote Stop cannot replace its first durable target",
-            ));
-        }
-        Ok(Some(ingress))
-    }
-
     /// Return durable, undelivered presentations after a provider reconnect.
     pub fn recover_pending_outbound(
         &mut self,
@@ -5701,7 +5543,7 @@ mod tests {
         ));
     }
 
-    fn environment_stop_controller(
+    fn active_work_controller(
         root: &TestRoot,
         keys: &MemoryKeyStore,
         observed: bool,
@@ -5735,7 +5577,7 @@ mod tests {
         controller
     }
 
-    fn environment_stop_terminal(controller: &RadioController<FakeDriver>) -> DriverEventEnvelope {
+    fn interrupted_turn(controller: &RadioController<FakeDriver>) -> DriverEventEnvelope {
         let active = controller.core.active_turn().unwrap();
         let command_id = active.radio_job_id.as_ref().map_or_else(
             || id("observation:environment-stop"),
@@ -5767,241 +5609,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_stop_interrupts_owned_and_observed_targets_once_and_holds_work() {
-        for observed in [false, true] {
-            let root = TestRoot::new();
-            let keys = MemoryKeyStore::new();
-            let mut controller = environment_stop_controller(&root, &keys, observed);
-            let binding = controller.core.binding().clone();
-            let active = controller.core.active_turn().unwrap().clone();
-            controller
-                .core
-                .register_pending_inner_approval(
-                    opaque("stop-approval-correlation"),
-                    opaque("stop-approval-request"),
-                    timestamp(),
-                )
-                .unwrap();
-            for (suffix, action) in [
-                (
-                    "held-message",
-                    InboundAction::message(Some(BoundedText::new("later").unwrap()), Vec::new())
-                        .unwrap(),
-                ),
-                ("held-status", InboundAction::Status),
-                ("held-interrupt", InboundAction::interrupt()),
-            ] {
-                controller
-                    .ingest(action_ingress(&binding, suffix, action), timestamp())
-                    .unwrap();
-            }
-            let held = ["held-message", "held-status", "held-interrupt"].map(|suffix| {
-                controller
-                    .core
-                    .job(&id(&format!("job-{suffix}")))
-                    .unwrap()
-                    .clone()
-            });
-            let prior_dispatches = controller.driver.dispatched.len();
-            let lifecycle_id = id("lifecycle-stop-1");
-            controller
-                .pump_for_environment_stop(&lifecycle_id, timestamp())
-                .unwrap();
-            controller
-                .pump_for_environment_stop(&lifecycle_id, timestamp())
-                .unwrap();
-            assert_eq!(controller.driver.dispatched.len(), prior_dispatches + 1);
-            assert!(
-                matches!(&controller.driver.dispatched.last().unwrap().command,
-                DriverCommand::InterruptTurn { target }
-                    if target.turn_ref == active.turn_ref && target.turn_generation == active.turn_generation)
-            );
-            assert_eq!(controller.core.active_turn(), Some(&active));
-            assert_eq!(controller.core.pending_owner_requests().approvals, 1);
-            assert!(!controller.core.is_quiescent_for_environment_restart());
-            let terminal = environment_stop_terminal(&controller);
-            controller.driver.pending.push_back(terminal);
-            let output = controller
-                .pump_for_environment_stop(&lifecycle_id, timestamp())
-                .unwrap();
-            assert!(output.iter().any(|envelope| matches!(&envelope.presentation,
-                OutboundPresentation::Failure { text } if text.as_str() == "The exact task was interrupted.")));
-            assert!(controller.core.is_quiescent_for_environment_restart());
-            assert_eq!(controller.core.pending_owner_requests().approvals, 0);
-            for job in held {
-                assert_eq!(controller.core.job(&job.job_id), Some(&job));
-                assert!(controller.read_ingress(&job.job_id, &timestamp()).is_ok());
-            }
-            assert_eq!(controller.driver.dispatched.len(), prior_dispatches + 1);
-            controller
-                .core
-                .register_observed_turn(
-                    opaque("codex-thread-reference-0001"),
-                    crate::ActiveTurn {
-                        radio_job_id: None,
-                        turn_ref: opaque("codex-turn-after-stop"),
-                        turn_generation: 2,
-                        app_server_process_generation: 1,
-                        radio_fence: binding.radio_fence,
-                    },
-                )
-                .unwrap();
-            assert_eq!(
-                controller
-                    .pump_for_environment_stop(&lifecycle_id, timestamp())
-                    .unwrap_err()
-                    .code,
-                RadioErrorCode::StaleTurn
-            );
-            assert_eq!(controller.driver.dispatched.len(), prior_dispatches + 1);
-        }
-    }
-
-    #[test]
-    fn environment_stop_recovers_authorized_command_but_never_replays_uncertain_dispatch() {
-        for dispatched in [false, true] {
-            let root = TestRoot::new();
-            let keys = MemoryKeyStore::new();
-            let mut controller = environment_stop_controller(&root, &keys, true);
-            let lifecycle_id = id("lifecycle-stop-recover");
-            let job_id =
-                super::stable_id("environment-stop", &[lifecycle_id.as_str(), "binding-1"])
-                    .unwrap();
-            let ingress = controller
-                .environment_stop_ingress(&job_id, &lifecycle_id, &timestamp())
-                .unwrap()
-                .unwrap();
-            controller.ingest(ingress, timestamp()).unwrap();
-            let target = controller.core.job(&job_id).unwrap().control_target.clone();
-            if dispatched {
-                let command_id = super::stable_id("command", &[job_id.as_str()]).unwrap();
-                controller
-                    .core
-                    .assign_driver_command(&job_id, command_id)
-                    .unwrap();
-                controller.state_store.write(&controller.core).unwrap();
-            }
-            let original_job = controller.core.job(&job_id).unwrap().clone();
-            drop(controller);
-            let mut driver = FakeDriver::active();
-            driver.route.agent_session_connection_generation = 2;
-            let mut restored = RadioController::restore(
-                RadioStateStore::open(root.path().join("state")).unwrap(),
-                EncryptedSpool::open(root.path().join("spool"), &keys, false).unwrap(),
-                root.path().join("staging"),
-                driver,
-            )
-            .unwrap();
-            let result = restored.pump_for_environment_stop(&lifecycle_id, timestamp());
-            assert_eq!(restored.core.job(&job_id).unwrap().control_target, target);
-            if dispatched {
-                assert_eq!(result.unwrap_err().code, RadioErrorCode::DriverConflict);
-                assert!(restored.driver.dispatched.is_empty());
-                assert_eq!(restored.core.job(&job_id).unwrap().state, JobState::Failed);
-                assert_eq!(
-                    restored.core.job(&job_id).unwrap().command_id,
-                    original_job.command_id
-                );
-                assert_eq!(
-                    restored.core.job(&job_id).unwrap().driver_sequence,
-                    original_job.driver_sequence
-                );
-                assert!(
-                    restored
-                        .core
-                        .pending_outbound()
-                        .any(|pending| pending.job_id == job_id)
-                );
-                let terminal = environment_stop_terminal(&restored);
-                restored.driver.pending.push_back(terminal);
-                restored
-                    .pump_for_environment_stop(&lifecycle_id, timestamp())
-                    .unwrap();
-                assert!(restored.core.is_quiescent_for_environment_restart());
-                assert!(restored.driver.dispatched.is_empty());
-            } else {
-                result.unwrap();
-                assert_eq!(restored.driver.dispatched.len(), 1);
-                assert_eq!(
-                    restored.core.job(&job_id).unwrap().state,
-                    JobState::Succeeded
-                );
-                assert!(restored.core.active_turn().is_some());
-            }
-        }
-    }
-
-    #[test]
-    fn environment_stop_orphan_reuses_timestamp_and_rejects_expiry_or_retargeting() {
-        for mode in ["same", "expired", "changed"] {
-            let root = TestRoot::new();
-            let keys = MemoryKeyStore::new();
-            let mut controller = environment_stop_controller(&root, &keys, true);
-            let lifecycle_id = id("lifecycle-stop-orphan");
-            let job_id =
-                super::stable_id("environment-stop", &[lifecycle_id.as_str(), "binding-1"])
-                    .unwrap();
-            let original = controller
-                .environment_stop_ingress(&job_id, &lifecycle_id, &timestamp())
-                .unwrap()
-                .unwrap();
-            controller.persist_ingress(&original, &timestamp()).unwrap();
-            if mode == "changed" {
-                let old = controller.core.active_turn().unwrap();
-                let target = TurnTarget::new(old.turn_ref.clone(), old.turn_generation).unwrap();
-                controller.core.clear_observed_turn(&target).unwrap();
-                controller
-                    .core
-                    .register_observed_turn(
-                        opaque("codex-thread-reference-0001"),
-                        crate::ActiveTurn {
-                            radio_job_id: None,
-                            turn_ref: opaque("codex-turn-later"),
-                            turn_generation: 2,
-                            app_server_process_generation: 1,
-                            radio_fence: RadioFence::new(1).unwrap(),
-                        },
-                    )
-                    .unwrap();
-            }
-            let now = RadioTimestamp::new(if mode == "expired" {
-                "2026-09-01T18:00:00Z"
-            } else {
-                "2026-08-23T18:00:01Z"
-            })
-            .unwrap();
-            let result = controller.pump_for_environment_stop(&lifecycle_id, now);
-            if mode == "same" {
-                result.unwrap();
-                assert_eq!(
-                    controller.core.job(&job_id).unwrap().provider_timestamp,
-                    original.provider_timestamp
-                );
-                assert_eq!(controller.driver.dispatched.len(), 1);
-            } else {
-                assert_eq!(
-                    result.unwrap_err().code,
-                    if mode == "expired" {
-                        RadioErrorCode::Expired
-                    } else {
-                        RadioErrorCode::StaleTurn
-                    }
-                );
-                assert!(controller.driver.dispatched.is_empty());
-                assert!(controller.core.job(&job_id).is_none());
-                assert!(
-                    controller
-                        .spool
-                        .identities(SpoolScope::Ingress)
-                        .unwrap()
-                        .contains(&controller.ingress_identity(&job_id))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn environment_stop_held_control_checks_every_persisted_target_field_before_io() {
+    fn held_control_checks_every_persisted_target_field_before_io() {
         for (field, value) in [
             ("radioJobId", serde_json::json!("another-job")),
             ("turnRef", serde_json::json!("another-turn-reference")),
@@ -6011,7 +5619,7 @@ mod tests {
         ] {
             let root = TestRoot::new();
             let keys = MemoryKeyStore::new();
-            let mut controller = environment_stop_controller(&root, &keys, true);
+            let mut controller = active_work_controller(&root, &keys, true);
             let ingress = action_ingress(
                 controller.core.binding(),
                 "held-control",
@@ -6044,13 +5652,13 @@ mod tests {
     }
 
     #[test]
-    fn environment_stop_terminal_outbox_failure_preserves_durable_active_work() {
+    fn interrupted_turn_outbox_failure_preserves_durable_active_work() {
         for observed in [false, true] {
             let root = TestRoot::new();
             let keys = MemoryKeyStore::new();
-            let mut controller = environment_stop_controller(&root, &keys, observed);
+            let mut controller = active_work_controller(&root, &keys, observed);
             let active = controller.core.active_turn().cloned();
-            let terminal = environment_stop_terminal(&controller);
+            let terminal = interrupted_turn(&controller);
             let outbox = root.path().join("spool/outbox");
             let retained_outbox = root.path().join("retained-outbox");
             fs::rename(&outbox, &retained_outbox).unwrap();

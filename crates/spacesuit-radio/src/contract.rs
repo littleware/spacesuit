@@ -1217,15 +1217,6 @@ impl ProviderInboundEnvelope {
             )
     }
 
-    /// Called solely by exact, already-admitted Hub Stop/Delete recovery.
-    #[cfg(any(unix, test))]
-    pub(crate) fn authorize_lifecycle_record(mut self) -> Result<Self, RadioError> {
-        self.contract_version = INTERNAL_LIFECYCLE_VERSION;
-        self.action_source = ActionSource::AuthorizedLifecycle;
-        self.validate()?;
-        Ok(self)
-    }
-
     pub(crate) fn validate(&self) -> Result<(), RadioError> {
         if (self.contract_version == INTERNAL_LIFECYCLE_VERSION
             && self.action_source != ActionSource::AuthorizedLifecycle)
@@ -1786,9 +1777,9 @@ mod tests {
     // TC-CON-RADIO-001: private admitted work is never accepted on the provider wire.
     #[test]
     fn provider_v4_rejects_internal_lifecycle_admission_and_crossed_provenance() {
-        let internal = wire_action(InboundAction::interrupt())
-            .authorize_lifecycle_record()
-            .unwrap();
+        let mut internal = wire_action(InboundAction::interrupt());
+        internal.contract_version = super::INTERNAL_LIFECYCLE_VERSION;
+        internal.action_source = super::ActionSource::AuthorizedLifecycle;
         let value = serde_json::to_value(internal).unwrap();
         assert!(ProviderInboundEnvelope::from_json(&value).is_err());
         assert!(!super::schema_accepts("ProviderInboundEnvelope", &value));
