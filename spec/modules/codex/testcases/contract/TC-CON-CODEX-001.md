@@ -100,6 +100,13 @@ automated_by: []
    unchanged/quiescent runtime proof plus a subsequent exact container-stop
    receipt. Cover a crossed, uncertain, absent or earlier stop. Verify read-only
    inactive-package cleanup with all container capabilities dropped.
+   Run Codex as the configured non-root user with capabilities dropped;
+   root's inability to read its executable link must not allow an update.
+   Observe quiescence without additional privileges and check it again before
+   publication. Active and late-starting processes defer without changing the
+   active package; exited zombies do not block, and a failed observation does
+   not prove absence. A subsequent ordinary update after Codex stops must
+   succeed and retain the workspace.
    Mismatched intents and unknown effects
    stay unresolved. Observe a Controller-restarted process before configuration
    stop, retain the same compute/workspace, and prove retry and normal cleanup.

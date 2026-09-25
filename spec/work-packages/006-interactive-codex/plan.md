@@ -26,6 +26,19 @@ rollout_strategy: staged
 
 ## 2026-09-24 managed updater correction
 
+Follow-up from checkpoint G: root cannot read another UID's executable links
+with the accepted dropped-capability policy. Replace that false-quiescence
+probe with the existing process table's observable official Codex executable
+names, including the kernel's shortened helper names. A matching live process
+only vetoes an update; it supplies no ownership or mutation authority. Ignore
+exited zombies and reject a failed observation. Reuse one guard for preflight
+and in the updater, including immediately before publication. Preserve all
+existing package-integrity and ownership checks. Verify active developer-owned
+Codex under dropped capabilities, late activity during preparation, clean
+deferral, stopped-process retry and the resulting usable official runtime.
+The footprint remains the existing provider file, adjacent tests and direct
+test intent/evidence; use one disposable local container for the guard probe.
+
 Bring the existing updater's exact core and core-plus-voice archive inventories
 and executable modes into agreement with WP-004's accepted image build. Reject
 missing, duplicate, unexpected and non-regular members before extraction;

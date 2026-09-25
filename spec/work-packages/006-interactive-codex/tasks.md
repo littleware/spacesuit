@@ -166,6 +166,17 @@ Completed 2026-09-09 through PR 83. Native startup, one diagnostic model
   2. Classify proven pre-publication rejection without leaving an uncertain active-runtime mutation.
   3. Discover the exact owned app-server before configuration stop and reconcile only an interrupted update whose full intent and unchanged active runtime are proven.
   4. Run focused negative tests, the current official-package update and retained-runtime retry/cleanup, package Cargo checks and trusted specification validation.
+  5. Correct the checkpoint-G false-quiescence reproduction under dropped
+     capabilities. Prove live and late-starting Codex processes defer before
+     publication, zombies do not block, failed observations are not absence,
+     and the ordinary update succeeds once Codex stops.
 - Definition of done:
   - the verified current package updates without rebuilding compute; rejection retains the valid package and ordinary lifecycle operations remain usable.
   - exact ownership checks remain enforced and unrelated uncertain operations remain unresolved.
+
+The dropped-capability process guard and ordinary busy-result handling are
+verified in [PR 143](https://github.com/littleware/spacesuit/pull/143). The
+[live-process updater result](../../reports/work-packages/WP-006/result.md#live-process-updater-protection-2026-09-24)
+records initial/late deferral, stopped retry, retained-container update to
+0.157.0, a successful shell-tool result and exact cleanup. Final review
+validation is recorded with the PR.

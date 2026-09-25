@@ -337,6 +337,77 @@ The fixture remains intentionally retained for checkpoint E's file-recovery
 test. Physical Mac, final installation/distribution and checkpoint E itself
 are not accepted by these updater observations.
 
+## Live-process updater protection (2026-09-24)
+
+Checkpoint G exposed a real update defect: with all capabilities dropped, root
+cannot read a developer-owned process's `/proc/<pid>/exe`. The old guard
+suppressed those failures and could remove the package used by a running Codex.
+The corrected guard reads the existing process table and treats live Codex and
+native helper names only as a conservative update veto. Exited zombies do not
+block; failed observations are errors. The same guard runs immediately before
+publication. The provider preserves its busy result as an ordinary deferral.
+Ownership checks and the accepted container security policy are unchanged.
+
+Implementation: `71e4199119b73a8d4ebaadefa8139b0591130afc`, based on merged
+`3aac7abbdd18e3041fc28df26cb57cf1e06ee94b`, reviewed in
+[PR 143](https://github.com/littleware/spacesuit/pull/143). One existing provider
+Rust file and its adjacent tests change; no new dependency, service, store or
+public interface is introduced.
+
+- Trusted preimplementation validation passed at
+  `1a989deeb46b7c596e1f5c750d6e3773b3f85bfe`: exit 0 in 398,429 ms with the
+  unchanged enforcement root. The exact final review validation receipt is
+  recorded with PR 143.
+- `cargo fmt --all -- --check`,
+  `cargo test --workspace --all-targets --all-features --locked --offline -j 2 --quiet`,
+  and `cargo clippy --workspace --all-targets --all-features --locked --offline -j 2 -- -D warnings`
+  pass on Windows: 1,026 tests, zero failures and 19 existing opt-in ignores.
+  The focused busy-result regression failed before the result-handling fix
+  and passed afterwards; the final provider suite passes 187 tests with one ignore.
+- [Hosted Mac run 36098113968]([historical workflow run])
+  checks out that exact implementation and passes formatting, strict Clippy
+  and 1,129 tests on each architecture, with zero failures and 19 existing
+  opt-in ignores per job. This is not a physical Mac runtime claim.
+- The actual updater scripts run in a disposable Linux container with dropped
+  capabilities, no-new-privileges and the accepted development seccomp profile.
+  A developer-owned Codex reproduces the old false-idle result; the corrected
+  guard detects it as both root and developer. Initial activity rejects before
+  reading the archive. A process started after preparation begins causes the
+  final guard to defer in 19.33 seconds, preserving the old package and removing
+  the temporary stage/archive. After stopping Codex, the same official package
+  installs in 21.38 seconds and its app-server starts. Both probe containers
+  and the temporary official archive were removed.
+- `cargo build --release --locked --offline -j 2 -p spacesuit-cli --bin spacesuit`
+  passes. The native executable SHA-256 is
+  `450858ccba734764f7253c178c2c05d68446b74d593c06872d1ec334134ac271`.
+  With auto-update disabled, public `spacesuit launch --project <fixture>
+  --format json` reuses the retained container and starts Codex 0.153.2.
+  `spacesuit codex --project <fixture> update` then returns exit 0 and
+  `disposition: deferred` in 13.14 seconds. The package link, helper digest,
+  running server and workspace marker remain unchanged. An immediate earlier
+  attempt encountered the transient environment-state lock; the ordinary retry
+  above succeeded without changing state or a journal.
+- Public Stop succeeds in 9.66 seconds. Restoring the fixture's auto-update
+  setting and launching again updates to official Codex 0.157.0 in 87.39
+  seconds, with the same container ID and workspace marker. Its verified
+  package SHA-256 is
+  `042f851ea3fc1083c45157520520944fc790632b53ebc580fc98eaca55862a25`.
+  No updater archive or stage remains. Public `spacesuit codex --project
+  <fixture> --prompt <synthetic-file-read> --format json --timeout-seconds 180
+  -- --skip-git-repo-check` completes in 20.54 seconds: the shell command exits
+  0, returns the retained marker and produces the matching final answer.
+- Public `spacesuit remove --project <fixture> --yes --format json` succeeds
+  in 14.37 seconds with `remainingResources: []`. The exact container, network,
+  native active record, Hub environment/attachments, Controller environment/
+  profile and owned SSH alias are independently absent. Shared installation
+  services and owner workloads are preserved. Automatic approval review
+  rejected deletion of the remaining ignored local fixture files as
+  `blocked by policy`; those small files remain and were not committed.
+
+This closes the updater defect found during G. Normal Windows installation
+remains checkpoint I; this evidence does not claim final release publication,
+new physical-platform coverage or a fresh full Linux Cargo run.
+
 ## Deliberately deferred
 
 - Authentication projection and an online model turn remain WP-008/WP-010.
