@@ -604,6 +604,9 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
+- `FR-HOST-CONTROL-006-OPERATIONS`, `SPEC-HOST-CONTROL-001-OPERATIONS` and
+  `TC-ACC-HOST-CONTROL-001`: finite native SSH preparation, permitted selected
+  settings preparation, direct transport and client-independent runtime recovery.
 - `FR-HOST-CONTROL-004-DURABILITY`, `SPEC-HOST-CONTROL-001-OPERATIONS` and
   `TC-ACC-HOST-CONTROL-001`: include owned native client registration cleanup
   in full removal, with retry and preservation boundaries and explicit Desktop
