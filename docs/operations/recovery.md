@@ -50,13 +50,35 @@ recreates compute. A missing or changed owned resource blocks repair. The
 Controller's health check describes the service, not every environment's
 readiness; inspect the affected environment if reconnection still fails.
 
-Codex retains Remote enrollment in its environment Codex home. After a
-container or Docker restart, reconnecting through the generated Desktop/SSH
-alias restores missing app-server and SSH processes and selects the current
-published port. Recovery verifies the exact retained container is still running,
+Codex retains Remote enrollment in its environment Codex home.
+
+## Local SSH connections
+
+The generated alias belongs to the computer running Docker. Its preparation
+command runs on that computer's SSH client; the SSH server runs inside the
+container. Codex Remote and Slack do not use this hook. SSH from another computer
+requires a separate route through the Docker host; copying the local alias does
+not provide remote access.
+
+After a container or Docker restart, reconnecting through the generated SSH
+alias runs a short-lived preparation command to restore missing app-server and
+SSH processes and select the current published port. Recovery verifies the exact
+retained container is still running,
 uses current local launch and admission checks, and preserves its workspace and
 Codex history. A healthy app-server is reused. Host-key verification remains
 strict even when the port changes.
+
+OpenSSH runs preparation when connecting to the selected alias or inspecting its
+settings, including `ssh -G`. Spacesuit exits when preparation finishes; OpenSSH
+then connects directly and owns the session. No native Spacesuit process relays
+ordinary SSH traffic. Codex Desktop is an optional SSH client, not a requirement
+for container operation or the server-side recovery described above. The native
+controller required for strong network enforcement has a separate lifetime.
+
+After upgrading, run `spacesuit launch` for an existing environment to refresh its
+generated SSH configuration. An already connected client keeps its current
+session until it disconnects. On Windows, that client must close any old native
+relay before the installer can remove the loaded previous executable.
 
 SSH reconnect does not start a deliberately stopped container or recreate a
 removed one. Run `spacesuit launch` from the project for those operations, adding

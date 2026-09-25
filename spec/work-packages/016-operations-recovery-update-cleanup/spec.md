@@ -5,7 +5,7 @@ title: Operations recovery and cleanup
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-23'
+updated: '2026-09-25'
 modules_touched: [host-control, platform, projections, workspace, codex, radio, backend-docker]
 interfaces_touched: [IFC-CODEX-SESSION-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001, IFC-NETWORK-CONTROL-ENFORCEMENT-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-WORKSPACE-MANAGED-STATE-001]
 requirements_impacted:
@@ -69,7 +69,7 @@ was created, or was already present, in the existing native operation record.
 Preserve reused connections, unrelated projects and legacy declarations whose
 ownership was not recorded. Full removal and automatic retirement share the
 same ownership-aware cleanup. There is no new daemon, command, store or wire
-operation. Read-only commands and dry runs remain read-only. With no native
+operation. Read-only Spacesuit commands and dry runs remain read-only. With no native
 host process running, cleanup occurs at the next activation or SSH reconnect.
 
 The installed Desktop build has no supported external forget operation. Its
@@ -150,7 +150,7 @@ Healthy services are reused. Recovery never stops or replaces running compute,
 starts stopped compute, creates an environment, reads current project YAML,
 copies new authentication, or overrides an existing task. A concurrent stop,
 changed registration, missing compute, or unverified ownership fails closed.
-The existing SSH helper resolves the current host port when Desktop reconnects;
+The finite SSH preparation resolves the current host port when a client reconnects;
 phone reconnection does not depend on a Desktop connection triggering repair.
 
 Native launch registers Remote-only environments with the already enabled
@@ -210,7 +210,7 @@ Accepted package prerequisites remain valid. Full trusted specification
 validation is required before implementation; existing user containers must
 remain running throughout development and verification.
 
-### 2026-09-10 SSH reconnect recovery implementation
+### Owner-approved 2026-09-25 finite SSH preparation
 
 The owner's requested restart correction also owns T009: a Desktop or native
 SSH connection to a running retained default-allow container automatically
@@ -224,19 +224,39 @@ activation; a stopped, removed, or mismatched container is not started or
 recreated by a background SSH reconnect. Restricted connections reuse a current
 native controller; missing admission still requires explicit local launch.
 
-The generated OpenSSH alias invokes one private native `__ssh-connect` helper
-through standard `ProxyCommand`. This is an encrypted SSH byte pipe within the
-existing native client boundary, with no app-server protocol interpretation,
-new listener, resident watchdog, or environment-side process. The selected
-project root, project identity, and named session are encoded in the existing
-owned SSH configuration together with the selected environment ID; connection
-loads current saved project configuration.
-The correction additionally owns `foundation/ssh_connect.rs`, the bounded
-private command registry entry in `commands/mod.rs`, and the existing
-authentication-refresh call site for preserving connection registration.
-Expected additional footprint is one small native connection helper, adjacent
-tests, and existing integration edits. No provider API or storage schema changes
-are required. Recovery without any local client reconnecting is not claimed.
+The owner requires the native Spacesuit executable to finish its command work
+and exit instead of remaining in the SSH transport. The generated OpenSSH alias
+runs a finite `__ssh-prepare` command through `Match exec`, then reads the current
+endpoint from an owned SSH include and connects directly. OpenSSH owns the
+connection; Spacesuit neither forwards its bytes nor stays alive with it. The
+owner explicitly permits the same preparation during SSH settings inspection,
+including `ssh -G`. This does not authorize mutations from read-only Spacesuit
+commands. Preparation failure must prevent use of a stale saved endpoint.
+
+The selected project root, project identity, named session and environment ID
+retain their encoded selector in the owned SSH configuration. Preparation uses
+current saved project configuration and the existing ownership/admission checks.
+The additional include contains only the existing endpoint and SSH options;
+it is published and retired with the owned registration. Normal local launch
+refreshes existing aliases during upgrade. Existing connected sessions are not
+terminated by configuration publication and must close before an old loaded
+native executable can be removed on Windows.
+
+Codex Desktop is an optional client, never a runtime dependency. Default-allow
+environments continue running without it or a native Spacesuit process. T012's
+existing server-side Runtime Controller restores retained services independently
+of client preparation. This correction does not replace that recovery with an
+SSH-triggered prerequisite or claim that ordinary container startup itself
+restores services. The existing native strong-network controller remains required
+only for its accepted restricted-network lifetime.
+
+This bounded correction renames `foundation/ssh_connect.rs` to
+`foundation/ssh_prepare.rs` and owns the existing SSH registration, command/module
+registration, and launch selector references, with adjacent tests and the recovery
+guide. It adds no service, resident proxy, listener, dependency, public interface,
+or state store. One small per-alias SSH include is the only additional runtime
+artifact. Accepted prerequisites remain the basis; trusted specification validation
+precedes implementation and final package checks precede publication.
 
 ### Owner-requested 2026-09-10 client continuity correction
 
@@ -584,6 +604,9 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
+- `FR-HOST-CONTROL-006-OPERATIONS`, `SPEC-HOST-CONTROL-001-OPERATIONS` and
+  `TC-ACC-HOST-CONTROL-001`: finite native SSH preparation, permitted selected
+  settings preparation, direct transport and client-independent runtime recovery.
 - `FR-HOST-CONTROL-004-DURABILITY`, `SPEC-HOST-CONTROL-001-OPERATIONS` and
   `TC-ACC-HOST-CONTROL-001`: include owned native client registration cleanup
   in full removal, with retry and preservation boundaries and explicit Desktop
