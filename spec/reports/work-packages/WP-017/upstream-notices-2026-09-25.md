@@ -79,7 +79,8 @@ The build uses the existing notice tool, small configuration/template/source
 inputs and ordinary source caches. It adds no runtime executable or service.
 Notice files use lossless gzip compression, readable with the base image's
 existing `gzip -cd`. Source checksums apply to decompressed contents. Generated
-notices and upstream source caches remain untracked and out of runtime layers.
+notices remain untracked; only notice outputs enter runtime images, while
+upstream source caches stay in the disposable build stage.
 
 ## Validation and outstanding evidence
 
@@ -130,3 +131,15 @@ OS package notices and corresponding-source disposition remain open: existing
 APK inventories identify 124/26/7 packages in base/Hub/Controller, while original
 SPDX source references do not alone prove complete copyright notices or source
 delivery. H remains incomplete.
+
+The actual base-image SPDX files identify 93 distinct package recipe inputs;
+91 reference `chainguard-dev/stereo`. The selected glibc recipe returns 404
+without supplier access. Of 86 unique recorded HTTPS source downloads, 83
+respond to HEAD with HTTP 200; GCC's mirror returns 404 and the two Info-ZIP
+locations return 403. The recorded GCC upstream Git revision archive and
+SourceForge's alternate download endpoints for Zip/UnZip respond with HTTP
+200. These are availability checks, not source-byte or complete-build-input
+verification. The supplier's [SBOM guidance](https://edu.chainguard.dev/chainguard/containers/security-and-compliance/retrieve-image-sboms/)
+describes source references and mirroring attestations with images. That
+publication work remains with M; unavailable package recipe/notice coverage
+is not silently accepted by this local result.
