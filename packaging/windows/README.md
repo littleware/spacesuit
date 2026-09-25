@@ -7,7 +7,7 @@ x64 ZIP plus its SHA-256 file and release manifest.
 Packaging also requires `cargo-about` 0.9.2:
 
 ```powershell
-cargo install cargo-about --version 0.9.2 --locked
+cargo install cargo-about --version 0.9.2 --locked --features cli
 ```
 
 The archive includes `THIRD_PARTY_NOTICES.txt`, with the locked workspace's

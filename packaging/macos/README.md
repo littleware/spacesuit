@@ -11,7 +11,7 @@ creates an ownership manifest or installs an executable.
 Install the packaging-only notice tool before assembly:
 
 ```bash
-cargo install cargo-about --version 0.9.2 --locked
+cargo install cargo-about --version 0.9.2 --locked --features cli
 ```
 
 The DMG includes `THIRD_PARTY_NOTICES.txt`, with the locked workspace's

@@ -66,7 +66,7 @@ PY
 )
 [[ ! -e $output ]] || fail 'the package output directory must not already exist'
 [[ $(cargo about --version 2>/dev/null) == 'cargo-about 0.9.2' ]] ||
-  fail 'packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked'
+  fail 'packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked --features cli'
 rust_notices="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
 [[ -s $rust_notices ]] || fail 'the selected Rust toolchain is missing its library attributions'
 

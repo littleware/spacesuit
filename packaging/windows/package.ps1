@@ -19,7 +19,7 @@ if (Test-Path -LiteralPath $output) {
 }
 $noticeTool = cargo about --version 2>$null
 if ($LASTEXITCODE -ne 0 -or $noticeTool -ne 'cargo-about 0.9.2') {
-    throw 'Packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked.'
+    throw 'Packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked --features cli.'
 }
 $rustRoot = rustc --print sysroot
 if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain discovery failed.' }
