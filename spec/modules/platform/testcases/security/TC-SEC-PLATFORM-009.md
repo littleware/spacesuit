@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-25'
 level: security
 verifies: [CTRL-SEC-009, FR-CODEX-001-PAIR, FR-ENVIRONMENT-004-BUILD, FR-PLATFORM-003-RELEASE, NFR-PLATFORM-SEC-002]
 spec_refs: [SPEC-CODEX-001-SESSION, SPEC-ENVIRONMENT-001-DEFINITION, SPEC-PLATFORM-001-RELEASE]
@@ -60,6 +60,10 @@ automated_by: []
    source inputs. Missing vendor coverage remains an incomplete release check;
    image builds must not copy license-generation tools or source caches into
    the runtime payload.
+   When notices are compressed, compare their decompressed bytes with the
+   selected supplier files and prove that the image user can read them with
+   the existing tools. Preserve supplier author/license declarations when no
+   separate license file exists; do not invent copyright holders or dates.
 
 ## Expected results
 

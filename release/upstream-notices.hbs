@@ -1,0 +1,53 @@
+Third-party dependency inventory and notices
+
+Generated from the selected upstream Cargo manifest and lockfile for the Linux
+image targets. Build dependencies are included; this is an attribution superset.
+The exact Cargo source identity and supplier repository are recorded below.
+Native libraries and resources have separate original supplier notices.
+
+Dependency inventory
+====================
+{{#each crates}}
+{{package.name}} {{package.version}}
+Declared license: {{package.license}}
+{{#if package.source}}Cargo source: {{package.source}}{{else}}Source: selected upstream workspace{{/if}}
+{{#if package.repository}}Repository: {{package.repository}}{{/if}}
+{{#if package.authors}}Declared authors:{{#each package.authors}} {{this}};{{/each}}{{/if}}
+{{/each}}
+
+License and attribution texts
+=============================
+{{#each licenses}}
+-------------------------------------------------------------------------------
+{{name}} ({{id}})
+Used by:{{#each used_by}} {{crate.name}} {{crate.version}};{{/each}}
+
+{{{text}}}
+{{/each}}
+
+MIT terms for source metadata declarations
+==========================================
+When debugserver-types or deno_core_icudata appears in the inventory, its
+selected source publishes an MIT declaration and authors in Cargo.toml,
+reproduced above. Those sources have no separate license file or copyright
+notice. These are standard MIT permission terms, not an invented supplier
+copyright statement. The ICU data and Debug Adapter Protocol schema have
+separate supplier attribution files where those components are present.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
