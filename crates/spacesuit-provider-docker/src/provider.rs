@@ -6122,12 +6122,18 @@ done
         &mut self,
         resources: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
-        let mut outcome = self.container_exec_slice(
-            resources,
+        let mut outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
             "root",
-            &["/bin/sh", "-c", CODEX_QUIESCENCE_SCRIPT],
-            false,
-        )?;
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            CODEX_QUIESCENCE_SCRIPT,
+        ]))?;
         let quiescent = match outcome.exit_code {
             Some(0) => true,
             Some(75) => false,
@@ -15922,6 +15928,38 @@ mod tests {
                 .unwrap();
             assert_eq!(output.status.code(), Some(expected), "{processes:?}");
             assert!(output.stdout.is_empty());
+        }
+    }
+
+    // TC-CON-CODEX-001: a busy runtime is an ordinary deferral, not a provider failure.
+    #[test]
+    fn codex_quiescence_distinguishes_busy_from_failed_observations() {
+        struct GuardResult(Option<i32>);
+        impl CommandRunner for GuardResult {
+            fn run(&mut self, _: &[String]) -> Result<CommandOutput, ()> {
+                Ok(CommandOutput {
+                    exit_code: self.0,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let target = DockerTarget::new_for_host_endpoint(
+            DockerProduct::DockerDesktop,
+            "desktop-linux",
+            DockerEndpointKind::WindowsNamedPipe,
+        )
+        .unwrap();
+        let resources = recorded_resources().0;
+        for exit in [Some(0), Some(75), Some(1), None] {
+            let mut provider =
+                DockerFoundationProvider::with_runner(target.clone(), Box::new(GuardResult(exit)));
+            let result = provider.codex_runtime_is_quiescent_owned(&resources);
+            match exit {
+                Some(0) => assert!(result.unwrap()),
+                Some(75) => assert!(!result.unwrap()),
+                _ => assert!(result.is_err()),
+            }
         }
     }
 
