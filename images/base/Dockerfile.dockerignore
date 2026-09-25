@@ -1,6 +1,10 @@
 **
 !Cargo.toml
 !Cargo.lock
+!LICENSE
+!release/
+!release/about.toml
+!release/third-party-notices.hbs
 !crates/
 !crates/**
 !images/

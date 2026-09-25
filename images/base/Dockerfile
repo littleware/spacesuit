@@ -18,9 +18,23 @@ RUN rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
 
 FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS agent-session-builder
 
+RUN CARGO_BUILD_JOBS=2 cargo install cargo-about --version 0.9.2 --locked --features cli
+
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY LICENSE ./
+COPY release/about.toml release/third-party-notices.hbs ./release/
+
+RUN install -d -m 0755 /notices/spacesuit \
+    && cargo about generate --workspace --all-features --locked --fail \
+        --config release/about.toml --output-file /notices/spacesuit/THIRD_PARTY_NOTICES.txt \
+        release/third-party-notices.hbs \
+    && test -s /notices/spacesuit/THIRD_PARTY_NOTICES.txt \
+    && ! grep -Fq '<copyright holders>' /notices/spacesuit/THIRD_PARTY_NOTICES.txt \
+    && cp LICENSE /notices/spacesuit/LICENSE \
+    && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/spacesuit/RUST_LIBRARY_LICENSES.html \
+    && chmod 0444 /notices/spacesuit/*
 
 RUN CARGO_PROFILE_RELEASE_PANIC=abort \
     CARGO_PROFILE_RELEASE_STRIP=symbols \
@@ -108,6 +122,21 @@ RUN set -eux; \
         '.assets | map(select(.name == $name)) | if length == 1 then .[0].digest | strings | select(test("^sha256:[0-9a-f]{64}$")) else empty end' \
         /tmp/spacesuit-codex-release.json)"; \
     test "$package_url" = "https://github.com/openai/codex/releases/download/${codex_tag}/${package_name}"; \
+    codex_source="$(curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
+        "https://api.github.com/repos/openai/codex/commits/${codex_tag}" \
+        | jq -er '.sha | strings | select(test("^[0-9a-f]{40}$"))')"; \
+    for notice in LICENSE NOTICE codex-rs/vendor/bubblewrap/LICENSE third_party/wezterm/LICENSE; do \
+        destination="/usr/share/licenses/codex/${notice}"; \
+        install -d -m 0755 "$(dirname "$destination")"; \
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
+            --output "$destination" "https://raw.githubusercontent.com/openai/codex/${codex_source}/${notice}"; \
+        test -s "$destination"; \
+        chmod 0444 "$destination"; \
+    done; \
+    jq -n --arg release "$codex_tag" --arg source "$codex_source" --arg package_digest "$package_digest" \
+        '{release: $release, sourceCommit: $source, packageDigest: $package_digest, source: ("https://github.com/openai/codex/tree/" + $source), scope: "Original project, Bubblewrap and vendored WezTerm notices. Voice notices and source references remain in codex-resources/voice when present. This is not a complete transitive dependency inventory."}' \
+        > /usr/share/licenses/codex/SOURCE.json; \
+    chmod 0444 /usr/share/licenses/codex/SOURCE.json; \
     curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
         --output /tmp/codex-package.tar.gz "$package_url"; \
     echo "${package_digest#sha256:}  /tmp/codex-package.tar.gz" | sha256sum --check --strict; \
@@ -218,6 +247,7 @@ COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/loc
 COPY --from=helper-builder --chmod=0555 /spacesuit-context-injector /usr/local/bin/spacesuit-context-injector
 COPY --from=helper-builder --chmod=0555 /spacesuit-codex-commit-attribution-hook /usr/local/bin/spacesuit-codex-commit-attribution-hook
 COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-agent-session /usr/local/bin/spacesuit-agent-session
+COPY --from=agent-session-builder /notices/ /usr/share/licenses/
 
 RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
     && ln -s /opt/spacesuit/codex-package/codex-path/rg /usr/local/bin/rg \
