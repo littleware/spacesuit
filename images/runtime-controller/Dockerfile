@@ -12,12 +12,12 @@ RUN install -d -m 0755 /tmp/docker-cli-source \
     && cd /tmp/docker-cli-source \
     && find . -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' \) \
         -exec cp --parents '{}' /notices/docker-cli/ \; \
-    && cp go.mod vendor/modules.txt /notices/docker-cli/ \
+    && cp vendor.mod vendor.sum vendor/modules.txt /notices/docker-cli/ \
     && printf '%s\n' \
         'Docker CLI 29.8.1; commit 4a63305d74332de5ceba7fcbccbc3cbb7412f5ba; Go 1.26.8.' \
         'Source: https://github.com/docker/cli/tree/4a63305d74332de5ceba7fcbccbc3cbb7412f5ba' \
         'Go source: https://github.com/golang/go/tree/go1.26.8' \
-        'Original source/vendor notices are preserved. go.mod and modules.txt describe a vendor superset; not every module is linked into the CLI.' \
+        'Original source/vendor notices are preserved. vendor.mod, vendor.sum and modules.txt describe a vendor superset; not every module is linked into the CLI.' \
         > /notices/docker-cli/SOURCE.txt \
     && find /notices/docker-cli -type d -exec chmod 0755 '{}' + \
     && find /notices/docker-cli -type f -exec chmod 0444 '{}' + \
