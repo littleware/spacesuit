@@ -17,6 +17,16 @@ if ($sourceStatus) {
 if (Test-Path -LiteralPath $output) {
     throw 'The package output directory must not already exist.'
 }
+$noticeTool = cargo about --version 2>$null
+if ($LASTEXITCODE -ne 0 -or $noticeTool -ne 'cargo-about 0.9.2') {
+    throw 'Packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked.'
+}
+$rustRoot = rustc --print sysroot
+if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain discovery failed.' }
+$rustNotices = Join-Path $rustRoot.Trim() 'share/doc/rust/COPYRIGHT-library.html'
+if (-not (Test-Path -LiteralPath $rustNotices -PathType Leaf)) {
+    throw 'The selected Rust toolchain is missing its library attributions.'
+}
 $metadata = cargo metadata --manifest-path (Join-Path $repository 'Cargo.toml') --no-deps --format-version 1 |
     ConvertFrom-Json -Depth 20
 if ($LASTEXITCODE -ne 0) {
@@ -27,6 +37,21 @@ $revision = git -C $repository rev-parse HEAD
 if ($LASTEXITCODE -ne 0) {
     throw 'Git revision discovery failed.'
 }
+
+$name = "spacesuit-$version-windows-x86_64"
+$root = Join-Path $output $name
+$payload = Join-Path $root 'payload'
+New-Item -ItemType Directory -Path $payload | Out-Null
+$notices = Join-Path $root 'THIRD_PARTY_NOTICES.txt'
+cargo about generate --manifest-path (Join-Path $repository 'Cargo.toml') --workspace --all-features --locked --fail `
+    --config (Join-Path $repository 'release/about.toml') --output-file $notices `
+    (Join-Path $repository 'release/third-party-notices.hbs')
+if ($LASTEXITCODE -ne 0) { throw 'Dependency notice generation failed.' }
+$noticeText = Get-Content -LiteralPath $notices -Raw -Encoding utf8
+if ([string]::IsNullOrWhiteSpace($noticeText) -or $noticeText.Contains('<copyright holders>')) {
+    throw 'Dependency notices are empty or contain unresolved copyright attributions.'
+}
+Copy-Item -LiteralPath $rustNotices -Destination (Join-Path $root 'RUST_LIBRARY_LICENSES.html')
 
 $priorSourceRevision = $env:SPACESUIT_SOURCE_REVISION
 $priorBuildId = $env:SPACESUIT_BUILD_ID
@@ -43,11 +68,6 @@ finally {
     $env:SPACESUIT_BUILD_ID = $priorBuildId
 }
 
-$name = "spacesuit-$version-windows-x86_64"
-$root = Join-Path $output $name
-$payload = Join-Path $root 'payload'
-New-Item -ItemType Directory -Path $payload | Out-Null
-
 $binary = Join-Path $repository 'target\release\spacesuit.exe'
 $setup = Join-Path $repository 'target\release\spacesuit-setup.exe'
 Copy-Item -LiteralPath $binary -Destination (Join-Path $payload 'spacesuit.exe')
@@ -61,6 +81,8 @@ if ($LASTEXITCODE -ne 0) {
 
 $artifacts = @(
     'LICENSE'
+    'THIRD_PARTY_NOTICES.txt'
+    'RUST_LIBRARY_LICENSES.html'
     'spacesuit-setup.exe'
     'payload/spacesuit.exe'
     'payload/spacesuit.ps1'

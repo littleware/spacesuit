@@ -1,0 +1,31 @@
+Spacesuit third-party notices
+
+This inventory covers the locked Rust workspace across the supported native
+Windows/macOS and Linux image targets, including build dependencies. It is a
+superset; not every listed dependency is linked into every executable.
+Spacesuit itself is provided under the accompanying Apache-2.0 LICENSE.
+Rust standard-library attributions are in RUST_LIBRARY_LICENSES.html.
+
+The third-party sources are unmodified and available from the exact-version
+source archive links below. option-ext is provided under MPL-2.0; its source
+remains available under that license. Other components retain their own terms.
+These notices do not cover the separately distributed container OS packages,
+official Codex package or Docker CLI.
+
+Dependency inventory
+====================
+{{#each crates}}{{#if package.source}}
+{{package.name}} {{package.version}}
+Declared license: {{package.license}}
+Source: https://crates.io/api/v1/crates/{{package.name}}/{{package.version}}/download
+{{/if}}{{/each}}
+
+License and attribution texts
+=============================
+{{#each licenses}}
+-------------------------------------------------------------------------------
+{{name}} ({{id}})
+Used by:{{#each used_by}} {{crate.name}} {{crate.version}};{{/each}}
+
+{{{text}}}
+{{/each}}

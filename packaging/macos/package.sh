@@ -65,6 +65,10 @@ print(os.path.abspath(sys.argv[1]))
 PY
 )
 [[ ! -e $output ]] || fail 'the package output directory must not already exist'
+[[ $(cargo about --version 2>/dev/null) == 'cargo-about 0.9.2' ]] ||
+  fail 'packaging requires cargo-about 0.9.2; run cargo install cargo-about --version 0.9.2 --locked'
+rust_notices="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
+[[ -s $rust_notices ]] || fail 'the selected Rust toolchain is missing its library attributions'
 
 version=$(cargo metadata --manifest-path "$repository/Cargo.toml" --no-deps --format-version 1 |
   python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "spacesuit-cli"))')
@@ -94,6 +98,16 @@ name="spacesuit-$version-macos-$architecture$suffix"
 root="$output/$name"
 payload="$root/payload"
 mkdir -p "$payload"
+
+cargo about generate --manifest-path "$repository/Cargo.toml" --workspace --all-features --locked --fail \
+  --config "$repository/release/about.toml" --output-file "$root/THIRD_PARTY_NOTICES.txt" \
+  "$repository/release/third-party-notices.hbs" || fail 'dependency notice generation failed'
+[[ -s $root/THIRD_PARTY_NOTICES.txt ]] || fail 'dependency notices are empty'
+if grep -Fq '<copyright holders>' "$root/THIRD_PARTY_NOTICES.txt"; then
+  fail 'dependency notices contain unresolved copyright attributions'
+fi
+cp "$rust_notices" "$root/RUST_LIBRARY_LICENSES.html"
+chmod 0644 "$root/THIRD_PARTY_NOTICES.txt" "$root/RUST_LIBRARY_LICENSES.html"
 
 SPACESUIT_SOURCE_REVISION=$revision \
 SPACESUIT_BUILD_ID="release-$version-${revision:0:12}" \
@@ -167,6 +181,8 @@ import os
 root = os.environ["PACKAGE_ROOT"]
 paths = [
     "LICENSE",
+    "THIRD_PARTY_NOTICES.txt",
+    "RUST_LIBRARY_LICENSES.html",
     "spacesuit-setup",
     "payload/spacesuit",
     "payload/spacesuit.bash",
