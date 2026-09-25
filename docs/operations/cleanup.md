@@ -106,6 +106,29 @@ Dedicated workspace and Codex-session state, durable service/engine state, and
 Radio durable state are not ordinary garbage. Cleanup never crosses from one
 independently owned environment into another.
 
+## Codex Desktop connections
+
+Full environment removal retires the generated SSH alias and any Desktop setup
+declaration that Spacesuit owns. When a container was deleted outside
+Spacesuit, the next native activation or SSH reconnect can retire these after
+confirming the recorded container is absent. Ordinary stop retains them.
+
+Codex Desktop keeps a separate saved connection after importing that
+declaration. Its setup importer cannot remove that saved entry. To finish
+cleanup in Desktop:
+
+1. Open **Settings > Connections > SSH** and locate the removed environment.
+2. Choose **Delete** for that entry. Wait for each deletion to finish before
+   deleting another; Desktop can disable Delete while a deletion is ongoing.
+3. Check that the connection and its obsolete project entry are gone. Keep
+   connections for environments you still use.
+
+Turning a connection slider off stops reconnection but keeps the saved entry.
+If a project remains, remove that saved project through Desktop too. Removing
+only a Desktop entry while the Spacesuit setup declaration still exists can
+allow a later import to add it again. Complete the Spacesuit cleanup first.
+Automatic removal from Desktop's saved list remains an upstream limitation.
+
 ## Radio cleanup
 
 Radio lifecycle actions intentionally differ:

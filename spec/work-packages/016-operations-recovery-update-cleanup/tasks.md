@@ -253,9 +253,10 @@ plan_ref: spec/work-packages/016-operations-recovery-update-cleanup/plan.md
   1. Validate this bounded owner-requested correction against accepted prerequisites before implementation.
   2. Retire the exact native SSH alias and Desktop setup declaration in the existing full-removal finalization, preserving retry ownership evidence until both steps succeed.
   3. Verify default/named isolation, already absent compute, repeated/interrupted cleanup, other aliases and options, unsafe/mismatched input, and retention during stop/component removal/dry run.
-  4. Complete package checks, document manual Desktop cache cleanup and the unresolved upstream pin limitation, and record concise evidence.
+  4. Complete package checks, document manual Desktop cache cleanup and the unresolved upstream pin limitation, and record concise evidence. Wait for each Desktop deletion to finish before deleting another; switching a connection off alone does not remove it. A live test that imports a Desktop entry must verify its removal separately or report that cleanup as pending.
 - Definition of done:
   - Full removal does not leave the selected environment's owned setup declarations behind; partial failure remains retryable. Previously imported Desktop entries are not falsely reported removed.
+- Follow-up evidence: [September 25 Desktop saved-entry finding and manual cleanup](../../reports/work-packages/WP-016/result.md#desktop-saved-entry-cleanup-follow-up-2026-09-25). Native file retirement and subsequent manual Desktop removal passed; automatic removal of imported Desktop entries remains unsupported.
 
 ## Task list
 

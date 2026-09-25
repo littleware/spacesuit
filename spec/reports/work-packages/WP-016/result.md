@@ -297,3 +297,31 @@ The isolated test uses a synthetic authentication file and makes no model call
 or Desktop registration. Installed-executable qualification is consolidated
 with the remaining Workspace policy fix. Physical Mac replay remains unproven
 here and must use the final build.
+
+## Desktop saved-entry cleanup follow-up (2026-09-25)
+
+The owner found seven imported test connections still saved in Codex Desktop
+26.917.6896.0 after the test containers, generated SSH aliases and setup
+declarations were removed. The owner clarified that Delete was disabled while
+another deletion was ongoing. The owner turned the connections off and then
+deleted all seven. Disabling a connection alone does not delete its entry.
+
+Read-only native inspection found only the active user environment's SSH alias
+and setup declaration. The seven saved test entries had auto-connect disabled,
+and no test SSH or Spacesuit process was running. The user environment's
+existing SSH connection remained active. The diagnostic commands modified no
+configuration or private Desktop state.
+
+The existing cleanup implementation removes owned source registrations. The
+installed Desktop setup importer is additive and provides no supported
+external saved-entry removal operation. These are separate outcomes: native
+registration retirement passes, but automatic cleanup of imported Desktop
+connections remains unsupported. After the owner's manual Delete, read-only
+verification found zero saved test connections, zero enabled test connections,
+and the original user connection still saved and active. Its container identity
+and start time were unchanged. The immediate test-connection cleanup is complete.
+
+The cleanup guide now states the complete manual sequence. Future live tests
+that import a Desktop entry must verify that entry's removal separately or
+report it as pending. This documentation correction adds no runtime behavior
+and does not claim automatic removal of saved Desktop entries.
