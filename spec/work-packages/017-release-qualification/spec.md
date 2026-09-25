@@ -506,6 +506,9 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
+- `TC-SEC-PLATFORM-009`: add the direct native notice presence, attribution,
+  manifest-binding and missing-input checks for checkpoint H.
+
 - WP-017 and its registry now name the already-required WP-021/G10 release
   dependency and current candidate-only pipeline correction. No product
   requirement or interface shape changes.
