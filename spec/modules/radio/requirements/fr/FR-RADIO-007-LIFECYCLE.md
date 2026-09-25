@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-08'
+updated: '2026-09-24'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-006, HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PERF-002, NFR-PLATFORM-REL-003]
@@ -34,17 +34,16 @@ status, route fencing, and bounded lifecycle administration SHALL remain
 responsive when any live external I/O boundary stalls. This isolation SHALL
 add no service, process, broker, or store.
 
-An admitted owner-directed remote retained Stop or separately confirmed Delete
-SHALL hold new and queued
-Radio work on its exact environment route, automatically interrupt exact
-active turns within that attempt's authority, and drain authoritative events
-before worker quiescence and Controller compute mutation. Sending an
-interrupt or clearing local state SHALL not establish saved state or
-quiescence. Unconfirmed settlement SHALL remain visibly pending or failed.
-This authority belongs only to the exact admitted remote Stop or separately
-confirmed Delete; generic route
-unavailability, Restart, local stop and recovery SHALL not acquire automatic
-interrupt authority from it.
+An admitted owner-directed retained Stop or separately confirmed Delete SHALL
+fence new and queued Radio work on its exact route and release its live Hub
+services before compute mutation. The live worker SHALL acknowledge its actual
+in-flight I/O boundary. Task completion, native Idle, per-task interruption,
+pending-request resolution and provider delivery SHALL NOT be preconditions.
+The runtime's normal shutdown terminates remaining work. Active, archived,
+deleted and unavailable tasks SHALL NOT block teardown. Retained Stop preserves
+saved data and durable Radio state without claiming unfinished work completed.
+Delete removes only separately confirmed data. Current authority, exact
+ownership and uncertain-command non-replay remain required.
 
 Ordinary Spacesuit operation SHALL remain daemonless and unaffected when Radio
 is disabled. Remote lifecycle capability SHALL be separately provisioned and
@@ -96,7 +95,7 @@ And it reports the exact unavailable route instead of dispatching or polling for
 
 An explicitly admitted lifecycle event remains limited to its existing exact
 authority. In particular, a fresh authorized owner Stop after a terminal
-failed Stop may start a new drain; the unavailable route alone grants none.
+failed Stop may start a new teardown attempt; the unavailable route alone grants none.
 
 ### AC-5: No environment has no local downstream work
 
@@ -107,20 +106,19 @@ Then its push-driven Socket Mode connection remains available
 And it performs no history read environment-session app-server or Runtime Controller call
 ```
 
-### AC-6: Remote retained Stop interrupts and proves settlement
+### AC-6: Stop cancels unfinished work without task settlement
 
 ```gherkin
-Given the current registered owner admits remote retained Stop for an exact authorized environment
-And that environment has active turns and held queued or authorized Radio work
-When the Hub fences the route unavailable
-Then it issues at most one durable exact-turn interrupt attempt per attached thread for that Stop
-And it starts no queued or new turn and dispatches no other held control or attachment acquisition
-And reconnect preserves the frozen target and never replays an interrupt already dispatched with uncertain outcome
-And fresh exact upstream idle state without an in-progress turn and synchronized drained Radio state must prove quiescence before Controller compute mutation
-And an interrupt acknowledgement cached idle display or locally synthesized terminal state alone cannot prove quiescence
-And pending Stop is visible and prevents another Stop or Restart from being admitted for that environment
+Given the current registered owner admits retained Stop for an exact authorized environment
+And it has active archived deleted or unavailable tasks and held Radio work
+When the Hub fences the route unavailable and its live worker releases route I/O
+Then the Controller may stop compute without reading or resuming tasks or waiting for their completion
+And runtime shutdown terminates remaining processes without awaiting approvals or provider deliveries
+And saved files history queued work and durable uncertainty remain retained
+And no task is falsely marked completed and no uncertain command is replayed
+And pending Stop is visible until the runtime operation succeeds or fails
 And a terminal failed Stop permits a fresh authorized owner Stop without reopening ordinary work
-And any held targeted control requires full current route generation turn and writer-fence validation before later dispatch
+And held targeted controls require current target and route validation before later dispatch
 ```
 
 ## Data requirements

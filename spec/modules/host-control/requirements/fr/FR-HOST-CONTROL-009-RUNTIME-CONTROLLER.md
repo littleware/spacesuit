@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-29'
-updated: '2026-09-08'
+updated: '2026-09-24'
 derived_from: [HLR-PLATFORM-005, HLR-PLATFORM-008]
 depends_on: [FR-HOST-CONTROL-002-LIFECYCLE, FR-HOST-CONTROL-003-OWNERSHIP, FR-HOST-CONTROL-004-DURABILITY]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -44,12 +44,11 @@ Before a retained stop request reaches the Controller, the Hub SHALL mark the
 exact environment route unavailable and its live worker SHALL quiesce every
 agent/app-server service for that route. A successful local relaunch SHALL
 exact-register the new runtime realization and revalidate Hub route readiness.
-The explicitly requested retained-stop journey MAY interrupt exact active
-Codex turns to reach that boundary rather than wait for natural task completion.
-An interrupt request alone SHALL NOT establish quiescence: authoritative
-interruption/settlement and Hub worker quiescence SHALL precede compute stop.
-If that boundary cannot be verified, the stop SHALL remain visibly pending or
-failed and SHALL NOT claim that compute stopped with state safely retained.
+Owner-directed Stop SHALL terminate unfinished work through normal runtime
+shutdown. It SHALL NOT await native task Idle, completion, approvals, per-task
+interruption or provider delivery. Archived, deleted and unavailable tasks
+SHALL NOT block teardown. Saved files/history and already durable state remain
+retained, without claiming unfinished work completed.
 Full local environment removal SHALL invoke a separate local administration
 deregistration that removes only the exact recorded Controller profile,
 idempotently and under environment/profile generation fences. Deregistration
@@ -124,9 +123,8 @@ The Controller SHALL reserve the exact deletion and freeze its native host
 generation, profile and resource ownership before claim. The worker SHALL
 match existing native records; Delete SHALL neither read current YAML to
 choose resources nor accept a host path or cleanup selector remotely.
-The Hub SHALL prove the same strict quiescence required for Stop before
-dispatch. This separately confirmed Delete MAY interrupt exact active turns
-under the same bounded drain rules. A completed deletion SHALL permanently
+The Hub SHALL fence new work and release actual live-worker route I/O before
+dispatch, independently of task state/history or provider delivery. A completed deletion SHALL permanently
 remove the selected environment's owned workspace and Codex history; it SHALL
 preserve other environments and the project registration. Partial or uncertain
 cleanup SHALL retain its exact intent for reconciliation and SHALL NOT report
@@ -269,7 +267,7 @@ And observe retained stop and eligible default-allow restart remain independent 
 ```gherkin
 Given the current capability supports Delete for one exact registered environment and its native worker is available
 When the owner separately confirms permanent removal of that environment and its workspace and Codex history
-Then the Hub fences and authoritatively drains the exact route before native cleanup starts
+Then the Hub fences the exact route and releases its live I/O before native cleanup without waiting for task completion
 And the Controller and native worker independently verify the frozen generations and resource ownership
 And the common removal flow removes only the selected environment and its exact registrations
 And Deleted requires runtime resources native records and Controller and Hub registrations to be absent

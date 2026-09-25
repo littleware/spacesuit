@@ -206,7 +206,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    presentation appear once in the first message and its existing native
    block card, with the owner mention once and unchanged response controls.
    Verify the same context reaches a file result's existing initial comment.
-   Refresh context before every normal, drain/Stop, recovered-outbox and
+   Refresh context before every normal, drain, recovered-outbox and
    attachment-acquisition delivery batch. Change a title or task status while
    an event is pending: current labels may refresh, but the reason still
    describes the original event. Missing labels are explicitly unavailable;
@@ -342,59 +342,25 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    Prove the Hub uses only `IFC-ENVIRONMENT-RADIO-SESSION-001` for Radio thread
    control and performs no direct Docker/backend exec/attach; no Slack
    pair/bind ceremony participates in any route.
-9. Retained-stop one exact environment through Mission Control with active
-   turns, queued work, Authorized targeted controls and attachment-pending
-   work on its existing attached threads. Prove the route becomes unavailable
-   before any automatic interrupt, and the exact admitted Stop automatically
-   admits at most one durable Interrupt Radio job per attachment. Freeze the
-   first authoritative current active target observed after admission using
-   the existing optional Radio job ID, turn reference/generation, app-server
-   process generation and Radio writer fence; prove a later turn cannot be
-   substituted within that Stop. Verify current core/driver route and Hub
-   lifecycle profile/environment authority before dispatch.
-   Crash or reconnect before dispatch and after it is durably Dispatched;
-   preserve the same command/target, never replay an uncertain dispatch, and
-   never derive replay authority from the replacement connection's binding.
-   Include exact orphan ingress left before Radio-job persistence; preserve
-   its original scope/digest/expiry and fail expired or mismatched recovery
-   instead of purging it through generic ingress reconciliation and creating
-   a fresh automatic attempt.
-   Delay or lose the acknowledgement and independently delay authoritative
-   settlement. A successful interrupt without settlement stays Stop pending;
-   an exact authoritative read can prove settlement even if the acknowledgement
-   was lost. Rejection or an unconfirmed attempt may durably fail; show the
-   failure and permit a fresh currently authorized owner Stop while keeping
-   ordinary work fenced. While pending, show Stop pending and hide/reject a
-   duplicate Stop or conflicting Restart, including an older signed control.
-   Prove the private drain path holds queued, other Authorized and
-   attachment-pending jobs unchanged, starts no new/queued turn, and performs
-   no route-service provider history/ingress poll or attachment acquisition.
-   Process authoritative terminal and pending-request-resolution events and
-   required result/presentation effects through the existing durable outbox
-   boundary, retaining normal provider policy, ordering and delivery retries.
-   Before Controller compute mutation, require fresh exact native thread reads
-   with strict Idle and no in-progress turn, synchronized current
-   attachment/route/core state, no active turn or pending native request and no
-   dispatched/running/cancel-requested Radio work, and the live worker
-   quiescence boundary. Inject cached Idle, NotLoaded, a locally
-   synthesized terminal event, missing core/connection, failed read and changed
-   generation/fence; none may satisfy that proof. Sending or acknowledging an
-   interrupt alone also cannot claim quiescence or saved state.
-   After exact relaunch, test held targeted-control dispatch against changed
-   turn, app-server process generation and Radio fence, plus current
-   core/driver-route mismatches. Compare every persisted target field and
-   validate the exact current route before I/O; reject stale work instead of
-   rebinding it. Prove Restart, generic unavailability and local recovery
-   acquire no automatic interrupt, and unrelated routes continue normally.
-   Let the admitted lifecycle finish or fail. Leave the retained environment
-   unavailable and Socket Mode idle, then prove zero
-   history/environment-session/app-server/Controller work
-   while its provider connection can still receive inspect or an eligible
-   default-allow restart. Fully
-   remove the last environment/profile and prove provider ingress remains
-   available while history and all local downstream call counts stay zero.
-   Relaunch locally and prove exact registration/revalidation precedes
-   readiness and resumption; `spacesuit` exits after each local operation.
+9. Retained-stop one exact environment through Mission Control with active and
+   approval-waiting work, queued/Authorized work and pending delivery. Include
+   archived, deleted and unavailable attached tasks. Prove durable route fencing
+   and actual live-worker I/O release precede Controller compute mutation.
+   Assert no task read/resume, automatic interrupt, file acquisition or provider
+   delivery is required; native Idle and task completion are not preconditions.
+   Delay live I/O and prove local cleanup waits only for that worker boundary,
+   with responsive administration and unrelated routes usable. Test current
+   owner/capability/ownership rejection, visible runtime pending/failure and
+   conflicting lifecycle rejection. Lose a Controller reply and recover the
+   original admitted request/idempotency key without reopening work.
+   Verify runtime shutdown terminates active work without false task success
+   or uncertain-command replay. Relaunch retained data and verify saved
+   files/history and held work remain, with current target/route validation.
+   Repeat separately confirmed Delete with running and already absent compute.
+   Remove only selected data; stale task records cannot block cleanup. After
+   Stop prove zero idle downstream work for the fenced route. Remove the final
+   environment/profile and prove provider ingress remains available with zero
+   local downstream work. Record live Stop/relaunch/Delete separately.
 
 ## Expected results
 
@@ -446,15 +412,11 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   operation may finish against its unavailable route; terminal failed Stop
   permits a fresh authorized owner Stop, and only exact local
   revalidation makes the route ready again.
-- Remote Stop uses one frozen durable interrupt attempt per exact
-  attachment/lifecycle job, holds other work and remains visibly pending until
-  authoritative settlement or a visible terminal failure. Compute cannot stop
-  before strict fresh upstream idle/no-in-progress proof, synchronized
-  route/core state and completed worker drain. Reconnect cannot replay
-  uncertain dispatch, and later held targeted controls fail before I/O when
-  their persisted target or current core/driver route is stale. Pending Stop
-  excludes another Stop/Restart; terminal failure permits a fresh owner Stop
-  without granting general unavailable-route dispatch authority.
+- Stop/Delete release actual Hub route I/O and proceed independently of native
+  task state/history and provider delivery. Runtime shutdown cancels unfinished
+  work. Stop preserves saved data and durable uncertainty; Delete removes only
+  confirmed owned data. Pending describes the runtime operation. Recovery cannot
+  replay uncertain commands or bypass current target/route validation.
 
 ## Test data
 
@@ -497,9 +459,9 @@ With two owned environments in one project, open Delete for one exact
 environment and inspect the separate permanent workspace/Codex-history
 confirmation. Cancel once and prove zero effects. Confirm a fresh valid control;
 prove exact owner/capability/generation checks, visible pending state, no
-conflicting lifecycle admission, exact active-turn interruption and strict
-authoritative quiescence before cleanup. No cached status or local state
-clearing can substitute.
+conflicting lifecycle admission and actual Hub route I/O release before
+cleanup. Active, archived, deleted and unavailable tasks do not delay deletion;
+no task read/resume, completion or provider delivery is required.
 
 Exercise native full removal and assert absence of the selected environment's
 owned runtime/storage, native record, Controller profile, Hub route/threads/

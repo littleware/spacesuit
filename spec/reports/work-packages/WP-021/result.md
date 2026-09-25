@@ -118,15 +118,14 @@ Stop pending. The durable lifecycle job remained at zero Controller cycles,
 and the compute container continued running. Thus G is a real current defect,
 not merely an old unverified observation.
 
-The existing contract requires fresh strict native Idle for every attached
-task. Archived/deleted records cannot provide that proof, and the current
-upstream archive/delete implementation can finish after a shutdown timeout.
-Neither a historical terminal state nor an absent loaded-thread entry proves
-that stronger invariant. No exception, fabricated settlement or journal edit
-has been introduced. The bounded proposal is to preserve live-work draining
-and use normal graceful container shutdown without requiring retired history
-to return to Idle. Owner direction is pending; deleted-task acceptance and G
-remain open.
+The previous contract required fresh native Idle for every attached task.
+The owner approved removing this barrier on September 24 and clarified that
+active work need not finish either. T018 replaces per-task interruption and
+settlement with route fencing, actual Hub worker I/O release and normal runtime
+shutdown. Stop retains saved data; Delete removes only confirmed owned data.
+No task completion or delivery is promised for work cut short by teardown.
+Implementation and live Stop/Delete qualification remain open; no journal reset
+or fabricated settlement has been used.
 
 ## Session reply and command recovery verification (2026-09-24)
 

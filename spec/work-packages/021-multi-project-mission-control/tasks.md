@@ -228,7 +228,7 @@ native qualification. This does not accept the broader T006/T007 gate cells.
 - Change only existing Radio controller.rs, driver.rs, service.rs, hub.rs and
   slack_transport.rs production code, colocated tests and the Slack guide.
   Refresh or clear one
-  bounded private context field before every normal, drain/Stop, recovered and
+  bounded private context field before every normal, drain, recovered and
   acquisition delivery batch using exact current project/attachment and
   core/driver/session/thread/generation/fence authority. Use available current
   project/task labels and the original presentation's reason; missing labels
@@ -378,57 +378,12 @@ native command ID; the proposed protocol amendment awaits owner direction.
     WP-023. Retained stop and full removal have distinct, exact, retry-safe
     outcomes.
 
-#### T005 remote Stop interruption and drain amendment (2026-09-06)
+#### T005 retained lifecycle
 
-The following retained-Stop amendment remains unchanged by registered Fresh;
-Fresh has its own bounded preparation and settlement below.
-
-- Amend only WP-021 spec/plan/tasks, FR-RADIO-007-LIFECYCLE,
-  SPEC-RADIO-001-CORE, SPEC-RADIO-003-MISSION-CONTROL and TC-ACC-RADIO-003.
-  Run focused schema/trace checks while drafting and full canonical validation
-  before source implementation under the existing accepted WP-021 entry gates.
-- Use the existing admitted remote Stop lifecycle and attachment identity to
-  create at most one existing durable Interrupt Radio job per attached thread.
-  Freeze the first authoritative current active target after admission through
-  the existing TargetedControl fields: optional Radio job ID, turn
-  reference/generation, app-server process generation and Radio writer fence.
-  Validate them against current active state, the exact current core/driver
-  route and Hub lifecycle job/environment authority. Persist dispatch
-  before I/O and never replay a Dispatched uncertain command or substitute a
-  new target on reconnect.
-  Recover exact orphan ingress under its original scope/digest/expiry before
-  any Radio-job recreation; skip generic ingress reconciliation on this path
-  and fail expired or mismatched records instead of replacing the attempt.
-- Keep only exact-route recovery, this Stop's interrupt, authoritative-event
-  processing and required terminal/result/outbox drain active while unavailable.
-  Hold queued, other Authorized and attachment-pending jobs unchanged, with no
-  provider history/ingress poll through the route service, attachment
-  acquisition or new/queued turn dispatch. Revalidate every held targeted
-  control's complete persisted target against the current active turn and
-  validate exact current core/driver route, session, app-server, thread, plan,
-  generation and writer-fence authority before later dispatch. Reject drift
-  before I/O; do not invent a historical per-job connection/session/plan
-  snapshot or reuse a refreshed connection to replay uncertain commands.
-- Require a fresh exact native thread read proving strict Idle and no
-  in-progress turn, current attachment/route/core synchronization, terminal
-  and pending-request drain, and live worker acknowledgement before dropping
-  drained services and sending Controller Stop. Cached Idle, NotLoaded,
-  synthesized terminal state, service absence and interrupt acknowledgement
-  alone prove nothing. Preserve normal provider delivery policy and retries
-  after required effects reach the durable outbox boundary.
-- Show Stop pending from the exact pending lifecycle job and hide/reject
-  duplicate Stop or conflicting Restart while it is pending. Successful
-  interrupt without authoritative settlement remains visibly pending under
-  existing bounds; rejected or unconfirmed attempts may durably fail and
-  permit a fresh owner Stop without reopening ordinary work. Add no settlement
-  timer or automatic replay, and grant no interruption authority to Restart,
-  generic unavailability, local stop or recovery.
-- Keep production changes within the six existing Radio source files named
-  in the plan, with focused tests in existing modules and the existing Slack
-  guide. Add no stored field, schema, public interface, dependency, store,
-  service, process or evidence system. Prove all above paths with focused
-  tests, run the package acceptance commands, and record live Slack Stop
-  separately without claiming an unobserved journey passed.
+T018 supersedes the former per-task Stop interruption and settlement mechanism.
+Retain exact lifecycle authority, original-request recovery, route fencing and
+actual live-worker I/O release. Stop/Delete terminate unfinished work through
+the runtime; task status/history and provider delivery cannot block teardown.
 
 ### T006 - Prove recovery and strong-network separation
 
@@ -882,3 +837,24 @@ single fixture retained for G. PR 141 is merged; final trusted review passes,
 and the consolidated hosted Mac run passes 1,138 tests on each architecture.
 T017/checkpoint E's bounded behavior and review are complete. G and owner-
 deferred physical mobile remain separate; no aggregate gate is accepted.
+
+### T018 - Stop and delete without waiting for task completion
+
+- Depends on: [T007, T017]
+- Impacts:
+  - Requirements: [FR-RADIO-007-LIFECYCLE, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003]
+  - Specs: [SPEC-RADIO-001-CORE, SPEC-RADIO-003-MISSION-CONTROL, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-ACC-RADIO-003, TC-CON-HOST-CONTROL-002]
+- Steps:
+  1. Validate the owner-approved teardown amendment.
+  2. Remove per-task Stop barriers, preserving current authority, actual worker
+     I/O release and durable recovery.
+  3. Test active/retired/unavailable tasks, provider outage, authority, retained
+     relaunch and selected Delete; complete package acceptance checks.
+  4. Qualify live Stop/relaunch/Delete on the owned fixture and remove it;
+     record concise evidence and complete review.
+- Definition of done:
+  - Stop/Delete reaches runtime shutdown without awaiting task completion or
+    delivery. Stop retains saved data, Delete cleanup converges and unrelated
+    work remains intact. No uncertain command is replayed.

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-08'
+updated: '2026-09-24'
 version: 3.0.0
 provided_by:
   module: host-control
@@ -127,14 +127,14 @@ selection and of retained restart support.
 
 The Hub freezes its normal signed owner/environment lifecycle correlation and
 requires a separate permanent-deletion confirmation. It marks the route
-unavailable and proves the existing strict Stop interruption/drain/quiescence
-boundary before sending Delete for running compute. For already stopped or
-absent compute, a fresh exact Controller/provider observation must instead
-prove no running owned compute, and the live Hub worker must acknowledge no
-in-flight route work before cleanup. Cached display state or service absence
-alone is insufficient. This Delete-only boundary makes no retained-history
-promise and does not alter Stop's authoritative settlement requirement.
-No arbitrary interruption authority follows
+unavailable and releases actual live-worker route I/O before sending Delete,
+whether compute runs or is absent. Task read/resume, native Idle, per-task
+interruption, approval resolution and provider delivery are not preconditions.
+Runtime shutdown terminates unfinished work. Exact Controller/native resource
+ownership remains mandatory. This owner-approved 2026-09-24 caller-precondition
+simplification changes no v3 request, receipt, capability or stored format;
+older callers may still wait before sending the same request.
+No arbitrary teardown authority follows
 from generic unavailability. The Controller serializes Delete with all other
 mutations. Its existing pending record freezes the complete request/digest,
 selected host generation, profile identity and immutable resource-set

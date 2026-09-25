@@ -34,6 +34,13 @@ security_sensitive: true
 
 # Feature specification: Radio control plane and multi-project Mission Control
 
+The owner approved checkpoint G's Stop/Delete simplification on 2026-09-24:
+teardown cancels unfinished work through runtime shutdown, without waiting for
+task completion, approvals or delivery. T018 removes automatic per-task
+interruption/Idle proof while retaining actual Hub I/O release, exact authority,
+saved Stop data, selected Delete cleanup and uncertain-command non-replay under
+the existing accepted entry gates.
+
 The owner approved checkpoint E's bounded session/reply recovery correction on
 2026-09-24. Given a successful app-server send after sustained polling/output,
 when its reply is polled, then no cumulative session allowance may prevent the
@@ -314,23 +321,14 @@ This reuses existing projection versioning and adds no credential store.
   accept an exact inspect event, or an eligible default-allow restart event,
   without idle polling. After terminal failure of a remote Stop it may accept
   a fresh currently authorized owner Stop without reopening ordinary work.
-- Before either local or remote retained stop mutates compute, mark the exact
-  Hub environment route unavailable and wait for its live worker to quiesce.
-  The bounded 2026-09-06 remote-Stop amendment implements the owner's
-  clarification by automatically interrupting exact active work through the
-  existing admitted lifecycle and durable command records. Hold queued work,
-  other Authorized controls and attachment acquisition while authoritative
-  events and required presentations drain. Fresh exact upstream Idle with no
-  in-progress turn, synchronized route/core state and the worker boundary
-  prove quiescence; an interrupt send, acknowledgement or cached display does
-  not. Show Stop pending until proven settlement or an explicit failure.
-  Freeze at most one automatic interrupt target per Stop and attachment;
-  never replay a dispatched uncertain interrupt after reconnect. Before any
-  held targeted control later dispatches, compare all its persisted target
-  fields with the active turn and validate the exact current core/driver route,
-  session, app-server, thread, plan, generations and writer fence. This
-  increment grants no automatic interruption authority to Restart, generic
-  unavailability, local stop or recovery and adds no stored field or interface.
+- Before local or remote Stop/Delete mutates compute, fence the exact Hub
+  route and release its live worker's current I/O/services. Runtime shutdown
+  terminates unfinished work; task Idle/completion, per-task interrupts,
+  approvals and Slack deliveries are not preconditions. Active, archived,
+  deleted and unavailable tasks cannot block teardown. Preserve saved Stop
+  data and exact selected-data Delete cleanup, without false task success or
+  uncertain-command replay. Held controls require current target/route
+  validation. Pending reflects the actual runtime operation.
   A successful local relaunch exact-registers and revalidates the route before
   work resumes.
 - Make full local environment removal cascade through the exact environment's
@@ -451,13 +449,11 @@ Given one locally launched Radio environment has an exact Hub route and optional
 When the owner stops that environment
 Then the route becomes unavailable before compute stops
 And host control waits until the Hub live worker has ceased work for that route
-When the admitted stop is a remote retained Stop with active turns
-Then the Hub freezes and durably interrupts each exact current active target at most once for that Stop and attachment
-And it holds new queued authorized and attachment-pending work while draining authoritative events and required presentations
-And a fresh exact upstream read proves Idle without an in-progress turn before the synchronized core and worker boundary permit Controller stop
-And Stop pending is visible and another Stop or Restart cannot be admitted while it remains pending
-And lost acknowledgement reconnect cached Idle or locally synthesized failure cannot cause replay or establish settlement
-And a terminal failed Stop leaves the route unavailable and permits a fresh owner Stop under current authority
+And runtime shutdown terminates active work without awaiting task completion approvals or provider delivery
+And archived deleted or unavailable tasks cannot block teardown
+And queued work and saved data remain retained without false task success or uncertain-command replay
+And Stop pending describes the runtime operation and excludes conflicting lifecycle admission
+And terminal failure leaves the route fenced and permits a fresh authorized owner attempt
 When the owner successfully relaunches the same retained environment
 Then local launch exact-registers and revalidates its current generations before Radio work resumes
 When the owner instead confirms full removal of the environment
@@ -619,23 +615,15 @@ trusted canonical validation and required image/package checks. Record actual
 Slack Web and native iPhone creation/first-message journeys separately from
 unit tests and the prototype. No unobserved native journey is passed.
 
-The bounded remote-Stop amendment must pass full canonical validation before
-source implementation. Prove active work is automatically interrupted once
-per exact attachment and admitted Stop, with a frozen authoritative target,
-durable dispatch and no replay after uncertain reconnect. Prove queued work,
-other Authorized controls and attachment acquisition remain held, and every
-held targeted control receives complete target/current-route revalidation
-before any later dispatch. Test terminal and pending-request event drain, required result and
-outbox persistence, fresh exact native Idle with no in-progress turn, current
-route/core synchronization and worker acknowledgement before Controller stop.
-Cached Idle, NotLoaded, synthesized failure, missing connection/core, changed
-generation/fence and interrupt acknowledgement alone cannot pass that proof.
-Verify visible Stop pending, duplicate/conflicting lifecycle rejection, failed
-Stop with fresh owner retry, Restart without automatic interruption, and
-unrelated-route continuity. Record the live Slack environment Stop journey
-separately from deterministic tests; keep any unobserved cell explicitly open.
-Reuse existing bounds and lifecycle/Radio job records without a stored field,
-schema, interface, timer, service or store addition.
+The owner-approved Stop/Delete amendment must pass full canonical validation
+before implementation. Prove current authority, durable route fencing and
+actual live-worker I/O release before runtime shutdown. Active, approval-waiting,
+archived, deleted and unavailable tasks and pending output cannot block teardown
+or require task read/resume/interrupt. Verify retained data, uncertain-command
+non-replay, conflicting admission, original-request recovery and unrelated-route
+continuity. Test running/absent compute deletion and retained relaunch. Record
+live Slack Stop/relaunch/Delete separately. Remove obsolete automatic-Stop code
+and tests; add no service, store, schema, dependency, wire field or timer.
 
 The bounded project-notification amendment must pass full canonical validation
 before source implementation. Verify the three native selections, default and
@@ -784,14 +772,13 @@ single WP-021 result.
   presentation, signed-provenance and retained-state transition contract in
   the owner-authorized PR 86 implementation continuation.
 
-- `FR-RADIO-007-LIFECYCLE`, `SPEC-RADIO-001-CORE`,
-  `SPEC-RADIO-003-MISSION-CONTROL`, `TC-ACC-RADIO-003` and this package's
-  spec/plan/tasks: remote retained Stop automatically interrupts a frozen
-  exact active target through existing durable jobs, holds other work, drains
-  authoritative settlement/presentations and proves quiescence before compute
-  stop. Pending/failure is explicit and uncertain dispatch is never replayed;
-  this adds no local Stop authority, public interface or storage change
-  (verifies: `TC-ACC-RADIO-003`).
+- FR-RADIO-007-LIFECYCLE, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER,
+  SPEC-RADIO-001-CORE, SPEC-RADIO-003-MISSION-CONTROL,
+  SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, IFC-HOST-CONTROL-RUNTIME-002,
+  TC-ACC-RADIO-003, TC-SEC-RADIO-004 and this package: remove per-task Stop/Delete
+  completion barriers, preserving exact authority, actual worker I/O release,
+  retained data and uncertain-command non-replay (verifies: TC-ACC-RADIO-003,
+  TC-SEC-RADIO-004). No wire or stored-format change.
 - `FR-RADIO-011-NOTIFICATIONS`, `SPEC-RADIO-003-MISSION-CONTROL`,
   `TC-ACC-RADIO-003`, `TC-SEC-RADIO-004` and this package's spec/plan/tasks:
   expose the existing project notification policies through owner-authorized
