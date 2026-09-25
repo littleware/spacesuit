@@ -344,8 +344,13 @@ with registration, preserve other aliases/options, and make absent entries
 idempotent. A failure retains cleanup evidence for the same remove command.
 Already externally deleted compute follows this path; stop, component-only
 removal and dry run retain registrations. Reusable SSH keys remain available.
-The additive Desktop importer does not delete saved app connections, projects
-or pins. Report their manual cleanup without modifying private app state.
+Automatic Desktop registration remains required. On 2026-09-25 the owner
+deferred automatic saved connection/project cleanup until a suitable
+programmatic operation is available. The additive importer does not remove
+saved entries; report this known issue and document manual removal in Desktop.
+It does not block the current release and must not be reported as automatic
+cleanup passing. A future integration must avoid private app-state edits,
+Desktop modifications, UI automation and Computer Use/accessibility permissions.
 
 Native activation, SSH reconnect and the existing enabled Fresh/Delete worker
 also retire owned registrations after external deletion. Under the native
@@ -366,8 +371,8 @@ remain. Reused and unknown declarations remain; the generated SSH selector is
 still independently checked. Automatic retirement retains lifecycle records,
 volumes, repository data and history. Clear retired creation metadata without
 changing lifecycle/resource facts, including on retry after file removal.
-Saved Desktop app entries remain blocked
-on an upstream supported forget operation, not on the native cleanup itself.
+Saved Desktop entries remain subject to the documented manual workaround;
+their deferred automatic removal is not a prerequisite for native cleanup.
 
 - Stable categories distinguish configuration, prerequisite, policy, backend,
   Codex, timeout, cancellation, destructive refusal, and internal failure.

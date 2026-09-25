@@ -108,6 +108,11 @@ independently owned environment into another.
 
 ## Codex Desktop connections
 
+**Known issue:** automatic removal of saved Codex Desktop connections and
+projects is deferred until a suitable programmatic operation is available.
+Manual removal is the accepted workaround for this release. Automatic
+registration remains enabled.
+
 Full environment removal retires the generated SSH alias and any Desktop setup
 declaration that Spacesuit owns. When a container was deleted outside
 Spacesuit, the next native activation or SSH reconnect can retire these after
@@ -127,7 +132,9 @@ Turning a connection slider off stops reconnection but keeps the saved entry.
 If a project remains, remove that saved project through Desktop too. Removing
 only a Desktop entry while the Spacesuit setup declaration still exists can
 allow a later import to add it again. Complete the Spacesuit cleanup first.
-Automatic removal from Desktop's saved list remains an upstream limitation.
+Automatic removal from Desktop's saved list remains unimplemented. This known
+issue does not block the current release; the workaround does not make
+automatic cleanup a verified feature.
 
 ## Radio cleanup
 

@@ -237,8 +237,10 @@ automated_by: []
     Repeat cleanup and inject a failure between declaration and SSH removal;
     retained ownership evidence permits the same removal to complete. Reject
     mismatched selectors/Host entries and unsafe or unsupported configuration
-    without overwriting them. Explain manual removal of previously imported
-    Desktop entries; do not claim an unreachable task's pin was removed.
+    without overwriting them. Prove automatic Desktop registration remains
+    enabled. Record saved connection/project cleanup as an owner-deferred known
+    issue and verify the documented manual workaround on any test leftovers;
+    manual deletion does not prove automatic saved-entry cleanup.
     Record created-connection, added-workspace and reused ownership. Retain
     unknown legacy declarations and other projects on a created connection;
     preserve ownership across repeated launch. After external deletion,
@@ -250,6 +252,13 @@ automated_by: []
     Failed cleanup remains retryable and does not block unrelated activation.
     Read-only Spacesuit commands and dry runs do not initiate reconciliation. Verify
     interrupted declaration publication leaves unknown ownership conservative.
+    The owner deferred automatic saved-entry cleanup on 2026-09-25; this cell
+    does not block the current release. When a suitable programmatic operation
+    is available, qualify repeated create/remove cycles with Desktop open and
+    closed/reopened, including external container deletion, no accumulating
+    saved connections/sidebar projects, and preservation of active/manual
+    entries. That future integration must not require UI automation or Computer
+    Use/accessibility permissions.
 
 14. In a disposable owned default-allow environment, establish authenticated SSH and seed
     workspace and Codex-history sentinels. Record its immutable container ID
