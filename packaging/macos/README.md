@@ -8,6 +8,19 @@ setup executable embeds the hashes and destinations of the payload it is
 allowed to install, so replacing a payload file makes setup fail before it
 creates an ownership manifest or installs an executable.
 
+Install the packaging-only notice tool before assembly:
+
+```bash
+cargo install cargo-about --version 0.9.2 --locked --features cli
+```
+
+The DMG includes `THIRD_PARTY_NOTICES.txt`, with the locked workspace's
+dependency inventory, actual license texts and source links, plus
+`RUST_LIBRARY_LICENSES.html` from the selected Rust toolchain. Both files are
+hashed in the release manifest. Notice generation may retrieve missing license
+files from the dependencies' recorded upstream commits; their configured
+hashes must match. Generated notice text remains in the package output.
+
 A release build requires a Developer ID Application identity and a notarytool
 keychain profile. The script signs both executables and the DMG, waits for
 Apple notarization, staples and validates the ticket, and requires Gatekeeper

@@ -4,6 +4,19 @@
 PowerShell completion from the exact CLI registry, and creates one portable
 x64 ZIP plus its SHA-256 file and release manifest.
 
+Packaging also requires `cargo-about` 0.9.2:
+
+```powershell
+cargo install cargo-about --version 0.9.2 --locked --features cli
+```
+
+The archive includes `THIRD_PARTY_NOTICES.txt`, with the locked workspace's
+dependency inventory, actual license texts and source links, plus
+`RUST_LIBRARY_LICENSES.html` from the selected Rust toolchain. Both files are
+hashed in the release manifest. Notice generation may retrieve missing license
+files from the dependencies' recorded upstream commits; their configured
+hashes must match. Generated notice text remains in the package output.
+
 Run it from native PowerShell with a new output directory:
 
 ```powershell

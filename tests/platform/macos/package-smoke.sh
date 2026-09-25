@@ -68,12 +68,19 @@ trust=$(read_json '"distributionTrust"')
 
 python3 - "$package_root/release-manifest.json" "$(git -C "$repository" rev-parse HEAD)" <<'PY'
 import json
+import hashlib
+from pathlib import Path
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as stream:
     manifest = json.load(stream)
 if manifest["sourceRevision"] != sys.argv[2]:
     raise SystemExit("the package source revision does not match the clean checkout")
+files = {entry["path"]: entry["sha256"] for entry in manifest["files"]}
+root = Path(sys.argv[1]).parent
+for notice in ("THIRD_PARTY_NOTICES.txt", "RUST_LIBRARY_LICENSES.html"):
+    if notice not in files or hashlib.sha256((root / notice).read_bytes()).hexdigest() != files[notice]:
+        raise SystemExit(f"the package attribution is missing or unbound: {notice}")
 PY
 
 (cd "$(dirname "$dmg")" && shasum -a 256 -c "$(basename "$dmg").sha256")

@@ -153,6 +153,34 @@ for physical host/mobile results, signing, or the required sustained use.
 
 ## Architecture and design
 
+### Checkpoint H: native dependency notices
+
+Generate native-package dependency notices from the locked Cargo workspace
+with the standard `cargo-about` 0.9.2 build tool. Keep its small license
+selection/clarification configuration and text template under `release/`.
+Review the selected licenses and retain actual copyright notices; do not
+accept a generic license placeholder as an attribution for a known crate.
+Include package names, versions and public source-archive links, including
+the unchanged MPL-covered source. The notice is a documented workspace
+superset rather than a claim that every dependency is linked into each binary.
+
+Both native assemblers require the notice tool, generate the notice beside
+the existing first-party license, and copy `COPYRIGHT-library.html` from the
+selected Rust toolchain. Hash both files in the existing release manifest.
+Fail packaging on unavailable notice generation or missing toolchain
+attribution. Generated license text belongs only in the package output, not
+the Git source tree. Existing setup ownership and installation behavior stay
+unchanged. CI acquires the packaging tool only for package jobs.
+
+Expected footprint: two small release configuration/template files, bounded
+edits to the two native package scripts/readmes and their existing CI/smoke
+steps, and concise evidence. Generated package notice data should remain below
+one MiB; there is no new first-party program, runtime dependency, service,
+store or evidence corpus. Use existing package smoke and manifest verification,
+including missing-notice rejection, and the ordinary package acceptance
+commands. Complete the image OS/upstream-binary inventory and notice/source
+review separately within H; native notices alone do not accept all of H or G9.
+
 ### System-level impacts
 
 - Hard work-package dependencies: WP-002, WP-003, WP-004, WP-005, WP-006,

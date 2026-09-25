@@ -253,3 +253,67 @@ These checks improve the Windows-first candidate, but they do not satisfy the
 remaining signed-distribution, complete notice, macOS, full Radio,
 real-project dogfood, sustained-use, or 100 active-session-hour requirements.
 G2, G8R, G9, and v1 therefore remain unaccepted.
+
+## Native dependency notices — 2026-09-24
+
+Checkpoint H / T008 now includes dependency notices in the native ZIP/DMG
+assembly. The standard packaging-only `cargo-about` 0.9.2 tool consumes the
+locked workspace and supported target union. The two generated attribution
+files are hashed in the existing release manifest. Installer ownership and
+runtime behavior are unchanged; generated license text is not tracked.
+
+- **Inventory and attribution:** 194 third-party crates remain after excluding
+  development dependencies and unsupported targets. The notice explicitly
+  describes this workspace superset. Ten checksum-bound clarifications
+  preserve original copyright text where automatic recognition or published
+  crate contents were incomplete. The result contains no copyright-holder
+  placeholders or private paths. The unchanged `option-ext` 0.2.0 source
+  archive is publicly accessible without credentials, contains its Rust
+  source and MPL-2.0 license, and matches Cargo.lock SHA-256
+  `04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d`.
+- **Windows artifact:** `packaging/windows/package.ps1 -OutputDirectory
+  <fresh-output>` at `d7c6d1d81a620bb1181a65897062ed206acd00f3` produced
+  `spacesuit-0.1.0-windows-x86_64.zip`, SHA-256
+  `9ef001d2ee1bb67e13407cfa4bc16e1bf8bb83d5b801ccc784f3764bd0925736`.
+  Independent ZIP inspection verified the closed layout, exact revision,
+  all six file digests, 194 public source links and original copyright text.
+  Notice data totals 672,885 bytes; the Rust library attribution matches the
+  selected toolchain byte-for-byte. Missing `cargo-about` rejects assembly
+  before output creation.
+- **Windows installation:** package `spacesuit-setup install --root
+  <fresh-test-root>` succeeded twice, and the installed executable matched
+  the archive and reported its exact source revision. `uninstall --root
+  <test-root>` rejected a modified completion file. Restoring that package
+  file allowed uninstall, preserving a foreign file and restoring the user
+  PATH exactly. The temporary installation is removed. Automatic approval
+  review rejected manual fixture-file deletion as "blocked by policy";
+  the ignored synthetic foreign file remains. The owner's installation and
+  active connection were not changed.
+- **Windows acceptance:** `cargo fmt --all -- --check`,
+  `cargo test --workspace --all-targets --all-features --locked --offline -j2
+  --quiet` and strict workspace/all-target/all-feature Clippy pass: 1,026
+  tests passed, zero failed, 19 existing opt-in ignores. PowerShell/Bash
+  syntax, workflow YAML and whitespace checks pass.
+- **Hosted Mac:** [run 36102409966]([historical workflow run])
+  passes on Apple Silicon and Intel at
+  `5758ead7607448272cf0483f9b640fcb8bfbe74e`: formatting, strict Clippy and
+  1,129 tests per architecture, zero failures and 19 existing opt-in ignores
+  each. `bash tests/platform/macos/package-smoke.sh` passes native DMG
+  assembly/checksum verification, notice manifest binding, substituted-payload
+  rejection, repeated install, modified-file uninstall refusal, foreign-file
+  preservation and uninstall. Both temporary DMGs/installations are removed.
+  The earlier run passed Rust checks but failed package setup because
+  source installation of `cargo-about` requires `--features cli`; all install
+  commands now supply it.
+- **Specification:** full trusted preimplementation validation passed at
+  `27852f5e9e8fabe3a76873d10eba0bf41b448c0e` against merged base
+  `faffdbdcbadabbe864bf7a5d46aee6f3630b1aaa`, exit 0 in 394,770 ms.
+  The final committed-source receipt belongs to
+  [PR 144](https://github.com/littleware/spacesuit/pull/144).
+
+H remains open for image OS/upstream-binary notice and source review. The
+local development base, Hub and Controller contain 124, 26 and 7 OS package
+SBOMs respectively; these identify installed packages and build/source
+references, but do not by themselves prove complete shipped notices for
+Spacesuit, Codex or the copied Docker CLI. No image, signing, publication,
+physical-device or aggregate G9 verdict is inferred from this native slice.
