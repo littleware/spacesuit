@@ -362,13 +362,19 @@ ps --no-headers -p "$expected_pid" -o args | grep --fixed-strings --line-regexp 
 test "$(ps --no-headers -eo args | grep --fixed-strings --line-regexp --count -- "$expected")" -eq 1
 exec "$runtime" app-server proxy --sock "$socket"
 "#;
+// Process names remain observable across UIDs without ptrace capabilities.
+// A live official Codex/helper name vetoes updates; it grants no authority.
 const CODEX_QUIESCENCE_SCRIPT: &str = r#"set -eu
-for executable in /proc/[0-9]*/exe; do
-    resolved=$(readlink "$executable" 2>/dev/null || true)
-    case "$resolved" in
-        /opt/spacesuit/codex-package-image/*|/opt/spacesuit/codex-package-runtime-*/*) exit 75 ;;
+processes=$(ps --no-headers -eo stat,comm)
+test -n "$processes"
+while read -r state command; do
+    case "$state" in Z*|X*) continue ;; esac
+    case "$command" in
+        codex|codex-*) exit 75 ;;
     esac
-done
+done <<PROCESSES
+$processes
+PROCESSES
 exit 0
 "#;
 const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
@@ -378,6 +384,7 @@ architecture=$3
 expected_digest=$4
 target_name=$5
 suffix=$6
+quiescence=$7
 root=/opt/spacesuit
 active=$root/codex-package
 target=$root/$target_name
@@ -385,12 +392,7 @@ stage=$root/.codex-update-$suffix
 archive=/tmp/spacesuit-codex-update-$suffix.tar.gz
 link=$root/.codex-link-$suffix
 
-for executable in /proc/[0-9]*/exe; do
-    resolved=$(readlink "$executable" 2>/dev/null || true)
-    case "$resolved" in
-        /opt/spacesuit/codex-package-image/*|/opt/spacesuit/codex-package-runtime-*/*) exit 75 ;;
-    esac
-done
+/bin/sh -c "$quiescence"
 
 publication_started=false
 cleanup() {
@@ -399,7 +401,10 @@ cleanup() {
     if test -d "$stage"; then chmod -R u+w -- "$stage"; fi
     rm -rf -- "$stage" "$archive" "$link"
     if test "$result" -ne 0; then
-        if test "$publication_started" = false; then exit 76; fi
+        if test "$publication_started" = false; then
+            if test "$result" -eq 75; then exit 75; fi
+            exit 76
+        fi
         exit 1
     fi
 }
@@ -499,6 +504,7 @@ if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
     chmod 0555 "$stage/codex-resources/voice/bin/codex-voice-host"
 fi
 
+/bin/sh -c "$quiescence"
 publication_started=true
 if test -e "$target" || test -L "$target"; then
     test ! -L "$target"
@@ -6057,6 +6063,7 @@ done
             digest,
             target_name.as_str(),
             suffix.as_str(),
+            CODEX_QUIESCENCE_SCRIPT,
         ]);
         let mut exact = vec![
             "--context".to_owned(),
@@ -15888,6 +15895,35 @@ mod tests {
         recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
         same_engine_platform, shortest_environment_container_name, target_product_matches,
     };
+
+    // TC-CON-CODEX-001: active Codex vetoes updates without cross-UID exe reads.
+    #[cfg(unix)]
+    #[test]
+    fn codex_update_defers_for_live_processes_and_rejects_failed_observation() {
+        let script = format!(
+            "ps() {{ printf '%s\\n' \"$SPACESUIT_TEST_PROCESSES\"; return \"$SPACESUIT_TEST_PS_EXIT\"; }}\n{}",
+            super::CODEX_QUIESCENCE_SCRIPT
+        );
+        for (processes, observation_exit, expected) in [
+            ("S bash\nSs sshd\nR ps", "0", 0),
+            ("Ssl codex\nR ps", "0", 75),
+            ("T codex-code-mode\nR ps", "0", 75),
+            ("S codex-voice-hos\nR ps", "0", 75),
+            ("Z codex <defunct>\nX codex\nR ps", "0", 0),
+            ("Z codex <defunct>\nS codex\nR ps", "0", 75),
+            ("", "0", 1),
+            ("R ps", "1", 1),
+        ] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .env("SPACESUIT_TEST_PROCESSES", processes)
+                .env("SPACESUIT_TEST_PS_EXIT", observation_exit)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(expected), "{processes:?}");
+            assert!(output.stdout.is_empty());
+        }
+    }
 
     #[test]
     fn mounted_engine_preserves_logical_target_and_uses_local_context() {
