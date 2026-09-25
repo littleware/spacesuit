@@ -1,11 +1,8 @@
-//! Recover an owned SSH endpoint, then carry the native client's encrypted bytes.
+//! Prepare an owned endpoint and exit before OpenSSH connects directly.
 
 use std::{
-    io::{self, Read, Write},
-    net::{Shutdown, SocketAddr, TcpStream},
+    net::SocketAddr,
     path::{Path, PathBuf},
-    thread,
-    time::Duration,
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -19,7 +16,7 @@ use spacesuit_core::{
     operations::{LifecycleState, OperationsStore},
 };
 use spacesuit_provider_docker::{
-    AppServerRequest, DockerDesktopSshEndpoint, DockerFoundationProvider, DockerFoundationRequest,
+    DockerDesktopSshEndpoint, DockerFoundationProvider, DockerFoundationRequest,
     DockerFoundationResponse,
 };
 
@@ -33,48 +30,17 @@ use super::{
 const MAX_SELECTOR_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Args)]
-pub(crate) struct SshConnectCommand {
+pub(crate) struct SshPrepareCommand {
     #[arg(long)]
     selector: String,
 }
 
-impl SshConnectCommand {
+impl SshPrepareCommand {
     pub(crate) fn run(self) -> Result<(), CommandError> {
         let selector = ConnectionSelector::decode(&self.selector)?;
         let endpoint = recover_endpoint(&selector)?;
-        let mut socket =
-            TcpStream::connect_timeout(&socket_address(&endpoint)?, Duration::from_secs(10))
-                .map_err(|_| invalid("the recovered SSH endpoint is unavailable"))?;
-        let mut writer = socket
-            .try_clone()
-            .map_err(|_| invalid("the SSH connection could not be opened"))?;
-        // Do not join a thread blocked on stdin after the peer has disconnected.
-        // This private command exits with the SSH connection and owns no daemon.
-        thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut writer);
-            let _ = writer.shutdown(Shutdown::Write);
-        });
-        let result = copy_to_client(&mut socket, &mut io::stdout().lock());
-        let _ = socket.shutdown(Shutdown::Both);
-        result
-            .map(|_| ())
-            .map_err(|_| invalid("the SSH connection closed"))
-    }
-}
-
-fn copy_to_client(reader: &mut impl Read, writer: &mut impl Write) -> io::Result<()> {
-    let mut buffer = [0; 16 * 1024];
-    loop {
-        let count = match reader.read(&mut buffer) {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            result => result?,
-        };
-        if count == 0 {
-            return Ok(());
-        }
-        writer.write_all(&buffer[..count])?;
-        // Stdout is line buffered; SSH packets need not contain a newline.
-        writer.flush()?;
+        socket_address(&endpoint)?;
+        Ok(())
     }
 }
 
@@ -189,31 +155,24 @@ fn recover_endpoint(
             .map(|controller| controller.desktop_ssh().endpoint().clone());
     }
 
-    // Ordinary SSH commands only verify and reuse the current session. A failed
-    // transport or missing app-server enters the existing retained launch path.
+    // Discover the current process as launch does: server-side recovery may
+    // have replaced it since the native client's last observation.
     if prepared.configuration.configuration_digest() == record.configuration_digest()
-        && let (Some(runtime), Some(generation)) = (
-            record.codex_runtime(),
-            record.app_server_process_generation(),
-        )
+        && let Some(runtime) = record.codex_runtime()
     {
-        let request = AppServerRequest::new(
-            inspected,
-            Id::new(format!("app-server-{}", selector.environment_id))?,
-            generation,
-            runtime.runtime_digest.clone(),
-        )?;
-        if let DockerFoundationResponse::AppServer(process) = inspect(
-            &mut provider,
-            DockerFoundationRequest::InspectAppServer(request),
-        )?
-        .payload
-            && process.running
-            && runtime::reopen_ready_environment(store, state)?
+        let mut active = runtime::reopen_ready_environment(store, state)?;
+        if active
+            .discover_running_app_server(&runtime.runtime_digest)?
+            .is_some()
+            && active
                 .projection_sources_are_current(&prepared.configuration, &prepared.canonical_root)?
             && let Some(endpoint) = desktop_ssh::saved_endpoint(selector)?
-            && desktop_ssh::verify_connection(&desktop_ssh::selector_alias(selector), &endpoint)
-                .is_ok()
+            && desktop_ssh::verify_connection(
+                &desktop_ssh::selector_alias(selector),
+                &endpoint,
+                &desktop_ssh::endpoint_configuration(selector)?,
+            )
+            .is_ok()
         {
             return Ok(endpoint);
         }
@@ -235,14 +194,6 @@ fn inspect(
     let intent_digest = match &payload {
         DockerFoundationRequest::Inspect(resources) => {
             Digest::of_json(&serde_json::json!(resources))?
-        }
-        DockerFoundationRequest::InspectAppServer(request) => {
-            Digest::of_json(&serde_json::json!({
-                "resources": request.resources,
-                "instance": request.instance_id,
-                "generation": request.process_generation,
-                "runtime": request.runtime_digest,
-            }))?
         }
         _ => return Err(HostControlError::provider_contract_mismatch().into()),
     };
@@ -326,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn only_loopback_endpoints_can_receive_ssh_bytes() {
+    fn prepared_endpoints_require_a_nonzero_loopback_port() {
         for (host, port, accepted) in [
             ("127.0.0.1", 2222, true),
             ("::1", 2222, true),

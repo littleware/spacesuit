@@ -42,8 +42,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    #[command(hide = true, name = "__ssh-connect")]
-    SshConnect(foundation::SshConnectCommand),
+    #[command(hide = true, name = "__ssh-prepare")]
+    SshPrepare(foundation::SshPrepareCommand),
     #[command(hide = true, name = "__network-controller")]
     NetworkController(foundation::NetworkControllerCommand),
     /// Create the minimal Spacesuit configuration and Dev Containers adapter.
@@ -104,7 +104,7 @@ impl Cli {
             return extensions::operations::render_version(format).map_err(Into::into);
         }
         match self.command.unwrap_or(Command::Launch(self.default_launch)) {
-            Command::SshConnect(command) => command.run(),
+            Command::SshPrepare(command) => command.run(),
             Command::NetworkController(command) => command.run(),
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Launch(command) => command.run(),

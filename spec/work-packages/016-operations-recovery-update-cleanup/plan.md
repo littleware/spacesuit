@@ -223,6 +223,10 @@ require explicit local launch if admission is unavailable.
 Obtain the ready endpoint from the typed registration and require a nonzero
 loopback address. Finish preparation before OpenSSH reads the endpoint and
 connects directly. A failed preparation must not use the previous endpoint.
+Windows holds the alias file open during configuration parsing. On a failed
+actual connection, repeat the same finite preparation command after parsing to
+finish deletion cleanup; this failure path never relays bytes or establishes a
+session. Successful preparation selects direct transport without this repeat.
 Pin the SSH host key under the stable alias; dynamic port changes do not change
 that identity. The inner readiness probe reads only the endpoint include, bypassing
 the preparation hook while retaining exact alias selection, strict host-key

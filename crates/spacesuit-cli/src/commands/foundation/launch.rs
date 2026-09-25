@@ -792,7 +792,7 @@ pub(super) fn activate_environment_clients(
     }
     let selector = project_root
         .map(|root| {
-            super::ssh_connect::ConnectionSelector::new(
+            super::ssh_prepare::ConnectionSelector::new(
                 root,
                 active.resources.owner_id.clone(),
                 active.resources.environment_id.clone(),

@@ -271,6 +271,9 @@ automated_by: []
     native executable and prove the command is still usable. Retire only owned
     endpoint includes and preserve unrelated files. Verify server-side recovery
     without client preparation using the owned runtime-interruption fixture.
+    On Windows, verify deletion cleanup completes after OpenSSH releases its
+    configuration file handle; a failed connection may repeat finite preparation
+    but must neither relay traffic nor retain a native process.
     Existing admission tests remain required; this
     native reconnect path does not authorize remote strong-network restart.
 

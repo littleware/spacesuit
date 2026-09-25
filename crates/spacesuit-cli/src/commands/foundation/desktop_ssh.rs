@@ -27,7 +27,7 @@ use crate::commands::{
     runtime::{self, DesktopDeclaration, DesktopDeclarationOwnership},
 };
 
-use super::ssh_connect::ConnectionSelector;
+use super::ssh_prepare::ConnectionSelector;
 
 const INCLUDE_LINE: &str = "Include ~/.ssh/spacesuit/*.conf";
 const MAX_SSH_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -242,6 +242,8 @@ fn unregister_at(
     existing_directory(directory)?;
     let path = directory.join(format!("{key_id}.conf"));
     let previous = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)?;
+    let endpoint_path = directory.join(format!("{key_id}.endpoint"));
+    let previous_endpoint = read_regular_file(&endpoint_path, MAX_SSH_CONFIG_BYTES)?;
     if let Some(bytes) = &previous {
         let selector = read_selector(bytes)?;
         let text = std::str::from_utf8(bytes).map_err(|_| ssh_io("SSH configuration decoding"))?;
@@ -267,18 +269,34 @@ fn unregister_at(
             .into());
         }
     }
-    let changed = super::desktop_project::unregister_at(desktop_directory, &alias, ownership)?;
-    if previous.is_some() {
-        // Keep the alias until the declaration is removed, so a failure can
-        // retry with the same ownership proof. Do not delete an intervening edit.
-        if read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? != previous {
-            return Err(
-                HostControlError::invalid("the SSH registration changed during cleanup").into(),
-            );
+    if let Some(bytes) = &previous_endpoint {
+        let selector = read_selector(bytes)?;
+        if selector.as_ref().is_none_or(|selector| {
+            selector.project_id != *project
+                || selector.environment_id != *environment_id
+                || selector.session != *environment_instance
+        }) {
+            return Err(HostControlError::invalid(
+                "the SSH endpoint include no longer belongs to the selected environment",
+            )
+            .into());
         }
-        remove_owned_file(&path)?;
     }
-    Ok(changed || previous.is_some())
+    let changed = super::desktop_project::unregister_at(desktop_directory, &alias, ownership)?;
+    for (path, snapshot) in [(&endpoint_path, &previous_endpoint), (&path, &previous)] {
+        if snapshot.is_some() {
+            // Keep the alias until the declaration and include are removed,
+            // so a failure can retry. Do not delete an intervening edit.
+            if &read_regular_file(path, MAX_SSH_CONFIG_BYTES)? != snapshot {
+                return Err(HostControlError::invalid(
+                    "the SSH registration changed during cleanup",
+                )
+                .into());
+            }
+            remove_owned_file(path)?;
+        }
+    }
+    Ok(changed || previous.is_some() || previous_endpoint.is_some())
 }
 
 fn identity_names(
@@ -322,28 +340,47 @@ pub(super) fn register(
         Some(selector) => format!("{CONNECTION_PREFIX}{}\n", selector.encode()?,),
         None => String::new(),
     };
-    let proxy = match selector {
-        Some(selector) => format!(
-            "  ProxyCommand {} __ssh-connect --selector {}\n",
-            quote_executable(
-                &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?
-            )?,
-            selector.encode()?,
-        ),
-        None => String::new(),
-    };
+    let endpoint_path = identity
+        .directory
+        .join(format!("{}.endpoint", identity.key_id));
     let known_host = format!("{alias} {}\n", ready.host_public_key);
     replace_file(&known_hosts, known_host.as_bytes(), Some(0o600))?;
-    let configuration = format!(
-        "{connection}Host {alias}\n  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n{proxy}  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
+    let endpoint_configuration = format!(
+        "{connection}  HostName {}\n  Port {}\n  User {}\n  HostKeyAlias {alias}\n  ProxyCommand none\n  ProxyJump none\n  IdentityFile ~/.ssh/spacesuit/{}.key\n  IdentitiesOnly yes\n  IdentityAgent none\n  PreferredAuthentications publickey\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  BatchMode yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/spacesuit/{}.known_hosts\n  UpdateHostKeys no\n  RequestTTY no\n  ConnectTimeout 60\n",
         ready.endpoint.host_address,
         ready.endpoint.host_port,
         ready.endpoint.runtime_user,
         identity.key_id,
         identity.key_id,
     );
-    replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
-    verify_connection(&alias, &ready.endpoint)?;
+    replace_file(
+        &endpoint_path,
+        endpoint_configuration.as_bytes(),
+        Some(0o600),
+    )?;
+    let (preparation, failed_preparation) = match selector {
+        Some(selector) => {
+            let command = preparation_command(
+                &env::current_exe().map_err(|_| ssh_io("native executable discovery"))?,
+                selector,
+            )?;
+            (
+                format!("Match originalhost {alias} exec {command}\n"),
+                failed_preparation_cleanup(&command),
+            )
+        }
+        None => (String::new(), String::new()),
+    };
+    let configuration = format!(
+        "{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
+        identity.key_id,
+    );
+    // Preparation may be called while OpenSSH is reading this static wrapper.
+    // Only the endpoint include changes when a port or service is recovered.
+    if previous.as_deref() != Some(configuration.as_bytes()) {
+        replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
+    }
+    verify_connection(&alias, &ready.endpoint, &endpoint_path)?;
     Ok(DesktopSshRegistration {
         host_alias: alias,
         endpoint: ready.endpoint,
@@ -353,10 +390,12 @@ pub(super) fn register(
 pub(super) fn verify_connection(
     alias: &str,
     endpoint: &DockerDesktopSshEndpoint,
+    configuration: &Path,
 ) -> Result<(), CommandError> {
-    super::ssh_connect::socket_address(endpoint)?;
+    super::ssh_prepare::socket_address(endpoint)?;
     let ssh = find_ssh_program("ssh")?;
     let outcome = ssh_command(&ssh)
+        .args([OsString::from("-F"), configuration.as_os_str().to_owned()])
         .args([
             "-T",
             "-o",
@@ -417,14 +456,7 @@ pub(super) fn selector_alias(selector: &ConnectionSelector) -> String {
 pub(super) fn saved_endpoint(
     selector: &ConnectionSelector,
 ) -> Result<Option<DockerDesktopSshEndpoint>, CommandError> {
-    let (key_id, _) = identity_names(
-        selector.project_id.as_str(),
-        &selector.session,
-        &selector.environment_id,
-    );
-    let home = dirs::home_dir()
-        .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
-    let path = home.join(".ssh/spacesuit").join(format!("{key_id}.conf"));
+    let path = endpoint_configuration(selector)?;
     let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
         return Ok(None);
     };
@@ -454,6 +486,21 @@ pub(super) fn saved_endpoint(
     }))
 }
 
+pub(super) fn endpoint_configuration(
+    selector: &ConnectionSelector,
+) -> Result<PathBuf, CommandError> {
+    let (key_id, _) = identity_names(
+        selector.project_id.as_str(),
+        &selector.session,
+        &selector.environment_id,
+    );
+    let home = dirs::home_dir()
+        .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
+    Ok(home
+        .join(".ssh/spacesuit")
+        .join(format!("{key_id}.endpoint")))
+}
+
 fn read_selector(bytes: &[u8]) -> Result<Option<ConnectionSelector>, CommandError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ssh_io("SSH configuration decoding"))?;
     let mut encoded = text
@@ -468,22 +515,52 @@ fn read_selector(bytes: &[u8]) -> Result<Option<ConnectionSelector>, CommandErro
     Ok(selector)
 }
 
-fn quote_executable(path: &Path) -> Result<String, CommandError> {
+fn preparation_command(path: &Path, selector: &ConnectionSelector) -> Result<String, CommandError> {
     let text = path
         .to_str()
         .filter(|text| !text.contains(['\r', '\n', '\0']))
         .ok_or_else(|| HostControlError::invalid("the native SSH helper path is invalid"))?;
-    let text = if cfg!(windows) {
-        text.replace('\\', "/")
+    let selector = selector.encode()?;
+    let command = if cfg!(windows) {
+        // Windows Match exec uses cmd.exe. Encode the PowerShell invocation so
+        // literal executable paths never undergo cmd percent expansion.
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'; & '{}' __ssh-prepare --selector '{selector}'; exit $LASTEXITCODE",
+            text.replace('\'', "''"),
+        );
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        format!(
+            "%SystemRoot%/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -NonInteractive -EncodedCommand {}",
+            general_purpose::STANDARD.encode(bytes),
+        )
     } else {
-        text.replace('\\', "\\\\")
-            .replace('$', "\\$")
-            .replace('`', "\\`")
+        // Older OpenSSH Match parsers do not support nested double quotes or
+        // backslash-escaped quotes. Keep shell quoting inside the outer SSH
+        // quotes and emit literal quote/backslash characters with printf.
+        let executable: String = text
+            .chars()
+            .map(|character| match character {
+                '\'' => "'$(printf '\\047')'".to_owned(),
+                '"' => "'$(printf '\\042')'".to_owned(),
+                '\\' => "'$(printf '\\134')'".to_owned(),
+                character => character.to_string(),
+            })
+            .collect();
+        format!("'{executable}' __ssh-prepare --selector {selector}")
     };
-    Ok(format!(
-        "\"{}\"",
-        text.replace('"', "\\\"").replace('%', "%%")
-    ))
+    Ok(format!("\"{}\"", command.replace('%', "%%")))
+}
+
+fn failed_preparation_cleanup(command: &str) -> String {
+    // Windows keeps the alias file open during Match exec. On a failed actual
+    // connection, repeat the finite command after parsing closes that file so
+    // deletion cleanup can finish. It never relays bytes; a successful first
+    // preparation selects ProxyCommand none from the endpoint include.
+    if cfg!(windows) {
+        format!("  ProxyCommand cmd.exe /c {command}\n")
+    } else {
+        String::new()
+    }
 }
 
 fn ensure_key_pair(
@@ -806,6 +883,14 @@ mod tests {
             );
             let path = self.0.join("ssh").join(format!("{key}.conf"));
             fs::write(&path, registration_text(selector)).unwrap();
+            fs::write(
+                path.with_extension("endpoint"),
+                format!(
+                    "{CONNECTION_PREFIX}{}\n  HostName 127.0.0.1\n  Port 2222\n",
+                    selector.encode().unwrap()
+                ),
+            )
+            .unwrap();
             fs::write(self.0.join("codex-app/config.json"), serde_json::to_vec(&serde_json::json!({
                 "version": 1,
                 "remoteConnections": [{"sshAlias": alias, "projects": [{"remotePath": "/workspace"}]}]
@@ -852,6 +937,8 @@ mod tests {
         fs::write(&key, b"reusable test identity").unwrap();
         assert!(fixture.remove(&default).unwrap());
         assert!(!selected_path.exists());
+        assert!(!selected_path.with_extension("endpoint").exists());
+        assert!(other_path.with_extension("endpoint").exists());
         assert_eq!(
             fs::read_to_string(&other_path).unwrap(),
             registration_text(&other)
@@ -860,6 +947,7 @@ mod tests {
         assert!(!fixture.remove(&default).unwrap());
         assert!(fixture.remove(&other).unwrap());
         assert!(!other_path.exists());
+        assert!(!other_path.with_extension("endpoint").exists());
     }
 
     #[test]
@@ -912,6 +1000,30 @@ mod tests {
         assert_eq!(fs::read(&config_path).unwrap(), b"invalid configuration");
     }
 
+    #[test]
+    fn cleanup_preserves_unproven_endpoint_includes_and_the_registration() {
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let other = fixture.selector(EnvironmentInstanceId::new("other").unwrap());
+        let path = fixture.declare(&selected);
+        let endpoint = path.with_extension("endpoint");
+        let declaration = fixture.0.join("codex-app/config.json");
+        let before = fs::read(&declaration).unwrap();
+        for contents in [
+            "HostName manual.example\n".to_owned(),
+            format!("{CONNECTION_PREFIX}{}\n", other.encode().unwrap()),
+        ] {
+            fs::write(&endpoint, &contents).unwrap();
+            assert!(fixture.remove(&selected).is_err());
+            assert_eq!(fs::read_to_string(&endpoint).unwrap(), contents);
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                registration_text(&selected)
+            );
+            assert_eq!(fs::read(&declaration).unwrap(), before);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn cleanup_rejects_linked_registration_and_directories() {
@@ -927,6 +1039,7 @@ mod tests {
             registration_text(&selected)
         );
         fs::remove_file(&path).unwrap();
+        fs::remove_file(path.with_extension("endpoint")).unwrap();
         fs::remove_dir(fixture.0.join("ssh")).unwrap();
         std::os::unix::fs::symlink(&fixture.0, fixture.0.join("ssh")).unwrap();
         assert!(fixture.remove(&selected).is_err());
@@ -959,6 +1072,118 @@ mod tests {
         assert_ne!(isolated, other);
         assert_eq!(isolated.0, "env-review-a");
         assert_eq!(isolated.1, "spacesuit-project-a-review-a");
+    }
+
+    // TC-ACC-HOST-CONTROL-001: exercise OpenSSH's parser and the native shell,
+    // including literal paths and failure before endpoint configuration loads.
+    #[test]
+    fn preparation_selects_only_its_alias_and_gates_the_endpoint() {
+        let fixture = Fixture::new();
+        let selector = fixture.selector(EnvironmentInstanceId::default());
+        let alias = selector_alias(&selector);
+        let marker = fixture.0.join("arguments");
+        let helper = fixture.0.join(if cfg!(windows) {
+            "native %PATH% $() & ; (å) ' helper.ps1"
+        } else {
+            "native %PATH% $() & ; (å) '\"\\ helper"
+        });
+        let script = if cfg!(windows) {
+            format!(
+                "[System.IO.File]::WriteAllLines('{}', $args)\nexit 0\n",
+                marker.to_str().unwrap().replace('\'', "''"),
+            )
+        } else {
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n",
+                marker.to_str().unwrap().replace('\'', "'\"'\"'"),
+            )
+        };
+        fs::write(&helper, script).unwrap();
+        set_private_permissions(&helper, 0o700).unwrap();
+        let config = fixture.0.join("connection.conf");
+        fs::write(
+            &config,
+            format!(
+                "Host {alias}\nMatch originalhost {alias} exec {}\n  HostName 127.0.0.1\n  ProxyCommand none\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{}",
+                preparation_command(&helper, &selector).unwrap(),
+                failed_preparation_cleanup(&preparation_command(&helper, &selector).unwrap()),
+            ),
+        )
+        .unwrap();
+        let settings = |host: &str| {
+            let output = std::process::Command::new(find_ssh_program("ssh").unwrap())
+                .arg("-F")
+                .arg(&config)
+                .args(["-G", "-T", host])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "OpenSSH settings failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert!(
+            settings(&alias)
+                .lines()
+                .any(|line| line == "hostname 127.0.0.1")
+        );
+        assert_eq!(
+            fs::read_to_string(&marker)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            ["__ssh-prepare", "--selector", &selector.encode().unwrap()]
+        );
+        fs::remove_file(&marker).unwrap();
+        assert!(
+            settings("unrelated.invalid")
+                .lines()
+                .any(|line| line == "hostname unrelated.invalid")
+        );
+        assert!(!marker.exists());
+        fs::write(
+            &helper,
+            if cfg!(windows) {
+                "exit 1\n"
+            } else {
+                "#!/bin/sh\nexit 1\n"
+            },
+        )
+        .unwrap();
+        assert!(
+            settings(&alias)
+                .lines()
+                .any(|line| line == "hostname spacesuit-unavailable.invalid")
+        );
+        fs::remove_file(&helper).unwrap();
+        assert!(
+            settings(&alias)
+                .lines()
+                .any(|line| line == "hostname spacesuit-unavailable.invalid")
+        );
+        if cfg!(windows) {
+            fs::write(
+                &helper,
+                format!(
+                    "Remove-Item -LiteralPath '{}'\nexit 1\n",
+                    config.to_str().unwrap().replace('\'', "''"),
+                ),
+            )
+            .unwrap();
+            let output = std::process::Command::new(find_ssh_program("ssh").unwrap())
+                .arg("-F")
+                .arg(&config)
+                .args(["-T", &alias])
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert!(
+                !config.exists(),
+                "failed connection finishes deletion cleanup"
+            );
+        }
     }
 
     // TC-ACC-HOST-CONTROL-001: use one explicitly supplied disposable project,
@@ -1067,7 +1292,7 @@ mod tests {
                 );
                 // Switching Docker context is not proof of deletion.
                 let output = std::process::Command::new(&executable)
-                    .args(["__ssh-connect", "--selector", &selector.encode().unwrap()])
+                    .args(["__ssh-prepare", "--selector", &selector.encode().unwrap()])
                     .env("CODEX_HOME", &fixture.0)
                     .env("DOCKER_CONTEXT", "spacesuit-unselected-test-context")
                     .output()
@@ -1088,10 +1313,12 @@ mod tests {
                 fs::write(
                     &ssh_path,
                     format!(
-                        "{}  HostName 127.0.0.1\n  ProxyCommand {} __ssh-connect --selector {}\n",
+                        "{}Match originalhost {} exec {}\n  HostName 127.0.0.1\n  ProxyCommand none\nMatch originalhost {}\n  HostName spacesuit-unavailable.invalid\n{}",
                         registration_text(&selector),
-                        quote_executable(&executable).unwrap(),
-                        deleted_checkout.encode().unwrap(),
+                        selector_alias(&selector),
+                        preparation_command(&executable, &deleted_checkout).unwrap(),
+                        selector_alias(&selector),
+                        failed_preparation_cleanup(&preparation_command(&executable, &deleted_checkout).unwrap()),
                     ),
                 )
                 .unwrap();
@@ -1161,7 +1388,7 @@ mod tests {
                 );
                 assert_eq!(fs::read(&config_path).unwrap(), config_before);
                 let output = std::process::Command::new(&executable)
-                    .args(["__ssh-connect", "--selector", &selector.encode().unwrap()])
+                    .args(["__ssh-prepare", "--selector", &selector.encode().unwrap()])
                     .env("CODEX_HOME", &fixture.0)
                     .output()
                     .unwrap();

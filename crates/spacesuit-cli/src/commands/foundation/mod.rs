@@ -4,7 +4,7 @@ mod desktop_ssh;
 mod init;
 mod launch;
 mod native_client;
-mod ssh_connect;
+mod ssh_prepare;
 
 use std::{
     path::{Path, PathBuf},
@@ -32,7 +32,7 @@ pub(crate) use launch::{
     resolve_project_root,
 };
 pub use launch::{LaunchCommand, LaunchOutputFormat};
-pub(crate) use ssh_connect::SshConnectCommand;
+pub(crate) use ssh_prepare::SshPrepareCommand;
 
 fn lock_environment_set(store: &OperationsStore) -> Result<EnvironmentSetGuard, CommandError> {
     lock_environment_set_until(store, Instant::now() + Duration::from_secs(45))
