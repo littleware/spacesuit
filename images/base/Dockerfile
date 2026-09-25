@@ -50,24 +50,15 @@ COPY release/codex-about.toml release/ripgrep-about.toml \
      release/upstream-notices.hbs release/upstream-notice-sources.json /upstream/config/
 
 ARG TARGETARCH
-ARG CODEX_RELEASE=latest
-
-ADD --chmod=0444 https://api.github.com/repos/openai/codex/releases/${CODEX_RELEASE} /upstream/release.json
 
 RUN set -eu; \
     config=/upstream/config/upstream-notice-sources.json; \
     notices=/notices/codex/upstream; \
-    version="$(jq -er '.codex.version' "$config")"; \
-    test "$(jq -er '.tag_name' /upstream/release.json)" = "rust-v${version}" \
-        || { echo 'The selected Codex release needs reviewed upstream notice inputs.' >&2; exit 1; }; \
-    source_commit="$(curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
-        "https://api.github.com/repos/openai/codex/commits/rust-v${version}" | jq -er '.sha')"; \
-    test "$source_commit" = "$(jq -er '.codex.sourceCommit' "$config")"; \
     export RUSTUP_TOOLCHAIN="$(rustup show active-toolchain | cut -d' ' -f1)"; \
     export CARGO_HOME=/upstream/cargo CARGO_NET_GIT_FETCH_WITH_CLI=true RAYON_NUM_THREADS=2; \
     install -d -m 0755 "$notices" /upstream/src; \
     for component in codex ripgrep; do \
-        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
+        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
             "$(jq -er --arg component "$component" '.[$component].archive' "$config")" \
             -o /upstream/source.tar.gz; \
         printf '%s  %s\n' "$(jq -er --arg component "$component" '.[$component].sha256' "$config")" \
@@ -91,7 +82,7 @@ RUN set -eu; \
     jq -c '.files[]' "$config" | while IFS= read -r entry; do \
         destination="$notices/$(printf '%s' "$entry" | jq -er '.path')"; \
         install -d -m 0755 "$(dirname "$destination")"; \
-        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
+        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
             "$(printf '%s' "$entry" | jq -er '.url')" -o /upstream/notice; \
         if test "$(printf '%s' "$entry" | jq -r '.encoding // "raw"')" = base64; then \
             base64 --decode /upstream/notice > "$destination"; \
@@ -103,7 +94,7 @@ RUN set -eu; \
         "$config" | while IFS= read -r entry; do \
         destination="$notices/$(printf '%s' "$entry" | jq -er '.path')"; \
         install -d -m 0755 "$(dirname "$destination")"; \
-        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
+        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
             "$(printf '%s' "$entry" | jq -er '.url')" -o /upstream/notice.tar.xz; \
         printf '%s  %s\n' "$(printf '%s' "$entry" | jq -er '.sha256')" /upstream/notice.tar.xz \
             | sha256sum --check --strict; \
@@ -122,7 +113,7 @@ RUN set -eu; \
     cd /; \
     rm -rf /upstream
 
-FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d
+FROM cgr.dev/chainguard/wolfi-base@sha256:1d95114038f76513a9ace6fca107d5582b08c65981f81f61cb56bf7fd2ef216d AS runtime
 
 ARG TARGETARCH
 
@@ -331,7 +322,12 @@ COPY --from=helper-builder --chmod=0555 /spacesuit-codex-commit-attribution-hook
 COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-agent-session /usr/local/bin/spacesuit-agent-session
 COPY --from=upstream-notice-builder /notices/ /usr/share/licenses/
 
-RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
+# Check the actual bundled package, not a second mutable release-API response.
+RUN (jq -e --slurpfile bundled /usr/share/licenses/codex/SOURCE.json \
+        '.codex as $c | $bundled[0].release == ("rust-v" + $c.version) and $bundled[0].sourceCommit == $c.sourceCommit' \
+        /usr/share/licenses/codex/upstream/SOURCE.json \
+        || { echo 'The bundled Codex release needs reviewed upstream notice inputs.' >&2; exit 1; }) \
+    && ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
     && ln -s /opt/spacesuit/codex-package/codex-path/rg /usr/local/bin/rg \
     && git config --system credential.https://github.com.helper '!/usr/bin/gh auth git-credential' \
     && test -x /usr/local/bin/codex \
@@ -347,3 +343,85 @@ USER developer
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/spacesuit-admission-supervisor"]
+
+FROM upstream-notice-builder AS os-notice-builder
+
+COPY --from=runtime /lib/apk/db/installed /os/installed
+COPY release/os-notice-sources.json /os/config.json
+ARG TARGETARCH
+
+# Only attribution data leaves this stage. Sources are read, never built.
+RUN <<'SH'
+set -eu
+apt-get update
+apt-get install -y --no-install-recommends bzip2 ca-certificates curl jq unzip xz-utils
+awk 'BEGIN {RS=""; FS="\n"} {p=""; o=""; v=""; for (i=1; i<=NF; i++) {if ($i ~ /^P:/) p=substr($i,3); if ($i ~ /^o:/) o=substr($i,3); if ($i ~ /^V:/) v=substr($i,3)} print (o == "" ? p : o) "\t" v "\t" p}' /os/installed \
+    | LC_ALL=C sort -u | jq -Rn '[inputs | split("\t") | {origin: .[0], version: .[1], name: .[2]}]' > /os/packages.json
+jq -e --slurpfile packages /os/packages.json '.inputs as $known |
+    ($packages[0] | length) > 0 and
+    all($packages[0][]; . as $p | any($known[]; .origin == $p.origin and .version == $p.version and (.packages | index($p.name)) != null))' /os/config.json \
+    || { echo 'Review OS notice inputs for the installed package versions before distributing this image.' >&2; exit 1; }
+install -d -m 0755 /notices/os
+jq --slurpfile packages /os/packages.json '
+    ($packages[0] | map(.origin)) as $origins |
+    .inputs |= map(select(.origin as $o | $origins | index($o))) |
+    .archives |= map(select(any(.origins[]; . as $o | $origins | index($o)))) |
+    .files |= map(select(any(.origins[]; . as $o | $origins | index($o)))) |
+    if ($origins | index("gh")) == null then del(.githubCli) else . end
+    ' /os/config.json > /os/selected.json
+jq -c '.archives[]' /os/selected.json | while IFS= read -r entry; do
+    origin="$(printf '%s' "$entry" | jq -er '.origins[0]')"
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 "$(printf '%s' "$entry" | jq -er '.url')" -o /os/archive
+    printf '%s  /os/archive\n' "$(printf '%s' "$entry" | jq -er '.sha256')" | sha256sum --check --strict
+    printf '%s' "$entry" | jq -c '.files[]' | while IFS= read -r file; do
+        member="$(printf '%s' "$file" | jq -er '.member')"
+        destination="/notices/os/$origin/$(printf '%s' "$member" | cut -d/ -f2-)"
+        install -d -m 0755 "$(dirname "$destination")"
+        if test "$(printf '%s' "$entry" | jq -er '.format')" = zip; then
+            unzip -p /os/archive "$member" > /os/notice
+        else
+            tar -xOf /os/archive -- "$member" > /os/notice
+        fi
+        if printf '%s' "$file" | jq -e 'has("lines")' > /dev/null; then
+            destination="$destination.NOTICE"
+            head -n "$(printf '%s' "$file" | jq -er '.lines')" /os/notice > "$destination"
+        else
+            cp /os/notice "$destination"
+        fi
+        printf '%s  %s\n' "$(printf '%s' "$file" | jq -er '.sha256')" "$destination" | sha256sum --check --strict
+    done
+    rm /os/archive
+done
+jq -c '.files[]' /os/selected.json | while IFS= read -r entry; do
+    destination="/notices/os/$(printf '%s' "$entry" | jq -er '.path')"
+    install -d -m 0755 "$(dirname "$destination")"
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 "$(printf '%s' "$entry" | jq -er '.url')" -o "$destination"
+    printf '%s  %s\n' "$(printf '%s' "$entry" | jq -er '.sha256')" "$destination" | sha256sum --check --strict
+done
+
+# The distro gh executable omits its notice report. Reuse the official report
+# for its matching dependency versions, without replacing the distro executable.
+entry="$(jq -ce --arg arch "$TARGETARCH" '.githubCli[$arch]' /os/selected.json)"
+curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 "$(printf '%s' "$entry" | jq -er '.url')" -o /os/gh.tar.gz
+printf '%s  /os/gh.tar.gz\n' "$(printf '%s' "$entry" | jq -er '.sha256')" | sha256sum --check --strict
+tar -xzf /os/gh.tar.gz -C /os "gh_$(jq -er '.githubCli.version' /os/selected.json)_linux_$TARGETARCH/bin/gh"
+"/os/gh_$(jq -er '.githubCli.version' /os/selected.json)_linux_$TARGETARCH/bin/gh" licenses > /notices/os/gh/THIRD_PARTY_NOTICES.txt
+printf '%s  /notices/os/gh/THIRD_PARTY_NOTICES.txt\n' "$(printf '%s' "$entry" | jq -er '.noticeSha256')" | sha256sum --check --strict
+find /notices/os -type f -exec gzip -n '{}' +
+
+cp /os/selected.json /notices/os/SOURCE.json
+printf '%s\n' \
+    'Original OS source-package notice supersets. SOURCE.json records reviewed versions, original notice hashes, public sources and package recipes.' \
+    'The recipes are .melange.yaml in the public APK control archive. Supplier license declarations are retained when a generated package has no separate notice file.' \
+    'Hashes apply to the original uncompressed notice bytes. Files ending in .NOTICE contain the explicitly selected source header only.' \
+    'For files ending in .gz, use gzip -cd file.gz to read the notice with the existing development-image tools.' \
+    'Public source/attestation distribution must accompany the final release; source availability here is not a publication attestation.' \
+    > /notices/os/README.txt
+find /notices/os -type d -exec chmod 0755 '{}' +
+find /notices/os -type f -exec chmod 0444 '{}' +
+test "$(find /notices -type f -printf '%s\n' | awk '{sum += $1} END {print sum}')" -lt 5242880
+rm -rf /os /var/lib/apt/lists/*
+SH
+
+FROM runtime
+COPY --from=os-notice-builder /notices/os/ /usr/share/licenses/os/

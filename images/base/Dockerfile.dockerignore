@@ -5,6 +5,7 @@
 !release/
 !release/about.toml
 !release/third-party-notices.hbs
+!release/os-notice-sources.json
 !release/codex-about.toml
 !release/ripgrep-about.toml
 !release/upstream-notices.hbs

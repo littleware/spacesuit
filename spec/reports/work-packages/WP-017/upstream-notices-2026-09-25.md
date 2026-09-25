@@ -143,3 +143,8 @@ verification. The supplier's [SBOM guidance](https://edu.chainguard.dev/chaingua
 describes source references and mirroring attestations with images. That
 publication work remains with M; unavailable package recipe/notice coverage
 is not silently accepted by this local result.
+
+The subsequent [OS source/notice review](os-notices-2026-09-25.md) retrieves the
+original expanded recipes from public APK control archives and the required
+patches from matching public mirror versions. It supersedes the supplier-access
+assumption above; the original private-URL observations remain historical.
