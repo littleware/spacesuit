@@ -177,3 +177,19 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
 - Definition of done:
   - Each claimed artifact has its dependency inventory and applicable license/notices/source disposition; incomplete image or distribution evidence remains visible and does not accept G9.
 - Evidence: [Native package notices and Windows/both hosted Mac checks](../../reports/work-packages/WP-017/result.md#native-dependency-notices--2026-09-24), [local image notices, original-source byte checks and image smoke](../../reports/work-packages/WP-017/image-notices-2026-09-25.md), [Codex/ripgrep dependency and original supplier notices](../../reports/work-packages/WP-017/upstream-notices-2026-09-25.md), and [OS source/notice review with all three final local image audits and existing smoke](../../reports/work-packages/WP-017/os-notices-2026-09-25.md) pass for their recorded inputs. T008/H is complete for those inputs. Final-cohort verification remains J and public source/attestation delivery remains M; neither is claimed complete by local notice checks.
+
+### T009 - Complete manual release publication and the Homebrew tap
+- Depends on: ["T007", "T008"]
+- Impacts:
+  - Requirements: ["FR-PLATFORM-003-RELEASE", "NFR-PLATFORM-SEC-002"]
+  - Specs: ["SPEC-PLATFORM-001-RELEASE"]
+  - Interfaces: []
+  - Tests: ["TC-SEC-PLATFORM-009", "TC-ACC-PLATFORM-001"]
+- Steps:
+  1. Prepare the manual publication workflow and its preflight against one frozen version/source. Record the owner's Windows signing-provider choice before implementing that integration; keep missing account/credential setup explicit.
+  2. Reuse and verify native signing/notarization, image checks, dependency inventories and provenance for the exact staged artifacts. Keep unsigned qualification available independently.
+  3. Publish qualified packages, verification material, release notes and exact image digests; move final aliases only after all required qualification succeeds.
+  4. Update the Homebrew formula from the same published Mac DMGs through the tap's required pull request and squash merge. Verify fresh/repeated installation, CLI identity and removal on Apple Silicon and Intel hosted runners.
+  5. Exercise nonpublishing runs and failure/retry boundaries. Verify that an existing version cannot acquire different artifact bytes and that missing credentials, failed qualification or an unmerged tap PR cannot produce a successful complete-publication result.
+- Definition of done:
+  - A deliberate manual run can complete and verify release publication and the tap update; dry runs and failed prerequisites leave final release aliases untouched. Account-dependent execution and owner-deferred qualification stay visibly pending until actually completed.

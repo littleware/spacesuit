@@ -130,6 +130,27 @@ process, dependency or test fixture.
 
 ## Candidate pipeline correction
 
+The independently testable Windows correction below is followed by T009's
+complete manual publication path. T009 may add one publishing workflow,
+release-only assembly/publishing helpers and a Homebrew formula template,
+reusing the candidate workflow, existing native packagers and the tap's
+existing download support. Keep these outside the shipped product runtime.
+Do not add Linux host packaging or a second Windows distribution channel.
+
+Freeze one source revision and validate its requested version before any
+publication. Stage and check the actual signed packages, retain the existing
+six image/platform checks, and promote their exact digests without rebuilding.
+Publish packages, checksums, source and applicable verification material with
+the release notes, then update the tap from the published Mac asset identities
+and checksums. Use a pull request and squash merge without bypassing repository
+rules. A rerun must verify matching existing content and reject replacement of
+a released version with different bytes. Final success requires verification
+of the published artifacts and the merged formula, not just PR creation.
+Dry-run/precheck paths must not publish a release, move final aliases or write
+to the tap. Final publication remains conditional on accepted qualification.
+Windows signing integration waits for the owner's provider choice; Apple
+credentials, tap-write access and registry availability remain setup inputs.
+
 For checkpoint J's Windows-only run, add one boolean `windows_only` input to
 the existing workflow. Validate its incompatibility with `publish_image`
 before building. Skip Codex release lookup and the image jobs when selected;
@@ -263,6 +284,7 @@ public-distribution attestation step with M, without claiming it has passed.
 
 - `release/**`
 - `.github/workflows/release-candidate.yml`
+- `.github/workflows/release.yml` (T009)
 - `README.md`
 - `docs/assets/PROVENANCE.md`
 - `docs/assets/visual-brief.md`

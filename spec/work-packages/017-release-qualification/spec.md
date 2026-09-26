@@ -276,7 +276,8 @@ And no dependent package or contributed gate is unlocked
 ### Data requirements
 
 - Exclusively owned implementation, documentation, and evidence surfaces:
-  release/**, .github/workflows/release-candidate.yml, README.md,
+  release/**, .github/workflows/release-candidate.yml,
+  .github/workflows/release.yml, README.md,
   docs/assets/PROVENANCE.md, docs/assets/visual-brief.md,
   docs/concepts/how-it-works.md, docs/project/contributing.md,
   docs/project/release-evidence.md, docs/reference/platform-matrix.md,
@@ -289,6 +290,10 @@ And no dependent package or contributed gate is unlocked
   `tests/platform/macos/package-smoke.sh`. This consumes the completed
   WP-014/WP-015 distribution paths; it changes no installer ownership,
   runtime behavior, public interface or security policy.
+- T009 may wire release signing and final artifact verification into those
+  same native assemblers and packaging-only checks, and update only
+  `Formula/spacesuit.rb` in the owner-selected tap through its required PR.
+  Signing-provider selection and credentials remain explicit owner inputs.
 - Checkpoint H may also add attribution data to the three existing image
   assemblers and their closed build contexts: `images/base/Dockerfile`,
   `images/radio-hub/Dockerfile`, `images/runtime-controller/Dockerfile`, and
@@ -399,6 +404,26 @@ Keep the existing local I/J results and fixed artifacts intact.
 Scope is the existing candidate workflow, its direct supply-chain test intent,
 package planning, release-evidence page and concise WP-017 result. No new
 workflow, runtime code, service, signing provider or public release is added.
+
+## Complete manual publication and Homebrew (2026-09-25)
+
+The owner additionally requires a manually started pipeline that can finish
+publication, including the Homebrew tap. Preparing this automation belongs to
+J/K and does not accept G9 or undo the existing account, registry, security or
+physical-test deferrals. The Windows-only precheck above remains independently
+usable while those inputs are unavailable.
+
+The publication path must distribute the exact qualified native packages and
+image digests, publish their verification material and release notes, promote
+final image aliases only after qualification, and complete the tap update
+through its required pull request and squash merge. Homebrew must consume the
+same Mac DMGs and checksums; it must not rebuild Spacesuit or introduce a
+second Mac package format. Verify installed CLI identity and owned removal on
+both hosted Mac architectures. Public release requires valid Windows signing
+and Mac Developer ID/notarization; choosing and configuring the Windows
+signing service remains an owner decision. Missing credentials must fail the
+publish preflight, not silently select unsigned output. No account purchase,
+external-service provisioning or actual release is authorized by preparation.
 
 ## 2026-09-18 candidate pipeline correction
 

@@ -79,6 +79,19 @@ automated_by: []
   existing failure behavior. Windows package creation is independent, but its
   success must not make a failed mixed workflow or final release pass.
 
+### Scenario 5: Complete manual publication
+
+- Exercise the manual publisher's nonpublishing path; no release, final image
+  alias or tap update is allowed. Reject missing signing credentials, invalid
+  signatures, missing verification material and failed qualification before
+  final publication. These failures cannot select unsigned output.
+- Publish one qualified version and verify downloaded artifact bytes, source
+  identity, exact promoted image digests and the merged Homebrew formula's Mac
+  asset identities/checksums. A pending or failed tap update cannot report
+  complete publication. Follow the tap's PR and squash-merge requirements.
+- Resume with identical frozen inputs and verify the already-published bytes;
+  reject an attempt to replace an existing version with different bytes.
+
 ## Expected results
 
 - Valid artifacts activate atomically under exact identity and content address.
