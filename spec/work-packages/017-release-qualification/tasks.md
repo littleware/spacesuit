@@ -166,8 +166,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   PATH restoration. WP-015 repaired that installer defect in
   [PR 154](https://github.com/littleware/spacesuit/pull/154). The conflicting
   selection was rejected before checkout, with all build jobs skipped.
-  The repaired run and committed-source validation receipt are recorded with
-  this change's pull request; these checks do not publish or qualify a release.
+  [Repaired run 36211199404]([historical workflow run])
+  passed on `95188c9ce30256db451846941431350c96766f27`: 1,029 Rust tests,
+  archive verification, fresh/repeated install, CLI identity, uninstall and
+  exact PATH restoration. It uploaded the explicitly unsigned ZIP.
+  [PR 155](https://github.com/littleware/spacesuit/pull/155) records its digests and
+  committed-source validation receipt; these checks do not qualify a release.
 
 ### T008 - Complete release dependency inventories and notices
 - Depends on: ["T001"]
