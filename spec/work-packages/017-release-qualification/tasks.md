@@ -162,8 +162,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
 - Windows-only execution records for source `cd5b394027017150c1d2d2fb493e62104bbd8c2f`:
   [Windows checks, packaging and installation]([historical workflow run])
   and [conflicting-selection rejection before checkout/build]([historical workflow run]).
-  Their final outcomes and the committed-source validation receipt are recorded
-  with this change's pull request; neither run publishes or qualifies a release.
+  The first run passed Rust checks and archive verification but failed exact
+  PATH restoration. WP-015 repaired that installer defect in
+  [PR 154](https://github.com/littleware/spacesuit/pull/154). The conflicting
+  selection was rejected before checkout, with all build jobs skipped.
+  The repaired run and committed-source validation receipt are recorded with
+  this change's pull request; these checks do not publish or qualify a release.
 
 ### T008 - Complete release dependency inventories and notices
 - Depends on: ["T001"]
