@@ -425,6 +425,13 @@ signing service remains an owner decision. Missing credentials must fail the
 publish preflight, not silently select unsigned output. No account purchase,
 external-service provisioning or actual release is authorized by preparation.
 
+The owner's subsequent September 25 direction defers signing until public
+release. Continue current internal builds, testing and pipeline preparation
+with explicitly unsigned artifacts. Signing-provider selection, account setup
+and signing integration are not prerequisites for this work. Revisit them
+when preparing public distribution; the public-release signature requirements
+above remain unchanged. This deferral does not authorize public publication.
+
 ## 2026-09-18 candidate pipeline correction
 
 The owner directed continued release qualification, including the known
