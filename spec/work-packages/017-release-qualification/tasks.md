@@ -199,6 +199,11 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   - Interfaces: []
   - Tests: ["TC-SEC-PLATFORM-009", "TC-ACC-PLATFORM-001"]
 - Steps:
+  0. Complete the September 26 owner-authorized private publisher/rehearsal
+     defined in the plan: frozen native/image bytes, an already verified tap
+     or its existing publisher, private-only destinations, nonpublishing
+     preflight, exact retries and an actual non-latest unsigned prerelease.
+     Keep public publication and deferred signing separate.
   1. Prepare the manual publication workflow and its preflight against one frozen version/source. The owner deferred signing on September 25 until public release: continue internal unsigned checks and provider-independent preparation without a provider decision or account setup. Before public distribution, record the owner's signing-provider choice and complete that integration and credential setup.
   2. Reuse and verify native signing/notarization, image checks, dependency inventories and provenance for the exact staged artifacts. Keep unsigned qualification available independently.
   3. Publish qualified packages, verification material, release notes and exact image digests; move final aliases only after all required qualification succeeds.

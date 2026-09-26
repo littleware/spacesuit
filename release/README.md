@@ -23,12 +23,92 @@ and verifies all uploaded bytes afterward; it does not roll back completed
 uploads after an interruption.
 
 This helper does not validate package signatures, image qualification or a
-release verdict. Those remain prerequisites of the final publication workflow,
-which is still pending. Signing integration remains deferred until public
-release preparation. The dedicated [Spacesuit Homebrew tap](https://github.com/littleware/homebrew-spacesuit)
+release verdict. The private publisher below orchestrates the owner-authorized
+unsigned rehearsal. Signing integration and public publication remain deferred
+until public release preparation. The dedicated [Spacesuit Homebrew tap](https://github.com/littleware/homebrew-spacesuit)
 builds its source formula and native Mac bottles independently.
 
 Focused checks: `python3 -B release/test_stage.py`.
+
+## Private unsigned publication
+
+**Private release publication** is a manually dispatched workflow on protected
+`main`. It uses the same `release/publish.py` entry point available locally,
+reuses tested artifacts without rebuilding them, and never changes repository
+or package visibility, stable/latest image aliases, or public-release verdicts.
+It rejects public destinations. It publishes a GitHub prerelease with
+`make_latest=false` only after the complete artifact transfer, private image
+publication/download and merged Homebrew bottle checks succeed.
+
+Prepare one flat, reviewed asset directory containing:
+
+- The tested Windows x64 ZIP and its checksum sidecar.
+- Both tested unsigned Mac DMGs, their checksum sidecars and existing v2
+  `.manifest.json` files, all from the same native source revision.
+- `spacesuit-source.tar.gz` from `git archive` of that exact revision.
+- `spacesuit-images-linux-amd64.tar.gz`: gzip-compressed `docker image save`
+  output containing exactly the tested `spacesuit-base`, `spacesuit-radio-hub`
+  and `spacesuit-runtime-controller` images. Export from Docker's containerd
+  image store so the OCI indices and attestations retain their exact digests.
+- `release-notes.md`, accurately identifying the selected image evidence scope
+  and outstanding manual/public-release checks.
+- `SHA256SUMS`, with one lowercase SHA-256, two spaces and filename per other
+  asset. Review and retain the digest of this checksum file separately; it is
+  the workflow's frozen input. No credentials or absolute host paths belong here.
+
+Create distinct staging and `private-precheck-...` Git tags at the reviewed full
+source commit, without moving existing tags. Tags for this path must not start
+with `v`, which would trigger candidate builds. Create a private **draft** at
+the staging tag and upload its complete asset set once. This input draft stays
+separate from the destination release and can be removed after successful
+publication and retry verification. Do not modify these assets during a run.
+
+Configure `HOMEBREW_TAP_TOKEN` in the Spacesuit repository's Actions secrets:
+fine-grained **Contents: Read-only** and **Actions: Read and write** on
+`littleware/homebrew-spacesuit`. It reads the private tap's formula/checks and can
+start that tap's existing publisher. The source workflow's own `GITHUB_TOKEN`
+handles Spacesuit releases and its private GHCR packages. Existing image
+packages must be private, linked to Spacesuit and permit this repository's
+Actions access. New packages are created private by GHCR; publication verifies
+their visibility and ownership after upload.
+
+Dispatch with the staging tag, destination tag, full native source revision,
+reviewed checksum-list digest, and one of these Homebrew inputs:
+
+- `tap_run` plus `tap_head`: reuse the successful **Homebrew published** run
+  and its full tested metadata commit. Both Mac jobs must have passed; formula
+  bytes on the tap's `main` must still match that tested source and metadata.
+- `tap_pr` plus `tap_head`: invoke the tap's existing publisher for that reviewed
+  source-formula PR head. The tap enforces its existing native build checks and
+  protected squash PR. Publication stays incomplete on a failed/pending result.
+  This option can incur Mac runner charges; reuse completed evidence for a
+  rehearsal of unchanged artifacts.
+
+First leave `execute=false` to check without remote writes. When the tap still
+needs publication, checking reports it pending without dispatching work.
+Set `execute=true` for deliberate private publication. The workflow serializes
+publisher runs; run a local publisher only when no workflow or other maintainer
+is changing the same release or image tags. A failed run leaves its draft and
+already uploaded matching content for an identical retry. It never overwrites
+assets or knowingly replaces conflicting image tags. A completed retry verifies
+downloaded bytes, exact image digests and the tap again.
+
+Equivalent local command (requires Python 3.11+, GitHub CLI and Docker with its
+containerd image store, Buildx and private GHCR authentication):
+
+```sh
+python3 -B release/publish.py --repository littleware/spacesuit \
+  --staging-tag "$STAGING_TAG" --tag "$RELEASE_TAG" --revision "$SOURCE_REVISION" \
+  --checksums-sha256 "$CHECKSUMS_SHA256" --tap-run "$TAP_RUN" --tap-head "$TAP_HEAD"
+# Add --execute only for deliberate private publication.
+```
+
+The rehearsal is limited to existing tested Linux AMD64 images and unsigned
+native packages. It does not claim signed-public-release, ARM64 image, deferred
+security/manual or G9 acceptance. Public release support remains gated on the
+owner's later signing and qualification work; there is no unsigned public mode.
+
+Focused regression checks: `python3 -B -m unittest discover -s release -p 'test_*.py'`.
 
 ## Local Windows and hosted Mac builds
 

@@ -81,6 +81,15 @@ automated_by: []
 
 ### Scenario 5: Complete manual publication
 
+- For the owner-authorized unsigned private rehearsal, freeze the staging
+  checksum-list digest, verify exact native/image/source inputs and matching
+  successful Homebrew bottle evidence, and reject public repositories or
+  packages. Checking makes no remote mutations. Explicit execution publishes
+  only a private, non-latest prerelease and version-specific image tags.
+  Exercise interrupted publication followed by an identical retry; reject
+  changed bytes, source, image content, tap identity and failed/incomplete tap
+  checks. Verify the downloaded release and registry bytes after publication.
+  No result from this path accepts signing, ARM64 image qualification or G9.
 - Exercise the manual publisher's nonpublishing path; no release, final image
   alias or tap update is allowed. Reject missing signing credentials, invalid
   signatures, missing verification material and failed qualification before
