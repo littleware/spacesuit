@@ -128,6 +128,47 @@ storage instructions to the already-approved same-checkout policy. This
 bounded documentation step adds no product code, generated evidence system,
 process, dependency or test fixture.
 
+## Private publication rehearsal — September 26
+
+The owner authorizes completing the release publisher and an actual unsigned
+private rehearsal, keeping repositories and packages private until further
+manual testing. This extends T009's existing private-delivery path; it does
+not authorize public publication, signing integration or G9 acceptance.
+
+Add one manually dispatched Linux publication workflow and one release-only
+Python standard-library orchestrator with focused tests. Reuse `stage.py`,
+native v2 package manifests, SHA-256 checksum files, Docker save/load/push and
+the dedicated tap's existing protected-PR publisher. No runtime component,
+dependency, service or product interface changes. A reviewed SHA-256 checksum
+list freezes a flat staging asset set; it is ordinary release input, not a new
+product manifest schema. Include the fixed source, release notes, Windows and
+both Mac packages, and the three previously tested AMD64 image archives.
+Record their existing evidence scope; do not imply ARM64 image qualification.
+
+Preflight verifies private repository visibility, source/tag identity, exact
+asset bytes and native manifest identities, the images' component/architecture
+identities, and successful published-bottle tests for the same source with
+matching formula bytes on the tap's main branch. A reviewed formula PR may
+instead invoke the existing tap publisher, wait for its completed success and
+verify its published result. Cross-repository access uses a separately scoped
+Actions credential, never a token in artifacts or URLs.
+
+Default execution checks without remote mutation. Explicit publication stages
+only missing draft assets, publishes/verifies version-specific private image
+tags and the tap result, then publishes a non-latest private prerelease. Never
+overwrite a release asset, move an existing release tag, replace conflicting
+image content, change visibility or update stable/latest aliases. Retry checks
+completed work and resumes missing work; a failed prerequisite leaves final
+publication incomplete. Public destinations are rejected by this rehearsal
+path. The future signed public path retains its existing prerequisites.
+
+Expected footprint is one workflow, one helper/test pair, a small tap workflow
+identity adjustment if needed, and directly affected documentation/specification
+records. Reuse native builds and bottles to save Actions cost. Temporary Docker
+archives and downloaded packages are ordinary task-owned build artifacts,
+bounded to approximately 2 GB locally; remove scratch after verifying the
+retained private release. Record only concise results, hashes and run links.
+
 ## Candidate pipeline correction
 
 The independently testable Windows correction below is followed by T009's
