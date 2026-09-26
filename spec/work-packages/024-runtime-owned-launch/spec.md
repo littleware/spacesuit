@@ -183,8 +183,9 @@ competing strong restart path.
 
 ## MODIFIED
 
-- Specification/work-package indexes identify this proposed successor. Current
-  implementation contracts retain their current meaning until activation.
+- ARC-SYS-0001 and the specification/work-package indexes identify this proposed
+  successor. Current implementation contracts retain their current meaning
+  until activation.
 
 ## REMOVED
 
