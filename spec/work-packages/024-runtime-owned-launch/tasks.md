@@ -15,127 +15,167 @@ All implementation tasks are pending. The design-only work does not check off
 behavior or authorize production changes. Work sequentially on one WP-024
 branch; each task should be a reviewable commit with its relevant tests.
 
-## T000 - Accept and activate the bounded contract
+### T001 - Accept and activate the bounded contract
 
 - Depends on: []
-- Impacts: ADR-025, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, all proposed interfaces
-  and TM-HOST-CONTROL-001; cases C01-C12 and S01-S10.
-- Present concrete decisions: Controller-retained prepared inputs/credentials,
-  default-on publication setting, prepared-image remote launch, explicit
-  host-dependent modes, single-owner migration, and the two-stage networking
-  boundary. Record owner acceptance of this exact scope. Do not infer acceptance
-  of all details from permission to investigate.
-- Promote the directly affected canonical contracts listed in `plan.md` and
-  consolidate the draft schema into the existing canonical interface. No
-  duplicated live contract. Preserve historical package evidence.
-- Run full trusted validation against the accepted base. Mark implementation
-  eligible only after this passes and the owner decision is recorded.
+- Impacts:
+  - Architecture: [ADR-025]
+  - Requirements: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Tests: [TC-CON-HOST-CONTROL-003, TC-SEC-HOST-CONTROL-001]
+- Steps:
+  1. Present concrete decisions: Controller-retained prepared inputs/credentials,
+     default-on publication setting, prepared-image remote launch, explicit
+     host-dependent modes, single-owner migration, and the two-stage networking
+     boundary. Record owner acceptance of this exact scope. Do not infer acceptance
+     of all details from permission to investigate.
+  2. Promote the directly affected canonical contracts listed in `plan.md` and
+     consolidate the draft schema into the existing canonical interface. No
+     duplicated live contract. Preserve historical package evidence.
+  3. Run full trusted validation against the accepted base. Mark implementation
+     eligible only after this passes and the owner decision is recorded.
+- Definition of done:
+  - Owner acceptance of the exact bounded contract is recorded; directly affected artifacts are activated and full trusted validation passes before implementation starts.
 
-## T001 - Extract one lifecycle without changing placement
+Coverage: ADR-025, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, all proposed interfaces and TM-HOST-CONTROL-001; cases C01-C12 and S01-S10.
 
-- Depends on: [T000]
-- Impacts: R04,R05,R07,R08,R11; SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH;
-  IFC-BACKEND-DOCKER-PROVIDER-001; cases I02,I07,I08,C11,C12.
-- Separate native capture/build/client setup from launch and exact removal.
-  Put neutral transitions/store interfaces in core and Docker effects in the
-  existing provider. Replace implicit current directory/current-user state
-  with explicit operation inputs. Existing local paths call this code first.
-- Preserve strong native enforcement and heartbeat lifetime. No new resident
-  process, crate or dependency. No duplicated launch function for remote use.
-- Done: current local lifecycle/cleanup/client/network tests pass, plus
-  equivalence tests proving the extracted implementation's real effects.
-
-## T002 - Publish runtime-owned project inputs
+### T002 - Extract one lifecycle without changing placement
 
 - Depends on: [T001]
-- Impacts: R01-R03,R09,R12; configuration/projection/runtime interfaces;
-  C01-C07,C09,C10; S02-S06; I16.
-- Add the default-on flag and one register/status/unregister command family.
-  Implement bounded manifest capture, object staging, credential scope,
-  compare-and-swap publication and latest/applied references in existing state.
-- Integrate native setup/launch with publication; false preserves the latest
-  remote definition while local launch uses an operation-scoped definition.
-  Explicit register updates it. Never enumerate host inputs or upload secrets
-  without the explicit selected provision/export authority.
-- Done: all publication faults/races/limits pass; failure leaves complete old
-  state; remote-eligibility reasons identify unsupported live host dependencies.
+- Impacts:
+  - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Interfaces: [IFC-BACKEND-DOCKER-PROVIDER-001]
+  - Tests: [TC-INT-HOST-CONTROL-001, TC-CON-HOST-CONTROL-003]
+- Steps:
+  1. Separate native capture/build/client setup from launch and exact removal.
+     Put neutral transitions/store interfaces in core and Docker effects in the
+     existing provider. Replace implicit current directory/current-user state
+     with explicit operation inputs. Existing local paths call this code first.
+  2. Preserve strong native enforcement and heartbeat lifetime. No new resident
+     process, crate or dependency. No duplicated launch function for remote use.
+- Definition of done:
+  - current local lifecycle/cleanup/client/network tests pass, plus equivalence tests proving the extracted implementation's real effects.
 
-## T003 - Execute launch and removal in the Controller
+Coverage: R04,R05,R07,R08,R11; SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH; IFC-BACKEND-DOCKER-PROVIDER-001; cases I02,I07,I08,C11,C12.
+
+### T003 - Publish runtime-owned project inputs
 
 - Depends on: [T002]
-- Impacts: R04-R08,R12; runtime/backend interfaces;
-  C08,C11,C12; I01-I08,I10,I11,I15,I16; S01,S07,S10.
-- Extend the existing runtime backend and journal. Add one bounded executor
-  with owner-committed checkpoints; preserve quick status/cancel/health.
-- Implement default-allow create, inspect/recover, retained lifecycle and exact
-  delete with no native worker. Reuse existing Docker materialization and
-  workspace acquisition; do not install host credential tools in the Controller.
-- Done: real isolated Docker launch works with native input directories absent;
-  all effect-boundary fault tests reconcile the same IDs and ownership.
+- Impacts:
+  - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Interfaces: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-CON-HOST-CONTROL-003, TC-SEC-HOST-CONTROL-001, TC-INT-HOST-CONTROL-001]
+- Steps:
+  1. Add the default-on flag and one register/status/unregister command family.
+     Implement bounded manifest capture, object staging, credential scope,
+     compare-and-swap publication and latest/applied references in existing state.
+  2. Integrate native setup/launch with publication; false preserves the latest
+     remote definition while local launch uses an operation-scoped definition.
+     Explicit register updates it. Never enumerate host inputs or upload secrets
+     without the explicit selected provision/export authority.
+- Definition of done:
+  - all publication faults/races/limits pass; failure leaves complete old state; remote-eligibility reasons identify unsupported live host dependencies.
 
-## T004 - Connect CLI and Slack to runtime capabilities
+Coverage: R01-R03,R09,R12; configuration/projection/runtime interfaces; C01-C07,C09,C10; S02-S06; I16.
+
+### T004 - Execute launch and removal in the Controller
 
 - Depends on: [T003]
-- Impacts: R01,R02,R04,R06,R07,R09; runtime/operation interface;
-  C09,C11,C12; I09; S09; A01-A07.
-- Native CLI requests the same managed lifecycle; local-only mode executes the
-  shared code in process. Migrated mode has no silent native fallback.
-- Replace default-allow worker availability with project capability. Implement
-  durable per-creation Hub key preparation, exact session enrollment and
-  Ready/first-message semantics using existing Radio/session code.
-- Keep Desktop keys/importer and native client launch optional and local;
-  preserve explicit Remote pairing and existing session/history ownership.
-- Done: isolated protocol tests and actual Slack/Remote file-work journey pass;
-  runtime readiness and authentication readiness are reported truthfully.
+- Impacts:
+  - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002, IFC-BACKEND-DOCKER-PROVIDER-001]
+  - Tests: [TC-CON-HOST-CONTROL-003, TC-INT-HOST-CONTROL-001, TC-SEC-HOST-CONTROL-001]
+- Steps:
+  1. Extend the existing runtime backend and journal. Add one bounded executor
+     with owner-committed checkpoints; preserve quick status/cancel/health.
+  2. Implement default-allow create, inspect/recover, retained lifecycle and exact
+     delete with no native worker. Reuse existing Docker materialization and
+     workspace acquisition; do not install host credential tools in the Controller.
+- Definition of done:
+  - real isolated Docker launch works with native input directories absent; all effect-boundary fault tests reconcile the same IDs and ownership.
 
-## T005 - Migrate retained environments and prove rollback
+Coverage: R04-R08,R12; runtime/backend interfaces; C08,C11,C12; I01-I08,I10,I11,I15,I16; S01,S07,S10.
+
+### T005 - Connect CLI and Slack to runtime capabilities
 
 - Depends on: [T004]
-- Impacts: R08,R10,R11; runtime storage/versioning; I12-I15; S08; A08,A09.
-- Implement the inventory/backup/stage/commit/native-locator sequence in plan.md.
-  Preserve active clients and mixed native-strong/runtime-owned installations.
-- Translate supported pending identities only after settling the old operation.
-  Reject unsupported/ambiguous adoption without changing unrelated work.
-- Prove both rollback-before-effects and rollback-after-effects against the
-  signed checkpoint in an isolated fixture. Unknown state versions are read-only
-  failures. Never restore stale metadata over new live resources.
-- Done: exact original files/history/compute survive adoption and supported
-  rollback; one lifecycle writer exists at every tested boundary.
+- Impacts:
+  - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001]
+  - Tests: [TC-CON-HOST-CONTROL-003, TC-INT-HOST-CONTROL-001, TC-SEC-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Native CLI requests the same managed lifecycle; local-only mode executes the
+     shared code in process. Migrated mode has no silent native fallback.
+  2. Replace default-allow worker availability with project capability. Implement
+     durable per-creation Hub key preparation, exact session enrollment and
+     Ready/first-message semantics using existing Radio/session code.
+  3. Keep Desktop keys/importer and native client launch optional and local;
+     preserve explicit Remote pairing and existing session/history ownership.
+- Definition of done:
+  - isolated protocol tests and actual Slack/Remote file-work journey pass; runtime readiness and authentication readiness are reported truthfully.
 
-## T006 - Remove obsolete default-allow delegation and document operation
+Coverage: R01,R02,R04,R06,R07,R09; runtime/operation interface; C09,C11,C12; I09; S09; A01-A07.
+
+### T006 - Migrate retained environments and prove rollback
 
 - Depends on: [T005]
-- Impacts: R01-R12; current user-facing docs and existing test intent;
-  C01-C12,I02,I13,I16,A03-A05,A08,A10.
-- Remove default-allow worker claims, duplicate launch/cleanup bodies, and native
-  authoritative records for migrated environments. Retain only the explicit
-  thin native-strong adapter and its current authority; no broad compatibility
-  framework or fallback ladder.
-- Update `docs/guides/radio-and-slack.md`, `docs/guides/auth-and-git.md`,
-  `docs/reference/cli.md`, `docs/reference/state-and-files.md` and the existing
-  recovery guide as directly needed. Explain latest publication versus live
-  host files, the flag, credentials, input limits and native strong dependency.
-- Done: docs match observed behavior; fixture cleanup leaves no Desktop entries,
-  orphan resources, unreferenced staged inputs or default-allow native worker.
+- Impacts:
+  - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Tests: [TC-INT-HOST-CONTROL-001, TC-SEC-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Implement the inventory/backup/stage/commit/native-locator sequence in plan.md.
+     Preserve active clients and mixed native-strong/runtime-owned installations.
+  2. Translate supported pending identities only after settling the old operation.
+     Reject unsupported/ambiguous adoption without changing unrelated work.
+  3. Prove both rollback-before-effects and rollback-after-effects against the
+     signed checkpoint in an isolated fixture. Unknown state versions are read-only
+     failures. Never restore stale metadata over new live resources.
+- Definition of done:
+  - exact original files/history/compute survive adoption and supported rollback; one lifecycle writer exists at every tested boundary.
 
-## T007 - Qualify the Windows deliverable and prepare Mac handoff
+Coverage: R08,R10,R11; runtime storage/versioning; I12-I15; S08; A08,A09.
+
+### T007 - Remove obsolete default-allow delegation and document operation
 
 - Depends on: [T006]
-- Impacts: all four WP-024 testcase artifacts and UC-RUNTIME-LAUNCH-001.
-- Run focused tests during implementation, then the complete acceptance commands
-  in goal.md once final code is ready. Run changed image smoke tests and actual
-  Windows A01-A10 observations; preserve separate live and deterministic results.
-- Record one concise result with the 48-case ledger and exact source/images.
-  Give the Mac agent exact replay commands and prerequisite checks. Mark its
-  unrun cells awaiting owner execution, not passed or an indefinite reason to
-  keep adding Windows work.
-- Open a scoped PR and attach it to the task. Merge only under the user's
-  implementation authorization and required checks; no public release.
-  Install/update a live user runtime only when that rollout is authorized and
-  the migration/rollback has already passed on the disposable fixture.
-- Future release tags use SemVer (for example `v0.2.0-rc.1`), per the owner.
-  Do not create another descriptive checkpoint tag or trigger paid release
-  builds as a side effect of qualification.
-- Done: every required Windows/automated case passes, cleanup is verified,
-  remaining Mac/mobile/auth-scope limitations are explicit, and no unproven
-  full-release or Kubernetes claim is made.
+- Impacts:
+  - Requirements: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Tests: [TC-CON-HOST-CONTROL-003, TC-INT-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Remove default-allow worker claims, duplicate launch/cleanup bodies, and native
+     authoritative records for migrated environments. Retain only the explicit
+     thin native-strong adapter and its current authority; no broad compatibility
+     framework or fallback ladder.
+  2. Update `docs/guides/radio-and-slack.md`, `docs/guides/auth-and-git.md`,
+     `docs/reference/cli.md`, `docs/reference/state-and-files.md` and the existing
+     recovery guide as directly needed. Explain latest publication versus live
+     host files, the flag, credentials, input limits and native strong dependency.
+- Definition of done:
+  - docs match observed behavior; fixture cleanup leaves no Desktop entries, orphan resources, unreferenced staged inputs or default-allow native worker.
+
+Coverage: R01-R12; current user-facing docs and existing test intent; C01-C12,I02,I13,I16,A03-A05,A08,A10.
+
+### T008 - Qualify the Windows deliverable and prepare Mac handoff
+
+- Depends on: [T007]
+- Impacts:
+  - Use cases: [UC-RUNTIME-LAUNCH-001]
+  - Tests: [TC-CON-HOST-CONTROL-003, TC-INT-HOST-CONTROL-001, TC-SEC-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Run focused tests during implementation, then the complete acceptance commands
+     in goal.md once final code is ready. Run changed image smoke tests and actual
+     Windows A01-A10 observations; preserve separate live and deterministic results.
+  2. Record one concise result with the 48-case ledger and exact source/images.
+     Give the Mac agent exact replay commands and prerequisite checks. Mark its
+     unrun cells awaiting owner execution, not passed or an indefinite reason to
+     keep adding Windows work.
+  3. Open a scoped PR and attach it to the task. Merge only under the user's
+     implementation authorization and required checks; no public release.
+     Install/update a live user runtime only when that rollout is authorized and
+     the migration/rollback has already passed on the disposable fixture.
+  4. Future release tags use SemVer (for example `v0.2.0-rc.1`), per the owner.
+     Do not create another descriptive checkpoint tag or trigger paid release
+     builds as a side effect of qualification.
+- Definition of done:
+  - every required Windows/automated case passes, cleanup is verified, remaining Mac/mobile/auth-scope limitations are explicit, and no unproven full-release or Kubernetes claim is made.
+
+Coverage: all four WP-024 testcase artifacts and UC-RUNTIME-LAUNCH-001.

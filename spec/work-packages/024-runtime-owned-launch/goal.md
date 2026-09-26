@@ -1,13 +1,13 @@
 # Prepared autonomous implementation goal
 
 This is a handoff prompt, not an active goal. Read the whole WP-024 bundle and
-AGENTS.md. Start implementation only after T000 records owner acceptance and
+AGENTS.md. Start implementation only after T001 records owner acceptance and
 full canonical validation. The owner has selected default-allow first, native
 strong enforcement retained, and Kubernetes/strong runtime ownership later.
 
 ## Goal prompt
 
-Implement WP-024 runtime-owned default-allow launch through T007. A registered
+Implement WP-024 runtime-owned default-allow launch through T008. A registered
 project with zero environments must launch and perform useful work from Slack
 with no native Fresh worker, launcher or Desktop participating. Native launch
 updates its published definition by default; the opt-out flag and explicit
