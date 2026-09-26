@@ -11,8 +11,13 @@ on:
         required: false
         default: ""
       publish_image:
-        description: Publish unique candidate images for scanning and build the unsigned Windows package precheck
+        description: Publish unique candidate images for scanning
         required: true
+        type: boolean
+        default: false
+      windows_only:
+        description: Run Windows checks and unsigned packaging without images or registry access
+        required: false
         type: boolean
         default: false
       codex_release:
@@ -39,6 +44,12 @@ jobs:
       version: ${{ steps.identity.outputs.version }}
       codex_release: ${{ steps.codex.outputs.release }}
     steps:
+      - name: Reject incompatible build selections
+        if: ${{ inputs.windows_only && inputs.publish_image }}
+        run: |
+          echo "Windows-only prechecks cannot publish images." >&2
+          exit 1
+
       - name: Check out the requested revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -63,6 +74,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Resolve one official Codex release for both architectures
+        if: ${{ !inputs.windows_only }}
         id: codex
         shell: bash
         env:
@@ -109,6 +121,7 @@ jobs:
 
   build-platforms:
     name: Build candidate images on native ${{ matrix.architecture }}
+    if: ${{ !inputs.windows_only }}
     needs: source
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -313,6 +326,7 @@ jobs:
 
   image:
     name: Assemble and scan every candidate platform
+    if: ${{ !inputs.windows_only }}
     needs:
       - source
       - build-platforms
@@ -511,11 +525,9 @@ jobs:
 
   windows-package:
     name: Build and verify the unsigned Windows package precheck
-    if: ${{ github.event_name == 'push' || inputs.publish_image }}
     needs:
       - source
       - windows-checks
-      - image
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -573,6 +585,50 @@ jobs:
             $path = Join-Path $expanded ($file.path.Replace('/', '\'))
             $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($digest -ne $file.sha256) { throw "Payload checksum mismatch: $($file.path)" }
+          }
+
+      - name: Install, reinstall and uninstall the extracted package
+        shell: pwsh
+        env:
+          SOURCE_REVISION: ${{ needs.source.outputs.revision }}
+          PRODUCT_VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'spacesuit-windows-package/spacesuit-setup.exe'
+          $root = Join-Path $env:RUNNER_TEMP 'Spacesuit install check'
+          if (Test-Path -LiteralPath $root) { throw 'Installation check requires a fresh root.' }
+          $bin = Join-Path $root 'bin'
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          try {
+            foreach ($attempt in 1..2) {
+              & $setup install --root $root
+              if ($LASTEXITCODE -ne 0) { throw "Installation attempt $attempt failed." }
+              $registeredPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+              $ownedEntries = @(($registeredPath -split ';') | Where-Object { $_ -ieq $bin })
+              if ($ownedEntries.Count -ne 1) { throw 'Installed bin must occur exactly once on user PATH.' }
+              $versionJson = & (Join-Path $bin 'spacesuit.exe') --version --format json
+              if ($LASTEXITCODE -ne 0) { throw 'Installed command did not run.' }
+              $identity = $versionJson | ConvertFrom-Json -Depth 20
+              if ($identity.product.sourceRevision -cne $env:SOURCE_REVISION -or
+                  $identity.product.productVersion -cne $env:PRODUCT_VERSION -or
+                  $identity.product.targetOs -cne 'windows' -or
+                  $identity.product.targetArchitecture -cne 'amd64') {
+                throw 'Installed command does not match the frozen Windows build.'
+              }
+              if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $machinePath) {
+                throw 'Installation changed machine PATH.'
+              }
+            }
+          }
+          finally {
+            & $setup uninstall --root $root
+            if ($LASTEXITCODE -ne 0) { throw 'Owned installation cleanup failed.' }
+          }
+          if (Test-Path -LiteralPath $root) { throw 'Uninstall left owned installation files behind.' }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -cne $userPath -or
+              [Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $machinePath) {
+            throw 'Uninstall did not restore the original PATH values.'
           }
 
       - name: Upload the unsigned Windows package precheck

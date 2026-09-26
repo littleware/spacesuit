@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-27'
+updated: '2026-09-25'
 level: acceptance
 verifies:
 - FR-PLATFORM-001-SCOPE
@@ -54,6 +54,10 @@ automated_by: []
    signature, notarization, ticket stapling, Gatekeeper assessment, and
    owned-only uninstall on both architectures; then verify local-only
    operation and Apache-2.0 first-party boundaries.
+   For the Homebrew tap, install the same published Mac DMGs using their
+   verified checksums, check installed CLI identity, reinstall and uninstall
+   through Homebrew on Apple Silicon and Intel. Preserve unrelated Homebrew
+   packages and require no Spacesuit-controlled elevation or second build.
 5. Evaluate each gate using only its declared dependencies and required evidence, treating any required skip as failure.
 6. Reject any quarantine attached to a required test or cell. For diagnostic
    quarantines, validate owner, issue, reason, affected trace set, creation,

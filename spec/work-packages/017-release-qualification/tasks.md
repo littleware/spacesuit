@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-25'
 plan_ref: spec/work-packages/017-release-qualification/plan.md
 ---
 
@@ -144,7 +144,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   - All checks pass, the package report is frozen, and the owner records an accepted, blocked, or rejected G9 verdict without automatically starting dependents.
 
 
-### T007 - Correct candidate image publication and scan coverage
+### T007 - Qualify candidate images and independent Windows packages
 - Depends on: ["T001"]
 - Impacts:
   - Requirements: ["FR-PLATFORM-003-RELEASE", "NFR-PLATFORM-SEC-002"]
@@ -156,8 +156,18 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   2. Resolve exact AMD64 and ARM64 manifests for all three images; reject missing, duplicate, or malformed platform identities.
   3. Scan every image/platform pair, including unfixed high/critical findings; preserve visible failures and explicit unsigned-precheck naming.
   4. Validate workflow syntax and boundary behavior, run a real candidate build and scans, and record concise results and remaining release blockers.
+  5. Add a Windows-only precheck selection that rejects simultaneous image publication and skips image work and image-release lookup. Make Windows archive creation independent of the image jobs and publication toggle. Verify the actual expanded package through fresh/repeated installation, source identity, uninstall and PATH restoration on the hosted Windows runner; preserve earlier native Windows and rollback evidence without broadening that hosted result.
 - Definition of done:
-  - Candidate runs cannot publish final release aliases, all six image/platform scans execute with valid inputs, and no partial result implies release qualification.
+  - Candidate runs cannot publish final release aliases, all six image/platform scans execute on image-including runs with valid inputs, and Windows-only runs produce a verified explicitly unsigned package without registry or image work. Failed image scans remain failed in mixed runs, and no partial result implies release qualification.
+- Windows-only execution records for source `cd5b394027017150c1d2d2fb493e62104bbd8c2f`:
+  [Windows checks, packaging and installation]([historical workflow run])
+  and [conflicting-selection rejection before checkout/build]([historical workflow run]).
+  The first run passed Rust checks and archive verification but failed exact
+  PATH restoration. WP-015 repaired that installer defect in
+  [PR 154](https://github.com/littleware/spacesuit/pull/154). The conflicting
+  selection was rejected before checkout, with all build jobs skipped.
+  The repaired run and committed-source validation receipt are recorded with
+  this change's pull request; these checks do not publish or qualify a release.
 
 ### T008 - Complete release dependency inventories and notices
 - Depends on: ["T001"]
@@ -176,3 +186,19 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
 - Definition of done:
   - Each claimed artifact has its dependency inventory and applicable license/notices/source disposition; incomplete image or distribution evidence remains visible and does not accept G9.
 - Evidence: [Native package notices and Windows/both hosted Mac checks](../../reports/work-packages/WP-017/result.md#native-dependency-notices--2026-09-24), [local image notices, original-source byte checks and image smoke](../../reports/work-packages/WP-017/image-notices-2026-09-25.md), [Codex/ripgrep dependency and original supplier notices](../../reports/work-packages/WP-017/upstream-notices-2026-09-25.md), and [OS source/notice review with all three final local image audits and existing smoke](../../reports/work-packages/WP-017/os-notices-2026-09-25.md) pass for their recorded inputs. T008/H is complete for those inputs. Final-cohort verification remains J and public source/attestation delivery remains M; neither is claimed complete by local notice checks.
+
+### T009 - Complete manual release publication and the Homebrew tap
+- Depends on: ["T007", "T008"]
+- Impacts:
+  - Requirements: ["FR-PLATFORM-003-RELEASE", "NFR-PLATFORM-SEC-002"]
+  - Specs: ["SPEC-PLATFORM-001-RELEASE"]
+  - Interfaces: []
+  - Tests: ["TC-SEC-PLATFORM-009", "TC-ACC-PLATFORM-001"]
+- Steps:
+  1. Prepare the manual publication workflow and its preflight against one frozen version/source. Record the owner's Windows signing-provider choice before implementing that integration; keep missing account/credential setup explicit.
+  2. Reuse and verify native signing/notarization, image checks, dependency inventories and provenance for the exact staged artifacts. Keep unsigned qualification available independently.
+  3. Publish qualified packages, verification material, release notes and exact image digests; move final aliases only after all required qualification succeeds.
+  4. Update the Homebrew formula from the same published Mac DMGs through the tap's required pull request and squash merge. Verify fresh/repeated installation, CLI identity and removal on Apple Silicon and Intel hosted runners.
+  5. Exercise nonpublishing runs and failure/retry boundaries. Verify that an existing version cannot acquire different artifact bytes and that missing credentials, failed qualification or an unmerged tap PR cannot produce a successful complete-publication result.
+- Definition of done:
+  - A deliberate manual run can complete and verify release publication and the tap update; dry runs and failed prerequisites leave final release aliases untouched. Account-dependent execution and owner-deferred qualification stay visibly pending until actually completed.

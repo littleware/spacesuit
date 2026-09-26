@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-25'
 spec_ref: spec/work-packages/017-release-qualification/spec.md
 requirements_impacted:
 - FR-BACKEND-DOCKER-001-REALIZE
@@ -130,6 +130,44 @@ process, dependency or test fixture.
 
 ## Candidate pipeline correction
 
+The independently testable Windows correction below is followed by T009's
+complete manual publication path. T009 may add one publishing workflow,
+release-only assembly/publishing helpers and a Homebrew formula template,
+reusing the candidate workflow, existing native packagers and the tap's
+existing download support. Keep these outside the shipped product runtime.
+Do not add Linux host packaging or a second Windows distribution channel.
+
+Freeze one source revision and validate its requested version before any
+publication. Stage and check the actual signed packages, retain the existing
+six image/platform checks, and promote their exact digests without rebuilding.
+Publish packages, checksums, source and applicable verification material with
+the release notes, then update the tap from the published Mac asset identities
+and checksums. Use a pull request and squash merge without bypassing repository
+rules. A rerun must verify matching existing content and reject replacement of
+a released version with different bytes. Final success requires verification
+of the published artifacts and the merged formula, not just PR creation.
+Dry-run/precheck paths must not publish a release, move final aliases or write
+to the tap. Final publication remains conditional on accepted qualification.
+Windows signing integration waits for the owner's provider choice; Apple
+credentials, tap-write access and registry availability remain setup inputs.
+
+For checkpoint J's Windows-only run, add one boolean `windows_only` input to
+the existing workflow. Validate its incompatibility with `publish_image`
+before building. Skip Codex release lookup and the image jobs when selected;
+otherwise retain existing image behavior. Let the unsigned Windows package
+depend only on the source and Windows checks, and build it on nonpublishing
+runs too. Existing image failures remain failures of the overall mixed run.
+
+Reuse the already expanded archive for a short hosted installation check:
+capture current-user and machine PATH, install twice into an exact disposable
+root, verify the installed CLI's source identity, uninstall and compare PATH.
+Use the package's existing installer for cleanup, including failed checks.
+Keep the artifact explicitly unsigned and preserve its existing retention.
+Expected implementation is one workflow edit with no new executable, helper,
+process, dependency or evidence system. Validate the input/job boundaries and
+run the actual Windows-only workflow on its exact committed source; record the
+result separately from native Windows 10 and signed-release qualification.
+
 Change only `.github/workflows/release-candidate.yml` and
 `docs/project/release-evidence.md`. Use ordinary GitHub Actions and existing
 pinned build/scanner actions. Keep source revision, resolved Codex release,
@@ -246,6 +284,7 @@ public-distribution attestation step with M, without claiming it has passed.
 
 - `release/**`
 - `.github/workflows/release-candidate.yml`
+- `.github/workflows/release.yml` (T009)
 - `README.md`
 - `docs/assets/PROVENANCE.md`
 - `docs/assets/visual-brief.md`

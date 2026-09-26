@@ -65,6 +65,33 @@ automated_by: []
    the existing tools. Preserve supplier author/license declarations when no
    separate license file exists; do not invent copyright holders or dates.
 
+### Scenario 4: Candidate workflow boundaries
+
+- Dispatch the Windows-only precheck with image publication disabled. Verify
+  source freezing, Windows checks, archive identity/notices/hashes, fresh and
+  repeated installation, installed CLI identity, uninstall and PATH restoration
+  using the actual expanded archive. No image build, image scan, official Codex
+  image-release lookup or registry authentication runs. The uploaded artifact
+  remains explicitly unsigned; it does not qualify signed artifacts or images.
+- Request Windows-only and image publication together; reject the conflicting
+  request before building or publishing anything.
+- For image-including runs, retain all six image/platform scans and their
+  existing failure behavior. Windows package creation is independent, but its
+  success must not make a failed mixed workflow or final release pass.
+
+### Scenario 5: Complete manual publication
+
+- Exercise the manual publisher's nonpublishing path; no release, final image
+  alias or tap update is allowed. Reject missing signing credentials, invalid
+  signatures, missing verification material and failed qualification before
+  final publication. These failures cannot select unsigned output.
+- Publish one qualified version and verify downloaded artifact bytes, source
+  identity, exact promoted image digests and the merged Homebrew formula's Mac
+  asset identities/checksums. A pending or failed tap update cannot report
+  complete publication. Follow the tap's PR and squash-merge requirements.
+- Resume with identical frozen inputs and verify the already-published bytes;
+  reject an attempt to replace an existing version with different bytes.
+
 ## Expected results
 
 - Valid artifacts activate atomically under exact identity and content address.
