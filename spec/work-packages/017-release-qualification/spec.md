@@ -291,8 +291,11 @@ And no dependent package or contributed gate is unlocked
   WP-014/WP-015 distribution paths; it changes no installer ownership,
   runtime behavior, public interface or security policy.
 - T009 may wire release signing and final artifact verification into those
-  same native assemblers and packaging-only checks, and update only
-  `Formula/spacesuit.rb` in the owner-selected tap through its required PR.
+  same native assemblers and packaging-only checks. The owner's September 26
+  direction selects the separate `littleware/homebrew-spacesuit` tap, with a
+  source-built formula, standard Homebrew bottles, its build/publication
+  workflows and installation/maintenance documentation. Update the tap through
+  pull requests; retain its independent history and existing visibility.
   Signing-provider selection and credentials remain explicit owner inputs.
 - Checkpoint H may also add attribution data to the three existing image
   assemblers and their closed build contexts: `images/base/Dockerfile`,

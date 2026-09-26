@@ -86,8 +86,8 @@ automated_by: []
   signatures, missing verification material and failed qualification before
   final publication. These failures cannot select unsigned output.
 - Publish one qualified version and verify downloaded artifact bytes, source
-  identity, exact promoted image digests and the merged Homebrew formula's Mac
-  asset identities/checksums. A pending or failed tap update cannot report
+  identity, exact promoted image digests and the merged Homebrew formula's
+  source revision and bottle identities/checksums. A pending or failed tap update cannot report
   complete publication. Follow the tap's PR and squash-merge requirements.
 - Resume with identical frozen inputs and verify the already-published bytes;
   reject an attempt to replace an existing version with different bytes.
@@ -99,6 +99,11 @@ automated_by: []
   staging uploads missing draft files only and verifies the final set.
   Exercise interrupted upload followed by an identical retry; retain existing
   matching files and never overwrite/delete assets or publish the draft.
+- For the dedicated tap, build and test both native bottles from the fixed
+  formula source. Manually publish only the successful reviewed PR head and
+  merge bottle metadata through a PR. Reject failed checks and a changed head;
+  verify the actual downloaded/poured bottle and its formula tests. Keep
+  source-read credentials out of formulae, logs, archives and bottle payloads.
 
 ## Expected results
 

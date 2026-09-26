@@ -25,7 +25,34 @@ uploads after an interruption.
 This helper does not validate package signatures, image qualification or a
 release verdict. Those remain prerequisites of the final publication workflow,
 which is still pending. Signing integration remains deferred until public
-release preparation. [Homebrew preparation](homebrew/README.md) uses the same
-Mac packages.
+release preparation. The dedicated [Spacesuit Homebrew tap](https://github.com/littleware/homebrew-spacesuit)
+builds its source formula and native Mac bottles independently.
 
 Focused checks: `python3 -B release/test_stage.py`.
+
+## Local Windows and hosted Mac builds
+
+To save Actions minutes, Windows checks and packaging can run locally from
+the same clean source revision selected for the Mac builds:
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+./packaging/windows/package.ps1 -OutputDirectory ./dist/windows
+```
+
+Install the notice tool described in [Windows packaging](../packaging/windows/README.md)
+first. Verify the archive and exercise fresh/repeated installation and removal,
+including exact PATH restoration, using the `windows-package` job's checks in
+`.github/workflows/release-candidate.yml`. A successful build alone does not
+prove those installation behaviors.
+
+The complete hosted build option remains available. Dispatch **Candidate build
+and prequalification** at the selected revision with `windows_only=true` for
+Windows checks and packaging; its normal mode also builds the candidate images.
+Dispatch **Quick macOS** at that same revision for native Mac checks and package
+prechecks. The dedicated tap's manually dispatched workflows qualify and publish
+Homebrew bottles. Local Windows execution is a cost choice, not a requirement or
+a replacement for the hosted Windows jobs. Keep qualification and publication
+claims bound to the actual tested source and artifact bytes.

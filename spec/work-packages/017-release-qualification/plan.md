@@ -142,7 +142,8 @@ publication. Stage and check the actual signed packages, retain the existing
 six image/platform checks, and promote their exact digests without rebuilding.
 Publish packages, checksums, source and applicable verification material with
 the release notes, then update the tap from the published Mac asset identities
-and checksums. Use a pull request and squash merge without bypassing repository
+and checksums for native packages. The September 26 Homebrew direction below
+uses source builds and bottles instead of the native DMGs. Use a pull request and squash merge without bypassing repository
 rules. A rerun must verify matching existing content and reject replacement of
 a released version with different bytes. Final success requires verification
 of the published artifacts and the merged formula, not just PR creation.
@@ -170,7 +171,7 @@ release for read-only real-download evidence; failure/retry tests use small
 temporary fixtures. No new release schema, store, service or product runtime
 is added. The full workflow, signing and final publication remain T009 work.
 
-Homebrew preparation uses one formula template, a small standard-library
+The earlier DMG-based Homebrew preparation used one formula template, a small standard-library
 release-metadata renderer and a packaging-only smoke helper under
 `release/homebrew/`. The renderer checks version, repository, architecture
 asset identities and checksums before writing a formula. Private downloads
@@ -199,6 +200,59 @@ The runner needs read-only access to the separate private tap; use its own
 repository token for Spacesuit assets and never place credentials in tracked
 files or reports. These changes remain release-only scripts/workflow steps, with
 no new runtime code, process, package format or dependency.
+
+### Dedicated Homebrew tap and bottles — September 26
+
+The owner selects `littleware/homebrew-spacesuit` as the independent tap and
+requests alignment with a future official Homebrew formula. This supersedes
+the earlier DMG formula publication path. Keep prior results as historical
+evidence; do not import the old tap's history, helpers or unrelated contents.
+Do not change repository visibility as part of setup.
+
+Use one ordinary Ruby formula that builds the existing Rust CLI from a fixed
+source revision with the locked Cargo dependencies, embeds the existing source
+and build identity, and installs completions and license notices. Use a tagged
+Git source while the source repository is private; prefer a checksummed stable
+release archive when the upstream public release is available. Authentication
+belongs in Git/CI configuration, never in the formula or its bottled contents.
+Rust and the existing notice tool are build dependencies only. Docker Desktop
+or OrbStack remains a user-supplied runtime prerequisite.
+
+Adapt Homebrew's own tap workflow templates to build/test native Apple Silicon
+and Intel bottles, store them using Homebrew's supported GitHub Packages path,
+and manually publish only the artifacts of the reviewed successful PR head.
+Bottle metadata reaches the default branch through a PR and squash merge;
+do not directly push publication commits to the default branch. Retain source
+build support. Avoid a bespoke bottle format, publisher or dependency resolver.
+Private CI source access needs a read-only credential for the source repository;
+the tap's workflow token handles its own artifacts and bottle packages.
+
+The owner capped the September 26 continuation at $5 in additional Actions
+spend. Dispatch native checks manually, check source access on Linux first,
+cancel superseded runs and bound job durations. The owner approved the fixed
+upstream Homebrew/core snapshot `f12daddaa72b27c7c2e239093de71304d9805666`
+with bottled Rust 1.98.0 for both build architectures; current Rust 1.98.1 has
+no Intel bottle. Use ordinary Homebrew install, audit, bottle and test commands
+to accept compatible dependency bottles without compiling the compiler.
+The formula keeps standard build dependencies and source-build support.
+For this cost-saving run, execute Windows checks and package verification
+locally and Mac qualification in GitHub. Preserve the equivalent hosted
+Windows jobs and complete hosted build option; build location does not change
+the acceptance criteria or frozen source identity.
+
+Test the source formula's real configuration validation, exact CLI identity,
+completions and notices. Build bottles, reinstall from the actual bottle,
+rerun the formula test and verify removal. Missing source access, failed builds
+or stale PR heads must prevent a successful publication. Record actual private
+download/pour evidence separately from anonymous public access and future
+Homebrew/core acceptance. These internal Homebrew checks do not accept G9 or
+the separately deferred signed native installers.
+
+Expected footprint: one formula, two standard-derived workflows, a small
+Dependabot configuration and a README in the new tap; directly affected WP-017
+and testcase records in Spacesuit. No new product code, running service or
+product configuration interface. Ordinary CI build caches and bottle artifacts
+remain outside source control.
 
 For checkpoint J's Windows-only run, add one boolean `windows_only` input to
 the existing workflow. Validate its incompatibility with `publish_image`
