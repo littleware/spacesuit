@@ -54,6 +54,19 @@ class Publication(unittest.TestCase):
         with patch.object(publish, "package_versions", return_value=[record]):
             self.assertEqual(publish.image_state("owner/spacesuit", TAG, image), [])
 
+    def test_private_owner_package_does_not_require_a_repository_link(self):
+        package = {"name": "spacesuit", "owner": {"login": "owner"},
+                   "visibility": "private", "package_type": "container"}
+        for linked in (None, {"full_name": "owner/spacesuit"}):
+            with patch.object(publish, "api", side_effect=[package | {"repository": linked}, []]):
+                self.assertEqual(publish.package_versions("owner/spacesuit", "spacesuit-base"), [])
+        for altered in (package | {"owner": {"login": "someone-else"}},
+                        package | {"name": "another-package"},
+                        package | {"visibility": "public"},
+                        package | {"repository": {"full_name": "owner/another-repo"}}):
+            with patch.object(publish, "api", return_value=altered), self.assertRaises(ValueError):
+                publish.package_versions("owner/spacesuit", "spacesuit-base")
+
     def test_tap_requires_both_successful_jobs_and_matching_merged_formula(self):
         text = (f'revision: "{REVISION}"\narm64_sequoia: "' + "a" * 64 +
                 '"\nsequoia: "' + "b" * 64 + '"').encode()
