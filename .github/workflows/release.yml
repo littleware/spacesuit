@@ -1,0 +1,105 @@
+name: Private release publication
+run-name: Private release ${{ inputs.release_tag }} (execute=${{ inputs.execute }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing private-precheck tag at the frozen source
+        required: true
+      staging_tag:
+        description: Private staging release containing the frozen assets and SHA256SUMS
+        required: true
+      source_revision:
+        description: Full native source commit SHA
+        required: true
+      checksums_sha256:
+        description: Reviewed SHA256SUMS file SHA-256
+        required: true
+      tap_head:
+        description: Reviewed published-bottle head, or source formula PR head
+        required: true
+      tap_run:
+        description: Successful published-bottle test run (use 0 with tap_pr)
+        default: '0'
+      tap_pr:
+        description: Reviewed formula PR to publish (use 0 with tap_run)
+        default: '0'
+      execute:
+        description: Publish the private unsigned prerelease; false only checks
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: private-release-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Require the protected main workflow and private tap credential
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          test "$WORKFLOW_REF" = refs/heads/main
+          test -n "$TAP_TOKEN" || { echo 'Configure HOMEBREW_TAP_TOKEN before publishing.' >&2; exit 1; }
+
+      - name: Check out the reviewed publisher
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify publication regression checks
+        run: python3 -B -m unittest discover -s release -p 'test_*.py'
+
+      - name: Preserve the saved OCI image indices and attestations
+        uses: docker/setup-docker-action@2bf61fb9464cc67f0cbdeabed6aa0380accd1c70 # v5
+        with:
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Authenticate to the private image registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify or publish the frozen private release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          STAGING_TAG: ${{ inputs.staging_tag }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          CHECKSUMS_SHA256: ${{ inputs.checksums_sha256 }}
+          TAP_HEAD: ${{ inputs.tap_head }}
+          TAP_RUN: ${{ inputs.tap_run }}
+          TAP_PR: ${{ inputs.tap_pr }}
+          EXECUTE: ${{ inputs.execute }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          arguments=(--repository "$REPOSITORY" --staging-tag "$STAGING_TAG"
+            --tag "$RELEASE_TAG" --revision "$SOURCE_REVISION" --checksums-sha256 "$CHECKSUMS_SHA256"
+            --tap-head "$TAP_HEAD" --tap-run "$TAP_RUN" --tap-pr "$TAP_PR")
+          if [[ "$EXECUTE" == true ]]; then arguments+=(--execute); fi
+          python3 -B release/publish.py "${arguments[@]}" | tee "$RUNNER_TEMP/publication.json"
+          {
+            echo 'Private unsigned publication result (not public-release qualification)'
+            echo '```json'
+            cat "$RUNNER_TEMP/publication.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
