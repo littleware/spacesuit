@@ -7,10 +7,18 @@ fail() {
 }
 
 homebrew=false
-if (($#)); then
-  [[ $# == 1 && $1 == --homebrew ]] || fail 'expected only the optional --homebrew flag'
-  homebrew=true
-fi
+artifact_directory=
+while (($#)); do
+  case "$1" in
+    --homebrew) homebrew=true; shift ;;
+    --artifact-directory)
+      (($# >= 2)) || fail 'missing artifact directory'
+      artifact_directory=$2
+      [[ $artifact_directory == /* && ! -e $artifact_directory ]] || fail 'artifact directory must be absolute and absent'
+      shift 2 ;;
+    *) fail 'unknown package smoke argument' ;;
+  esac
+done
 
 [[ $(uname -s) == Darwin ]] || fail 'a native Mac is required'
 script_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -152,6 +160,12 @@ chmod 0644 "$install_root/completions/spacesuit.bash"
 
 if [[ $homebrew == true ]]; then
   bash "$repository/release/homebrew/smoke.sh" "$dmg" "$package_root/release-manifest.json"
+fi
+
+if [[ -n $artifact_directory ]]; then
+  mkdir "$artifact_directory"
+  cp "$dmg" "$dmg.sha256" "$artifact_directory/"
+  cp "$package_root/release-manifest.json" "$artifact_directory/$name.manifest.json"
 fi
 
 printf 'macOS unsigned package assertions passed for %s\n' "$expected_architecture"

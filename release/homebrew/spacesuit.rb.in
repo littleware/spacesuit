@@ -25,12 +25,12 @@ class Spacesuit < Formula
   end
 
   def caveats
-    "Install Docker Desktop or OrbStack to run Spacesuit environments."
+    "@TRUST_CAVEAT@Install Docker Desktop or OrbStack to run Spacesuit environments."
   end
 
   test do
     identity = JSON.parse(shell_output("#{bin}/spacesuit --version --format json")).fetch("product")
-    assert_equal version.to_s, identity.fetch("productVersion")
+    assert_equal "@PRODUCT_VERSION@", identity.fetch("productVersion")
     assert_equal "@REVISION@", identity.fetch("sourceRevision")
     assert_equal "macos", identity.fetch("targetOs")
     assert_equal Hardware::CPU.arm? ? "arm64" : "amd64", identity.fetch("targetArchitecture")

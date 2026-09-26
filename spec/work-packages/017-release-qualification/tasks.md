@@ -207,6 +207,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
      optional Quick macOS Homebrew precheck for the existing native unsigned
      DMGs. Keep this nonpublishing result separate from final signed downloads
      and the actual merged tap update.
+     The owner subsequently requested completion of the actual formula:
+     retain the passing unsigned packages, publish a private non-latest test
+     prerelease, merge the formula through the tap's PR, and verify actual
+     downloads and owned installation/removal on both hosted architectures.
+     Record that bounded private-delivery result separately from public
+     release qualification. Never replace an existing test tag's bytes.
   5. Exercise nonpublishing runs and failure/retry boundaries. Verify that an existing version cannot acquire different artifact bytes and that missing credentials, failed qualification or an unmerged tap PR cannot produce a successful complete-publication result.
 - Definition of done:
   - A deliberate manual run can complete and verify release publication and the tap update; dry runs and failed prerequisites leave final release aliases untouched. Account-dependent execution and owner-deferred qualification stay visibly pending until actually completed.
@@ -216,5 +222,19 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   architectures pass native DMG and Homebrew install/reinstall/test/uninstall
   checks in [run 36212537892]([historical workflow run])
   ([PR 156](https://github.com/littleware/spacesuit/pull/156)). These are unsigned,
-  nonpublishing results. The final publisher and actual tap update remain open;
-  the signing deferral does not mark T009 complete.
+  nonpublishing results. The final publisher remains open; the signing deferral
+  does not mark T009 complete.
+- Private delivery evidence: [run 36215957394]([historical workflow run])
+  passed on both hosted Mac architectures for source
+  `5341907bde774c7f5f91b0763d4e916653b531e3`: each passed 1,131 Rust tests
+  (19 existing ignored), native package checks and temporary Homebrew
+  install/reinstall/identity/uninstall checks. The exact DMGs, checksums and
+  manifests are published in the private, non-latest
+  [test prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-test-5341907bde77).
+  Both downloaded release DMGs match their recorded SHA-256 values.
+  [Tap PR 5](https://github.com/littleware/homebrew-spacesuit/pull/5) merged the actual
+  formula at `afd04f37f05f43b85291365f07f65a974f22fb4b`; its bytes match the
+  reviewed formula. Empty-cache installation through that actual private tap
+  remains unproven on both hosted architectures until the runner has the
+  separate tap's read-only Contents credential (`HOMEBREW_TAP_TOKEN`).
+  This does not claim signing/notarization or public-release qualification.

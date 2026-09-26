@@ -26,7 +26,37 @@ release. Never insert credentials into the formula or release JSON.
 The publication workflow must submit the generated formula through the tap's
 required PR and squash merge, then verify the merged formula and downloaded
 bytes. A generated formula or an open PR is not completed publication. That
-publisher, signing accounts and the first real release remain pending.
+public publisher and signing accounts remain pending.
+
+## Private unsigned delivery
+
+For internal testing, run **Quick macOS** with `homebrew_precheck` and
+`retain_packages` enabled against one exact source commit. Each native runner
+retains only its tested DMG, checksum and manifest for 14 days. Publish those
+exact files in the private repository as a non-latest prerelease tagged
+`homebrew-test-<first 12 characters of source commit>`. Keep the unsigned
+filenames; never replace an existing tag's files with a rebuild.
+
+Render that release's formula with both `--private` and `--unsigned-precheck`.
+The renderer requires the source-derived test tag and a published prerelease.
+Its Homebrew version is `<product version>-pre.<source prefix>`, while its
+test verifies the binary's actual product version and full source commit.
+The formula caveat explicitly identifies the unsigned test build. This test
+tag does not reserve or publish the eventual public version.
+
+After merging `Formula/spacesuit.rb` through the tap's PR, run **Quick macOS**
+with `ref` set to the exact package source and `tap_revision` set to the tap's
+full merge commit. Leave all build/precheck/retention inputs false. This mode
+downloads the real tap and DMG into an empty cache, verifies checksums and
+manifest/payload bytes, tests version ordering, install/reinstall/uninstall,
+and cleans up its own tap, keg, mount and download on both Mac architectures.
+It creates no Spacesuit environment or Desktop registration.
+
+The workflow needs `HOMEBREW_TAP_TOKEN` with read-only Contents access to the
+private `littleware/homebrew-spacesuit` repository. Its built-in repository token reads
+Spacesuit release assets. No cross-repository write token is needed for this
+test; the formula PR is prepared and merged using the maintainer's existing
+GitHub access. Signing/notarization and public downloads remain separate.
 
 For the nonpublishing check, select `homebrew_precheck` in **Quick macOS**, or
 on a disposable native Mac with Homebrew and the package prerequisites run:
