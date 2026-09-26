@@ -1,0 +1,38 @@
+---
+id: TC-SEC-HOST-CONTROL-001
+aliases: []
+type: testcase
+level: security
+title: Runtime launch preserves input and administrative authority boundaries
+status: draft
+module: host-control
+owners: ['@emyhrer']
+created: '2026-09-26'
+updated: '2026-09-26'
+verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+automated_by: []
+---
+
+# Security tests
+
+Planned target: `crates/spacesuit-provider-docker/tests/runtime_launch_security.rs`.
+Use canary secrets, malicious request fixtures and two isolated project scopes.
+Combine deterministic pre-effect assertions with real container access tests.
+
+| Case | Attack and required proof |
+|---|---|
+| S01 | From Hub/workload try private publish/admin, engine socket and Controller state access. Actual denied access and zero effects; authorized closed Fresh still works. |
+| S02 | Select a Git branch with hostile YAML/Dockerfile/hook changes. Workspace content can change but runtime policy/image remains the published definition. |
+| S03 | Upload traversal, absolute/UNC/drive paths, symlinks/reparse points, special files, duplicate targets and changed chunks. No write outside exact staging; no previous definition damage. |
+| S04 | Put unique canaries in every credential type; force capture, compile, transport, provider and disk failures. Scan captured argv, public status, logs and committed manifests for canaries and private paths; none present. Secret file permissions/ownership are exact. |
+| S05 | Cross project/runtime/consumer object references and inject a foreign credential ID. Reject before reading/delivery; no enumeration of another project's credential data. |
+| S06 | Attempt to seed two environments from one environment-scoped ChatGPT credential. Reject second binding or report authentication-required; retain first environment's updated bytes. Do not call a real issuer in deterministic tests. |
+| S07 | Forge labels/names, reuse an old provider handle, switch resource ownership during Delete. Never remove a foreign or ambiguous resource; report incomplete exact cleanup. |
+| S08 | Run old/new writers against the same migration fixture, replay stale adoption and open unknown store version. At most one writer; rejected binary leaves every byte unchanged. |
+| S09 | Substitute session public/host keys or receipt endpoints to loopback/admin/another project. Reject semantic mismatch; no Hub dial to attacker-selected endpoint and no key installed outside reserved environment. |
+| S10 | Request strong mode through runtime-only execution, remove native policy authority, or disable runtime management. No broader fallback, unexpected engine mount or resident Controller; native strong negative checks retain their existing result. |
+
+This verifies the authority delta in TM-HOST-CONTROL-001. It does not claim a
+new all-Docker strong-network boundary. Existing hostile-workload networking
+tests are regression inputs, not evidence for Kubernetes enforcement.

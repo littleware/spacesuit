@@ -35,6 +35,13 @@ updated: '2026-09-17'
 
 ## Architectural shape
 
+Proposed successor: ADR-025 and WP-024 define runtime-owned default-allow launch,
+one shared lifecycle, runtime-published inputs and explicit migration. They
+remain design-only until owner activation. The current boundaries below still
+apply; in particular this proposal does not relocate strong-network enforcement
+or claim a Kubernetes realization. The proposal's ownership table is the exact
+review surface for the future boundary changes, not a second active data owner.
+
 Spacesuit has one command-facing native Rust launcher with internal modules and
 versioned contracts, plus selected external runtime and target resources.
 Module boundaries express authority, data ownership, and safe parallel

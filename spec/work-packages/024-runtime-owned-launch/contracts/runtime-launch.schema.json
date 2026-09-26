@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:draft:wp-024:runtime-launch",
+  "title": "WP-024 new runtime launch request and publication metadata shapes",
+  "oneOf": [
+    { "$ref": "#/$defs/create" },
+    { "$ref": "#/$defs/operation" },
+    { "$ref": "#/$defs/commitPublication" },
+    { "$ref": "#/$defs/projectCapability" }
+  ],
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$" },
+    "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "sourceRef": { "$ref": "urn:spacesuit:runtime-controller:3.0.0#/$defs/sourceRef" },
+    "create": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contractVersion", "operation", "runtimeId", "projectId", "definitionRevision", "idempotencyKey", "sessionPublicKey"],
+      "properties": {
+        "contractVersion": { "const": "5.0.0" },
+        "operation": { "const": "create-runtime-environment" },
+        "runtimeId": { "$ref": "#/$defs/id" },
+        "projectId": { "$ref": "#/$defs/id" },
+        "definitionRevision": { "$ref": "#/$defs/revision" },
+        "idempotencyKey": { "$ref": "#/$defs/id" },
+        "sourceRef": { "$ref": "#/$defs/sourceRef" },
+        "sessionPublicKey": { "type": "string", "minLength": 40, "maxLength": 256, "pattern": "^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$" }
+      }
+    },
+    "operation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contractVersion", "operation", "runtimeId", "projectId", "operationId", "idempotencyKey"],
+      "properties": {
+        "contractVersion": { "const": "5.0.0" },
+        "operation": { "enum": ["observe-operation", "retry-runtime-environment", "cancel-runtime-environment"] },
+        "runtimeId": { "$ref": "#/$defs/id" },
+        "projectId": { "$ref": "#/$defs/id" },
+        "operationId": { "$ref": "#/$defs/id" },
+        "idempotencyKey": { "$ref": "#/$defs/id" }
+      }
+    },
+    "commitPublication": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contractVersion", "operation", "runtimeId", "projectId", "publicationId", "expectedRevision", "mode", "definitionObjectId", "idempotencyKey"],
+      "properties": {
+        "contractVersion": { "const": "5.0.0" },
+        "operation": { "const": "commit-project-publication" },
+        "runtimeId": { "$ref": "#/$defs/id" },
+        "projectId": { "$ref": "#/$defs/id" },
+        "publicationId": { "$ref": "#/$defs/id" },
+        "expectedRevision": { "oneOf": [{ "$ref": "#/$defs/revision" }, { "type": "null" }] },
+        "mode": { "enum": ["publish-latest", "launch-only"] },
+        "definitionObjectId": { "$ref": "#/$defs/id" },
+        "idempotencyKey": { "$ref": "#/$defs/id" }
+      }
+    },
+    "projectCapability": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "runtimeId", "projectId", "definitionRevision", "execution", "launchable", "reason"],
+      "properties": {
+        "kind": { "const": "project-launch-capability" },
+        "runtimeId": { "$ref": "#/$defs/id" },
+        "projectId": { "$ref": "#/$defs/id" },
+        "definitionRevision": { "$ref": "#/$defs/revision" },
+        "execution": { "enum": ["runtime", "native-strong"] },
+        "launchable": { "type": "boolean" },
+        "reason": { "enum": [null, "input-unavailable", "credential-unavailable", "authentication-required", "image-unavailable", "host-dependent", "quota-exceeded", "migration-required", "runtime-unavailable"] }
+      },
+      "allOf": [{ "if": { "properties": { "launchable": { "const": true } } }, "then": { "properties": { "reason": { "const": null } } }, "else": { "properties": { "reason": { "not": { "type": "null" } } } } }]
+    }
+  }
+}

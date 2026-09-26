@@ -1,0 +1,175 @@
+---
+type: feature-plan
+feature_id: '024'
+title: Runtime-owned launch architecture and implementation plan
+status: draft
+owners: ['@emyhrer']
+created: '2026-09-26'
+updated: '2026-09-26'
+spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
+requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+interfaces_touched: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
+risk_level: high
+rollout_strategy: staged
+---
+
+# Implementation plan
+
+## Architecture and evidence basis
+
+Read ADR-025 for ownership/alternatives and
+SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH for the detailed design. This package
+is the first, default-allow stage. No Docker network service or Kubernetes
+provider is added. Native strong-mode behavior is regression-tested.
+
+Source analysis used merged main
+`0b9e5ad22d036f2b92d5a85b70e021c6bda5c279`, now preserved by the signed
+recovery tag. These concrete seams determine the extraction:
+
+| Current source | Finding | Change |
+|---|---|---|
+| `crates/spacesuit-cli/src/commands/fresh.rs` | Native template file holds a project root; worker claims Fresh/Delete and invokes common native launch/removal | Replace default-allow delegation with runtime requests; retain only the staged strong adapter |
+| `crates/spacesuit-cli/src/commands/foundation/launch.rs` | `activate_prepared_project_locked` changes process working directory and mixes activation, Radio and Desktop setup | Split host preparation and client attachment from shared activation; use explicit paths |
+| `crates/spacesuit-cli/src/commands/runtime.rs` | `activate_for_project_with_configuration` reads host projections, resolves/builds image and writes native operations; `apply_docker_cleanup` owns removal | Move reusable operation composition/effects and ownership records into shared core/provider boundaries |
+| `crates/spacesuit-core/src/runtime_control/{contract,controller,store}.rs` | Existing admission/quota/idempotency journal delegates Fresh; backend seam has observe/stop/restart only | Extend this seam and journal; do not build another scheduler or database |
+| `crates/spacesuit-provider-docker/src/runtime_control.rs` | Imports realized environments, owns bounded provider state and service recovery; rejects private-engine realization | Add runtime-owned preparation/lifecycle and exact migration; retain explicit support limits |
+| `crates/spacesuit-provider-docker/src/bin/runtime_controller/server.rs` | Bounded connection handling and state owner already exist; slow lifecycle work can occupy the owner loop | One bounded executor with owner-committed state; status/cancel independent of slow I/O |
+| `crates/spacesuit-cli/src/commands/foundation/controller.rs` and `spacesuit-core/src/network_control/` | Native strong enforcement holds gateway/resolver and admission lifetime | Preserve placement and semantics in this phase; call through shared launch seam |
+| `crates/spacesuit-radio/src/hub.rs` and `driver.rs` | Ready and first task message are separate; Hub owns provider and environment-session credentials | Replace worker availability with runtime project capability; prepare per-creation session key and consume prepared environment |
+| `images/runtime-controller/Dockerfile` | Minimal image contains Controller and Docker CLI, not a full developer toolchain | Reuse Git acquisition in the environment; prepare copied Git contexts and custom images before registration |
+
+Do not treat moving code between crates as proof of behavior. Each extraction
+must preserve the relevant existing tests before moving execution ownership.
+
+## Footprint budget and boundaries
+
+- Persistent processes: existing Hub and optional Controller; no new service.
+  Existing native strong controller/worker remains only for strong-mode support.
+- Threads: one bounded lifecycle executor in the existing Controller process.
+- Stores: no new database. Extend the existing protected state volume with
+  bounded published definitions, input files and explicitly provisioned secrets.
+- Dependencies/crates: no new runtime dependency or crate expected. Reuse Rust
+  parser, journal, provider, input and credential primitives.
+- Expected source footprint: about 8-15 existing Rust files plus two cohesive
+  modules for shared launch/input publication, four test targets, existing
+  schemas and image/stack wiring, and the directly affected user guides.
+  This is an estimate, not permission to create all those files. Much of launch
+  and cleanup should move, not be copied. A new service, crate, store or generic
+  framework requires a separate owner decision.
+- Only concise test results and recovery instructions are retained. Test input
+  trees, images and containers are disposable and ownership-labelled. Never
+  register qualification fixtures in the user's real Desktop or Hub.
+
+## Interfaces and activation delta
+
+`contracts/runtime-launch.md` and `contracts/runtime-launch.schema.json`
+describe the proposed additions, not a second live protocol. On activation:
+
+| Surface | Required amendment |
+|---|---|
+| IFC-HOST-CONTROL-RUNTIME-002 | Advance documented contract 4.0.0 and current wire 3.0.0 to coordinated 5.0.0; publish project capability, runtime-owned Fresh/session enrollment and operation status. Preserve native-strong capability explicitly. |
+| IFC-HOST-CONTROL-OPERATIONS-001 | Add project register/status/unregister and operation-scoped local preparation; preserve operation-specific errors and machine envelopes. |
+| IFC-CONFIGURATION-POLICY-PLAN-001 | Add `project.registration.autoUpdate` with true default; version the semantic default/update behavior and update public schema mirror together. |
+| IFC-PROJECTIONS-MATERIALIZATION-001 | Add runtime-published input/credential references while reusing existing target claims and validation; host inputs remain host inputs. |
+| IFC-BACKEND-DOCKER-PROVIDER-001 | Add prepared-input launch/reconcile/remove effects without a generic Docker request or provider blob on the Hub boundary. |
+| Radio session/provider interfaces | No wire change expected; existing per-environment session and Slack New task presentation are reused. |
+| Network enforcement interface | No topology or guarantee change in phase one. Do not bump it merely for calling existing code through a shared function. |
+
+No permanent parallel v3/v5 authority. Matched CLI/Hub/Controller upgrade is
+required for new operations. Existing clients attaching to a healthy environment
+are not rejected based on these lifecycle versions. Old pending requests are
+translated only by the one-time explicit migration, preserving IDs/outcomes.
+
+At the activation commit amend directly affected current artifacts:
+HLR-PLATFORM-008; FR-HOST-CONTROL-009-RUNTIME-CONTROLLER;
+SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER; relevant projection/configuration
+requirements/specs; ARC-SYS-0001; ADR-022's supersession note; affected module
+README/registry descriptions; TM-RADIO-001; existing Controller/Radio test intent;
+and the interfaces above. Use the new FR/SPEC as the detailed successor rather
+than duplicating it across every historical work package. Do not rewrite
+historical evidence or activate WP-022/WP-023. The existing active interfaces
+stay unchanged in this design-only commit.
+
+## Ordered implementation
+
+1. Accept the bounded design and promote its direct contract changes. Pass full
+   trusted validation. Add contract fixtures/schema-negative tests before effects.
+2. Extract shared launch and full cleanup using explicit inputs, store and
+   backend. Keep current placement temporarily and pass existing local tests.
+3. Implement atomic input/definition publication and the config flag. Prove
+   redaction, races, staging cleanup and no registration side effects on workloads.
+4. Run common lifecycle in the Controller, with nonblocking status/cancel and
+   durable recovery. Exercise real Docker with generated canaries.
+5. Wire CLI and Hub to it, including per-environment key enrollment, Ready/first
+   message, zero-environment registration and optional client setup.
+6. Implement explicit adoption, mixed strong/default-allow installations and
+   rollback. Remove migrated native authority and default-allow worker fallback.
+7. Complete Windows live acceptance and the automated suite; prepare exact Mac
+   replay commands. Package only the changed artifacts and record unverified
+   physical cells honestly. No public publication is part of this package.
+
+See `tasks.md` for dependencies, tests and completion criteria per commit.
+
+## Migration and rollback
+
+1. Produce a read-only inventory using old native records plus exact Docker
+   inspection: eligible default-allow, host-dependent, strong, pending, absent,
+   foreign. Report resource counts/identities without credential content.
+2. Before mutation, create one protected backup of the relevant native and
+   Controller metadata and retained input/credential objects. Use existing
+   protected backup facilities; record a redacted manifest and schema version.
+   Container/volume data is not copied merely for registration migration.
+3. Set an environment's migration intent under its existing lock. Stop new
+   lifecycle admissions for that environment only. Observe running work; do not
+   interrupt the app-server, detach clients, replace compute or rotate keys.
+4. Import exact ownership/applied intent into Controller staging. Validate
+   agreement against inspected resources and write the commit marker. Only
+   after Controller commit, replace native authority with a Controller locator.
+   The locator is not a copied runtime profile and contains no revision gate
+   for attaching clients. Interrupted migration reconciles the same identity.
+5. Pending or uncertain old operations must settle under their old owner before
+   transfer. If they cannot, report that environment blocked; do not replay it
+   or stall unrelated work. Strong environments stay with their native owner.
+6. Enable new Fresh only after the project definition and all selected inputs
+   are committed. Old template/path registration alone is not launchable.
+7. Rollback before new effects: quiesce new admissions, verify no in-flight
+   effects, restore the exact metadata backup and matched old binaries.
+8. Rollback after new effects: do not blindly restore stale metadata. Under new
+   code, settle operations and export the exact compatible ownership records
+   for surviving default-allow environments into the checkpoint-native format.
+   Verify old-code observation/attachment against the same compute. If a record
+   cannot be represented, block downgrade with a precise safe reason; preserve
+   current binaries/state and provide an owned backup/export. No automatic
+   deletion or container-local data loss is an acceptable downgrade mechanism.
+
+Test both rollback cases using synthetic retained workspace/history sentinels.
+The signed tag retrieves code; it is not a credential, workspace or state backup.
+After cutover acceptance, remove only unreferenced task-owned migration staging;
+retain the protected rollback backup until the owner accepts the upgraded runtime.
+
+## Testing and cost
+
+The four testcase artifacts define 48 named cases, grouped into contract,
+integration/recovery, security and acceptance. Assertions include actual
+side effects and their absence, not just return codes. Faults cover every
+durable/effect boundary with deterministic injection and real process restart.
+
+Run Rust and Windows Docker tests locally. Default test invocations must never
+contact Slack, Codex models, real registries or the user's installation.
+Live fixtures have an explicit runtime namespace and exact cleanup. Live
+Slack/Remote uses the owner's existing authorized account only after confirming
+that its designated test project will not intercept unrelated work. No second
+consumer using the same Slack Socket Mode token is started blindly.
+
+Physical Mac execution belongs to the owner/agent on that machine. Mobile is
+owner-deferred. Paid GitHub jobs, API-model charges, new registries, signing and
+public release are not authorized by this plan. Existing Windows-local and
+optional full-GitHub build capability remain unchanged.
+
+## Completion evidence
+
+One `spec/reports/work-packages/WP-024/result.md` records exact source revision,
+commands, case outcomes, images, cleanup and remaining external cells. Do not
+invent a full-release verdict. No file is marked active merely because a
+design validator passed. `goal.md` is a prepared implementation instruction;
+this planning task does not start an implementation goal or schedule.

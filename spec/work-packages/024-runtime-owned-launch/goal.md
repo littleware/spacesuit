@@ -1,0 +1,98 @@
+# Prepared autonomous implementation goal
+
+This is a handoff prompt, not an active goal. Read the whole WP-024 bundle and
+AGENTS.md. Start implementation only after T000 records owner acceptance and
+full canonical validation. The owner has selected default-allow first, native
+strong enforcement retained, and Kubernetes/strong runtime ownership later.
+
+## Goal prompt
+
+Implement WP-024 runtime-owned default-allow launch through T007. A registered
+project with zero environments must launch and perform useful work from Slack
+with no native Fresh worker, launcher or Desktop participating. Native launch
+updates its published definition by default; the opt-out flag and explicit
+registration follow the exact specified semantics. Use one shared lifecycle,
+retain native strong-mode support, preserve existing work, and prove migration,
+failure recovery, selected cleanup and rollback.
+
+Stay within the accepted architecture and test matrix. Do not add Kubernetes,
+a Docker network service, a token broker, a database, a new runtime dependency,
+Desktop UI automation, mobile tests, public publishing or release qualification
+work outside this package. Future release tags must be SemVer. Keep repositories
+private. Run Windows builds locally; spend no GitHub Actions or API-model budget
+without a new explicit allowance.
+
+## Loop and progress rule
+
+1. Read the next unchecked dependency-eligible task and its exact acceptance
+   cases. Check git state and preserve unrelated changes.
+2. Implement the smallest coherent slice, including tests that assert its user
+   behavior or authority boundary. Run focused tests first.
+3. Inspect failures. Fix production causes without weakening tests, adding broad
+   retries/fallbacks or recording fake live evidence. A known unsupported input
+   receives the specified visible result.
+4. Commit a tested slice with concise progress and update the single case ledger.
+   Do not create a report per test or repeatedly run full builds unchanged.
+5. Proceed until all Windows/automated cases and cleanup pass. Stop for a material
+   architecture/authority expansion, missing external account/machine, or an
+   actual conflicting canonical requirement; record the precise blocked case
+   and continue independent eligible work.
+6. At completion report exact source, tests, images, PR, migration/rollback
+   evidence, cleanup, and remaining physical Mac/mobile cells. Do not conflate
+   Windows completion with full cross-platform or public-release readiness.
+
+## Commands and test entry points
+
+These four new Rust targets are planned and must be added by implementation;
+they do not exist at the design checkpoint. Each test names its canonical
+testcase ID and case ID. Default invocations run deterministic tests only.
+
+```text
+cargo test --locked -p spacesuit-core --test runtime_launch_contract
+cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch
+cargo test --locked -p spacesuit-provider-docker --test runtime_launch_security
+cargo test --locked -p spacesuit-cli --test runtime_launch_acceptance
+```
+
+Live variants are explicit ignored tests named with `live_` and a required
+task-owned fixture descriptor. The test must refuse missing/production/default
+installation identifiers. The descriptor contains only IDs, local image
+identities and safe paths; secrets are provisioned separately through private
+input. The implementation documents the exact descriptor schema and command
+before any live test runs. No automatic online model calls in Cargo tests.
+
+```text
+cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_ -- --ignored --test-threads=1
+cargo test --locked -p spacesuit-provider-docker --test runtime_launch_security live_ -- --ignored --test-threads=1
+cargo test --locked -p spacesuit-cli --test runtime_launch_acceptance live_ -- --ignored --test-threads=1
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-targets --all-features
+```
+
+Run the trusted full specification bootstrap exactly as described in
+`.github/spec-tools/README.md`, using the trusted base-extracted script and
+absolute physical Git/Python executables. Never refresh trust digests just to
+make a check pass. Generated views remain untracked.
+
+## Required ledger
+
+Track C01-C12, I01-I16, S01-S10 and A01-A10 in the single WP-024 result as
+passed / failed / unverified, with command or concise observation. Attach
+automated test paths only after tests exist. Include mode, platform, image and
+source identity. Live Mac and mobile remain separate from Windows results.
+
+Record cleanup even on failure: exact temporary runtime resources, temporary
+input/credential objects, project/channel registration and local fixture paths.
+Do not scan or prune the user's entire Docker installation. Do not stop or
+modify unrelated Project B work. If an owned resource cannot be cleaned safely,
+name it and preserve ownership information for targeted recovery.
+
+## Completion boundary
+
+All accepted Windows and deterministic cases passed, one actual authorized
+Slack task changed a file and continued the same thread through Remote,
+native strong-mode regressions passed, both migration/rollback paths proved,
+and fixtures removed. Physical Mac handoff is ready with exact commands.
+The result states the unsupported host-dependent configurations and the
+separate concurrent ChatGPT-auth limitation. No sustained-use quota is added.

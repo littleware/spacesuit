@@ -54,6 +54,13 @@ procedure. No release gate or acceptance claim changes with this migration.
 
 ## Lifecycle and trace rules
 
+The owner requested the [WP-024 runtime-owned launch design](work-packages/024-runtime-owned-launch/spec.md)
+on 2026-09-26. It proposes default-allow launch without a native worker,
+default-on registration refresh during native launch, and a shared lifecycle
+that preserves native strong networking until the later Kubernetes stage.
+This is a design-only successor proposal; current implementation contracts and
+release verdicts remain in force until its explicit activation.
+
 The [September 24 release checkpoint](reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
 records current package evidence and the ordered remaining work. Older dated
 reports retain their original scope; they do not reopen repaired defects.

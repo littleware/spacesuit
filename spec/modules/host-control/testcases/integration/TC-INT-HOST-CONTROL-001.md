@@ -1,0 +1,53 @@
+---
+id: TC-INT-HOST-CONTROL-001
+aliases: []
+type: testcase
+level: integration
+title: Runtime launch effects, interruption, cleanup and migration
+status: draft
+module: host-control
+owners: ['@emyhrer']
+created: '2026-09-26'
+updated: '2026-09-26'
+verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
+spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+automated_by: []
+---
+
+# Integration and recovery tests
+
+Planned target: `crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs`.
+One test target supports deterministic recording-provider cases and explicitly
+ignored live Docker cases. Never silently skip a requested live test when its
+prerequisite is absent. The live wrapper uses a random task-owned installation,
+protected temporary state, fixed local images and two synthetic Git projects;
+it never registers with real Desktop or uses the default Hub volume.
+
+| Case | Steps and decisive assertions | Requirement |
+|---|---|---|
+| I01 | Register, make native project/input paths inaccessible, stop publisher and worker, create from zero. Exact selected Git HEAD, independent workspace/Codex home and working app-server project. | R01,R03,R04,R06 |
+| I02 | Run same prepared definition via local shared orchestration and Controller. Compare normalized plan, actual image, projections, storage, services and cleanup; allow only allocated IDs/transport observations to differ. | R04 |
+| I03 | Inject crash before/after each journal checkpoint and provider effect, including lost Docker success. Reopen and reconcile original IDs, resource count and quota. No duplicate workspace or model turn. | R05 |
+| I04 | Stall clone/engine reply. Health/status and cancel complete within 2 seconds on the local test fixture; bounded queue rejects overflow; unrelated existing client remains usable. | R05,R12 |
+| I05 | Cancel before allocation, during acquisition and after services start. Prove absence before releasing quota, otherwise exact retained state and visible disposition. Retry never creates a new identity. | R05 |
+| I06 | Launch two environments from one project and one from another. Write distinct files/thread sentinels; verify no shared writable workspace/Codex home/credentials. | R03,R08,R09 |
+| I07 | Stop during active work and with archived/approval-waiting tasks. No task-read/Idle barrier; restart same compute retains saved files/history and intentional stop stays stopped. | R07,R08 |
+| I08 | Delete running, stopped and already-absent compute, fault after each removal. Only exact remaining owned resources are reconciled; project and unrelated files survive. | R07 |
+| I09 | Kill Hub after Controller creates, before route bind and after blank conversation creation. Recover original session key/environment/conversation and first-message behavior without replay. | R05,R06 |
+| I10 | Exercise all four workspace/Codex storage-mode pairs; external container deletion followed by explicit launch. Container-local data gone, owned volume data retained, no automatic compute resurrection. | R08 |
+| I11 | Prune image, remove an input, replace resource with foreign ownership and make engine unavailable. Typed reason, no latest-tag pull, no arbitrary adoption/cleanup. | R03,R09 |
+| I12 | Adopt an existing running default-allow environment with an active client. Same compute, thread, host key and files; exactly one lifecycle writer after commit. | R10 |
+| I13 | Crash at every adoption cutover boundary with mixed strong/default-allow and pending old operation. Reconcile one owner; blocked item does not affect another environment; strong native ownership remains. | R10,R11 |
+| I14 | Roll back before and after new-code effects. Checkpoint code observes/attaches to same environment and sentinel history; incompatible state refuses downgrade without writes or deletion. | R10 |
+| I15 | Preserve refreshed environment auth on project republish, restart and reconnect; explicitly refresh only selected environment. Canary bytes match intended target; no sibling change. | R08,R09 |
+| I16 | Exhaust disk/input quota, interrupt upload and unregister after reference release. Prior definition survives; only owned unreferenced staging is reclaimed; no temporary-resource growth across three full cycles. | R02,R07,R12 |
+
+Deterministic faults use an injected store/backend in tests. Live process-kill
+tests use observed effect barriers in a test-only harness; add no production
+fault endpoint or shipped test daemon. Preserve the actual error and retained
+resource identifiers on failure, without secrets.
+
+Required live subset: I01, I02, I03 at create/service/receipt boundaries, I04,
+I06-I08, I10, I12-I16. I09 additionally needs the isolated Hub integration and
+the separately recorded real Slack acceptance journey. A fake Hub does not
+establish live provider delivery.

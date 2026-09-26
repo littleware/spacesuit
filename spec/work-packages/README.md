@@ -35,7 +35,7 @@ Dev Containers, and self-host outcomes now made explicit. G3 and G4 were
 withdrawn by that amendment and are now reaccepted from the corrected package
 results. G7 and G8 are now reaccepted from their corrected package replays.
 G1 and G1R feasibility remain accepted and are not rerun.
-WP-000 through WP-023 have canonical `spec.md`,
+WP-000 through WP-024 have canonical `spec.md`,
 `plan.md`, and dependency-ordered `tasks.md` bundles. WP-018 is inactive,
 optional, and outside the required v1 graph; WP-019 and WP-020 are required
 Radio feasibility and production packages. WP-021 is owner-activated now: it
@@ -153,6 +153,15 @@ hard-dependency list. Parallel-looking nodes may proceed independently only
 after their own complete front doors are satisfied.
 
 ## Package registry
+
+[WP-024: Runtime-owned project launch and lifecycle](024-runtime-owned-launch/spec.md)
+is an owner-requested design package as of 2026-09-26. It is not yet an
+implementation gate or new release dependency. Its plan reuses the accepted
+foundations and current WP-021 code, with explicit owner approval and full
+canonical validation required before implementation. Stage one covers
+default-allow; native strong enforcement remains and the Kubernetes/strong
+runtime stage follows separately. See its [plan](024-runtime-owned-launch/plan.md),
+[tasks](024-runtime-owned-launch/tasks.md), and [prepared goal](024-runtime-owned-launch/goal.md).
 
 | Package and outcome | Hard dependencies | Entry gates | Gate contributions | Gate report owner |
 |---|---|---|---|---|
