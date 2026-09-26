@@ -39,6 +39,24 @@ registration has been changed by this implementation work.
   43 passed, 3 explicitly ignored existing live fixtures; no failures.
 - `cargo clippy --locked -p spacesuit-core -p spacesuit-cli --all-targets
   --all-features -- -D warnings`: passed.
+- T002 cleanup extraction: neutral authorization and completion transitions
+  live in core; `spacesuit-provider-docker/src/lifecycle.rs` owns Docker resource
+  mapping and removal. Native CLI calls that implementation and commits its
+  returned state. No new process, crate, store or dependency. Unselected state
+  survives; malformed, incomplete or widened ownership receipts cannot advance it.
+- `cargo test --locked -p spacesuit-core --lib operations::destructive::tests`:
+  8 passed. `cargo test --locked -p spacesuit-provider-docker --lib cleanup`:
+  9 passed. The shared path matches the direct provider's exact Docker commands
+  and receipts with all resources present and three already-removed subsets;
+  reopening its journal and retrying repeats no removal effects. These use the
+  existing recording Docker runner, not a live daemon or Controller.
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed.
+- Three existing scope-mapping tests moved from CLI to the shared provider;
+  the remaining CLI runtime selection passes 40 tests, with 3 existing live
+  fixtures explicitly ignored. No test was discarded.
+- `cargo test --locked -p spacesuit-cli commands::extensions::operations`:
+  20 passed, including frozen authorization through stop and cleanup finalization.
 
 ## Required case ledger
 

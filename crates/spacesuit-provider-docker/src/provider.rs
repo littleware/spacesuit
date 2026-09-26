@@ -19480,6 +19480,160 @@ mod tests {
         }
     }
 
+    // TC-INT-HOST-CONTROL-001 I02/I08: shared cleanup runs the same Docker
+    // command effects, including recovery after an effect but before state commit.
+    #[test]
+    fn shared_cleanup_preserves_provider_effects_and_recovery() {
+        use crate::{DockerCleanupOperation, resource_observations};
+        use spacesuit_core::{
+            host_control::Journal,
+            operations::{
+                DestructiveOperation, DestructivePreview, DurabilityScope, EnvironmentStateRecord,
+                LifecycleState, OperationScope, ResolvedSchemaVersions,
+            },
+        };
+
+        for (volume_present, container_present, network_present) in [
+            (true, true, true),
+            (true, false, true),
+            (true, false, false),
+            (false, false, false),
+        ] {
+            let (resources, volume_output, codex_output, container_output, mut network_output) =
+                stopped_recorded_resources();
+            if !container_present {
+                let mut network: serde_json::Value =
+                    serde_json::from_slice(&network_output).unwrap();
+                network["Containers"] = json!({});
+                network_output = serde_json::to_vec(&network).unwrap();
+            }
+            let state = EnvironmentStateRecord::new(
+                resources.owner_id.clone(),
+                resources.environment_id.clone(),
+                LifecycleState::Stopped,
+                Some(Digest::of_text("cleanup-plan")),
+                ResolvedSchemaVersions::current(),
+                None,
+                None,
+                None,
+                None,
+                resource_observations(&resources).unwrap(),
+                "2026-09-26T00:00:00Z",
+            )
+            .unwrap();
+            let preview = DestructivePreview::new(
+                DestructiveOperation::Remove,
+                OperationScope::Environment {
+                    project_id: state.project_id.clone(),
+                    environment_id: state.environment_id.clone(),
+                },
+                state.plan_fingerprint.clone(),
+                vec![
+                    DurabilityScope::Compute,
+                    DurabilityScope::Workspace,
+                    DurabilityScope::CodexSession,
+                ],
+                &state.resources,
+            )
+            .unwrap();
+            let provider = |calls| {
+                DockerFoundationProvider::with_runner(
+                    target(),
+                    Box::new(CleanupRunner {
+                        calls,
+                        volume_output: volume_output.clone(),
+                        codex_session_volume_output: codex_output.clone(),
+                        container_output: container_output.clone(),
+                        network_output: network_output.clone(),
+                        volume_present,
+                        container_present,
+                        network_present,
+                    }),
+                )
+            };
+            let direct_calls = Arc::new(Mutex::new(Vec::new()));
+            let direct = provider(Arc::clone(&direct_calls))
+                .invoke(ProviderRequest {
+                    operation_id: Id::new("cleanup-equivalence").unwrap(),
+                    idempotency_key: Id::new("cleanup-equivalence-key").unwrap(),
+                    intent_digest: preview.preview_digest.clone(),
+                    payload: DockerFoundationRequest::Remove(
+                        RemoveWorkspaceRequest::new(
+                            resources.clone(),
+                            preview.destructive_authorization_id.clone(),
+                            [
+                                DockerCleanupScope::Compute,
+                                DockerCleanupScope::Workspace,
+                                DockerCleanupScope::CodexSession,
+                            ],
+                        )
+                        .unwrap(),
+                    ),
+                })
+                .unwrap();
+            let DockerFoundationResponse::Cleanup(direct) = direct.payload else {
+                panic!("cleanup receipt")
+            };
+            let shared_calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = provider(Arc::clone(&shared_calls));
+            let serial = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let directory = std::env::temp_dir().join(format!(
+                "spacesuit-cleanup-shared-{}-{serial}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let journal_path = directory.join("journal.jsonl");
+            let mut journal = Journal::open(&journal_path).unwrap();
+            let execute = |provider: &mut DockerFoundationProvider, journal: &mut Journal| {
+                DockerCleanupOperation::prepare(
+                    &state,
+                    &resources,
+                    &preview,
+                    &preview.destructive_authorization_id,
+                )
+                .unwrap()
+                .execute(
+                    provider,
+                    journal,
+                    Id::new("cleanup-equivalence").unwrap(),
+                    &mut || "2026-09-26T00:01:00Z".to_owned(),
+                )
+                .unwrap()
+            };
+            let (next, receipt) = execute(&mut provider, &mut journal);
+            assert_eq!(receipt, direct);
+            assert_eq!(*shared_calls.lock().unwrap(), *direct_calls.lock().unwrap());
+            assert_eq!(next.lifecycle, LifecycleState::Absent);
+            assert!(next.resources.is_empty());
+            let mutations = shared_calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "rm"))
+                .count();
+            drop(journal);
+            let mut reopened = Journal::open(&journal_path).unwrap();
+            let (retried, repeated_receipt) = execute(&mut provider, &mut reopened);
+            assert_eq!(retried, next);
+            assert_eq!(repeated_receipt, receipt);
+            assert_eq!(
+                mutations,
+                shared_calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|call| call.iter().any(|arg| arg == "rm"))
+                    .count()
+            );
+            drop(reopened);
+            std::fs::remove_file(&journal_path).unwrap();
+            std::fs::remove_dir(&directory).unwrap();
+        }
+    }
+
     #[test]
     fn cleanup_removes_owned_retained_volumes_after_compute_is_absent() {
         for (suffix, scope) in [

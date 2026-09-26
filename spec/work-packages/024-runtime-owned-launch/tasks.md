@@ -50,8 +50,12 @@ Coverage: ADR-025, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, all proposed interfaces a
 Progress: moved provider-call terminal journaling from the CLI into the existing
 core backend facade, with explicit caller identity and clock. The native CLI
 uses that shared step. Four focused facade tests pass, including persisted
-intent-before-effect and uncertain-result reopening. Full launch/cleanup
-extraction and its equivalence proof remain pending; this is not T002 completion.
+intent-before-effect and uncertain-result reopening. Exact cleanup now uses
+core authorization/state transitions and shared Docker effects with explicit
+state, resources, journal, operation identity and clock; the caller commits
+the returned state. Command-level equivalence and interrupted-removal replay
+pass. Launch extraction and complete live equivalence remain pending; this
+is not T002 completion.
 
 - Depends on: [T001]
 - Impacts:

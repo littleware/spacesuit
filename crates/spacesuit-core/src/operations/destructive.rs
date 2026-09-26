@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{collections::BTreeSet, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,8 +12,8 @@ use crate::{
 };
 
 use super::{
-    DurabilityDecision, DurabilityDisposition, DurabilityScope, ResourceActivity,
-    ResourceObservation, current_timestamp,
+    DurabilityDecision, DurabilityDisposition, DurabilityScope, EnvironmentStateRecord,
+    LifecycleState, ResourceActivity, ResourceObservation, current_timestamp,
 };
 
 pub const DESTRUCTIVE_PREVIEW_SCHEMA: &str = "spacesuit.destructive-preview/v1";
@@ -163,6 +163,82 @@ impl DestructivePreview {
             return Err(HostControlError::destructive_refused());
         }
         Ok(current)
+    }
+
+    /// Recheck the caller's frozen authorization against this exact environment.
+    /// Callers retain their existing operation lock until the result is committed.
+    pub fn validate_environment(
+        &self,
+        state: &EnvironmentStateRecord,
+        authorization_id: &Id,
+    ) -> Result<Self, HostControlError> {
+        if state.lifecycle != LifecycleState::Stopped {
+            return Err(HostControlError::invalid(
+                "cleanup requires the selected environment to be stopped",
+            ));
+        }
+        if self.scope
+            != (OperationScope::Environment {
+                project_id: state.project_id.clone(),
+                environment_id: state.environment_id.clone(),
+            })
+            || (self.operation != DestructiveOperation::GarbageCollection
+                && self.plan_fingerprint != state.plan_fingerprint)
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        self.validate_current(authorization_id, &state.resources)
+    }
+
+    /// Build the next state only after exact selected ownership is accounted for.
+    /// Persistence stays with the lifecycle owner, not the effect executor.
+    pub fn complete_environment_cleanup(
+        &self,
+        state: &EnvironmentStateRecord,
+        removed: &[OwnershipProof],
+        completed_at: String,
+    ) -> Result<EnvironmentStateRecord, HostControlError> {
+        let current = self.validate_environment(state, &self.destructive_authorization_id)?;
+        let selected = current.selected_candidates().collect::<Vec<_>>();
+        let removed_ids = removed
+            .iter()
+            .map(|item| &item.resource_id)
+            .collect::<BTreeSet<_>>();
+        if selected.len() != removed.len()
+            || removed_ids.len() != removed.len()
+            || selected.iter().any(|candidate| {
+                !removed.iter().any(|ownership| {
+                    require_exact_ownership(&candidate.ownership, ownership).is_ok()
+                })
+            })
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let scopes = selected
+            .iter()
+            .flat_map(|candidate| {
+                std::iter::once(candidate.durability.scope)
+                    .chain(candidate.contained_scopes.iter().copied())
+            })
+            .collect::<BTreeSet<_>>();
+        let mut next = state.clone();
+        next.resources
+            .retain(|resource| !removed_ids.contains(&resource.recorded_ownership.resource_id));
+        let absent = next.resources.is_empty();
+        next.lifecycle = if absent {
+            LifecycleState::Absent
+        } else {
+            LifecycleState::Stopped
+        };
+        if absent || scopes.contains(&DurabilityScope::Compute) {
+            next.codex = None;
+            next.session = None;
+        } else if scopes.contains(&DurabilityScope::CodexSession) {
+            next.session = None;
+        }
+        next.updated_at = completed_at;
+        next.validate()?;
+        Ok(next)
     }
 }
 
@@ -385,8 +461,9 @@ mod tests {
         },
         operations::{
             DestructiveExecution, DestructiveExecutor, DestructiveOperation, DestructivePreview,
-            DurabilityDecision, DurabilityDisposition, DurabilityScope, OperationScope,
-            ResourceActivity, ResourceMutationReceipt, ResourceObservation,
+            DurabilityDecision, DurabilityDisposition, DurabilityScope, EnvironmentStateRecord,
+            LifecycleState, OperationScope, ResolvedSchemaVersions, ResourceActivity,
+            ResourceMutationReceipt, ResourceObservation,
         },
     };
 
@@ -419,6 +496,133 @@ mod tests {
     }
 
     struct RecordingExecutor(Vec<Id>);
+
+    fn cleanup_state() -> (EnvironmentStateRecord, DestructivePreview) {
+        let state = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Stopped,
+            Some(Digest::of_text("plan")),
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            vec![
+                observation(
+                    "compute",
+                    DurabilityScope::Compute,
+                    DurabilityDisposition::Replaceable,
+                ),
+                observation(
+                    "workspace",
+                    DurabilityScope::Workspace,
+                    DurabilityDisposition::Durable,
+                ),
+            ],
+            "2026-09-26T00:00:00Z",
+        )
+        .unwrap();
+        let preview = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            OperationScope::Environment {
+                project_id: state.project_id.clone(),
+                environment_id: state.environment_id.clone(),
+            },
+            state.plan_fingerprint.clone(),
+            vec![DurabilityScope::Compute],
+            &state.resources,
+        )
+        .unwrap();
+        (state, preview)
+    }
+
+    // TC-INT-HOST-CONTROL-001 I08: shared cleanup state transition only.
+    #[test]
+    fn environment_cleanup_preserves_unselected_resources_and_original_state() {
+        let (state, preview) = cleanup_state();
+        let original = state.clone();
+        let completed = preview
+            .complete_environment_cleanup(
+                &state,
+                &[state.resources[0].recorded_ownership.clone()],
+                "2026-09-26T00:01:00Z".to_owned(),
+            )
+            .unwrap();
+        assert_eq!(state, original);
+        assert_eq!(completed.lifecycle, LifecycleState::Stopped);
+        assert_eq!(completed.resources, state.resources[1..]);
+        assert_eq!(completed.updated_at, "2026-09-26T00:01:00Z");
+        let remaining = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            preview.scope,
+            state.plan_fingerprint,
+            vec![DurabilityScope::Workspace],
+            &completed.resources,
+        )
+        .unwrap();
+        let absent = remaining
+            .complete_environment_cleanup(
+                &completed,
+                &[completed.resources[0].recorded_ownership.clone()],
+                "2026-09-26T00:02:00Z".to_owned(),
+            )
+            .unwrap();
+        assert_eq!(absent.lifecycle, LifecycleState::Absent);
+        assert!(absent.resources.is_empty());
+    }
+
+    // TC-INT-HOST-CONTROL-001 I08: stale or different-environment authority fails.
+    #[test]
+    fn environment_cleanup_rechecks_scope_plan_activity_and_authorization() {
+        let (state, preview) = cleanup_state();
+        for variation in 0..6 {
+            let mut changed = state.clone();
+            let mut authorization = preview.destructive_authorization_id.clone();
+            match variation {
+                0 => changed.project_id = Id::new("other-project").unwrap(),
+                1 => changed.environment_id = Id::new("other-environment").unwrap(),
+                2 => changed.plan_fingerprint = Some(Digest::of_text("other-plan")),
+                3 => changed.lifecycle = LifecycleState::Ready,
+                4 => changed.resources[0].activity = ResourceActivity::Active,
+                5 => authorization = Id::new("other-authorization").unwrap(),
+                _ => unreachable!(),
+            }
+            assert!(
+                preview
+                    .validate_environment(&changed, &authorization)
+                    .is_err(),
+                "{variation}"
+            );
+        }
+    }
+
+    // TC-SEC-HOST-CONTROL-001 S07: no forged, incomplete or widened completion.
+    #[test]
+    fn environment_cleanup_requires_exact_complete_ownership_receipts() {
+        let (state, preview) = cleanup_state();
+        let selected = state.resources[0].recorded_ownership.clone();
+        let mut forged = selected.clone();
+        forged.creation_nonce = Id::new("other-creation").unwrap();
+        for removed in [
+            vec![],
+            vec![forged],
+            vec![selected.clone(), selected.clone()],
+            vec![selected, state.resources[1].recorded_ownership.clone()],
+        ] {
+            assert_eq!(
+                preview
+                    .complete_environment_cleanup(
+                        &state,
+                        &removed,
+                        "2026-09-26T00:01:00Z".to_owned(),
+                    )
+                    .unwrap_err()
+                    .code,
+                HostControlErrorCode::ProviderContractMismatch
+            );
+        }
+    }
 
     impl DestructiveExecutor for RecordingExecutor {
         fn remove_if_owned(

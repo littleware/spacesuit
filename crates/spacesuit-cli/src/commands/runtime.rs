@@ -43,10 +43,9 @@ use spacesuit_core::{
     },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
-        DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
-        DurabilityScope, EnvironmentSetGuard, EnvironmentStateRecord, ImageCompatibility,
-        LifecycleState, OperationScope, OperationsStore, ResolvedSchemaVersions, ResourceActivity,
-        ResourceObservation, TargetArchitecture, current_timestamp,
+        DestructivePreview, EnvironmentSetGuard, EnvironmentStateRecord, ImageCompatibility,
+        LifecycleState, OperationsStore, ResolvedSchemaVersions, TargetArchitecture,
+        current_timestamp,
     },
     policy::evaluate_policy,
     process::{
@@ -69,7 +68,7 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
-    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
+    DevContainerAttachIdentity, DockerCleanupOperation, DockerCleanupReceipt,
     DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerEngineAuthorityRequest,
     DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
     DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
@@ -78,7 +77,7 @@ use spacesuit_provider_docker::{
     DockerPrivateEngineRequest, DockerProduct, DockerProjectionFileRecord, DockerResourceSet,
     DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
     EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
-    NetworkAdmissionEvidence, RemoveWorkspaceRequest, local_interface_inventory_digest,
+    NetworkAdmissionEvidence, local_interface_inventory_digest, resource_observations,
 };
 use zeroize::Zeroizing;
 
@@ -3926,83 +3925,6 @@ fn compatibility_matches_runtime(
         && compatibility.environment_runtime_digest == runtime.runtime_digest
 }
 
-fn resource_observations(
-    resources: &DockerResourceSet,
-) -> Result<Vec<ResourceObservation>, CommandError> {
-    let mut primary = resource_observation(
-        "primary-container",
-        &resources.container_ownership,
-        DurabilityScope::Compute,
-        DurabilityDisposition::Replaceable,
-        resources.running,
-    )?;
-    let mut observations = Vec::new();
-    for (kind, ownership, scope) in [
-        (
-            "workspace-volume",
-            resources.volume_ownership.as_ref(),
-            DurabilityScope::Workspace,
-        ),
-        (
-            "codex-session-volume",
-            resources.codex_session_volume_ownership.as_ref(),
-            DurabilityScope::CodexSession,
-        ),
-    ] {
-        if let Some(ownership) = ownership {
-            observations.push(resource_observation(
-                kind,
-                ownership,
-                scope,
-                DurabilityDisposition::Durable,
-                resources.running,
-            )?);
-        } else {
-            primary.contained_scopes.push(scope);
-        }
-    }
-    observations.insert(0, primary);
-    if let Some(ownership) = &resources.network_ownership {
-        observations.push(resource_observation(
-            "environment-network",
-            ownership,
-            DurabilityScope::Compute,
-            DurabilityDisposition::Replaceable,
-            resources.running,
-        )?);
-    }
-    if let Some(engine) = &resources.private_engine {
-        let disposition = match resources.engine_authority.private().durability() {
-            DockerEngineDurability::Durable => DurabilityDisposition::Durable,
-            DockerEngineDurability::Replaceable => DurabilityDisposition::Replaceable,
-            DockerEngineDurability::Ephemeral => DurabilityDisposition::Ephemeral,
-            DockerEngineDurability::NotApplicable => {
-                return Err(HostControlError::provider_contract_mismatch().into());
-            }
-        };
-        for (kind, ownership) in [
-            ("private-engine-container", &engine.container_ownership),
-            (
-                "private-engine-state-volume",
-                &engine.state_volume_ownership,
-            ),
-            (
-                "private-engine-socket-volume",
-                &engine.socket_volume_ownership,
-            ),
-        ] {
-            observations.push(resource_observation(
-                kind,
-                ownership,
-                DurabilityScope::Engine,
-                disposition,
-                engine.running,
-            )?);
-        }
-    }
-    Ok(observations)
-}
-
 pub(crate) fn persist_docker_operation_state(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
@@ -4068,130 +3990,24 @@ pub(crate) fn apply_docker_cleanup(
     preview: &DestructivePreview,
     authorization: &Id,
 ) -> Result<DockerCleanupReceipt, CommandError> {
-    if state.lifecycle != LifecycleState::Stopped {
-        return Err(HostControlError::invalid(
-            "Docker cleanup requires the selected environment to be stopped",
-        )
-        .into());
-    }
-    let scope = OperationScope::Environment {
-        project_id: state.project_id.clone(),
-        environment_id: state.environment_id.clone(),
-    };
-    if preview.operation != DestructiveOperation::GarbageCollection
-        && preview.plan_fingerprint != state.plan_fingerprint
-    {
-        return Err(HostControlError::destructive_refused().into());
-    }
-    let current = DestructivePreview::new(
-        preview.operation,
-        scope,
-        preview.plan_fingerprint.clone(),
-        preview.selected_scopes.clone(),
-        &state.resources,
-    )?;
-    if preview.preview_digest != current.preview_digest
-        || preview.destructive_authorization_id != *authorization
-        || current.destructive_authorization_id != *authorization
-    {
-        return Err(HostControlError::destructive_refused().into());
-    }
-
     let record = load_docker_operation_record(store, state)?;
-    if record.resources().running {
-        return Err(HostControlError::provider_contract_mismatch().into());
-    }
-    // The immutable operation record remains the ownership ledger after a
-    // component-only removal. Compare only the resources that the current
-    // lifecycle state still records so a later removal can safely use that
-    // ledger without pretending an already removed component still exists.
-    let current_resource_ids = state
-        .resources
-        .iter()
-        .map(|resource| resource.recorded_ownership.resource_id.clone())
-        .collect::<BTreeSet<_>>();
-    let recorded_observations = resource_observations(record.resources())?
-        .into_iter()
-        .filter(|resource| current_resource_ids.contains(&resource.recorded_ownership.resource_id))
-        .collect::<Vec<_>>();
-    let recorded = DestructivePreview::new(
-        preview.operation,
-        current.scope.clone(),
-        preview.plan_fingerprint.clone(),
-        current.selected_scopes.clone(),
-        &recorded_observations,
-    )?;
-    if recorded.preview_digest != current.preview_digest
-        || recorded.candidates.iter().any(|candidate| {
-            current
-                .selected_scopes
-                .contains(&candidate.durability.scope)
-                && !candidate.is_selected()
-        })
-    {
-        return Err(HostControlError::destructive_refused().into());
-    }
-
-    let docker_scopes = docker_cleanup_scopes(&current)?;
-    let request = RemoveWorkspaceRequest::new(
-        record.resources().clone(),
-        authorization.clone(),
-        docker_scopes.clone(),
-    )?;
+    let operation =
+        DockerCleanupOperation::prepare(state, record.resources(), preview, authorization)?;
     let mut provider = DockerFoundationProvider::new(record.target().clone());
     let mut journal = store
         .open_existing_journal(&state.project_id, &state.environment_id)?
         .ok_or_else(|| {
             HostControlError::invalid("selected environment has no operation journal")
         })?;
-    let response = invoke_foundation(
+    let operation_id = Id::new(format!("cleanup-workspace-{}", journal.records().len()))?;
+    let (next, receipt) = operation.execute(
         &mut provider,
         &mut journal,
-        "cleanup-workspace",
-        current.preview_digest.clone(),
-        DockerFoundationRequest::Remove(request),
+        operation_id,
+        &mut current_timestamp,
     )?;
-    let receipt = match response.payload {
-        DockerFoundationResponse::Cleanup(receipt) => receipt,
-        _ => return Err(HostControlError::provider_contract_mismatch().into()),
-    };
-    let selected: BTreeSet<_> = current
-        .selected_candidates()
-        .map(|candidate| candidate.ownership.resource_id.clone())
-        .collect();
-    let removed: BTreeSet<_> = receipt
-        .removed_resources
-        .iter()
-        .map(|ownership| ownership.resource_id.clone())
-        .collect();
-    if receipt.destructive_authorization_id != *authorization
-        || receipt.authorized_scopes != docker_scopes
-        || selected != removed
-        || receipt.target_fingerprint != *record.target().fingerprint()
-        || receipt.owner_id != state.project_id
-        || receipt.environment_id != state.environment_id
-    {
-        return Err(HostControlError::provider_contract_mismatch().into());
-    }
-
-    state
-        .resources
-        .retain(|resource| !removed.contains(&resource.recorded_ownership.resource_id));
-    let environment_absent = state.resources.is_empty();
-    state.lifecycle = if environment_absent {
-        LifecycleState::Absent
-    } else {
-        LifecycleState::Stopped
-    };
-    if environment_absent || docker_scopes.contains(&DockerCleanupScope::Compute) {
-        state.codex = None;
-        state.session = None;
-    } else if docker_scopes.contains(&DockerCleanupScope::CodexSession) {
-        state.session = None;
-    }
-    state.updated_at = current_timestamp();
-    state.validate()?;
-    store.write_environment(state)?;
+    store.write_environment(&next)?;
+    *state = next;
     Ok(receipt)
 }
 
@@ -4260,25 +4076,6 @@ pub(crate) fn finalize_absent_docker_cleanup(
     Ok(())
 }
 
-fn docker_cleanup_scopes(
-    preview: &DestructivePreview,
-) -> Result<BTreeSet<DockerCleanupScope>, HostControlError> {
-    preview
-        .selected_candidates()
-        .flat_map(|candidate| {
-            std::iter::once(candidate.durability.scope)
-                .chain(candidate.contained_scopes.iter().copied())
-        })
-        .map(|scope| match scope {
-            DurabilityScope::Compute => Ok(DockerCleanupScope::Compute),
-            DurabilityScope::Workspace => Ok(DockerCleanupScope::Workspace),
-            DurabilityScope::CodexSession => Ok(DockerCleanupScope::CodexSession),
-            DurabilityScope::Engine => Ok(DockerCleanupScope::Engine),
-            _ => Err(HostControlError::backend_unsupported()),
-        })
-        .collect()
-}
-
 fn remove_replaced_operation_record(
     store: &OperationsStore,
     previous: Option<&EnvironmentStateRecord>,
@@ -4296,29 +4093,6 @@ fn remove_replaced_operation_record(
         store.remove_contract_record(&previous.evidence)?;
     }
     Ok(())
-}
-
-fn resource_observation(
-    resource_kind: &str,
-    ownership: &spacesuit_core::host_control::OwnershipProof,
-    scope: DurabilityScope,
-    disposition: DurabilityDisposition,
-    active: bool,
-) -> Result<ResourceObservation, CommandError> {
-    Ok(ResourceObservation {
-        contained_scopes: Vec::new(),
-        resource_kind: Id::new(resource_kind)?,
-        recorded_ownership: ownership.clone(),
-        observed_ownership: Some(ownership.clone()),
-        durability: DurabilityDecision::new(scope, disposition, true)?,
-        activity: if active {
-            ResourceActivity::Active
-        } else {
-            ResourceActivity::Inactive
-        },
-        retained_dependency: false,
-        estimated_bytes: None,
-    })
 }
 
 fn preserve_retained_seccomp(
@@ -4988,7 +4762,7 @@ mod tests {
         JournalEvent, ProviderDisposition, TerminalDisposition, absent_docker_cleanup_is_staged,
         app_server_generation_candidates, app_server_generation_from_operation_id,
         app_server_start_intent, backend_observations, completed_radio_credential_replacement,
-        compose_project_image_reference, creation_nonce, docker_cleanup_scopes, fetch_git_context,
+        compose_project_image_reference, creation_nonce, fetch_git_context,
         finalize_absent_docker_cleanup, inspect_app_server_generations,
         load_docker_operation_record, lock_unchanged_docker_environment,
         next_local_environment_generation, next_radio_credential_registration,
@@ -5007,11 +4781,9 @@ mod tests {
         HostControlError, HostControlErrorCode, Id, Journal, OwnershipProof,
     };
     use spacesuit_core::operations::{
-        BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DestructiveOperation,
-        DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
-        EnvironmentStateRecord, ImageCompatibility, LifecycleState, OperationScope,
-        OperationsStore, ResolvedSchemaVersions, ResourceActivity, ResourceObservation,
-        TargetArchitecture,
+        BackendCompatibility, CompatibilityVerdict, ContractRecordReference,
+        EnvironmentStateRecord, ImageCompatibility, LifecycleState, OperationsStore,
+        ResolvedSchemaVersions, TargetArchitecture,
     };
     use spacesuit_core::projections::SecretBytes;
     use spacesuit_core::runtime_control::{
@@ -5019,11 +4791,11 @@ mod tests {
         RuntimeControllerOutcome, RuntimeControllerReceipt,
     };
     use spacesuit_provider_docker::{
-        AppServerProcess, ContainerImage, DockerCleanupScope, DockerDaemonMode, DockerDiscovery,
-        DockerEndpointKind, DockerEngineAuthorityRequest, DockerFoundationResponse,
-        DockerHostArchitecture, DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct,
-        DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
-        FoundationRejection, FoundationRejectionCode,
+        AppServerProcess, ContainerImage, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
+        DockerEngineAuthorityRequest, DockerFoundationResponse, DockerHostArchitecture,
+        DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct, DockerResourceSet,
+        DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget, FoundationRejection,
+        FoundationRejectionCode,
     };
 
     fn inspected_app_server(running: bool) -> AppServerProcess {
@@ -5380,35 +5152,6 @@ mod tests {
         assert!(super::validate_radio_relaunch_transition(false, Some(&record)).is_ok());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    fn cleanup_observation(kind: &str, scope: DurabilityScope) -> ResourceObservation {
-        let ownership = OwnershipProof {
-            owner_id: Id::new("project-1").unwrap(),
-            resource_id: Id::new(format!("{kind}-1")).unwrap(),
-            provider_id: Id::new("docker-1").unwrap(),
-            creation_nonce: Id::new("nonce-1").unwrap(),
-            receipt_digest: Digest::of_text(kind),
-        };
-        ResourceObservation {
-            contained_scopes: Vec::new(),
-            resource_kind: Id::new(kind).unwrap(),
-            recorded_ownership: ownership.clone(),
-            observed_ownership: Some(ownership),
-            durability: DurabilityDecision::new(
-                scope,
-                if scope == DurabilityScope::Credentials {
-                    DurabilityDisposition::Refreshable
-                } else {
-                    DurabilityDisposition::Replaceable
-                },
-                true,
-            )
-            .unwrap(),
-            activity: ResourceActivity::Inactive,
-            retained_dependency: false,
-            estimated_bytes: None,
-        }
     }
 
     fn controller_capability(
@@ -7434,74 +7177,6 @@ network:
         let error = ConfigurationDocument::from_yaml_bytes(source.as_bytes())
             .expect_err("the internal compiler fixture must not be accepted as project config");
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
-    }
-
-    #[test]
-    fn docker_cleanup_ignores_selected_scopes_without_provider_resources() {
-        let preview = DestructivePreview::new(
-            DestructiveOperation::Remove,
-            OperationScope::Global,
-            None,
-            [
-                DurabilityScope::Compute,
-                DurabilityScope::Credentials,
-                DurabilityScope::ControllerJournal,
-            ]
-            .to_vec(),
-            &[cleanup_observation("compute", DurabilityScope::Compute)],
-        )
-        .unwrap();
-
-        assert_eq!(
-            docker_cleanup_scopes(&preview).unwrap(),
-            [DockerCleanupScope::Compute].into_iter().collect()
-        );
-    }
-
-    #[test]
-    fn docker_cleanup_carries_authorized_container_data_scopes_to_the_provider() {
-        let mut container = cleanup_observation("compute", DurabilityScope::Compute);
-        container.contained_scopes =
-            vec![DurabilityScope::Workspace, DurabilityScope::CodexSession];
-        let preview = DestructivePreview::new(
-            DestructiveOperation::Remove,
-            OperationScope::Global,
-            None,
-            vec![
-                DurabilityScope::Compute,
-                DurabilityScope::Workspace,
-                DurabilityScope::CodexSession,
-            ],
-            &[container],
-        )
-        .unwrap();
-        assert_eq!(
-            docker_cleanup_scopes(&preview).unwrap(),
-            [
-                DockerCleanupScope::Compute,
-                DockerCleanupScope::Workspace,
-                DockerCleanupScope::CodexSession
-            ]
-            .into_iter()
-            .collect()
-        );
-    }
-
-    #[test]
-    fn docker_cleanup_rejects_an_actual_non_docker_candidate_before_mutation() {
-        let preview = DestructivePreview::new(
-            DestructiveOperation::Remove,
-            OperationScope::Global,
-            None,
-            [DurabilityScope::Compute, DurabilityScope::Credentials].to_vec(),
-            &[
-                cleanup_observation("compute", DurabilityScope::Compute),
-                cleanup_observation("credential", DurabilityScope::Credentials),
-            ],
-        )
-        .unwrap();
-
-        assert!(docker_cleanup_scopes(&preview).is_err());
     }
 
     #[test]

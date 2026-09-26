@@ -11,7 +11,8 @@ created: '2026-09-26'
 updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
-automated_by: []
+automated_by:
+  - crates/spacesuit-core/src/operations/destructive.rs::tests::environment_cleanup_requires_exact_complete_ownership_receipts
 ---
 
 # Security tests

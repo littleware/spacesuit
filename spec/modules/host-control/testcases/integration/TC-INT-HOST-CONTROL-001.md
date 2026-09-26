@@ -11,10 +11,17 @@ created: '2026-09-26'
 updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
-automated_by: []
+automated_by:
+  - crates/spacesuit-core/src/operations/destructive.rs::tests::environment_cleanup_preserves_unselected_resources_and_original_state
+  - crates/spacesuit-core/src/operations/destructive.rs::tests::environment_cleanup_rechecks_scope_plan_activity_and_authorization
+  - crates/spacesuit-provider-docker/src/provider.rs::tests::shared_cleanup_preserves_provider_effects_and_recovery
 ---
 
 # Integration and recovery tests
+
+The linked tests cover the extracted cleanup transition and Docker command
+equivalence portions of I02/I08. They do not establish live Controller launch,
+process interruption or complete integration acceptance; this artifact stays draft.
 
 Planned target: `crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs`.
 One test target supports deterministic recording-provider cases and explicitly
