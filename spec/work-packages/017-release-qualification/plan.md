@@ -151,6 +151,16 @@ to the tap. Final publication remains conditional on accepted qualification.
 Windows signing integration waits for the owner's provider choice; Apple
 credentials, tap-write access and registry availability remain setup inputs.
 
+Homebrew preparation uses one formula template, a small standard-library
+release-metadata renderer and a packaging-only smoke helper under
+`release/homebrew/`. The renderer checks version, repository, architecture
+asset identities and checksums before writing a formula. Private downloads
+reuse the tap's existing helper; public downloads use ordinary release URLs.
+An optional Quick macOS input exercises this formula with the existing DMG
+on both hosted architectures. All test tap, keg and cache state is disposable;
+this adds no shipped executable, runtime dependency or service. Actual tap
+publication remains part of the signed-artifact publisher.
+
 For checkpoint J's Windows-only run, add one boolean `windows_only` input to
 the existing workflow. Validate its incompatibility with `publish_image`
 before building. Skip Codex release lookup and the image jobs when selected;

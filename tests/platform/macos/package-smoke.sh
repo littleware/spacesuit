@@ -6,6 +6,12 @@ fail() {
   exit 1
 }
 
+homebrew=false
+if (($#)); then
+  [[ $# == 1 && $1 == --homebrew ]] || fail 'expected only the optional --homebrew flag'
+  homebrew=true
+fi
+
 [[ $(uname -s) == Darwin ]] || fail 'a native Mac is required'
 script_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repository=$(cd "$script_directory/../../.." && pwd -P)
@@ -143,5 +149,9 @@ chmod 0644 "$install_root/completions/spacesuit.bash"
 [[ -f $install_root/foreign.txt ]] || fail 'uninstall removed a foreign file'
 [[ ! -e $install_root/bin/spacesuit ]] || fail 'uninstall retained an owned executable'
 [[ ! -e $install_root/install-manifest.json ]] || fail 'uninstall retained its ownership manifest'
+
+if [[ $homebrew == true ]]; then
+  bash "$repository/release/homebrew/smoke.sh" "$dmg" "$package_root/release-manifest.json"
+fi
 
 printf 'macOS unsigned package assertions passed for %s\n' "$expected_architecture"

@@ -166,8 +166,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   PATH restoration. WP-015 repaired that installer defect in
   [PR 154](https://github.com/littleware/spacesuit/pull/154). The conflicting
   selection was rejected before checkout, with all build jobs skipped.
-  The repaired run and committed-source validation receipt are recorded with
-  this change's pull request; these checks do not publish or qualify a release.
+  [Repaired run 36211199404]([historical workflow run])
+  passed on `95188c9ce30256db451846941431350c96766f27`: 1,029 Rust tests,
+  archive verification, fresh/repeated install, CLI identity, uninstall and
+  exact PATH restoration. It uploaded the explicitly unsigned ZIP.
+  [PR 155](https://github.com/littleware/spacesuit/pull/155) records its digests and
+  committed-source validation receipt; these checks do not qualify a release.
 
 ### T008 - Complete release dependency inventories and notices
 - Depends on: ["T001"]
@@ -199,6 +203,10 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   2. Reuse and verify native signing/notarization, image checks, dependency inventories and provenance for the exact staged artifacts. Keep unsigned qualification available independently.
   3. Publish qualified packages, verification material, release notes and exact image digests; move final aliases only after all required qualification succeeds.
   4. Update the Homebrew formula from the same published Mac DMGs through the tap's required pull request and squash merge. Verify fresh/repeated installation, CLI identity and removal on Apple Silicon and Intel hosted runners.
+     Prepare the formula and metadata checks in `release/homebrew/`; use the
+     optional Quick macOS Homebrew precheck for the existing native unsigned
+     DMGs. Keep this nonpublishing result separate from final signed downloads
+     and the actual merged tap update.
   5. Exercise nonpublishing runs and failure/retry boundaries. Verify that an existing version cannot acquire different artifact bytes and that missing credentials, failed qualification or an unmerged tap PR cannot produce a successful complete-publication result.
 - Definition of done:
   - A deliberate manual run can complete and verify release publication and the tap update; dry runs and failed prerequisites leave final release aliases untouched. Account-dependent execution and owner-deferred qualification stay visibly pending until actually completed.
