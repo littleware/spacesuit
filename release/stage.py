@@ -28,7 +28,7 @@ def api(endpoint, paginate=False):
         arguments += ["--paginate", "--slurp"]
     value = json.loads(gh(*arguments))
     if paginate and (not isinstance(value, list) or any(not isinstance(page, list) for page in value)):
-        raise ValueError("Invalid release asset listing")
+        raise ValueError("Invalid GitHub listing")
     if not paginate and not isinstance(value, dict):
         raise ValueError("Invalid GitHub metadata")
     return [asset for page in value for asset in page] if paginate else value
@@ -72,7 +72,13 @@ def check_source(repository, tag, revision):
 
 
 def release_record(repository, tag):
-    release = api(f"repos/{repository}/releases/tags/{quote(tag, safe='')}")
+    # The by-tag endpoint only promises published releases. The authenticated
+    # release listing includes drafts and lets us reject ambiguous matches.
+    releases = api(f"repos/{repository}/releases?per_page=100", paginate=True)
+    matches = [item for item in releases if isinstance(item, dict) and item.get("tag_name") == tag]
+    if len(matches) != 1:
+        raise ValueError("Release is missing, inaccessible or ambiguous")
+    release = matches[0]
     if (release.get("tag_name") != tag or type(release.get("id")) is not int
             or release["id"] <= 0 or type(release.get("draft")) is not bool):
         raise ValueError("Invalid release identity")

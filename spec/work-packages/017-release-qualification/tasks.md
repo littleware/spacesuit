@@ -238,7 +238,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   remains unproven on both hosted architectures until the runner has the
   separate tap's read-only Contents credential (`HOMEBREW_TAP_TOKEN`).
   This does not claim signing/notarization or public-release qualification.
-- Asset-transfer preparation: `python -B release/test_stage.py` passes eight
+- Asset-transfer preparation: `python -B release/test_stage.py` passes nine
   focused checks, including interrupted draft upload followed by an identical
   retry, source/content conflicts and read-only behavior. `release/stage.py`
   verified all six assets of `homebrew-test-5341907bde77` against the original

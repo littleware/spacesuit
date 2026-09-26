@@ -24,6 +24,7 @@ class GithubFixture:
         self.bytes = {}
         self.uploaded = []
         self.fail_name = None
+        self.extra_releases = []
 
     def add(self, name, data):
         asset_id = len(self.assets) + 1
@@ -37,8 +38,8 @@ class GithubFixture:
             return {"ref": f"refs/tags/{TAG}", "object": obj}
         if "/git/tags/" in endpoint:
             return {"object": {"type": "commit", "sha": self.commit}}
-        if "/releases/tags/" in endpoint:
-            return deepcopy(self.release)
+        if endpoint.endswith("/releases?per_page=100") and paginate:
+            return deepcopy([self.release, *self.extra_releases])
         if endpoint.endswith("/assets?per_page=100") and paginate:
             return deepcopy(self.assets)
         raise AssertionError(f"Unexpected metadata operation: {endpoint}")
@@ -149,7 +150,7 @@ class Staging(unittest.TestCase):
 
         def change_release(endpoint, paginate=False):
             nonlocal reads
-            if "/releases/tags/" in endpoint:
+            if endpoint.endswith("/releases?per_page=100"):
                 reads += 1
                 if reads > 1:
                     self.github.release["draft"] = False
@@ -158,6 +159,12 @@ class Staging(unittest.TestCase):
         with patch.object(stage, "api", side_effect=change_release):
             with self.assertRaisesRegex(ValueError, "Release changed"):
                 self.run_stage(upload=True)
+        self.assertEqual(self.github.uploaded, [])
+
+    def test_ambiguous_release_lookup_rejects_before_upload(self):
+        self.github.extra_releases = [self.github.release | {"id": 2}]
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            self.run_stage(upload=True)
         self.assertEqual(self.github.uploaded, [])
 
     def test_non_file_or_hidden_input_is_rejected(self):
