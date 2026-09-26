@@ -68,8 +68,9 @@ fine-grained **Contents: Read-only** and **Actions: Read and write** on
 `littleware/homebrew-spacesuit`. It reads the private tap's formula/checks and can
 start that tap's existing publisher. The source workflow's own `GITHUB_TOKEN`
 handles Spacesuit releases and its private GHCR packages. Existing image
-packages must be private, linked to Spacesuit and permit this repository's
-Actions access. New packages are created private by GHCR; publication verifies
+packages must be private, belong to the selected account and exact component
+name, and permit this repository's Actions access. An optional repository link
+must identify Spacesuit. New packages are created private by GHCR; publication verifies
 their visibility and ownership after upload.
 
 Dispatch with the staging tag, destination tag, full native source revision,

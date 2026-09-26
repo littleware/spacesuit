@@ -255,8 +255,14 @@ def package_versions(repository, component):
     package = api(endpoint, missing=True)
     if package is None:
         return []
-    if package.get("visibility") != "private" or package.get("repository", {}).get("full_name") != repository:
-        raise ValueError("Image destination is not private and owned by this repository")
+    linked = (package.get("repository") or {}).get("full_name")
+    if (package.get("visibility") != "private"
+            or (package.get("owner") or {}).get("login", "").lower() != owner.lower()
+            or package.get("name") != COMPONENTS[component]
+            or package.get("package_type") != "container"
+            or linked is not None and linked.lower() != repository.lower()):
+        raise ValueError(f"Image destination {COMPONENTS[component]} has incompatible ownership "
+                         f"or visibility (visibility={package.get('visibility')}, repository={linked})")
     versions = []
     for page in range(1, 101):
         batch = api(f"{endpoint}/versions?per_page=100&page={page}")
