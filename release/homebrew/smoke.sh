@@ -42,7 +42,10 @@ cleanup() {
     fi
     brew untap "$tap" || status=1
   fi
-  if [[ $cache_created == true ]]; then rm -f "$cache" "$cache.incomplete" || status=1; fi
+  if [[ $cache_created == true ]]; then
+    rm -f "$cache" || status=1
+    if [[ $live == true ]]; then rm -f "$cache.incomplete" || status=1; fi
+  fi
   if [[ $mounted == true ]]; then
     for attempt in 1 2 3; do
       if hdiutil detach -quiet "$package_root"; then mounted=false; break; fi
