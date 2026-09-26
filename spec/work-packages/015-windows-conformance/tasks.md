@@ -5,7 +5,7 @@ title: Native Windows conformance and distribution
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-25'
+updated: '2026-09-25'
 plan_ref: spec/work-packages/015-windows-conformance/plan.md
 ---
 
@@ -59,6 +59,10 @@ Completion: T001 through T005 complete.
   1. Implement only the direct package-local TESTCASE automation obligations and their contract fixtures; leave canonical linkage to WP-017.
   2. Add PowerShell help-parity, partial/quoted/Unicode/metacharacter/path,
      no-execution, package lifecycle, and foreign-profile-preservation fixtures.
+     For the September 25 PATH repair, demonstrate the prior failure, then
+     verify install/reinstall/uninstall preserves empty, leading, consecutive
+     and trailing PATH entries exactly. Reuse the existing Rust setup tests.
+     Results: `spec/reports/work-packages/WP-015/path-preservation-2026-09-25.md`.
   3. From a clean native Windows state run the actual self-host journey through
      VS Code Dev Containers; inside the managed container run Rust format,
      Clippy, tests, Docker/k3d checks, specification tooling validation, Git/GitHub checks,
