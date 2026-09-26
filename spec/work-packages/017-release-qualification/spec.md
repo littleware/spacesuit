@@ -432,6 +432,18 @@ and signing integration are not prerequisites for this work. Revisit them
 when preparing public distribution; the public-release signature requirements
 above remain unchanged. This deferral does not authorize public publication.
 
+The owner's following instruction to complete and fully test the formula
+authorizes an unsigned private Homebrew test delivery. Retain both native
+DMGs from passing package checks, publish their exact bytes and checksums in
+a private, non-latest prerelease tagged `homebrew-test-<source-prefix>`, and
+add `Formula/spacesuit.rb` to the selected tap through its required PR and
+squash merge. Keep unsigned filenames and an explicit formula caveat. Give
+the formula a prerelease version below the eventual public product version;
+its test must still verify the packaged product's exact version and source.
+Download and exercise the actual merged tap on both hosted Mac architectures,
+without prepopulating the download cache. This is private distribution
+evidence, not public release, signing, image qualification or a G9 verdict.
+
 ## 2026-09-18 candidate pipeline correction
 
 The owner directed continued release qualification, including the known

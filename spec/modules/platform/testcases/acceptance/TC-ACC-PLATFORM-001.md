@@ -119,6 +119,17 @@ automated_by: []
 
 ## Expected results
 
+The owner-authorized unsigned private Homebrew delivery is a separate bounded
+check: require a source-derived private prerelease, explicitly unsigned asset
+names and formula caveat, and a formula version ordered below the eventual
+public version. From the actual tap commit, download into an empty cache and
+verify the release checksum, embedded manifest, installed executable bytes,
+CLI product/source/architecture, notices, completions, reinstall and owned-only
+uninstall on both hosted architectures. Preserve unrelated packages and
+remove the test tap and downloads. Reject unsigned public rendering or a
+non-prerelease/test-tag mismatch. This check does not accept G9 or prove Mac
+signing, notarization or physical runtime qualification.
+
 - Every v1 outcome passes in every required cell and no optional evaluation satisfies a required row.
 - Deferred, excluded, and unsupported behavior is rejected without approximation.
 - No gate accepts a waiver, conditional verdict, stale artifact, or evidence from a later gate.

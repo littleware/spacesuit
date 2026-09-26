@@ -207,6 +207,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
      optional Quick macOS Homebrew precheck for the existing native unsigned
      DMGs. Keep this nonpublishing result separate from final signed downloads
      and the actual merged tap update.
+     The owner subsequently requested completion of the actual formula:
+     retain the passing unsigned packages, publish a private non-latest test
+     prerelease, merge the formula through the tap's PR, and verify actual
+     downloads and owned installation/removal on both hosted architectures.
+     Record that bounded private-delivery result separately from public
+     release qualification. Never replace an existing test tag's bytes.
   5. Exercise nonpublishing runs and failure/retry boundaries. Verify that an existing version cannot acquire different artifact bytes and that missing credentials, failed qualification or an unmerged tap PR cannot produce a successful complete-publication result.
 - Definition of done:
   - A deliberate manual run can complete and verify release publication and the tap update; dry runs and failed prerequisites leave final release aliases untouched. Account-dependent execution and owner-deferred qualification stay visibly pending until actually completed.

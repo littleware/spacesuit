@@ -163,8 +163,28 @@ asset identities and checksums before writing a formula. Private downloads
 reuse the tap's existing helper; public downloads use ordinary release URLs.
 An optional Quick macOS input exercises this formula with the existing DMG
 on both hosted architectures. All test tap, keg and cache state is disposable;
-this adds no shipped executable, runtime dependency or service. Actual tap
+this adds no shipped executable, runtime dependency or service. Public tap
 publication remains part of the signed-artifact publisher.
+
+For the owner-requested private Homebrew delivery, extend the existing Quick
+macOS check to retain its tested DMGs, checksums and manifests as ordinary
+14-day Actions artifacts. Add an explicit unsigned-private renderer mode
+requiring the source-derived test tag and a prerelease record; never infer
+unsigned mode from missing signing data. The published test assets retain
+their existing unsigned-precheck names. Use a prerelease formula version and
+keep its CLI test bound to the actual product version and source revision.
+Update only the tap's Spacesuit formula through a PR. Reuse its existing
+private-download helper without copying it into Spacesuit.
+
+Add a bounded native tap smoke helper and a mutually exclusive Quick macOS
+tap-verification input. Fetch the real tap at an exact commit, download the
+real private release asset into an empty cache, compare installed bytes with
+the downloaded DMG and run install/test/reinstall/test/uninstall on both
+architectures. Verify notices, completions, version ordering and cleanup.
+The runner needs read-only access to the separate private tap; use its own
+repository token for Spacesuit assets and never place credentials in tracked
+files or reports. These changes remain release-only scripts/workflow steps, with
+no new runtime code, process, package format or dependency.
 
 For checkpoint J's Windows-only run, add one boolean `windows_only` input to
 the existing workflow. Validate its incompatibility with `publish_image`
