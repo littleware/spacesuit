@@ -54,10 +54,12 @@ automated_by: []
    signature, notarization, ticket stapling, Gatekeeper assessment, and
    owned-only uninstall on both architectures; then verify local-only
    operation and Apache-2.0 first-party boundaries.
-   For the Homebrew tap, install the same published Mac DMGs using their
-   verified checksums, check installed CLI identity, reinstall and uninstall
-   through Homebrew on Apple Silicon and Intel. Preserve unrelated Homebrew
-   packages and require no Spacesuit-controlled elevation or second build.
+   For the Homebrew tap, build from the fixed source with locked dependencies,
+   produce standard bottles, then download and install those published bottles
+   using their verified checksums. Check installed CLI identity, functional
+   configuration validation, reinstall and uninstall on Apple Silicon and Intel.
+   Preserve unrelated Homebrew packages and require no Spacesuit-controlled
+   elevation; bottled installation must not rebuild the CLI.
 5. Evaluate each gate using only its declared dependencies and required evidence, treating any required skip as failure.
 6. Reject any quarantine attached to a required test or cell. For diagnostic
    quarantines, validate owner, issue, reason, affected trace set, creation,

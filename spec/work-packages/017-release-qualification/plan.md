@@ -227,6 +227,19 @@ build support. Avoid a bespoke bottle format, publisher or dependency resolver.
 Private CI source access needs a read-only credential for the source repository;
 the tap's workflow token handles its own artifacts and bottle packages.
 
+The owner capped the September 26 continuation at $5 in additional Actions
+spend. Dispatch native checks manually, check source access on Linux first,
+cancel superseded runs and bound job durations. The owner approved the fixed
+upstream Homebrew/core snapshot `f12daddaa72b27c7c2e239093de71304d9805666`
+with bottled Rust 1.98.0 for both build architectures; current Rust 1.98.1 has
+no Intel bottle. Use ordinary Homebrew install, audit, bottle and test commands
+to accept compatible dependency bottles without compiling the compiler.
+The formula keeps standard build dependencies and source-build support.
+For this cost-saving run, execute Windows checks and package verification
+locally and Mac qualification in GitHub. Preserve the equivalent hosted
+Windows jobs and complete hosted build option; build location does not change
+the acceptance criteria or frozen source identity.
+
 Test the source formula's real configuration validation, exact CLI identity,
 completions and notices. Build bottles, reinstall from the actual bottle,
 rerun the formula test and verify removal. Missing source access, failed builds

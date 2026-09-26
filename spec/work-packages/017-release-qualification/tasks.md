@@ -262,3 +262,11 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   install/reinstall/uninstall and PATH checks. Independent archive/hash and
   extracted CLI identity checks pass; all three package hashes are recorded.
   This does not complete final publication or the private-tap download test.
+- The September 26 [dedicated Homebrew delivery](../../reports/work-packages/WP-017/homebrew-bottles-2026-09-26.md)
+  completes native source builds and published-bottle download, installation,
+  functional tests, reinstall and removal on both Mac architectures. The formula
+  and bottle metadata are merged in the independent tap. Windows checks,
+  packaging and installation verification also passed locally from the same
+  frozen source; equivalent hosted workflows remain available. This supersedes
+  the earlier private-tap credential blocker for the selected new tap. Final
+  release publication, public access and owner-deferred signing remain separate.
