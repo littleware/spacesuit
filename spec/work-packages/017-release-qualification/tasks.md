@@ -202,7 +202,9 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   1. Prepare the manual publication workflow and its preflight against one frozen version/source. The owner deferred signing on September 25 until public release: continue internal unsigned checks and provider-independent preparation without a provider decision or account setup. Before public distribution, record the owner's signing-provider choice and complete that integration and credential setup.
   2. Reuse and verify native signing/notarization, image checks, dependency inventories and provenance for the exact staged artifacts. Keep unsigned qualification available independently.
   3. Publish qualified packages, verification material, release notes and exact image digests; move final aliases only after all required qualification succeeds.
-  4. Update the Homebrew formula from the same published Mac DMGs through the tap's required pull request and squash merge. Verify fresh/repeated installation, CLI identity and removal on Apple Silicon and Intel hosted runners.
+  4. Populate the owner-selected `littleware/homebrew-spacesuit` tap through pull requests and squash merges with a source-built formula and standard Homebrew bottle workflows. Verify fresh/repeated installation, CLI identity, actual configuration validation, notices, completions and removal on Apple Silicon and Intel hosted runners. Manually publish the successful reviewed PR's bottles and verify their actual downloads and installation. Preserve source-build support and independent repository history; keep existing repository visibility unchanged.
+     The September 26 direction supersedes the DMG formula delivery below;
+     that earlier implementation and its results remain historical evidence.
      Prepare the formula and metadata checks in `release/homebrew/`; use the
      optional Quick macOS Homebrew precheck for the existing native unsigned
      DMGs. Keep this nonpublishing result separate from final signed downloads

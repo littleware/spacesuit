@@ -119,7 +119,18 @@ automated_by: []
 
 ## Expected results
 
-The owner-authorized unsigned private Homebrew delivery is a separate bounded
+The September 26 dedicated-tap path builds the CLI from a fixed upstream source
+using the locked dependencies and produces standard Homebrew bottles on both
+Mac architectures. Verify source build and bottle install/reinstall/test/remove,
+exact CLI identity, real valid/invalid configuration handling, completions and
+notices. Confirm installed packages contain neither build credentials nor
+bundled external runtime prerequisites. The new tap has independent history
+and no unrelated contents. Private-source and package credentials stay in the
+runner's authentication configuration; anonymous installation remains unproved
+until the repositories/packages are public. These checks do not accept G9,
+official Homebrew inclusion or the deferred native installer signing.
+
+The earlier owner-authorized unsigned private Homebrew delivery was a separate bounded
 check: require a source-derived private prerelease, explicitly unsigned asset
 names and formula caveat, and a formula version ordered below the eventual
 public version. From the actual tap commit, download into an empty cache and
