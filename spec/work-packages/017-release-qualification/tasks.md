@@ -254,3 +254,9 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   tests additionally cover interrupted upload and failed reads.
   This completes the bounded transfer helper only; workflow
   orchestration, trust qualification and final publication remain open.
+- The [hosted unsigned native package cohort](../../reports/work-packages/WP-017/fixed-artifacts-2026-09-25.md#hosted-unsigned-native-packages-from-one-source)
+  now includes a passing Windows package from the same source as both retained
+  Mac DMGs. Windows run `36219412704` passes 1,029 tests plus actual ZIP
+  install/reinstall/uninstall and PATH checks. Independent archive/hash and
+  extracted CLI identity checks pass; all three package hashes are recorded.
+  This does not complete final publication or the private-tap download test.

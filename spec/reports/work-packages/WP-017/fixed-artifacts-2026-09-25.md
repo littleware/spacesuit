@@ -109,3 +109,48 @@ distribution, remaining physical cells and the other owner-deferred ledger
 items retain their separate boundaries. No final release is published or
 certified by these prechecks. Final committed-source specification validation
 is recorded with the pull request for this report.
+
+## Hosted unsigned native packages from one source
+
+The retained internal test packages below all identify source
+`5341907bde774c7f5f91b0763d4e916653b531e3` and product version `0.1.0`.
+They are a later unsigned test cohort, separate from the installed Windows
+and local image identities above.
+
+| Native package | SHA-256 |
+|---|---|
+| `spacesuit-0.1.0-windows-x86_64.zip` | `536275eed21056bfa0f1607c02da4a60c7715bbc985e0c161be83ea0f63863ca` |
+| `spacesuit-0.1.0-macos-arm64-unsigned-precheck.dmg` | `8d4cac16e261d60bd50e11765fa4d0eb00bcc7436c8e3fe5b4b9ea123d5566fe` |
+| `spacesuit-0.1.0-macos-x86_64-unsigned-precheck.dmg` | `20a059f4d743421a24da278b6804bc157dc411a4784d67d54473dc65534c4843` |
+
+[Windows run 36219412704]([historical workflow run])
+was dispatched from merged `c7947a17ba570bba50007ab54dc5074104687d21`
+with `ref=5341907bde774c7f5f91b0763d4e916653b531e3`,
+`windows_only=true` and `publish_image=false`. Formatting, strict Clippy and
+1,029 Rust tests pass, with 19 existing opt-in tests ignored. The actual ZIP
+passes manifest/notices/hash checks, fresh/repeated installation, installed
+CLI identity, ownership-safe uninstall and exact user/machine PATH restoration.
+Image jobs and the Codex image-release lookup are skipped as intended.
+The run retains artifact `10899092040`, named
+`spacesuit-windows-unsigned-5341907bde77`, for 14 days.
+
+The downloaded Windows ZIP is 7,632,124 bytes. Its checksum, closed seven-file
+layout, v2 manifest identity and all six payload/notice hashes were independently
+verified. The extracted CLI's `--version --format json` reports the source
+above, build ID `release-0.1.0-5341907bde77`, Windows and AMD64.
+Authenticode reports `NotSigned`, consistent with the owner's signing deferral.
+No host installation or runtime environment was created by this inspection.
+
+Both Mac packages passed their native Rust, DMG and temporary Homebrew
+install/reinstall/identity/uninstall checks in
+[run 36215957394]([historical workflow run]).
+They remain in the private, non-latest
+[test prerelease](https://github.com/littleware/spacesuit/releases/tag/homebrew-test-5341907bde77).
+Their published DMG digests still match the previously downloaded bytes;
+both release manifest downloads match their asset digests and confirm the
+same source, product version, native target and `unsigned-precheck` trust.
+The actual private-tap empty-cache installation remains pending read access.
+
+This records native test package identities and bounded hosted checks. It
+does not accept the final signed artifact cohort, image qualification or G9.
+Final publication and the existing owner-deferred checks remain open.
