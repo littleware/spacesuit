@@ -48,7 +48,7 @@ reached; do not represent unavailable evidence as a pass.
 
 | ID | Item | Packages | Earlier list | Existing boundary |
 |---|---|---|---|---|
-| L | Windows signing and Mac Developer ID/notarization. | WP-015/014/017 | 4, 6 | Owner has no signing access yet. |
+| L | Windows signing and Mac Developer ID/notarization. | WP-015/014/017 | 4, 6 | Explicitly deferred by the owner on September 25 until public release. Continue internal unsigned builds/tests and pipeline preparation without a signing-provider decision or account setup. Public-release signing remains pending. |
 | M | Public registry access and user download verification. | WP-017 | 4, 6 | Owner directed use of local images for now. |
 | N | Further CVE remediation and final vulnerability checks. | WP-004/017 | 4 | Explicitly deferred by owner. |
 | O | Physical Intel/OrbStack and Apple Silicon/Intel Docker Desktop cells. | WP-014/017 | 3 | Outside the completed owner-selected Apple Silicon/OrbStack run. |

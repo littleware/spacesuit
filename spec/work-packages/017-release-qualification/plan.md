@@ -148,8 +148,13 @@ a released version with different bytes. Final success requires verification
 of the published artifacts and the merged formula, not just PR creation.
 Dry-run/precheck paths must not publish a release, move final aliases or write
 to the tap. Final publication remains conditional on accepted qualification.
-Windows signing integration waits for the owner's provider choice; Apple
-credentials, tap-write access and registry availability remain setup inputs.
+Per the owner's September 25 direction, defer signing-provider selection,
+account setup and signing integration until public release preparation.
+Continue internal build/test and provider-independent pipeline preparation
+with explicitly unsigned artifacts; do not block them on a signing decision.
+Public publication still requires the valid signatures and credentials above;
+Apple credentials, tap-write access and registry availability remain setup
+inputs for that later execution.
 
 Homebrew preparation uses one formula template, a small standard-library
 release-metadata renderer and a packaging-only smoke helper under

@@ -199,7 +199,7 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   - Interfaces: []
   - Tests: ["TC-SEC-PLATFORM-009", "TC-ACC-PLATFORM-001"]
 - Steps:
-  1. Prepare the manual publication workflow and its preflight against one frozen version/source. Record the owner's Windows signing-provider choice before implementing that integration; keep missing account/credential setup explicit.
+  1. Prepare the manual publication workflow and its preflight against one frozen version/source. The owner deferred signing on September 25 until public release: continue internal unsigned checks and provider-independent preparation without a provider decision or account setup. Before public distribution, record the owner's signing-provider choice and complete that integration and credential setup.
   2. Reuse and verify native signing/notarization, image checks, dependency inventories and provenance for the exact staged artifacts. Keep unsigned qualification available independently.
   3. Publish qualified packages, verification material, release notes and exact image digests; move final aliases only after all required qualification succeeds.
   4. Update the Homebrew formula from the same published Mac DMGs through the tap's required pull request and squash merge. Verify fresh/repeated installation, CLI identity and removal on Apple Silicon and Intel hosted runners.
@@ -210,3 +210,11 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   5. Exercise nonpublishing runs and failure/retry boundaries. Verify that an existing version cannot acquire different artifact bytes and that missing credentials, failed qualification or an unmerged tap PR cannot produce a successful complete-publication result.
 - Definition of done:
   - A deliberate manual run can complete and verify release publication and the tap update; dry runs and failed prerequisites leave final release aliases untouched. Account-dependent execution and owner-deferred qualification stay visibly pending until actually completed.
+- Current preparation evidence: the unsigned Windows candidate and actual
+  install/reinstall/uninstall checks pass in [run 36211199404]([historical workflow run])
+  ([PR 155](https://github.com/littleware/spacesuit/pull/155)). Both hosted Mac
+  architectures pass native DMG and Homebrew install/reinstall/test/uninstall
+  checks in [run 36212537892]([historical workflow run])
+  ([PR 156](https://github.com/littleware/spacesuit/pull/156)). These are unsigned,
+  nonpublishing results. The final publisher and actual tap update remain open;
+  the signing deferral does not mark T009 complete.
