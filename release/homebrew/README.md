@@ -39,7 +39,8 @@ This runs the existing package checks and tests the rendered formula with the
 same native unsigned DMG. It places that file in Homebrew's checksum-verified
 download cache using disposable release metadata; no GitHub release or tap
 update occurs. It verifies install, reinstall, CLI source/version/architecture,
-completions, notices, uninstall and preservation of the installed package list.
+unchanged executable bytes, completions, notices, uninstall and preservation of
+the installed package list.
 The test refuses an existing Spacesuit installation or cached download and
 cleans up its own tap, keg and download. Both hosted architectures must pass;
 signed distribution and real download access are separate final checks.

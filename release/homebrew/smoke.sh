@@ -11,6 +11,7 @@ if brew list --formula --versions spacesuit >/dev/null 2>&1; then
 fi
 
 script_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+package_root=$(cd "$(dirname "$2")" && pwd -P)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/spacesuit-homebrew.XXXXXX")
 tap="spacesuit/precheck-$$"
 formula="$tap/spacesuit"
@@ -72,11 +73,13 @@ cache_created=true
 
 # Cache only this runner's native unsigned precheck; nothing is uploaded or published.
 brew install --formula --build-from-source "$formula"
-brew test --formula "$formula"
+brew test "$formula"
+cmp "$package_root/payload/spacesuit" "$(brew --prefix "$formula")/bin/spacesuit"
 brew reinstall --formula --build-from-source "$formula"
-brew test --formula "$formula"
+brew test "$formula"
 prefix=$(brew --prefix "$formula")
-test -f "$prefix/share/bash-completion/completions/spacesuit"
+cmp "$package_root/payload/spacesuit" "$prefix/bin/spacesuit"
+test -f "$prefix/etc/bash_completion.d/spacesuit"
 test -f "$prefix/share/zsh/site-functions/_spacesuit"
 test -s "$prefix/share/spacesuit/THIRD_PARTY_NOTICES.txt"
 test -s "$prefix/share/spacesuit/RUST_LIBRARY_LICENSES.html"
