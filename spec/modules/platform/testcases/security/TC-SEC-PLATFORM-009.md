@@ -91,6 +91,14 @@ automated_by: []
   complete publication. Follow the tap's PR and squash-merge requirements.
 - Resume with identical frozen inputs and verify the already-published bytes;
   reject an attempt to replace an existing version with different bytes.
+- For draft asset staging, check the tag's peeled commit and compare the
+  intended flat asset set against remote names, sizes, SHA-256 metadata and
+  downloaded bytes before any upload. Reject wrong source, ambiguous or
+  unexpected assets, content mismatch, failed reads and missing files in an
+  already-published release. Default checking makes no writes; explicit
+  staging uploads missing draft files only and verifies the final set.
+  Exercise interrupted upload followed by an identical retry; retain existing
+  matching files and never overwrite/delete assets or publish the draft.
 
 ## Expected results
 

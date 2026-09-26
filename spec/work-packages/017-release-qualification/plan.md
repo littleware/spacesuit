@@ -156,6 +156,20 @@ Public publication still requires the valid signatures and credentials above;
 Apple credentials, tap-write access and registry availability remain setup
 inputs for that later execution.
 
+Implement T009's asset retry boundary first in one release-only Python
+standard-library helper plus focused tests. Given an existing release tag,
+its exact source revision and a flat directory of intended assets, verify the
+tag's peeled commit and all existing asset names, sizes, SHA-256 metadata and
+downloaded bytes. Default to checking without writes. Explicit staging may
+upload only missing files to a draft; reject conflicting or unexpected files
+and incomplete already-published releases. Never overwrite or delete assets,
+create or move tags, or publish a draft. Re-read and verify the completed set
+after staging. This is byte-transfer preparation, not signature, package,
+image, gate or final-publication acceptance. Use the existing private test
+release for read-only real-download evidence; failure/retry tests use small
+temporary fixtures. No new release schema, store, service or product runtime
+is added. The full workflow, signing and final publication remain T009 work.
+
 Homebrew preparation uses one formula template, a small standard-library
 release-metadata renderer and a packaging-only smoke helper under
 `release/homebrew/`. The renderer checks version, repository, architecture
