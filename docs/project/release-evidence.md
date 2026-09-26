@@ -55,9 +55,17 @@ under the owner's recorded deferrals.
 
 ## Candidate automation
 
+Select `windows_only` in **Candidate build and prequalification** to run the
+Windows Rust checks and unsigned packaging without image builds, scans, Codex
+image-release lookup or registry access. This selection cannot be combined
+with `publish_image`. The package check installs the actual extracted ZIP
+twice, checks the installed command's version and source revision, then
+uninstalls it and verifies restoration of user and machine PATH. The disposable
+hosted runner does not replace native Windows 10 qualification or signing.
+
 The candidate workflow resolves one source revision and one official Codex
-release, then builds the base, Radio Hub, and Runtime Controller for Linux
-AMD64 and ARM64 on native architecture runners. Each architecture uses its
+release for image-including runs, then builds the base, Radio Hub and Runtime
+Controller for Linux AMD64 and ARM64 on native architecture runners. Each architecture uses its
 own candidate tag; publication combines their immutable inputs into the
 multi-architecture candidate. Published candidates use a unique
 source/run/attempt tag.
@@ -73,8 +81,9 @@ high/critical findings fail the checks. Build-only runs load and scan all three
 images on each native runner and exercise fresh SSH keys and host-key scanning
 without registry publication. They produce runtime prechecks; published artifact
 digests, provenance and SBOM attestations still require separate verification.
-Windows archives produced
-by this workflow remain explicitly unsigned prechecks.
+Windows archive creation runs independently of image publication and scans;
+its success does not make a failed image run pass. The archives remain
+explicitly unsigned prechecks.
 
 Final publication requires accepted release evidence for the exact artifacts,
 including signatures, Mac notarization, dependency inventories and notices,
