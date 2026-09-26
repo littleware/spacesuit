@@ -560,6 +560,8 @@ Record one concise secret-free Markdown result from the commands above. Gate own
 
 ## MODIFIED
 
+- `TC-ACC-PLATFORM-001`: add Homebrew installation, identity and owned-removal
+  checks for T009 using the same Mac release artifacts.
 - `TC-SEC-PLATFORM-009`: add the direct native/image notice presence,
   attribution, manifest-binding and missing-input checks for checkpoint H.
 
