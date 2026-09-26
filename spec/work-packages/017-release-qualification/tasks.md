@@ -159,6 +159,11 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   5. Add a Windows-only precheck selection that rejects simultaneous image publication and skips image work and image-release lookup. Make Windows archive creation independent of the image jobs and publication toggle. Verify the actual expanded package through fresh/repeated installation, source identity, uninstall and PATH restoration on the hosted Windows runner; preserve earlier native Windows and rollback evidence without broadening that hosted result.
 - Definition of done:
   - Candidate runs cannot publish final release aliases, all six image/platform scans execute on image-including runs with valid inputs, and Windows-only runs produce a verified explicitly unsigned package without registry or image work. Failed image scans remain failed in mixed runs, and no partial result implies release qualification.
+- Windows-only execution records for source `cd5b394027017150c1d2d2fb493e62104bbd8c2f`:
+  [Windows checks, packaging and installation]([historical workflow run])
+  and [conflicting-selection rejection before checkout/build]([historical workflow run]).
+  Their final outcomes and the committed-source validation receipt are recorded
+  with this change's pull request; neither run publishes or qualifies a release.
 
 ### T008 - Complete release dependency inventories and notices
 - Depends on: ["T001"]
