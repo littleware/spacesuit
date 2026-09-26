@@ -1,0 +1,110 @@
+# WP-024 implementation and verification result
+
+Status: in progress. T001 passed; T002 is underway. No runtime launch case is
+claimed complete. No installed runtime, user environment, real credential or
+registration has been changed by this implementation work.
+
+## Entry evidence
+
+- Owner instruction, 2026-09-26: fully implement and test PR #165, using the
+  agreed vision and architecture for ambiguities. Accepted design:
+  `5d5bad07403fdcbdd688ecacd5bcc05763794dc1`.
+- Activation contracts: `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`, based on
+  `0b9e5ad22d036f2b92d5a85b70e021c6bda5c279`.
+- Trusted full bootstrap: passed, exit 0, 345355 ms. Enforcement digest:
+  `sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+  Ran the externally extracted base bootstrap with isolated Python, the exact
+  base/head above, absolute checkout and trusted physical Git paths, and
+  `GITHUB_BASE_REF=main`, as required by `.github/spec-tools/README.md`.
+- Initial activation check failed on required semantic headings and test
+  evidence status; corrected without changing validation tools or policy.
+  Planned test artifacts remain draft until their implementations exist.
+- Focused schema/trace/interface/semantic/coverage/linkage/readiness/front-door
+  and policy checks passed. Draft 2020-12 schemas validated; six valid/eight
+  invalid auth forms and public creation authority/version negatives passed.
+- `cargo test --locked -p spacesuit-core --lib backend::facade::tests`:
+  baseline 2 passed on Windows. This is not runtime launch qualification.
+- `git diff --check`: passed.
+
+## Implementation verification
+
+- T002 first extraction: provider-call terminal journaling moved from CLI to
+  the existing core backend facade, with explicit identity, payload, journal
+  and clock. No runtime dependency, process, store or new source module added.
+- `cargo test --locked -p spacesuit-core --lib backend::facade::tests`:
+  4 passed after extraction, including reading durable intent before the
+  provider effect and reopening success/failure/uncertain terminal outcomes.
+  This is partial C08 coverage, not the complete creation/retry/quota case.
+- `cargo test --locked -p spacesuit-cli commands::runtime::tests`:
+  43 passed, 3 explicitly ignored existing live fixtures; no failures.
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-cli --all-targets
+  --all-features -- -D warnings`: passed.
+
+## Required case ledger
+
+The four owning testcase artifacts define the exact assertions. All cases
+remain unverified until their required automated and live evidence is present.
+
+| Case | Result | Evidence still required |
+|---|---|---|
+| C01 | unverified | Configuration parsing and retained-mode behavior |
+| C02 | unverified | Zero-environment publication and identical retry |
+| C03 | unverified | Latest versus applied definition |
+| C04 | unverified | Auto-update false and explicit registration |
+| C05 | unverified | Publication race and durable-write faults |
+| C06 | unverified | Input bounds and unsafe capture rejection |
+| C07 | unverified | Scoped input availability and live bindings |
+| C08 | unverified | Creation identity, retries, cancellation and bounds |
+| C09 | unverified | Schema and Rust public/admin authority boundary |
+| C10 | unverified | Typed ref selection without policy import |
+| C11 | unverified | Healthy connection independent of lifecycle state |
+| C12 | unverified | Native strong capability and no fallback |
+| I01 | unverified | Runtime-owned launch without native inputs/process |
+| I02 | unverified | Shared lifecycle equivalence |
+| I03 | unverified | Creation interruption and exact reconciliation |
+| I04 | unverified | Status/cancel responsiveness during effects |
+| I05 | unverified | Retry and cancellation with retained identity |
+| I06 | unverified | Independent environments and explicit auth sharing |
+| I07 | unverified | Exact retained stop/start |
+| I08 | unverified | Exact cleanup and interrupted deletion |
+| I09 | unverified | Hub/session enrollment and recovery |
+| I10 | unverified | External removal without resurrection |
+| I11 | unverified | Missing image/input, foreign ownership and engine outage |
+| I12 | unverified | In-place adoption with live work |
+| I13 | unverified | Single-writer cutover faults |
+| I14 | unverified | Rollback before and after effects |
+| I15 | unverified | Bounded mount/auth canary and applied-mode preservation |
+| I16 | unverified | Unregister and ownership-scoped input cleanup |
+| S01 | unverified | Private administration/engine denial |
+| S02 | unverified | Hostile branch cannot change approved policy |
+| S03 | unverified | Unsafe upload and target rejection |
+| S04 | unverified | Secret/path redaction and private storage |
+| S05 | unverified | Project/runtime/consumer scope rejection |
+| S06 | unverified | Exact auth sharing without wider grants |
+| S07 | unverified | Foreign/ambiguous resource preservation |
+| S08 | unverified | Migration writers and unknown state versions |
+| S09 | unverified | Session key and endpoint substitution rejection |
+| S10 | unverified | Strong/disabled authority boundaries |
+| A01 | unverified | Real Slack launch reaches blank Ready without a model turn |
+| A02 | unverified | Actual workspace task and same-thread Remote continuation |
+| A03 | unverified | Publication and local/remote selection |
+| A04 | unverified | Auto-update opt-out and explicit register journey |
+| A05 | unverified | Explicit unavailable-input presentation |
+| A06 | unverified | Client handoff and Controller/Hub restart during work |
+| A07 | unverified | Stop/Delete during work and create again from zero |
+| A08 | unverified | Native strong launch/restart/denial regression |
+| A09 | unverified | Retained-work adoption and rollback journey |
+| A10 | unverified | Cleanup and documentation |
+
+## Runtime and cleanup boundary
+
+Windows builds/tests run locally. No paid Actions job or API-model call has
+been started. This stage created no Docker fixture or Desktop registration.
+The two temporary activation-edit scripts were removed. Ordinary build caches
+remain disposable. Historical design canary evidence is in `plan.md`; it does
+not prove the newly specified auth option is implemented.
+
+Physical Mac execution and mobile testing remain owner-run/deferred. Kubernetes
+and shared writable credential storage, online token renewal, signing and
+public release are outside WP-024. Final source/image identities, exact Mac
+replay commands and migration/rollback instructions remain to be delivered.

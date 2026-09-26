@@ -1,9 +1,42 @@
 use crate::host_control::{
     ErrorCategory, HostControlError, HostControlErrorCode, Journal, JournalEvent,
-    ProviderDisposition,
+    ProviderDisposition, TerminalDisposition,
 };
 
 use super::{Provider, ProviderRequest, ProviderResponse, ProviderStatus};
+
+/// Execute one typed provider operation and durably record its terminal
+/// disposition. Identity, payload, journal and time come from the caller;
+/// this shared lifecycle step never selects a host path or allocates resources.
+pub fn invoke_recorded_operation<P: Provider>(
+    provider: &mut P,
+    journal: &mut Journal,
+    request: ProviderRequest<P::Request>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<ProviderResponse<P::Response>, HostControlError> {
+    let operation_id = request.operation_id.clone();
+    let timestamp = clock();
+    let result = invoke(provider, journal, &timestamp, &timestamp, request);
+    let disposition = match &result {
+        Ok(response) => match response.status {
+            ProviderStatus::Succeeded => TerminalDisposition::Succeeded,
+            ProviderStatus::Partial => TerminalDisposition::Partial,
+            ProviderStatus::Failed | ProviderStatus::Unsupported => TerminalDisposition::Failed,
+        },
+        Err(error) if error.code == HostControlErrorCode::PartialState => {
+            TerminalDisposition::Partial
+        }
+        Err(_) => TerminalDisposition::Failed,
+    };
+    journal.append(
+        clock(),
+        JournalEvent::Terminal {
+            operation_id,
+            disposition,
+        },
+    )?;
+    result
+}
 
 /// Journal a typed provider call and reject any response that does not echo
 /// the immutable operation and idempotency identities.
@@ -176,10 +209,137 @@ mod tests {
     use crate::{
         backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
         configuration::Digest,
-        host_control::{HostControlErrorCode, Id, Journal, test_support::TestDirectory},
+        host_control::{
+            HostControlErrorCode, Id, Journal, JournalEvent, TerminalDisposition,
+            test_support::TestDirectory,
+        },
     };
 
-    use super::invoke;
+    use super::{invoke, invoke_recorded_operation};
+
+    struct RecordedProvider {
+        journal_path: std::path::PathBuf,
+        outcome: Result<ProviderStatus, ProviderFailure>,
+        calls: usize,
+    }
+
+    impl Provider for RecordedProvider {
+        type Request = &'static str;
+        type Response = &'static str;
+
+        fn invoke(
+            &mut self,
+            request: ProviderRequest<Self::Request>,
+        ) -> Result<ProviderResponse<Self::Response>, ProviderFailure> {
+            // Read through another handle: intent must already be durable
+            // before the effect is allowed to start.
+            let recorded = Journal::open(&self.journal_path).unwrap();
+            assert!(matches!(
+                &recorded.records().last().unwrap().event,
+                JournalEvent::Intent { operation_id, idempotency_key, intent_digest }
+                    if operation_id == &request.operation_id
+                        && idempotency_key == &request.idempotency_key
+                        && intent_digest == &request.intent_digest
+            ));
+            self.calls += 1;
+            let status = self.outcome?;
+            Ok(ProviderResponse {
+                operation_id: request.operation_id,
+                idempotency_key: request.idempotency_key,
+                status,
+                receipt_digest: matches!(status, ProviderStatus::Succeeded)
+                    .then(|| Digest::of_text("receipt")),
+                payload: "observed",
+            })
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-003 C08: shared provider boundary only. Full creation
+    // identity, queue/quota and retry coverage remains in runtime_launch_contract.
+    #[test]
+    fn recorded_operation_preserves_durable_provider_outcomes() {
+        for (status, expected) in [
+            (ProviderStatus::Succeeded, TerminalDisposition::Succeeded),
+            (ProviderStatus::Failed, TerminalDisposition::Failed),
+            (ProviderStatus::Unsupported, TerminalDisposition::Failed),
+            (ProviderStatus::Partial, TerminalDisposition::Partial),
+        ] {
+            let directory = TestDirectory::new();
+            let path = directory.path().join("journal.jsonl");
+            let mut journal = Journal::open(&path).unwrap();
+            let mut provider = RecordedProvider {
+                journal_path: path.clone(),
+                outcome: Ok(status),
+                calls: 0,
+            };
+            let mut timestamps = ["2026-09-26T10:00:00Z", "2026-09-26T10:00:01Z"].into_iter();
+            let response =
+                invoke_recorded_operation(&mut provider, &mut journal, request(), &mut || {
+                    timestamps.next().unwrap().to_owned()
+                })
+                .unwrap();
+            assert_eq!(provider.calls, 1);
+            assert_eq!(response.status, status);
+            assert_eq!(response.payload, "observed");
+            drop(journal);
+            let reopened = Journal::open(&path).unwrap();
+            assert_eq!(reopened.records().len(), 3);
+            assert!(matches!(
+                &reopened.records()[2].event,
+                JournalEvent::Terminal { operation_id, disposition }
+                    if operation_id == &request().operation_id && *disposition == expected
+            ));
+            assert_eq!(reopened.records()[2].timestamp, "2026-09-26T10:00:01Z");
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-003 C08: loss after a possible effect remains partial
+    // in the reopened journal; the shared boundary does not retry it.
+    #[test]
+    fn recorded_operation_retains_uncertainty_without_repeating_effects() {
+        for may_have_mutated in [false, true] {
+            let directory = TestDirectory::new();
+            let path = directory.path().join("journal.jsonl");
+            let mut journal = Journal::open(&path).unwrap();
+            let mut provider = RecordedProvider {
+                journal_path: path.clone(),
+                outcome: Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated,
+                }),
+                calls: 0,
+            };
+            let error =
+                invoke_recorded_operation(&mut provider, &mut journal, request(), &mut || {
+                    "2026-09-26T10:00:00Z".to_owned()
+                })
+                .err()
+                .expect("provider failure cannot become success");
+            assert_eq!(provider.calls, 1);
+            let (code, disposition) = if may_have_mutated {
+                (
+                    HostControlErrorCode::PartialState,
+                    TerminalDisposition::Partial,
+                )
+            } else {
+                (
+                    HostControlErrorCode::BackendFailure,
+                    TerminalDisposition::Failed,
+                )
+            };
+            assert_eq!(error.code, code);
+            drop(journal);
+            let reopened = Journal::open(&path).unwrap();
+            assert_eq!(reopened.records().len(), 3);
+            assert_eq!(
+                reopened.records()[2].event,
+                JournalEvent::Terminal {
+                    operation_id: request().operation_id,
+                    disposition,
+                }
+            );
+        }
+    }
 
     struct FakeProvider {
         mismatch: bool,

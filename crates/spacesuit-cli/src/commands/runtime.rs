@@ -18,7 +18,8 @@ use spacesuit_core::{
         ReferenceCapabilityFact, ReferenceMechanism, ReferenceProviderSnapshot, RuntimeControl,
     },
     backend::{
-        Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus, invoke,
+        Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus,
+        invoke_recorded_operation,
     },
     configuration::{
         CapabilityPath, CapabilityRealization, CompilationInputs, ConfigurationDocument, Digest,
@@ -32,8 +33,8 @@ use spacesuit_core::{
         EnvironmentInstanceId, Platform, derive_environment_id, prepare_environment_instance,
     },
     host_control::{
-        AdmissionSupervisor, HostControlError, HostControlErrorCode, Id, Journal, JournalEvent,
-        ProviderDisposition, TerminalDisposition, WorkloadGate,
+        AdmissionSupervisor, HostControlError, Id, Journal, JournalEvent, ProviderDisposition,
+        TerminalDisposition, WorkloadGate,
     },
     network_control::{
         GovernedOrigin, HostPolicyServices, NetworkCompilationInputs, NetworkId, NetworkProvider,
@@ -4916,49 +4917,17 @@ fn invoke_foundation_response(
 ) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
     let sequence = journal.records().len();
     let operation_id = Id::new(format!("{kind}-{sequence}"))?;
-    let timestamp = Timestamp::now().to_string();
-    let response = match invoke(
+    Ok(invoke_recorded_operation(
         provider,
         journal,
-        &timestamp,
-        &timestamp,
         ProviderRequest {
             idempotency_key: Id::new(format!("{operation_id}-key"))?,
-            operation_id: operation_id.clone(),
+            operation_id,
             intent_digest,
             payload,
         },
-    ) {
-        Ok(response) => response,
-        Err(error) => {
-            let disposition = if error.code == HostControlErrorCode::PartialState {
-                TerminalDisposition::Partial
-            } else {
-                TerminalDisposition::Failed
-            };
-            journal.append(
-                Timestamp::now().to_string(),
-                JournalEvent::Terminal {
-                    operation_id,
-                    disposition,
-                },
-            )?;
-            return Err(error.into());
-        }
-    };
-    let terminal = match response.status {
-        ProviderStatus::Succeeded => TerminalDisposition::Succeeded,
-        ProviderStatus::Partial => TerminalDisposition::Partial,
-        ProviderStatus::Failed | ProviderStatus::Unsupported => TerminalDisposition::Failed,
-    };
-    journal.append(
-        Timestamp::now().to_string(),
-        JournalEvent::Terminal {
-            operation_id,
-            disposition: terminal,
-        },
-    )?;
-    Ok(response)
+        &mut current_timestamp,
+    )?)
 }
 
 fn accept_foundation_response(
@@ -5034,7 +5003,9 @@ mod tests {
     use spacesuit_core::configuration::{
         ConfigurationDocument, Digest, ErrorCode, ObservationSupport,
     };
-    use spacesuit_core::host_control::{HostControlError, Id, Journal, OwnershipProof};
+    use spacesuit_core::host_control::{
+        HostControlError, HostControlErrorCode, Id, Journal, OwnershipProof,
+    };
     use spacesuit_core::operations::{
         BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DestructiveOperation,
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
@@ -6021,7 +5992,7 @@ mod tests {
         select_image(&fault_image);
         let failure = activate().err().expect("fault image must fail admission");
         assert!(
-            matches!(&failure, super::CommandError::HostControl(error) if error.code == super::HostControlErrorCode::PartialState),
+            matches!(&failure, super::CommandError::HostControl(error) if error.code == HostControlErrorCode::PartialState),
             "expected recoverable partial state, got {failure:?}"
         );
         let failed = store

@@ -12,9 +12,10 @@ plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
 # Implementation tasks
 
 The owner authorized full implementation and testing of PR #165 on 2026-09-26.
-T001 is in progress: acceptance is recorded; contract activation and full
-trusted validation must finish before production changes. T002-T008 remain
-pending. Work sequentially on one WP-024 branch; each task should be a
+T001 is complete: acceptance and contract activation are recorded, and the
+trusted full bootstrap passed on `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`
+(exit 0, 345355 ms). Production implementation is eligible. T002 is in
+progress; T003-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
 reviewable commit with its relevant tests. Design evidence does not check off
 implemented behavior.
 
@@ -45,6 +46,12 @@ implemented behavior.
 Coverage: ADR-025, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, all proposed interfaces and TM-HOST-CONTROL-001; cases C01-C12 and S01-S10.
 
 ### T002 - Extract one lifecycle without changing placement
+
+Progress: moved provider-call terminal journaling from the CLI into the existing
+core backend facade, with explicit caller identity and clock. The native CLI
+uses that shared step. Four focused facade tests pass, including persisted
+intent-before-effect and uncertain-result reopening. Full launch/cleanup
+extraction and its equivalence proof remain pending; this is not T002 completion.
 
 - Depends on: [T001]
 - Impacts:

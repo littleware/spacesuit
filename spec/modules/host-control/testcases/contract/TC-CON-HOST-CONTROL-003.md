@@ -11,13 +11,17 @@ created: '2026-09-26'
 updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
-automated_by: []
+automated_by:
+- crates/spacesuit-core/src/backend/facade.rs::tests::recorded_operation_preserves_durable_provider_outcomes
+- crates/spacesuit-core/src/backend/facade.rs::tests::recorded_operation_retains_uncertainty_without_repeating_effects
 ---
 
 # Contract tests
 
-Planned target: `crates/spacesuit-core/tests/runtime_launch_contract.rs`.
-Do not populate `automated_by` until the actual tests exist and name this ID.
+Planned complete target: `crates/spacesuit-core/tests/runtime_launch_contract.rs`.
+The linked core facade tests cover only C08's shared journal boundary during
+T002 extraction; C08 as a whole and the remaining cases remain unverified.
+Add further `automated_by` paths only when the actual tests exist and name this ID.
 Use deterministic IDs/clock, an isolated temporary store, two projects, a
 recording backend and synthetic credential canaries. No Docker/account access.
 

@@ -23,8 +23,9 @@ ADR-025, the specified Controller input/credential authority, default-on
 publication, live/copy authentication, single-writer migration and rollback,
 and the staged networking boundary. No additional service, crate, dependency,
 Kubernetes implementation or paid verification is authorized. T001's full
-trusted validation remains the implementation entry check; its result is
-recorded in `tasks.md`. The original design-only evidence below proves only
+trusted validation is the implementation entry check. It passed on
+`2308be5ef9dace4fd2d266cce7ae0f32dda0087d`; T001 is complete as recorded in
+`tasks.md`. The original design-only evidence below proves only
 the stated design checks and file feasibility.
 
 ## Architecture and evidence basis

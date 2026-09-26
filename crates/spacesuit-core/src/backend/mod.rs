@@ -1,7 +1,7 @@
 mod facade;
 mod provider;
 
-pub use facade::invoke;
+pub use facade::{invoke, invoke_recorded_operation};
 pub use provider::{Provider, ProviderFailure, ProviderRequest, ProviderResponse};
 
 use crate::host_control::ProviderDisposition;
