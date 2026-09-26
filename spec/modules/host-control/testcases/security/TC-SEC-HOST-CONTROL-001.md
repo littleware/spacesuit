@@ -4,7 +4,7 @@ aliases: []
 type: testcase
 level: security
 title: Runtime launch preserves input and administrative authority boundaries
-status: review
+status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'

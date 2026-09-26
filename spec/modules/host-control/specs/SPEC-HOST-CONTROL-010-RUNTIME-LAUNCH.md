@@ -21,7 +21,7 @@ The native publisher reads the current configuration through the existing
 parser, resolves explicitly selected host inputs, runs an existing custom-image
 build when needed, and constructs `PreparedProjectDefinition`. It publishes
 through the existing private Controller administration transport. The Hub
-cannot call this operation. `spacesuit project register --project <directory>`
+cannot call this operation. `spacesuit project register --project PATH`
 is the zero-environment command; `spacesuit launch` invokes the same
 publisher by default when runtime management is enabled.
 
@@ -280,7 +280,7 @@ bounded verification is file-byte propagation and RO/RW behavior with canaries,
 not AWS/AKS logins or token-expiry/reload tests. Existing WP-024 Slack/Remote
 acceptance remains a lifecycle journey, not an expanded authentication suite.
 
-## 8. Failure modes, diagnostics and deterministic hooks
+## Failure modes
 
 | Failure | Required outcome |
 |---|---|
@@ -294,9 +294,21 @@ acceptance remains a lifecycle journey, not an expanded authentication suite.
 | Stale registration revision | Refresh operation selection or report conflict; do not block a healthy client connection |
 | Unsupported strong execution | Host-dependent capability; preserve native support and enforcement |
 
+## Observability
+
+- Logs: `operation_id`, `stage`, `reason`; bounded metadata only, using the
+  existing operation diagnostics.
+- Metrics: `operation_duration_ms` and `queue_depth`, measured from existing
+  operation timestamps and queue size in qualification. No metric exporter,
+  extra persistent store or telemetry service is required.
+
 Status exposes project/environment/operation IDs, stage, published/applied
 revision, input eligibility, safe reason code and retryability. It does not
-expose private paths, credentials or user content. Inject clock, store failures,
+expose private paths, credentials or user content.
+
+## Test hooks
+
+Inject clock, store failures,
 ID allocation and backend results in unit/contract tests. Integration tests
 kill the actual Controller at effect checkpoints. Use existing logs and one
 concise report; no new telemetry or evidence service.

@@ -60,7 +60,13 @@ Then it inspects and settles that same owned resource before deciding another ef
 And a duplicate request cannot create a second environment
 ```
 
-## Evidence
+## Observability evidence
+
+- Logs: `operation_id`, `stage`, `reason`, with credentials and private paths
+  excluded from existing operation diagnostics.
+- Metrics: `operation_duration_ms` and `queue_depth` qualification measurements
+  verify the existing operation deadline and queue bounds; no new metric
+  service or retained evidence corpus is introduced.
 
 For R03/R13 the amendment adds only a small canary file check covering host-to-
 container changes, container-to-host writes, read-only denial and copy isolation;

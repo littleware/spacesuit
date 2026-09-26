@@ -198,6 +198,25 @@ competing strong restart path.
 
 ## MODIFIED
 
+- ADR-022's bounded supersession note and HLR-PLATFORM-008's execution scope.
+- FR-HOST-CONTROL-009-RUNTIME-CONTROLLER and
+  SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER retain native-strong adaptation and
+  unchanged retained lifecycle; FR-HOST-CONTROL-010-RUNTIME-LAUNCH and
+  SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH carry the accepted successor.
+- IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001,
+  IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001 and
+  IFC-BACKEND-DOCKER-PROVIDER-001, with their associated canonical schemas.
+- FR-CONFIGURATION-POLICY-001-CONFIG and SPEC-CONFIGURATION-POLICY-001-PLAN
+  expand the publication flag and authentication mode.
+- FR-PROJECTIONS-004-SECRETS and FR-PROJECTIONS-005-REFRESH distinguish live
+  binding from one-way copy; TM-RADIO-001 identifies the updated trust boundary.
+- TC-CON-HOST-CONTROL-002 and TC-ACC-RADIO-003 scope native-worker intent to
+  strong mode; TC-CON-PROJECTIONS-001, TC-ACC-PROJECTIONS-001 and
+  TC-SEC-PROJECTIONS-001 make copy/live verification explicit.
+- TC-CON-HOST-CONTROL-003, TC-INT-HOST-CONTROL-001, TC-SEC-HOST-CONTROL-001
+  and TC-ACC-HOST-CONTROL-002 retain draft evidence status until their actual
+  automated implementations exist. Acceptance of test intent is not test proof.
+
 - ARC-SYS-0001 and the specification/work-package indexes identify the accepted
   successor. T001 activates its directly affected current contracts; historical
   work-package evidence retains its original scope.

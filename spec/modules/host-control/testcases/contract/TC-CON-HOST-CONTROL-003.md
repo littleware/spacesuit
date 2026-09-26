@@ -4,7 +4,7 @@ aliases: []
 type: testcase
 level: contract
 title: Runtime launch publication and request contracts
-status: review
+status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
