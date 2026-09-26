@@ -27,6 +27,10 @@ required for eligible runtime-owned launch.
   Docker-compatible runtime. The runtime host remains powered and available.
 - One common lifecycle implementation serves native and remote requests.
   Configuration, storage, credentials and backend effects have explicit owners.
+- Required writable and read-only Docker mounts remain available, including
+  runtime-owned launch when their sources are engine-accessible. Codex auth
+  supports `live` (default when selected) and `copy`; the small file-delivery
+  check is sufficient for this amendment, with no cloud-auth qualification.
 - Deleting the last environment preserves the project definition and the
   ability to create another environment. Removing registration is separate.
 - Changing a published definition does not disrupt existing work. Remote
@@ -41,6 +45,8 @@ required for eligible runtime-owned launch.
 Preserve NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001,
 NFR-PLATFORM-SEC-003 and NFR-PLATFORM-PRIV-002. No shared writable Codex home,
 new orchestration service, public control listener, or invented OAuth service.
+An explicitly selected live auth file may be shared; this does not share
+session/history state. Kubernetes writable credential volumes are deferred.
 
 ```gherkin
 Given an eligible project is registered on an available runtime with no environments

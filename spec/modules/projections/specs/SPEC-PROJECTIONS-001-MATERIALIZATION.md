@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-28'
+updated: '2026-09-26'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -70,8 +70,12 @@ secrets are owner-consented host operations, never project execution.
    explicit recreate, or managed reconnect under `ADR-024`. Reconcile removal
    of formerly configured owned targets without touching unrelated work.
    Never write back to the source.
-3. Materialize live views only through a provider-proven read-only mechanism;
-   reject the plan if write denial cannot be enforced.
+3. Materialize live views through a provider-proven mechanism enforcing the
+   exact declared read-only or read-write grant. Read-only views deny writes;
+   read-write views permit writes back to the selected host path, as required
+   by FR-PROJECTIONS-001-INPUTS AC-5. Reject unsupported access rather than
+   substituting a copy or changing permissions. Writable paths receive no
+   write-denial or no-write-back claim and expose no undeclared sibling path.
 4. Generate explicit non-secret files and environment values from literal,
    explicitly named host, default-or-required, dotenv, structured-JSON, and
    file-content inputs. Apply exclusions before publication, deliver secret

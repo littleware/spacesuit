@@ -28,6 +28,9 @@ branch; each task should be a reviewable commit with its relevant tests.
      host-dependent modes, single-owner migration, and the two-stage networking
      boundary. Record owner acceptance of this exact scope. Do not infer acceptance
      of all details from permission to investigate.
+     The 2026-09-26 mount/auth amendment is already owner-approved: writable
+     mounts, engine-accessible runtime bindings, live/copy auth with live default,
+     a small file check and deferred Kubernetes shared storage. Do not ask again.
   2. Promote the directly affected canonical contracts listed in `plan.md` and
      consolidate the draft schema into the existing canonical interface. No
      duplicated live contract. Preserve historical package evidence.
@@ -72,10 +75,15 @@ Coverage: R04,R05,R07,R08,R11; SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH; IFC-BACKEND
      remote definition while local launch uses an operation-scoped definition.
      Explicit register updates it. Never enumerate host inputs or upload secrets
      without the explicit selected provision/export authority.
+  3. Preserve exact engine-accessible RO/RW bindings without native execution.
+     Add `authentication.codex.mode` (live default/copy) through the existing
+     config/projection path. Keep current applied modes on adoption and never
+     mount the whole Codex home or delete host sources. Extend C01/C07 and the
+     small I15 canary fixture; add no AWS/AKS or online auth test suite.
 - Definition of done:
-  - all publication faults/races/limits pass; failure leaves complete old state; remote-eligibility reasons identify unsupported live host dependencies.
+  - all publication faults/races/limits pass; failure leaves complete old state; engine-accessible live inputs are eligible and unavailable client-only dependencies are identified; selected auth defaults live and copy remains explicit.
 
-Coverage: R01-R03,R09,R12; configuration/projection/runtime interfaces; C01-C07,C09,C10; S02-S06; I16.
+Coverage: R01-R03,R09,R12,R13; configuration/projection/runtime interfaces; C01-C07,C09,C10; S02-S06; I15,I16.
 
 ### T004 - Execute launch and removal in the Controller
 
@@ -91,7 +99,7 @@ Coverage: R01-R03,R09,R12; configuration/projection/runtime interfaces; C01-C07,
      delete with no native worker. Reuse existing Docker materialization and
      workspace acquisition; do not install host credential tools in the Controller.
 - Definition of done:
-  - real isolated Docker launch works with native input directories absent; all effect-boundary fault tests reconcile the same IDs and ownership.
+  - real isolated Docker launch works with copied-source directories absent or registered live sources engine-accessible, without a native process; all effect-boundary fault tests reconcile the same IDs and ownership.
 
 Coverage: R04-R08,R12; runtime/backend interfaces; C08,C11,C12; I01-I08,I10,I11,I15,I16; S01,S07,S10.
 
@@ -152,7 +160,7 @@ Coverage: R08,R10,R11; runtime storage/versioning; I12-I15; S08; A08,A09.
 - Definition of done:
   - docs match observed behavior; fixture cleanup leaves no Desktop entries, orphan resources, unreferenced staged inputs or default-allow native worker.
 
-Coverage: R01-R12; current user-facing docs and existing test intent; C01-C12,I02,I13,I16,A03-A05,A08,A10.
+Coverage: R01-R13; current user-facing docs and existing test intent; C01-C12,I02,I13,I15,I16,A03-A05,A08,A10.
 
 ### T008 - Qualify the Windows deliverable and prepare Mac handoff
 

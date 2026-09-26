@@ -15,6 +15,13 @@ registration follow the exact specified semantics. Use one shared lifecycle,
 retain native strong-mode support, preserve existing work, and prove migration,
 failure recovery, selected cleanup and rollback.
 
+Preserve registered engine-accessible RO/RW live mounts without a native client.
+Add `authentication.codex.mode: live|copy`, default live when auth is selected;
+keep the rest of the Codex home independent and preserve existing applied modes
+until explicit reconfiguration. The owner already approved this amendment.
+Extend C01/C07 and the small I15 file-byte fixture; do not add AWS/AKS or online
+Codex-auth tests. A01/A02 remain the existing runtime launch/task journey.
+
 Stay within the accepted architecture and test matrix. Do not add Kubernetes,
 a Docker network service, a token broker, a database, a new runtime dependency,
 Desktop UI automation, mobile tests, public publishing or release qualification
@@ -94,5 +101,7 @@ All accepted Windows and deterministic cases passed, one actual authorized
 Slack task changed a file and continued the same thread through Remote,
 native strong-mode regressions passed, both migration/rollback paths proved,
 and fixtures removed. Physical Mac handoff is ready with exact commands.
-The result states the unsupported host-dependent configurations and the
-separate concurrent ChatGPT-auth limitation. No sustained-use quota is added.
+The result states unavailable client-only configurations and any provider-specific
+file-replacement limitation. Shared auth bytes do not claim online token-renewal
+qualification. Kubernetes shared writable credential storage remains deferred.
+No sustained-use quota is added.

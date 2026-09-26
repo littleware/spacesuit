@@ -24,7 +24,7 @@ projects. They do not silently override the current native strong-mode contract.
 |---|---|
 | R01 Registration | With runtime management explicitly enabled, successful setup or first launch SHALL register the project automatically. An explicit registration command SHALL support zero environments. Registration alone SHALL create no workload or model turn. Disabled management SHALL create no privileged resident service. |
 | R02 Publication | `project.registration.autoUpdate` SHALL default true. Native launch SHALL atomically publish its current validated configuration and selected prepared inputs before requesting a launch. False SHALL preserve an existing remote definition while applying current local inputs to that local request. Explicit registration SHALL publish regardless of the flag. No change SHALL bump a revision. A failed update SHALL preserve the complete previous definition and visibly fail the requested update; no stale-definition fallback. |
-| R03 Input independence | Remote execution SHALL consume only runtime-available prepared inputs and scoped credentials. It SHALL neither read an unavailable client path nor depend on a native keychain/helper/worker. Eligibility SHALL identify unavailable inputs. Live mounts SHALL NOT silently become copies. Git source overrides SHALL NOT change repository identity or execution/security policy. |
+| R03 Input independence | Remote execution SHALL consume only runtime-available prepared inputs, registered live mounts and scoped credentials. It SHALL neither read an unavailable client path nor depend on a native keychain/helper/worker. Engine-accessible RO/RW mounts SHALL remain supported without a native launcher, preserving exact source/target/access and never silently becoming copies. Eligibility SHALL identify unavailable inputs. Git source overrides SHALL NOT change repository identity or execution/security policy. |
 | R04 One lifecycle | Default-allow native and Slack lifecycle requests SHALL use the same operation state machine and backend effects. Native commands SHALL exit after command work. Connection to a compatible running app-server SHALL remain independent of Controller availability, registration revisions and publication success. |
 | R05 Durable launch | Creation SHALL reserve exact identity/quota and durably record intent before effects. Duplicate delivery SHALL return the same operation. Recovery SHALL inspect owned resources before resuming the same effect. Uncertainty SHALL NOT allocate another environment, replay a model command or imply absence. Explicit Retry SHALL reconcile the same identity and use latest published configuration only for a not-yet-realized new attempt. |
 | R06 Readiness | Runtime readiness SHALL require a working app-server/project registration and requested client service. Slack Ready SHALL additionally require its exact authenticated session and one blank task destination. No initial prompt SHALL accompany creation. Missing authentication SHALL be reported distinctly from compute or route readiness; an online task turn is separate evidence. |
@@ -34,6 +34,7 @@ projects. They do not silently override the current native strong-mode contract.
 | R10 Migration | Adoption SHALL prove exact ownership, preserve live work, transfer one writer at a durable cutover, and support interruption and rollback. Older binaries SHALL refuse unknown new state without changing it. Native records SHALL stop being lifecycle authority for migrated environments. Unmigrated strong environments SHALL retain their existing authority. |
 | R11 Stage boundary | Strong networking SHALL retain current native enforcement and its failure behavior. It SHALL NOT be advertised as host-independent. Default-allow SHALL never fall back to native Fresh execution. Existing strong-mode worker support SHALL be a thin shared-lifecycle adapter, not a second implementation. |
 | R12 Operability | Status SHALL distinguish unregistered, launchable, host-dependent, missing-input, authentication-required, pending, failed and uncertain conditions with bounded safe reason codes. Logs and receipts SHALL contain no credentials or private input paths/content. Uploads, queues, histories and operation durations SHALL have enforced bounds and ownership-scoped cleanup. |
+| R13 Authentication mode | When Codex authentication is selected, `authentication.codex.mode` SHALL accept `live` or `copy`, defaulting to live for new environments. Live SHALL bind only the selected auth file read-write, including deliberate sharing of that source; copy SHALL preserve the existing one-way snapshot behavior. No whole Codex home, silent mode fallback, new token service or automatic remount of existing compute is permitted. Adoption SHALL preserve applied mode. Cleanup SHALL preserve host sources. |
 
 ## Scenarios
 
@@ -60,6 +61,11 @@ And a duplicate request cannot create a second environment
 ```
 
 ## Evidence
+
+For R03/R13 the amendment adds only a small canary file check covering host-to-
+container changes, container-to-host writes, read-only denial and copy isolation;
+use the existing contract fixture for mode/default parsing. No AWS/AKS logins,
+online Codex-auth refresh or concurrent-token qualification is required.
 
 The four WP-024 testcases map case IDs to these clauses. Record concise
 observations, resource counts, identities and safe outcome codes. Use canary

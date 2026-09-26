@@ -59,6 +59,7 @@ Extend the existing Controller state root; do not add another database:
 | Applied definition | Exact non-secret input/configuration/image references selected for an operation and environment. Retained while referenced; not an independent project policy registry. |
 | Input object | Explicit copied/generated/context/skill bytes, scoped to project and object identity. Protected staging then atomic publication. |
 | Credential object | Opaque secret bytes in private files, project/environment scope and intended consumer; excluded from definition serialization and diagnostics. |
+| Live mount binding | Existing projection source/target/access plus selected runtime identity, retained privately under an opaque binding reference. No file contents are copied or owned by Controller cleanup. |
 | Operation and resource records | Existing journal, exact environment ownership, provider handles, progress and receipt, migrated from native ownership for eligible environments. |
 
 Use existing ID/digest and configuration types. Configuration containing inline
@@ -92,9 +93,10 @@ still need the definition; it is not implicit environment purge.
 | Custom Docker/Compose build | Existing native build produces an image on the selected engine; publish its exact image ID/digest and platform. Remote launch never executes the host Compose file. |
 | Copied/generated configuration, instructions and skills | Publish only selected bytes. Reuse target-claim materialization; no host path at execution. |
 | Git-backed context/skills | Publisher resolves/materializes the selected content at publication. Remote launch uses that publication; it does not consult an offline local checkout. |
-| Live RO/RW host mount, host SSH agent, interactive helper | Mark host-dependent; retain existing local behavior. No implicit copy or service-account substitution. |
+| Live RO/RW mount accessible to the selected Docker engine | Register exact source/target/access against that runtime and preserve the live binding. Runtime launch needs no native worker; no implicit copy. |
+| Unavailable client path, host SSH agent, interactive helper | Mark host-dependent when the selected runtime cannot satisfy it; retain existing local behavior. No implicit copy or service-account substitution. |
 | Git HTTPS token or explicit SSH key/known_hosts | Explicitly provision a project-scoped runtime credential; use only the declared repository/host. Missing/revoked credentials fail visibly. |
-| Codex authentication | Explicit environment credential or approved seed, delivered atomically to independent Codex home. See section 7. |
+| Codex authentication | `authentication.codex.mode` selects exact live read-write auth-file binding (default) or one-way copy. Other Codex-home state stays independent. See section 7. |
 | Slack provider credentials | Existing Hub provisioning only. Never export to Controller or workload. |
 | GPU, host-engine grants, private engine or unsupported services | Preserve actual provider support and authority classification. Initial remote eligibility retains the current primary-compute/private-engine-deny restriction; report each unsupported requirement. Local support is not removed. |
 
@@ -103,6 +105,19 @@ latest tag or rebuild. Authorized registration may prepare a newer image.
 Existing image-owned runtime checks remain semantic compatibility checks;
 updating Codex inside an environment must not trigger a container diff scan or
 refusal merely because the bundled Codex bytes changed.
+
+A Docker mount belongs to the engine host, not the Slack/native client sending
+the launch request. The native publisher resolves the existing host source and
+registers its provider binding; the Docker adapter retains the engine's source
+representation, not a path to reinterpret in the Controller's Linux home.
+Only private owner administration may establish/change this binding. Hub Fresh
+can reference the registered project but cannot supply a source path or widen
+access. Check source availability and requested access through that provider
+before launch; a missing required source yields `input-unavailable`, never an
+empty directory or copied fallback. Do not mount the whole host filesystem or
+home into the Controller. Live source contents are not publication snapshots:
+changes flow through the mount without a registration update or resident native
+process. Deletion/unregister removes bindings, never the user's source files.
 
 ## 4. Shared lifecycle and execution placement
 
@@ -128,9 +143,11 @@ environments continue to use the native enforcement adapter and their current
 ownership store. Existing strong worker requests become a thin adapter to that
 shared code, with no new orchestration or authority.
 
-Host-dependent default-allow configurations remain native-owned until their
-inputs are made portable and explicitly adopted. They are not automatically
-migrated merely because a Controller exists. A changed configuration that would
+Default-allow configurations requiring unavailable client-only inputs remain
+native-owned until those inputs become runtime-available and are explicitly
+adopted. Engine-accessible live mounts do not impose native ownership. These
+environments are not automatically migrated merely because a Controller exists.
+A changed configuration that would
 move an already migrated environment back to native ownership is rejected as
 an ownership transition requiring explicit migration, rather than starting a
 second writer. Report the restriction before effects and preserve existing work.
@@ -206,29 +223,62 @@ It does not auto-recreate deliberately removed compute. Explicit Fresh or launch
 can create again. Retained volume scopes require exact ownership; deleted
 container-local scopes are gone and cannot be claimed as recovered.
 
-## 7. Authentication boundary
+## 7. Authentication mode
 
-This change does not solve concurrent ChatGPT refresh-token ownership. Preserve
-environment-local Codex auth updates; publishing a project definition must not
-overwrite refreshed environment auth. Explicit auth refresh targets one exact
-environment and uses the existing atomic replacement/restart behavior. A
-credential file or JWT expiry alone is not an online authentication verdict.
+Extend the existing `authentication.codex` section with one optional enum:
 
-Reusable Git/API credentials may be explicitly provisioned with project scope.
-A ChatGPT seed is bound to one environment and retained there, never silently
-fanned out as a refreshable credential for concurrent environments. Provisioning
-an additional independently authenticated environment requires an appropriate
-credential binding or a separately solved login flow. If absent, report
-`authentication-required`; do not claim the agent can perform work. Tests use
-canaries for lifecycle, plus one live independently authenticated environment
-for the end-to-end task. A reusable, unattended multi-environment subscription
-login is a separate requirement, not implied complete by this package.
+```yaml
+authentication:
+  codex:
+    mode: live # default; use copy for the existing one-way snapshot
+```
 
-First runtime credential publication requires an explicit selected export or
-runtime credential provisioning action and a safe description of its scope.
-An auto-update flag cannot itself grant credential retention. Never export all
-host environment variables, keychains, Codex home, SSH configuration or keys.
-Keep credential values out of CLI arguments, manifests, logs and receipts.
+The existing optional `file` selects the source; when absent use the official
+host Codex auth file. Existing `codex: host` and `{file: ...}` forms remain
+valid and default to live for new environments. An absent `authentication.codex`
+still selects no auth projection. Unknown modes/types fail configuration
+validation. `contracts/runtime-launch.schema.json#/$defs/codexAuthentication`
+records this proposed shape; activation updates both public configuration
+schemas and the projection contract together, not the current parser alone.
+
+Live mode binds only the selected auth file read-write at the environment's
+Codex auth target. Host writes are visible in the container and container writes
+reach that source. Multiple owner-configured environments may deliberately
+share this same binding; their workspaces, sessions and remaining Codex homes
+stay independent. Record that writable authority rather than treating deliberate
+file sharing as forbidden copied-token fanout. Do not mount an entire host
+Codex home or add a watcher, synchronization service, token broker or lock
+protocol. This is file delivery; Codex retains its own authentication behavior.
+
+The source must be available to the selected engine. A missing/inaccessible
+live source is reported before binding; never silently select copy, a different
+source or an empty file. Source replacement must not be confused with an
+unchanged inode: inspect binding/source identity during normal lifecycle work
+and report a required rebind if that provider cannot preserve the live view.
+Do not claim cross-platform file-replacement behavior from the Windows probe.
+In live mode `auth refresh` checks the selected binding/availability; it does
+not snapshot, overwrite or restart an environment merely to synchronize bytes.
+
+Copy mode retains the existing one-way, scoped snapshot and explicit atomic
+refresh/restart behavior. Environment-local auth updates are not written to
+the host or overwritten by project republication. A copied ChatGPT seed remains
+environment-scoped; deliberately shared live auth is a separate configured
+grant. Missing auth is reported distinctly from compute readiness. No online
+issuer or concurrent token-renewal qualification is added by this amendment.
+
+Defaults apply to new environments. Adoption preserves each existing
+environment's applied copy/live mode. Changing configuration affects future
+creation; it never silently remounts a running environment. A mode change on
+existing compute uses explicit supported recreation/reconfiguration, preserving
+the selected workspace/history storage semantics. Deletion must never remove
+the shared host auth source or another environment's binding.
+
+Selecting live auth grants write access to that exact source; selecting copy
+grants the existing scoped export. Auto-update alone grants neither. Keep
+credentials out of CLI arguments, public manifests, logs and receipts. The
+bounded verification is file-byte propagation and RO/RW behavior with canaries,
+not AWS/AKS logins or token-expiry/reload tests. Existing WP-024 Slack/Remote
+acceptance remains a lifecycle journey, not an expanded authentication suite.
 
 ## 8. Failure modes, diagnostics and deterministic hooks
 

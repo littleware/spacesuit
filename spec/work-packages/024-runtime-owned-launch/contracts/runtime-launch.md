@@ -6,6 +6,9 @@ API. The schema covers the new bounded request/metadata shapes; unchanged
 retained lifecycle and receipt invariants continue to come from the current
 IFC. Promotion must produce one complete canonical v5 schema and Rust types,
 then remove the duplicate draft schema. Do not ship two authorities.
+The companion schema's `codexAuthentication` definition separately records
+the proposed project-config option; promote it into the existing configuration
+schema, not the public Hub request protocol.
 
 ## Public control boundary: Hub to Controller
 
@@ -59,7 +62,11 @@ Three typed publication steps use the existing private admin transport:
    `publish-latest` changes future remote launch; `launch-only` produces an
    operation-scoped definition and does not change that pointer.
 
-Abort removes only unpublished staging. No raw filesystem path is accepted.
+Abort removes only unpublished staging. Object-upload names are not filesystem
+paths. The private owner publication may register existing typed Docker mount
+bindings with exact engine source/target/access; only opaque references enter
+public metadata. Hub requests never accept raw mount paths. Live source bytes
+are neither uploaded nor deleted by object cleanup.
 `project-status` returns safe revision, eligibility and reason metadata.
 `unregister-project` is a separate explicit administration action; it refuses
 references from existing environments/operations and cannot purge them.
@@ -70,6 +77,13 @@ Credentials are separately provisioned with project/environment and consumer
 scope. Definition objects contain references only. Default auto-update cannot
 grant secret retention or rotate running environment authentication. Revocation
 blocks future use and preserves operation evidence without exposing bytes.
+`authentication.codex.mode` is `live` (default when selected) or `copy`.
+The existing `host` shorthand and explicit `file` remain valid; `file` is
+optional in the object form and otherwise selects the official host auth file.
+Live binds that file read-write; copy retains one-way snapshots. Existing
+applied mode survives adoption; publishing a mode change does not remount
+running compute. A selected live source is an explicit writable grant, not
+permission to retain a copied secret or mount adjacent home contents.
 
 ## Common behavioral invariants
 

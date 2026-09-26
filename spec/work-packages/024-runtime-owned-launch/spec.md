@@ -19,10 +19,20 @@ security_sensitive: true
 ## Decision and execution status
 
 The owner authorized architectural investigation and specification preparation
-on 2026-09-26. Implementation and the proposed authority changes are not yet
-approved. This draft is the review surface, not an override of the current
+on 2026-09-26. Full implementation authorization remains pending; the bounded
+mount/auth decision below is accepted for design. This draft is the review
+surface, not an override of the current
 ADR-018/ADR-022 implementation contract. No existing release gate is reopened
 or accepted by this design.
+
+The owner approved the bounded mount/auth design amendment on 2026-09-26:
+preserve read-only and required read-write Docker mounts, allow registered
+engine-accessible mounts without a native launcher, and add
+`authentication.codex.mode: live|copy` with `live` as the default when Codex
+authentication is selected. Verify file propagation with a small canary check;
+do not add AWS/AKS or online authentication qualification for this amendment.
+Shared Kubernetes credential volumes remain deferred. This decision does not
+activate the remaining implementation tasks.
 
 First action completed: signed tag
 `checkpoint-runtime-owned-launch-2026-09-26` preserves merged main
@@ -65,8 +75,8 @@ remove the final strong-mode compatibility adapter only in the second stage.
   the owner has enabled runtime management; explicit registration without
   creating an environment is also available.
 - Runtime-retained approved configuration, prepared image identity, copied
-  inputs and opaque credential bindings. No dependency on a client filesystem
-  at remote execution time.
+  inputs, registered live mount bindings and opaque credential bindings. No
+  dependency on an unavailable client filesystem at remote execution time.
 - Default-on `project.registration.autoUpdate` publishes current host inputs
   on `spacesuit launch`; disabling it preserves the published remote definition.
 - Latest successfully published project definition on each new launch attempt;
@@ -79,8 +89,9 @@ remove the final strong-mode compatibility adapter only in the second stage.
 - Docker Desktop and OrbStack realization; backend-neutral lifecycle and input
   boundaries suitable for a later Kubernetes provider.
 - Credential storage/delivery needed to make launch independent of the host.
-  Codex owns token renewal within its environment; this package does not design
-  a shared ChatGPT refresh-token service.
+  Codex auth defaults to an exact live read-write file binding, with optional
+  one-way copy mode. The rest of each Codex home remains independent. Sharing
+  a selected auth file is explicit mount authority, not a new token service.
 
 ## Explicit limits
 
@@ -90,15 +101,18 @@ remove the final strong-mode compatibility adapter only in the second stage.
   quota, or unrelated release-qualification expansion.
 - No Desktop private-storage manipulation or promised automatic deletion of
   Desktop's cached connections. Preserve the known manual workaround.
-- No background filesystem watcher, automatic host-auth fanout, whole-home
+- No background filesystem watcher, implicit copied-auth fanout, whole-home
   upload, host SSH-agent forwarding, or implicit host-mount-to-copy conversion.
 - Remote creation initially uses a prepared image; arbitrary Compose execution
   or remote custom-image builds are not added. Existing local builds continue
   and publish their prepared image during registration.
-- A configuration requiring a live host path, interactive credential helper,
-  or other unavailable runtime capability is visibly not remotely launchable.
+- A configuration requiring an unavailable client path, interactive credential
+  helper, or other unavailable runtime capability is visibly not remotely launchable.
   Local use remains supported through the same orchestrator and local input
   preparation. The configuration is never silently weakened.
+- Docker-engine-accessible RO/RW mounts remain remotely launchable with no
+  native launcher. Kubernetes volume sharing, credential refresh services and
+  cloud-provider authentication tests are outside this amendment.
 
 ## User journeys
 
@@ -186,6 +200,9 @@ competing strong restart path.
 - ARC-SYS-0001 and the specification/work-package indexes identify this proposed
   successor. Current implementation contracts retain their current meaning
   until activation.
+- SPEC-PROJECTIONS-001-MATERIALIZATION and the projections module overview
+  correct the read-only-only wording to match the existing explicit writable
+  mount requirement in FR-PROJECTIONS-001-INPUTS; no new generic mount authority.
 
 ## REMOVED
 

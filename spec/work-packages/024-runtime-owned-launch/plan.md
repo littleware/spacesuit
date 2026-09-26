@@ -69,8 +69,8 @@ describe the proposed additions, not a second live protocol. On activation:
 |---|---|
 | IFC-HOST-CONTROL-RUNTIME-002 | Advance documented contract 4.0.0 and current wire 3.0.0 to coordinated 5.0.0; publish project capability, runtime-owned Fresh/session enrollment and operation status. Preserve native-strong capability explicitly. |
 | IFC-HOST-CONTROL-OPERATIONS-001 | Add project register/status/unregister and operation-scoped local preparation; preserve operation-specific errors and machine envelopes. |
-| IFC-CONFIGURATION-POLICY-PLAN-001 | Add `project.registration.autoUpdate` with true default; version the semantic default/update behavior and update public schema mirror together. |
-| IFC-PROJECTIONS-MATERIALIZATION-001 | Add runtime-published input/credential references while reusing existing target claims and validation; host inputs remain host inputs. |
+| IFC-CONFIGURATION-POLICY-PLAN-001 | Add `project.registration.autoUpdate` with true default and `authentication.codex.mode` (`live` or `copy`), default live when selected. Preserve host shorthand/explicit file, absent auth stays disabled, adoption preserves applied mode. Version these semantics and update public schemas together. |
+| IFC-PROJECTIONS-MATERIALIZATION-001 | Add runtime-published input/credential references and exact engine-accessible live binding references using existing target claims. Promote the auth mode distinction: live is exact-file RW, copy retains one-way snapshots. Preserve ordinary RO/RW behavior and never silently substitute mechanisms. |
 | IFC-BACKEND-DOCKER-PROVIDER-001 | Add prepared-input launch/reconcile/remove effects without a generic Docker request or provider blob on the Hub boundary. |
 | Radio session/provider interfaces | No wire change expected; existing per-environment session and Slack New task presentation are reused. |
 | Network enforcement interface | No topology or guarantee change in phase one. Do not bump it merely for calling existing code through a shared function. |
@@ -90,6 +90,14 @@ than duplicating it across every historical work package. Do not rewrite
 historical evidence or activate WP-022/WP-023. The existing active interfaces
 stay unchanged in this design-only commit.
 
+The mount/auth activation specifically amends FR-PROJECTIONS-004-SECRETS,
+FR-PROJECTIONS-005-REFRESH, SPEC-PROJECTIONS-001-MATERIALIZATION and their
+direct interface/test intent so one-way/no-write-back rules apply to copy mode,
+while selected live auth explicitly permits write-back. The current generic
+read-only-only wording is corrected now to match existing
+FR-PROJECTIONS-001-INPUTS AC-5. Do not update running-behavior user guides or
+claim that the proposed auth field already works in the released parser.
+
 ## Ordered implementation
 
 1. Accept the bounded design and promote its direct contract changes. Pass full
@@ -98,6 +106,8 @@ stay unchanged in this design-only commit.
    backend. Keep current placement temporarily and pass existing local tests.
 3. Implement atomic input/definition publication and the config flag. Prove
    redaction, races, staging cleanup and no registration side effects on workloads.
+   Retain engine-accessible live bindings and add the small auth mode option
+   using existing projection mechanisms; no synchronization process or service.
 4. Run common lifecycle in the Controller, with nonblocking status/cancel and
    durable recovery. Exercise real Docker with generated canaries.
 5. Wire CLI and Hub to it, including per-environment key enrollment, Ready/first
@@ -165,6 +175,30 @@ Physical Mac execution belongs to the owner/agent on that machine. Mobile is
 owner-deferred. Paid GitHub jobs, API-model charges, new registries, signing and
 public release are not authorized by this plan. Existing Windows-local and
 optional full-GitHub build capability remain unchanged.
+
+The owner scoped the mount/auth amendment to C01/C07 parsing/binding assertions
+and the small I15 canary file check. No AWS/AKS authentication, online Codex token
+refresh, expiry/reload or concurrent-writer campaign is required. This does not
+remove the existing runtime-launch A01/A02 Slack/Remote journey. Shared writable
+Kubernetes credential volumes are a later design, not a phase-one test cell.
+
+### Bounded Docker file feasibility, 2026-09-26
+
+Against this WP-024 design checkout, used the already-local `alpine:3.22` image
+on Windows Docker Desktop/Linux x86_64. One disposable container used
+`docker run --detach --rm --pull never --network none --read-only --cap-drop ALL
+--security-opt no-new-privileges` with three declared bind mounts: the canary
+file at `/auth-file`, its temporary parent at `/auth-rw`, and the same parent
+read-only at `/auth-ro`; command `sleep 180`. Only synthetic bytes were used.
+Host operations were `File.WriteAllText` and `File.Move(..., overwrite: true)`;
+container operations were `cat`, `printf` and `mv` via `docker exec`.
+All seven checks passed: file/directory in-place visibility, file/directory
+host-replacement visibility, file/directory write-back, and RO write denial.
+`docker stop --time 1`/automatic removal and exact-file/empty-directory
+cleanup left no fixture container or files. No real auth, project registration,
+image pull/build or model call occurred. This is Docker file feasibility,
+not implementation proof for the pending Spacesuit mode/Controller path or
+cross-platform replacement semantics.
 
 ## Completion evidence
 

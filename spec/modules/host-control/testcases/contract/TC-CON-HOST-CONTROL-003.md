@@ -23,13 +23,13 @@ recording backend and synthetic credential canaries. No Docker/account access.
 
 | Case | Steps and decisive assertions | Requirement |
 |---|---|---|
-| C01 | Parse flag absent/true/false and wrong types. Absent equals true; flag never enables Controller authority. | R01,R02 |
+| C01 | Parse registration flag absent/true/false and wrong types. Absent equals true; flag never enables Controller authority. In the same fixture parse auth host shorthand, explicit file, mode absent/live/copy and invalid modes/types: selected auth defaults live, absent auth stays disabled, existing applied mode is retained. | R01,R02,R13 |
 | C02 | Publish initial definition with zero environments; repeat identical bytes. One project, same revision, zero backend create calls. | R01,R02 |
 | C03 | Publish changed definition then admit Fresh. New attempt uses new definition; retained applied definition and running services unchanged. | R02,R08 |
 | C04 | With autoUpdate false, launch changed local inputs and then request remote Fresh. Local applied definition differs; remote pointer unchanged. Explicit register updates it. Missing registration still creates the initial definition. | R02 |
 | C05 | Race A and B from one observed revision; inject failure before object fsync, manifest commit and pointer replacement. Exactly one complete winner or unchanged prior state; no mixed closure. | R02,R05 |
 | C06 | Hit each count/byte/chunk limit at boundary and boundary+1; partial upload, duplicate/changed chunk, link, target collision and unstable read. Correct rejection and staging-only cleanup. | R03,R12 |
-| C07 | Revoke or remove input/credential; reference another project/object/consumer. Reject before the relevant effect and never substitute host defaults. | R03,R09 |
+| C07 | Revoke or remove input/credential; reference another project/object/consumer. Reject before the relevant effect and never substitute host defaults. An exact registered engine-accessible RO/RW binding is eligible with the publisher offline; an unavailable client-only path is not. Missing live auth never falls back to copy. | R03,R09,R13 |
 | C08 | Repeat create/retry/cancel; reuse idempotency key with changed content; exhaust attempts/queue/quota including Starting. One environment reservation and immutable terminal meaning. | R05 |
 | C09 | Deserialize unknown fields, image/mount/privilege/path/config/prompt additions and wrong protocol version. Reject before store/provider effects; admin messages rejected on public transport. | R09 |
 | C10 | Exercise branch/tag/commit/remote-ref/PR and omitted ref. Repository unchanged; omitted uses committed project default; unsafe ref rejected; branch YAML cannot alter approved policy. | R03 |
