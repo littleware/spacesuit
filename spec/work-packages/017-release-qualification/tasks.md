@@ -238,3 +238,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   remains unproven on both hosted architectures until the runner has the
   separate tap's read-only Contents credential (`HOMEBREW_TAP_TOKEN`).
   This does not claim signing/notarization or public-release qualification.
+- Asset-transfer preparation: `python -B release/test_stage.py` passes eight
+  focused checks, including interrupted draft upload followed by an identical
+  retry, source/content conflicts and read-only behavior. `release/stage.py`
+  verified all six assets of `homebrew-test-5341907bde77` against the original
+  CI files using the frozen source above: exact tag target, names, sizes,
+  SHA-256 metadata and downloaded bytes match; zero assets were uploaded.
+  Draft writes/retry failures use deterministic fixtures, not a live write
+  claim. This completes the bounded transfer helper only; workflow
+  orchestration, trust qualification and final publication remain open.
