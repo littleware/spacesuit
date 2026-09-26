@@ -214,6 +214,10 @@ class Publication(unittest.TestCase):
             count = len(mutations)
             publish.publish(args, self.root)
             self.assertEqual(len(mutations), count)
+            # The complete release retains all inputs after staging cleanup.
+            args.staging_tag = args.tag
+            publish.publish(args, self.root)
+            self.assertEqual(len(mutations), count)
             self.assertEqual(sum(k["method"] == "POST" for _, k in mutations), 1)
             self.assertTrue(all(k["body"].get("make_latest") == "false" for _, k in mutations))
             records[0]["body"] += "modified"

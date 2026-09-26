@@ -315,7 +315,7 @@ def publish(args, directory):
             or not re.fullmatch(r"[0-9a-f]{64}", args.checksums_sha256)
             or not re.fullmatch(r"[0-9a-f]{40}", args.tap_head)
             or not re.fullmatch(r"private-precheck-[A-Za-z0-9._-]+", args.tag)
-            or ".." in args.tag or args.staging_tag == args.tag
+            or ".." in args.tag
             or args.tap_run < 0 or args.tap_pr < 0
             or bool(args.tap_run) == bool(args.tap_pr)):
         raise ValueError("Invalid frozen publication inputs")

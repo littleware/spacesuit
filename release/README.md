@@ -61,7 +61,10 @@ source commit, without moving existing tags. Tags for this path must not start
 with `v`, which would trigger candidate builds. Create a private **draft** at
 the staging tag and upload its complete asset set once. This input draft stays
 separate from the destination release and can be removed after successful
-publication and retry verification. Do not modify these assets during a run.
+publication and retry verification. For subsequent verification or retries,
+use the completed destination release's tag as `staging_tag`; it retains the
+same complete, hash-verified input set. Verify that retry before removing the
+temporary staging draft and its tag. Do not modify these assets during a run.
 
 Configure `HOMEBREW_TAP_TOKEN` in the Spacesuit repository's Actions secrets:
 fine-grained **Contents: Read-only** and **Actions: Read and write** on

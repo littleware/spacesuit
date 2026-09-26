@@ -5,7 +5,7 @@ title: Release qualification
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-09-26'
 plan_ref: spec/work-packages/017-release-qualification/plan.md
 ---
 
@@ -273,5 +273,12 @@ plan_ref: spec/work-packages/017-release-qualification/plan.md
   and bottle metadata are merged in the independent tap. Windows checks,
   packaging and installation verification also passed locally from the same
   frozen source; equivalent hosted workflows remain available. This supersedes
-  the earlier private-tap credential blocker for the selected new tap. Final
-  release publication, public access and owner-deferred signing remain separate.
+  the earlier private-tap credential blocker for the selected new tap. Anonymous
+  public access and owner-deferred signing remain separate.
+- The September 26 [private publication rehearsal](../../reports/work-packages/WP-017/private-publication-2026-09-26.md)
+  completes the private orchestration path: frozen native packages, source,
+  notes and image archive; private image publication and pull verification;
+  successful merged Homebrew evidence; and recovery of a partially uploaded
+  draft. Its identical retry preserves the published assets and image digests.
+  This supersedes the historical private-publisher blockers above. Public
+  publication, signing and remaining owner-deferred acceptance are still open.
