@@ -24,6 +24,13 @@ project notifications.
 
 ## Scope
 
+The accepted WP-024/HLR-PLATFORM-010 successor makes eligible default-allow
+Fresh and Delete runtime-owned after project publication, including zero
+existing environments and no native client. Native-worker prerequisites in
+the earlier amendments below now apply only to native-strong execution.
+An explicitly selected live auth file may be shared; complete Codex homes,
+workspaces, sessions and lifecycle ownership remain independent.
+
 - In scope: one installation Radio Hub; multiple registered projects and
   independently identified environments; one Slack channel per project; one
   Slack root thread per Codex thread; App Home aggregation; natural-language

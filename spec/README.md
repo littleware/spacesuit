@@ -58,8 +58,10 @@ The owner requested the [WP-024 runtime-owned launch design](work-packages/024-r
 on 2026-09-26. It proposes default-allow launch without a native worker,
 default-on registration refresh during native launch, and a shared lifecycle
 that preserves native strong networking until the later Kubernetes stage.
-This is a design-only successor proposal; current implementation contracts and
-release verdicts remain in force until its explicit activation.
+The owner authorized full implementation and testing of PR #165 on that date.
+ADR-025 is accepted; T001 activates the directly affected contracts and records
+trusted validation before production work. Release verdicts and historical
+evidence remain unchanged. The acceptance does not claim implemented behavior.
 
 The [September 24 release checkpoint](reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
 records current package evidence and the ordered remaining work. Older dated

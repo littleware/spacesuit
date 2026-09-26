@@ -3,7 +3,7 @@ id: FR-HOST-CONTROL-010-RUNTIME-LAUNCH
 aliases: []
 type: fr
 title: Own registered launch inputs and lifecycle on the runtime
-status: draft
+status: review
 module: host-control
 owners: ['@emyhrer']
 priority: must
@@ -17,7 +17,7 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, 
 
 # Runtime-owned launch requirements
 
-These clauses are the WP-024 proposed successor for eligible default-allow
+These clauses are the owner-accepted WP-024 successor for eligible default-allow
 projects. They do not silently override the current native strong-mode contract.
 
 | Clause | Required behavior |

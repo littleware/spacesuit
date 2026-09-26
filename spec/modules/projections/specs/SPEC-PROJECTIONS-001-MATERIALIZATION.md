@@ -130,7 +130,7 @@ secrets are owner-consented host operations, never project execution.
    expected identity crosses the hook boundary only as lowercase UTF-8 hex.
    Do not emit `allow_managed_hooks_only`, a managed hook directory, lifecycle
    hooks, upstream `commit_attribution`, or `codex_git_commit`.
-6. On create, start, reconnect, and explicit refresh, acquire only the official
+6. For copy-mode authentication on create, start, reconnect, and explicit refresh, acquire only the selected
    host Codex authentication file for Codex auth, copy a readable non-empty
    source opaquely one way into restrictive owned secret storage, and expose
    only a handle to consumers. If the source is missing, empty, unreadable,
@@ -138,7 +138,14 @@ secrets are owner-consented host operations, never project execution.
    and inject no empty or partial replacement. With no prior snapshot, proceed
    without injected auth and let the unmodified official client report its
    authentication state. Spacesuit does not parse token freshness, refresh an
-   upstream token, or write environment-side auth changes back to the host.
+   upstream token, or write copy-mode environment auth changes back to the host.
+   For selected live auth (the new-environment default), register only the exact
+   engine-accessible auth file with read-write access at the dedicated target.
+   The remaining Codex home is independent. An unavailable source fails before
+   binding; no snapshot fallback or empty source is created. Live refresh checks
+   availability/binding identity without restarting to synchronize bytes.
+   Preserve applied mode on adoption and host originals on cleanup. See
+   SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH section 7.
 7. Gate credential delivery on provider readiness and required negative probes;
    credential configuration never adds a route or backend identity.
 8. Before resolving opaque secret bytes, require a `runtime-secret-file`

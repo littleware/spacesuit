@@ -1,16 +1,35 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:backend-docker-provider:2.0.0",
+  "$id": "urn:spacesuit:interface:backend-docker-provider:4.0.0",
   "title": "Spacesuit Docker backend provider bundle",
   "oneOf": [
-    { "$ref": "#/$defs/DockerTarget" },
-    { "$ref": "#/$defs/DockerRuntimeIdentity" },
-    { "$ref": "#/$defs/DockerCapabilityReport" },
-    { "$ref": "#/$defs/DockerProviderRequest" },
-    { "$ref": "#/$defs/DockerProviderResponse" },
-    { "$ref": "#/$defs/DockerResourceHandle" },
-    { "$ref": "#/$defs/DockerInspectionFacts" },
-    { "$ref": "#/$defs/DockerTransportHandle" }
+    {
+      "$ref": "#/$defs/DockerTarget"
+    },
+    {
+      "$ref": "#/$defs/DockerRuntimeIdentity"
+    },
+    {
+      "$ref": "#/$defs/DockerCapabilityReport"
+    },
+    {
+      "$ref": "#/$defs/DockerProviderRequest"
+    },
+    {
+      "$ref": "#/$defs/DockerProviderResponse"
+    },
+    {
+      "$ref": "#/$defs/DockerResourceHandle"
+    },
+    {
+      "$ref": "#/$defs/DockerInspectionFacts"
+    },
+    {
+      "$ref": "#/$defs/DockerTransportHandle"
+    },
+    {
+      "$ref": "#/$defs/DockerPreparedLaunchInputs"
+    }
   ],
   "$defs": {
     "Id": {
@@ -1806,6 +1825,60 @@
           "$ref": "#/$defs/DockerProviderResponseExtension"
         }
       }
+    },
+    "DockerPreparedLaunchInputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtimeId",
+        "projectId",
+        "definitionId",
+        "imageIdentity",
+        "inputReferences",
+        "credentialReferences",
+        "liveBindingReferences"
+      ],
+      "properties": {
+        "runtimeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/Id"
+        },
+        "definitionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "imageIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "inputReferences": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        },
+        "credentialReferences": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        },
+        "liveBindingReferences": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        }
+      },
+      "description": "Private adapter input to the existing create/reconcile effects; resolved against exact owned runtime/project publication. No raw Hub configuration or generic provider payload."
     }
   }
 }

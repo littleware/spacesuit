@@ -17,6 +17,15 @@ automated_by: []
 
 # TC-CON-HOST-CONTROL-002: Runtime Controller fences retained lifecycle and registered Fresh creation
 
+## WP-024 verification scope
+
+For current v5 peers, native-worker Fresh/Delete cases below apply to the
+native-strong adapter. Runtime-owned default-allow cases, including no-native
+execution, use TC-CON-HOST-CONTROL-003 and TC-ACC-HOST-CONTROL-002. Existing
+v1/v2/v3 fixtures remain only as migration input; current requests use v5.
+Retained ownership, route fencing, cancellation, quotas and no-prompt Ready
+semantics remain required. This amendment records test intent, not a pass.
+
 ## Preconditions
 
 - A deterministic fake runtime contains one running and one stopped retained

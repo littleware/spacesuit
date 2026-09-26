@@ -19,9 +19,13 @@ applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
 
 ## Requirement statement
 
-The system SHALL synchronize only the official host Codex authentication file
-one way into restrictive owned secret storage and deliver all secret values
-exclusively through configured opaque runtime channels. A command-backed
+The system SHALL deliver only the selected Codex authentication file, defaulting
+to the official host auth file, through the dedicated authentication channel.
+Selected authentication SHALL default to live read-write binding for new
+environments; explicit copy mode SHALL synchronize one way into restrictive
+owned secret storage. Existing applied modes SHALL survive adoption. No other
+host Codex-home content may be imported. Other secrets SHALL use configured
+opaque runtime channels. A command-backed
 secret SHALL execute only on the host controller after the owner has accepted
 the exact typed command source in the plan, without a shell, and SHALL consume
 only bounded stdout while discarding stderr without logging either stream.
@@ -33,9 +37,18 @@ the host controller at the declared credential boundary.
 
 ## Scenarios / acceptance criteria (source of truth)
 
-### AC-1: One-way auth
+Snapshot, synchronization and reverse-sync prohibitions below apply to copy
+mode. Live mode deliberately permits writes through the exact selected file;
+it cannot become an ordinary file/argv/environment secret channel. Missing live
+sources fail before binding without fallback. Live `auth refresh` checks the
+binding and availability, without copying or restarting merely to sync bytes.
+FR-HOST-CONTROL-010-RUNTIME-LAUNCH R13 and case I15 own this bounded addition.
+Cleanup never removes the host source, and a publication never remounts
+existing compute or overwrites environment-local copy-mode updates.
+
+### AC-1: Copy-mode one-way auth
 ```gherkin
-Given the official host authentication file exists and credential capability is enabled
+Given copy mode selects an available authentication file and credential capability is enabled
 When a session creates, starts, reconnects, or explicitly refreshes
 Then only an opaque owned snapshot reaches the environment and host changes can replace it one way
 ```
@@ -136,7 +149,7 @@ And neither the token nor its reference appears in canonical configuration plan 
   every other mode; forbid `permissions` on
   `runtime-secret-environment`, `runtime-forward`, and
   `provider-secret-store`. Resolve secret bytes only at delivery time after
-  readiness and negative probes; synchronize only the official authentication
+  readiness and negative probes; in copy mode synchronize only the selected authentication
   file one way; never parse token freshness, import adjacent host state,
   serialize a value, reverse-sync, or create an empty replacement. Execute a
   command source only after plan acceptance, only on the host, by direct argv

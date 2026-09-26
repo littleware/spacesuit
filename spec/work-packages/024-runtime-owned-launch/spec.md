@@ -2,7 +2,7 @@
 type: feature-spec
 feature_id: '024'
 title: Runtime-owned project launch and lifecycle
-status: draft
+status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
 updated: '2026-09-26'
@@ -18,12 +18,11 @@ security_sensitive: true
 
 ## Decision and execution status
 
-The owner authorized architectural investigation and specification preparation
-on 2026-09-26. Full implementation authorization remains pending; the bounded
-mount/auth decision below is accepted for design. This draft is the review
-surface, not an override of the current
-ADR-018/ADR-022 implementation contract. No existing release gate is reopened
-or accepted by this design.
+The owner authorized full implementation and testing of PR #165 on 2026-09-26.
+ADR-025 is accepted, with its bounded supersession of ADR-022 and unchanged
+ADR-018 strong-network guarantees. T001 activates the affected contracts and
+must pass full trusted validation before production implementation. No existing
+release gate is reopened or accepted by this decision.
 
 The owner approved the bounded mount/auth design amendment on 2026-09-26:
 preserve read-only and required read-write Docker mounts, allow registered
@@ -31,8 +30,8 @@ engine-accessible mounts without a native launcher, and add
 `authentication.codex.mode: live|copy` with `live` as the default when Codex
 authentication is selected. Verify file propagation with a small canary check;
 do not add AWS/AKS or online authentication qualification for this amendment.
-Shared Kubernetes credential volumes remain deferred. This decision does not
-activate the remaining implementation tasks.
+Shared Kubernetes credential volumes remain deferred. The later full
+implementation instruction includes this amendment without expanding its tests.
 
 First action completed: signed tag
 `checkpoint-runtime-owned-launch-2026-09-26` preserves merged main
@@ -178,11 +177,13 @@ the current WP-021 runtime/Radio implementation at the checkpoint. WP-022 and
 final public-release G9 are not implementation prerequisites. Existing G10
 qualification gaps do not become invented runtime-launch requirements.
 
-The entry decision is owner acceptance of this package's precise architecture,
-authority, credential-retention, input and rollout scope, followed by trusted
-full canonical validation. The
-activation commit must record that decision and promote the directly affected
-current artifacts listed in the plan. Until then, this package is design-only.
+On 2026-09-26 the owner directed: "Fully implement and test PR #165 as written
+in the PR. If there are ambiguities, make sure to follow our overall vision
+and architecture that we have discussed." This accepts the bounded design at
+`5d5bad07403fdcbdd688ecacd5bcc05763794dc1`, including the authority,
+credential-retention, input and rollout scope. T001 records the contract
+activation and trusted full validation; production implementation is eligible
+only after that validation passes. Acceptance is not execution evidence.
 The later Kubernetes/strong-network stage needs its own evidence and approval.
 WP-023 remains deferred; this package neither activates it nor builds a
 competing strong restart path.
@@ -191,22 +192,23 @@ competing strong restart path.
 
 - HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH,
   SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, ADR-025, UC-RUNTIME-LAUNCH-001,
-  TM-HOST-CONTROL-001 and proposed runtime contract changes.
+  TM-HOST-CONTROL-001 and activated runtime contract changes.
 - TC-CON-HOST-CONTROL-003, TC-INT-HOST-CONTROL-001,
-  TC-SEC-HOST-CONTROL-001 and TC-ACC-HOST-CONTROL-002 verify the proposal.
+  TC-SEC-HOST-CONTROL-001 and TC-ACC-HOST-CONTROL-002 define required verification.
 
 ## MODIFIED
 
-- ARC-SYS-0001 and the specification/work-package indexes identify this proposed
-  successor. Current implementation contracts retain their current meaning
-  until activation.
+- ARC-SYS-0001 and the specification/work-package indexes identify the accepted
+  successor. T001 activates its directly affected current contracts; historical
+  work-package evidence retains its original scope.
 - SPEC-PROJECTIONS-001-MATERIALIZATION and the projections module overview
   correct the read-only-only wording to match the existing explicit writable
   mount requirement in FR-PROJECTIONS-001-INPUTS; no new generic mount authority.
 
 ## REMOVED
 
-- Nothing in this design commit. The implementation removes default-allow
+- T001 removes the duplicate draft request schema after canonical promotion.
+  The implementation removes default-allow
   native Fresh/Delete delegation, duplicate host runtime records for migrated
   environments, and duplicate orchestration after tested cutover. The remaining
   strong-mode adapter is explicit staged compatibility, not a second launcher.

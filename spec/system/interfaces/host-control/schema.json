@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:host-control-operations:4.0.0",
+  "$id": "urn:spacesuit:interface:host-control-operations:5.0.0",
   "title": "Spacesuit operations, lifecycle, ownership, and machine output bundle",
   "oneOf": [
     { "$ref": "#/$defs/VersionReport" },
@@ -121,7 +121,8 @@
         "recreate",
         "export",
         "recover",
-        "radio"
+        "radio",
+        "project"
       ]
     },
     "SimpleOperation": {
@@ -423,19 +424,48 @@
     },
     "Operation": {
       "oneOf": [
-        { "$ref": "#/$defs/SimpleOperation" },
-        { "$ref": "#/$defs/InitOperation" },
-        { "$ref": "#/$defs/ActivationOperation" },
-        { "$ref": "#/$defs/CodexOperation" },
-        { "$ref": "#/$defs/ExecOperation" },
-        { "$ref": "#/$defs/DestructiveOperation" },
-        { "$ref": "#/$defs/LogsOperation" },
-        { "$ref": "#/$defs/AuthenticationOperation" },
-        { "$ref": "#/$defs/DoctorOperation" },
-        { "$ref": "#/$defs/GarbageCollectionOperation" },
-        { "$ref": "#/$defs/ExportOperation" },
-        { "$ref": "#/$defs/RecoveryOperation" },
-        { "$ref": "#/$defs/RadioOperation" }
+        {
+          "$ref": "#/$defs/SimpleOperation"
+        },
+        {
+          "$ref": "#/$defs/InitOperation"
+        },
+        {
+          "$ref": "#/$defs/ActivationOperation"
+        },
+        {
+          "$ref": "#/$defs/CodexOperation"
+        },
+        {
+          "$ref": "#/$defs/ExecOperation"
+        },
+        {
+          "$ref": "#/$defs/DestructiveOperation"
+        },
+        {
+          "$ref": "#/$defs/LogsOperation"
+        },
+        {
+          "$ref": "#/$defs/AuthenticationOperation"
+        },
+        {
+          "$ref": "#/$defs/DoctorOperation"
+        },
+        {
+          "$ref": "#/$defs/GarbageCollectionOperation"
+        },
+        {
+          "$ref": "#/$defs/ExportOperation"
+        },
+        {
+          "$ref": "#/$defs/RecoveryOperation"
+        },
+        {
+          "$ref": "#/$defs/RadioOperation"
+        },
+        {
+          "$ref": "#/$defs/ProjectOperation"
+        }
       ]
     },
     "GlobalOperationScope": {
@@ -500,13 +530,22 @@
         {
           "if": {
             "properties": {
-              "output": { "enum": ["json", "jsonl"] }
+              "output": {
+                "enum": [
+                  "json",
+                  "jsonl"
+                ]
+              }
             },
-            "required": ["output"]
+            "required": [
+              "output"
+            ]
           },
           "then": {
             "properties": {
-              "color": { "const": "never" }
+              "color": {
+                "const": "never"
+              }
             }
           }
         },
@@ -514,15 +553,25 @@
           "if": {
             "properties": {
               "operation": {
-                "properties": { "kind": { "const": "init" } },
-                "required": ["kind"]
+                "properties": {
+                  "kind": {
+                    "const": "init"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
           "then": {
             "properties": {
-              "scope": { "$ref": "#/$defs/ProjectOperationScope" }
+              "scope": {
+                "$ref": "#/$defs/ProjectOperationScope"
+              }
             }
           }
         },
@@ -530,18 +579,30 @@
           "if": {
             "properties": {
               "operation": {
-                "properties": { "kind": { "const": "list" } },
-                "required": ["kind"]
+                "properties": {
+                  "kind": {
+                    "const": "list"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
           "then": {
             "properties": {
               "scope": {
                 "oneOf": [
-                  { "$ref": "#/$defs/GlobalOperationScope" },
-                  { "$ref": "#/$defs/ProjectOperationScope" }
+                  {
+                    "$ref": "#/$defs/GlobalOperationScope"
+                  },
+                  {
+                    "$ref": "#/$defs/ProjectOperationScope"
+                  }
                 ]
               }
             }
@@ -552,17 +613,28 @@
             "properties": {
               "operation": {
                 "properties": {
-                  "kind": { "const": "auth" },
-                  "action": { "const": "refresh" }
+                  "kind": {
+                    "const": "auth"
+                  },
+                  "action": {
+                    "const": "refresh"
+                  }
                 },
-                "required": ["kind", "action"]
+                "required": [
+                  "kind",
+                  "action"
+                ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
           "then": {
             "properties": {
-              "scope": { "$ref": "#/$defs/EnvironmentOperationScope" }
+              "scope": {
+                "$ref": "#/$defs/EnvironmentOperationScope"
+              }
             }
           }
         },
@@ -570,18 +642,30 @@
           "if": {
             "properties": {
               "operation": {
-                "properties": { "kind": { "const": "policy" } },
-                "required": ["kind"]
+                "properties": {
+                  "kind": {
+                    "const": "policy"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
           "then": {
             "properties": {
               "scope": {
                 "oneOf": [
-                  { "$ref": "#/$defs/ProjectOperationScope" },
-                  { "$ref": "#/$defs/EnvironmentOperationScope" }
+                  {
+                    "$ref": "#/$defs/ProjectOperationScope"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvironmentOperationScope"
+                  }
                 ]
               }
             }
@@ -600,18 +684,25 @@
                       "policy",
                       "doctor",
                       "gc",
-                      "radio"
+                      "radio",
+                      "project"
                     ]
                   }
                 },
-                "required": ["kind"]
+                "required": [
+                  "kind"
+                ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
           "else": {
             "properties": {
-              "scope": { "$ref": "#/$defs/EnvironmentOperationScope" }
+              "scope": {
+                "$ref": "#/$defs/EnvironmentOperationScope"
+              }
             }
           }
         },
@@ -623,40 +714,77 @@
                   {
                     "properties": {
                       "kind": {
-                        "enum": ["remove", "reset", "recreate"]
+                        "enum": [
+                          "remove",
+                          "reset",
+                          "recreate"
+                        ]
                       }
                     },
-                    "required": ["kind"]
+                    "required": [
+                      "kind"
+                    ]
                   },
                   {
                     "properties": {
-                      "kind": { "const": "recover" },
-                      "action": { "const": "apply" }
+                      "kind": {
+                        "const": "recover"
+                      },
+                      "action": {
+                        "const": "apply"
+                      }
                     },
-                    "required": ["kind", "action"]
+                    "required": [
+                      "kind",
+                      "action"
+                    ]
                   },
                   {
                     "properties": {
-                      "kind": { "const": "gc" },
-                      "action": { "const": "apply" }
+                      "kind": {
+                        "const": "gc"
+                      },
+                      "action": {
+                        "const": "apply"
+                      }
                     },
-                    "required": ["kind", "action"]
+                    "required": [
+                      "kind",
+                      "action"
+                    ]
                   },
                   {
                     "properties": {
-                      "kind": { "const": "radio" },
-                      "action": { "const": "uninstall" }
+                      "kind": {
+                        "const": "radio"
+                      },
+                      "action": {
+                        "const": "uninstall"
+                      }
                     },
-                    "required": ["kind", "action"]
+                    "required": [
+                      "kind",
+                      "action"
+                    ]
                   }
                 ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
-          "then": { "required": ["destructiveAuthorizationId"] },
+          "then": {
+            "required": [
+              "destructiveAuthorizationId"
+            ]
+          },
           "else": {
-            "not": { "required": ["destructiveAuthorizationId"] }
+            "not": {
+              "required": [
+                "destructiveAuthorizationId"
+              ]
+            }
           }
         },
         {
@@ -680,62 +808,155 @@
                         ]
                       }
                     },
-                    "required": ["kind"]
+                    "required": [
+                      "kind"
+                    ]
                   },
                   {
                     "properties": {
-                      "kind": { "const": "auth" },
-                      "action": { "const": "refresh" }
+                      "kind": {
+                        "const": "auth"
+                      },
+                      "action": {
+                        "const": "refresh"
+                      }
                     },
-                    "required": ["kind", "action"]
+                    "required": [
+                      "kind",
+                      "action"
+                    ]
                   },
                   {
                     "properties": {
-                      "kind": { "const": "recover" },
-                      "action": { "const": "apply" }
+                      "kind": {
+                        "const": "recover"
+                      },
+                      "action": {
+                        "const": "apply"
+                      }
                     },
-                    "required": ["kind", "action"]
+                    "required": [
+                      "kind",
+                      "action"
+                    ]
                   },
                   {
                     "properties": {
-                      "kind": { "const": "radio" },
-                      "action": { "enum": ["register-project-channel", "detach-project-channel"] }
+                      "kind": {
+                        "const": "radio"
+                      },
+                      "action": {
+                        "enum": [
+                          "register-project-channel",
+                          "detach-project-channel"
+                        ]
+                      }
                     },
-                    "required": ["kind", "action"]
+                    "required": [
+                      "kind",
+                      "action"
+                    ]
                   }
                 ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
-          "then": { "required": ["planFingerprint"] },
-          "else": { "not": { "required": ["planFingerprint"] } }
+          "then": {
+            "required": [
+              "planFingerprint"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "planFingerprint"
+              ]
+            }
+          }
         },
         {
           "if": {
             "properties": {
               "operation": {
                 "properties": {
-                  "kind": { "const": "radio" },
-                  "action": { "enum": ["register-project-channel", "detach-project-channel"] }
+                  "kind": {
+                    "const": "radio"
+                  },
+                  "action": {
+                    "enum": [
+                      "register-project-channel",
+                      "detach-project-channel"
+                    ]
+                  }
                 },
-                "required": ["kind", "action"]
+                "required": [
+                  "kind",
+                  "action"
+                ]
               }
             },
-            "required": ["operation"]
+            "required": [
+              "operation"
+            ]
           },
-          "then": { "properties": { "scope": { "$ref": "#/$defs/ProjectOperationScope" } } },
+          "then": {
+            "properties": {
+              "scope": {
+                "$ref": "#/$defs/ProjectOperationScope"
+              }
+            }
+          },
           "else": {
             "if": {
               "properties": {
                 "operation": {
-                  "properties": { "kind": { "const": "radio" } },
-                  "required": ["kind"]
+                  "properties": {
+                    "kind": {
+                      "const": "radio"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
                 }
               },
-              "required": ["operation"]
+              "required": [
+                "operation"
+              ]
             },
-            "then": { "properties": { "scope": { "$ref": "#/$defs/GlobalOperationScope" } } }
+            "then": {
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/GlobalOperationScope"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "properties": {
+                  "kind": {
+                    "const": "project"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "$ref": "#/$defs/ProjectOperationScope"
+              }
+            }
           }
         }
       ]
@@ -2562,6 +2783,26 @@
           }
         }
       ]
+    },
+    "ProjectOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action"
+      ],
+      "properties": {
+        "kind": {
+          "const": "project"
+        },
+        "action": {
+          "enum": [
+            "register",
+            "status",
+            "unregister"
+          ]
+        }
+      }
     }
   }
 }

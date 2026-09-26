@@ -7,12 +7,12 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-02'
-version: 3.0.0
+updated: '2026-09-26'
+version: 4.0.0
 provided_by:
   module: backend-docker
   spec: SPEC-BACKEND-DOCKER-001-PROVIDER
-breaking_change_from: 2.x
+breaking_change_from: 3.x
 deprecation_date: null
 ---
 
@@ -27,6 +27,20 @@ deprecation_date: null
   and receipts.
 
 ## Contract definition
+
+Version 4 exposes the existing launch/inspection/removal effects to the shared
+host-control lifecycle with explicit prepared inputs and exact owned resource
+records. The provider consumes the registered image ID/digest and typed input
+and live-binding references; it cannot consult ambient client paths, change
+process cwd, rebuild remote Compose content or invoke the CLI recursively.
+The native caller and Controller use the same provider effects. Missing images
+or required sources fail before the dependent effect. Initial runtime-owned
+eligibility retains primary-compute/private-engine-deny limits; native strong
+execution supplies its unchanged external enforcement adapter. Backend-neutral
+intent stays in core; Docker handles/endpoints stay here. Returned session
+endpoints must belong to the inspected exact owned private control network.
+Update native and Controller consumers together. Adopt exact resources and
+transfer one writer under WP-024; no implicit recreation on upgrade.
 
 The provider contract pairs an identical local copy of
 `ProviderRequestEnvelope` or `ProviderResponseEnvelope` with
@@ -187,6 +201,9 @@ capability, durability, ownership identity, path mapping, envelope
 fingerprint, inspection, or denial-proof changes are breaking.
 
 ## Known consumers
+
+- `SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER`
+- `SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH`
 
 - `SPEC-CONFIGURATION-POLICY-001-PLAN`
 - `SPEC-HOST-CONTROL-001-OPERATIONS`

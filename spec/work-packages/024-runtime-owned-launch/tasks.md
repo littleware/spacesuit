@@ -2,7 +2,7 @@
 type: feature-tasks
 feature_id: '024'
 title: Dependency-ordered runtime-owned launch implementation
-status: draft
+status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
 updated: '2026-09-26'
@@ -11,9 +11,12 @@ plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
 
 # Implementation tasks
 
-All implementation tasks are pending. The design-only work does not check off
-behavior or authorize production changes. Work sequentially on one WP-024
-branch; each task should be a reviewable commit with its relevant tests.
+The owner authorized full implementation and testing of PR #165 on 2026-09-26.
+T001 is in progress: acceptance is recorded; contract activation and full
+trusted validation must finish before production changes. T002-T008 remain
+pending. Work sequentially on one WP-024 branch; each task should be a
+reviewable commit with its relevant tests. Design evidence does not check off
+implemented behavior.
 
 ### T001 - Accept and activate the bounded contract
 

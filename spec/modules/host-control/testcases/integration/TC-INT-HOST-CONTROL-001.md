@@ -4,7 +4,7 @@ aliases: []
 type: testcase
 level: integration
 title: Runtime launch effects, interruption, cleanup and migration
-status: draft
+status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'

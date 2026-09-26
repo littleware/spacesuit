@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-11'
-version: 5.0.0
+updated: '2026-09-26'
+version: 6.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: 4.x
+breaking_change_from: 5.x
 deprecation_date: null
 ---
 
@@ -56,6 +56,26 @@ a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
 
 ## Behavioral contract
+
+### Version 6 runtime publication and authentication
+
+`project.registration.autoUpdate` is a closed optional boolean defaulting true.
+It changes publication on native launch, not Controller enablement or secret
+consent. False preserves latest remote inputs while the same lifecycle applies
+current local inputs to that operation; initial and explicit registration still
+publish. Unchanged inputs retain the revision. Failed publication cannot launch
+with an undisclosed stale definition. Reconnect/observation of healthy migrated
+compute does not apply new policy; explicit launch/reconfiguration does.
+
+`authentication.codex` accepts `host` or a closed object with optional `file`
+and `mode: live|copy`. Missing file means official host auth; selected auth
+defaults live for new environments, absent auth remains disabled. Private
+expansion records exact source, applied mode and dedicated delivery target;
+copy keeps one-way snapshots and live permits only exact-file write-back.
+Adoption preserves existing applied mode. This supersedes copy-only default
+semantics, not the complete-home isolation rule. See WP-024 for migration.
+Consumers: native parser/publisher, shared core, Docker realization, Controller,
+and projection preparation; update them together before v6 behavior is enabled.
 
 ### Invariants
 
@@ -345,6 +365,9 @@ target normalization, or fingerprint input is a breaking change. Unknown
 fields remain errors.
 
 ## Known consumers
+
+- `SPEC-CODEX-002-CONTROL`
+- `SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH`
 
 - `SPEC-HOST-CONTROL-001-OPERATIONS`
 - `SPEC-WORKSPACE-001-MANAGED`

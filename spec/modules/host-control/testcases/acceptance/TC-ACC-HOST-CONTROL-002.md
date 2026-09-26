@@ -4,7 +4,7 @@ aliases: []
 type: testcase
 level: acceptance
 title: Registered project launch and useful work without a native launcher
-status: draft
+status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'

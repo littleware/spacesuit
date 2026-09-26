@@ -35,12 +35,12 @@ updated: '2026-09-17'
 
 ## Architectural shape
 
-Proposed successor: ADR-025 and WP-024 define runtime-owned default-allow launch,
-one shared lifecycle, runtime-published inputs and explicit migration. They
-remain design-only until owner activation. The current boundaries below still
-apply; in particular this proposal does not relocate strong-network enforcement
-or claim a Kubernetes realization. The proposal's ownership table is the exact
-review surface for the future boundary changes, not a second active data owner.
+Accepted successor: ADR-025 and WP-024 define runtime-owned default-allow
+launch, one shared lifecycle, runtime-published inputs and explicit migration.
+The owner's 2026-09-26 implementation instruction activates these boundaries.
+The Controller is the sole lifecycle writer for migrated eligible environments;
+local-only and native-strong execution use the same lifecycle. Strong-network
+enforcement stays native, and Kubernetes realization remains deferred.
 
 Spacesuit has one command-facing native Rust launcher with internal modules and
 versioned contracts, plus selected external runtime and target resources.
@@ -53,7 +53,7 @@ unprivileged Radio Hub runs under container restart policy. A separate
 privileged Runtime Controller exists only when remote environment lifecycle was
 explicitly enabled locally in advance.
 The owner-approved Fresh-creation amendment additionally permits one opt-in
-ordinary-user native launch worker in the existing executable. It resolves
+ordinary-user native strong-mode launch worker in the existing executable. It resolves
 locally registered host/project/template inputs and invokes the common launch
 flow, including the existing native network controller for strong mode. It
 has no provider connection or new listener. This does not make ordinary command
@@ -96,8 +96,8 @@ flowchart LR
   Session -->|"official app-server frames"| AppServer
   Host -->|"ensure / inspect / register, then exit"| Hub
   Hub -. "closed lifecycle API when enabled" .-> Controller["optional Runtime Controller"]
-  Controller -->|"locally registered environments only"| Docker
-  Worker["optional native Fresh launch worker"] -->|"bounded private claim / completion"| Controller
+  Controller -->|"registered projects and exact owned environments"| Docker
+  Worker["optional native strong-mode worker"] -->|"bounded private claim / completion"| Controller
   Worker -->|"registered inputs; common launch"| Host
   Primary --> Guard
   Guard -->|"hostname grants"| Gateway["Host-native policy DNS + pass-through gateway"]
@@ -143,9 +143,9 @@ or replacement phone, tablet, desktop, or web client.
 | Module | Responsibility | Records of truth | Principal provided contracts |
 |---|---|---|---|
 | `configuration-policy` | Strict configuration, hierarchical grant semantics, backend requirements, immutable redacted plan, plan diff, and authority report | Configuration schema, source provenance, requested and resolved plans, policy reports | Configuration, plan, diff, target-claim, capability-input, policy-report |
-| `host-control` | Ephemeral native commands, shared runtime-control logic, optional bounded Runtime Controller and native Fresh launch worker, identity, lifecycle, ownership, durability, locks, reconciliation, diagnostics, update, and cleanup | Project/environment identity, locally registered environment and Fresh-template records, Controller journal, ownership graph, resource receipts, run records | Operation, lifecycle, ownership, retention, run, lease, Runtime Controller, error, JSON/JSONL |
+| `host-control` | Ephemeral native commands, shared runtime-control logic, optional bounded Runtime Controller and native Fresh launch worker, identity, lifecycle, ownership, durability, locks, reconciliation, diagnostics, update, and cleanup | Project/environment identity, published/applied definitions, bounded prepared inputs and scoped credentials, native-strong registrations, Controller journal, ownership graph, resource receipts, run records | Operation, lifecycle, ownership, retention, run, lease, Runtime Controller, error, JSON/JSONL |
 | `workspace` | Independent managed Git acquisition and durable workspace lifecycle | Workspace plan and state, creation selectors, materialization and export manifests | Workspace plan, state, creation, receipt, export, recovery |
-| `projections` | Copied, generated, live read-only, environment, context, credential, secret, and authentication-file materialization | Projection plan, target claims, copy manifests, opaque secret and auth snapshots, receipts | Projection, target claim, secret, authentication, refresh, materialization |
+| `projections` | Copied, generated, live read-only/read-write, environment, context, credential, secret, and live/copy authentication-file materialization | Projection plan, target claims, copy manifests, opaque secret and auth snapshots, receipts | Projection, target claim, secret, authentication, refresh, materialization |
 | `codex` | Official release resolution, app-server artifact and generated-schema compatibility, stdio or authenticated loopback transport, bounded cross-platform path-metadata normalization, source-qualified Desktop SSH/proxy attachment, and interactive/headless session supervision | Requested selector, exact runtime, Desktop build, digests, schema fingerprint, compatibility verdict, thread and transport records | Version selection, runtime, compatibility, thread, transport, headless run/event |
 | `environment` | Backend-neutral Linux image, tools, hooks, caches, services, and bounded authenticated Radio session endpoint | Environment/build plans, image artifacts, session identity/generation, hook, cache, and service graphs | Environment, image, hook, cache, service, Radio session |
 | `network-control` | Derived route, DNS, ingress, gateway and publication enforcement, closed admission, plus active verification outside workload authority | Derived kernel programs, host-native gateway and DNS plans, admission and helper receipts, health and verification results | Network enforcement, gateway, publication, health, verification |
@@ -195,9 +195,10 @@ release evidence. It is not an implementation module and owns no runtime data.
    arbitrary host operations. It may invoke only the optional Controller's
    closed registered-environment lifecycle and registered Fresh-creation
    interface after explicit local enablement. Fresh requests contain only the
-   approved host/project/template revision, optional existing typed source
-   override and exact operation
-   identity; the native worker resolves actual configuration and credentials.
+   project/definition revision, optional existing typed source override, exact
+   operation identity and request-bound Hub session public key. Private owner
+   publication supplies configuration and inputs; the Hub cannot change them.
+   Native-strong requests retain their exact host/template authority.
 9. Slack app-level and bot tokens are Hub-only `radio` secrets. Their closed
    `spacesuit.yaml` fields accept literals or exact `env://`/`op://`
    references, but the compiler redacts them before canonical output and plan
@@ -218,7 +219,12 @@ release evidence. It is not an implementation module and owns no runtime data.
     binary, or general protocol-aware relay. The
     shared bounded path-metadata compatibility boundary is the sole exception
     and remains pass-through unless the structural activation rule selects it.
-12. `host-control` owns Fresh template registration, capacity reservation,
+12. `host-control` owns project publication, capacity reservation,
+    applied definitions, bounded prepared input/credential storage and exact
+    lifecycle settlement under ADR-025. These live in the existing Controller
+    store for migrated default-allow environments; the native locator cannot
+    become a second writer. Native-strong execution retains Fresh template
+    registration and
     creation intent and exact settlement under IFC-HOST-CONTROL-RUNTIME-002.
     The worker's protected registration record is at most 64 KiB for 64
     templates. Requests/receipts remain bounded in the existing Controller

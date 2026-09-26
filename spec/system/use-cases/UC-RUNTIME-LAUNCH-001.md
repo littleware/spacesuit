@@ -3,7 +3,7 @@ id: UC-RUNTIME-LAUNCH-001
 aliases: []
 type: use-case
 title: Start work from a registered project while the native client is offline
-status: draft
+status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
 updated: '2026-09-26'

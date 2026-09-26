@@ -3,7 +3,7 @@ id: HLR-PLATFORM-010
 aliases: []
 type: hlr
 title: Launch registered projects without an online native client
-status: draft
+status: review
 module: platform
 owners: ['@emyhrer']
 priority: must

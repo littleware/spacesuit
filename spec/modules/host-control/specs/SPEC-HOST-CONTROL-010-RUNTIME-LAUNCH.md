@@ -3,7 +3,7 @@ id: SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
 aliases: []
 type: spec
 title: Shared runtime launch, input publication and lifecycle migration
-status: draft
+status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
@@ -22,14 +22,14 @@ parser, resolves explicitly selected host inputs, runs an existing custom-image
 build when needed, and constructs `PreparedProjectDefinition`. It publishes
 through the existing private Controller administration transport. The Hub
 cannot call this operation. `spacesuit project register --project <directory>`
-is the proposed zero-environment command; `spacesuit launch` invokes the same
+is the zero-environment command; `spacesuit launch` invokes the same
 publisher by default when runtime management is enabled.
 
 The small YAML addition is:
 
 ```yaml
 project:
-  id: example
+  name: example
   registration:
     autoUpdate: true
 ```
@@ -68,7 +68,7 @@ capability-relevant normalized form carries opaque references. Never persist
 raw YAML merely because it is convenient. Reuse existing target claims and
 projection validation. There is no second configuration language.
 
-Bounds proposed for implementation: 64 registered projects per runtime,
+Required bounds: 64 registered projects per runtime,
 1 MiB definition/manifest per publication, 4,096 copied files and 256 MiB
 copied payload per project, 2 GiB aggregate prepared-input storage. Existing
 stricter projection/secret bounds still apply. Images and environment data
@@ -237,9 +237,9 @@ The existing optional `file` selects the source; when absent use the official
 host Codex auth file. Existing `codex: host` and `{file: ...}` forms remain
 valid and default to live for new environments. An absent `authentication.codex`
 still selects no auth projection. Unknown modes/types fail configuration
-validation. `contracts/runtime-launch.schema.json#/$defs/codexAuthentication`
-records this proposed shape; activation updates both public configuration
-schemas and the projection contract together, not the current parser alone.
+validation. `schemas/spacesuit.project.schema.json` defines this public shape;
+the configuration-policy and projection interfaces define its private expansion.
+There is no parallel work-package schema.
 
 Live mode binds only the selected auth file read-write at the environment's
 Codex auth target. Host writes are visible in the container and container writes

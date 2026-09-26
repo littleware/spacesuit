@@ -32,6 +32,14 @@ related_adrs: [ADR-004, ADR-006, ADR-008, ADR-010, ADR-012, ADR-015]
 
 ## Overview
 
+The WP-024 v6 configuration contract adds default-on project publication and
+live/copy Codex authentication. Preserve project identity while expanding the
+registration boolean and exact auth mode/source into private typed input.
+No auth bytes enter normalized configuration or fingerprints. Runtime
+publication uses the same parser/compiler and target claims; the Hub cannot
+author a second configuration. C01/C04 in TC-CON-HOST-CONTROL-003 verify this
+addition; current applied modes are not rewritten during adoption.
+
 This specification defines strict loading of the project-local
 `.devcontainer/spacesuit.yaml`, direct hierarchical capability semantics,
 global target validation, provider feasibility comparison, immutable redacted

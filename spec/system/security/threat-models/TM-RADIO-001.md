@@ -17,6 +17,15 @@ scope: system
 
 ## Scope and assets
 
+WP-024 adds runtime-owned default-allow creation/deletion from approved
+published project inputs. Its exact input/credential and migration threats are
+owned by TM-HOST-CONTROL-001. Native-worker prerequisites below apply only to
+strong mode. Before dispatch the Hub durably retains a per-creation session
+keypair; only its public half crosses the closed v5 request. The Controller
+cannot read Hub provider credentials or private session keys; a Hub cannot
+publish configuration or choose mounts/images/credentials. Returned endpoints
+must be inspected as belonging to the exact owned private control network.
+
 This model covers the explicitly enabled Radio path from provider clients
 through the provider cloud to one installation-scoped Radio Hub, from the Hub
 through one private authenticated session per environment to the official

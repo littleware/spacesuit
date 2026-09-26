@@ -2,7 +2,7 @@
 type: feature-plan
 feature_id: '024'
 title: Runtime-owned launch architecture and implementation plan
-status: draft
+status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
 updated: '2026-09-26'
@@ -14,6 +14,18 @@ rollout_strategy: staged
 ---
 
 # Implementation plan
+
+## Owner acceptance and entry status
+
+The owner authorized full implementation and testing of PR #165 on 2026-09-26,
+against design commit `5d5bad07403fdcbdd688ecacd5bcc05763794dc1`. This accepts
+ADR-025, the specified Controller input/credential authority, default-on
+publication, live/copy authentication, single-writer migration and rollback,
+and the staged networking boundary. No additional service, crate, dependency,
+Kubernetes implementation or paid verification is authorized. T001's full
+trusted validation remains the implementation entry check; its result is
+recorded in `tasks.md`. The original design-only evidence below proves only
+the stated design checks and file feasibility.
 
 ## Architecture and evidence basis
 
@@ -62,8 +74,9 @@ must preserve the relevant existing tests before moving execution ownership.
 
 ## Interfaces and activation delta
 
-`contracts/runtime-launch.md` and `contracts/runtime-launch.schema.json`
-describe the proposed additions, not a second live protocol. On activation:
+`contracts/runtime-launch.md` indexes the activated canonical interfaces.
+The draft schema has been consolidated into those interfaces and removed.
+The accepted activation delta is:
 
 | Surface | Required amendment |
 |---|---|
@@ -88,7 +101,7 @@ README/registry descriptions; TM-RADIO-001; existing Controller/Radio test inten
 and the interfaces above. Use the new FR/SPEC as the detailed successor rather
 than duplicating it across every historical work package. Do not rewrite
 historical evidence or activate WP-022/WP-023. The existing active interfaces
-stay unchanged in this design-only commit.
+are amended together by T001; deployed behavior remains unproven until tested.
 
 The mount/auth activation specifically amends FR-PROJECTIONS-004-SECRETS,
 FR-PROJECTIONS-005-REFRESH, SPEC-PROJECTIONS-001-MATERIALIZATION and their
@@ -96,7 +109,7 @@ direct interface/test intent so one-way/no-write-back rules apply to copy mode,
 while selected live auth explicitly permits write-back. The current generic
 read-only-only wording is corrected now to match existing
 FR-PROJECTIONS-001-INPUTS AC-5. Do not update running-behavior user guides or
-claim that the proposed auth field already works in the released parser.
+claim that the accepted auth field already works in the released parser.
 
 ## Ordered implementation
 

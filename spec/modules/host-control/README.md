@@ -1,5 +1,13 @@
 # Host control module
 
+WP-024/ADR-025 places eligible default-allow lifecycle ownership and bounded
+published project inputs in the optional Runtime Controller. Native commands
+publish inputs and request the shared lifecycle, then exit. Local-only and
+native-strong execution use that same lifecycle; the native worker described
+below is retained only for strong mode. Migration transfers one writer without
+replacing live compute. Controller credentials are project/consumer scoped;
+Hub credentials and private session keys remain separate.
+
 This module owns the native command and operational-request surface, immutable
 project/environment/resource identities, lifecycle state machine and journal,
 ownership graph, locks, fenced leases, collision-free allocation,

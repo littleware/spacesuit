@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:runtime-controller:3.0.0",
+  "$id": "urn:spacesuit:runtime-controller:5.0.0",
   "title": "Bounded Runtime Controller contract",
   "oneOf": [
     {
@@ -32,6 +32,27 @@
     },
     {
       "$ref": "#/$defs/completeDeleteRequest"
+    },
+    {
+      "$ref": "#/$defs/beginPublication"
+    },
+    {
+      "$ref": "#/$defs/publicationChunk"
+    },
+    {
+      "$ref": "#/$defs/abortPublication"
+    },
+    {
+      "$ref": "#/$defs/commitPublication"
+    },
+    {
+      "$ref": "#/$defs/projectAdministration"
+    },
+    {
+      "$ref": "#/$defs/publicationReceipt"
+    },
+    {
+      "$ref": "#/$defs/projectCapability"
     }
   ],
   "$defs": {
@@ -63,6 +84,12 @@
         },
         {
           "$ref": "#/$defs/deleteRequest"
+        },
+        {
+          "$ref": "#/$defs/create"
+        },
+        {
+          "$ref": "#/$defs/operation"
         }
       ]
     },
@@ -161,14 +188,12 @@
         "runtimeId",
         "installationQuota",
         "environments",
-        "freshHost"
+        "freshHost",
+        "projects"
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "runtimeId": {
           "$ref": "#/$defs/id"
@@ -192,6 +217,13 @@
               "type": "null"
             }
           ]
+        },
+        "projects": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/projectCapability"
+          }
         }
       }
     },
@@ -278,11 +310,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "observe-environment"
@@ -314,11 +342,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "stop-environment"
@@ -363,11 +387,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "restart-environment"
@@ -432,10 +452,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "create-fresh-environment"
@@ -479,10 +496,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "cancel-fresh-environment"
@@ -546,10 +560,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "runtimeId": {
           "$ref": "#/$defs/id"
@@ -723,11 +734,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "idempotencyKey": {
           "$ref": "#/$defs/id"
@@ -807,7 +814,7 @@
           "then": {
             "properties": {
               "contractVersion": {
-                "const": "3.0.0"
+                "const": "5.0.0"
               }
             },
             "required": [
@@ -905,10 +912,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "enum": [
@@ -1127,10 +1131,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "cancel-fresh-environment"
@@ -1219,6 +1220,9 @@
         },
         {
           "$ref": "#/$defs/freshCancelReceipt"
+        },
+        {
+          "$ref": "#/$defs/launchReceipt"
         }
       ]
     },
@@ -1234,10 +1238,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "retry-fresh-environment"
@@ -1295,7 +1296,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "3.0.0"
+          "const": "5.0.0"
         },
         "operation": {
           "const": "delete-environment"
@@ -1458,6 +1459,714 @@
           "$ref": "#/$defs/deleteHostResult"
         }
       }
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "create": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "operation",
+        "runtimeId",
+        "projectId",
+        "definitionRevision",
+        "idempotencyKey",
+        "sessionPublicKey"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "operation": {
+          "const": "create-runtime-environment"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "definitionRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceRef": {
+          "$ref": "#/$defs/sourceRef"
+        },
+        "sessionPublicKey": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 256,
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$"
+        }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "operation",
+        "runtimeId",
+        "projectId",
+        "operationId",
+        "idempotencyKey"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "operation": {
+          "enum": [
+            "observe-operation",
+            "retry-runtime-environment",
+            "cancel-runtime-environment"
+          ]
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "commitPublication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "operation",
+        "runtimeId",
+        "projectId",
+        "publicationId",
+        "expectedRevision",
+        "mode",
+        "definitionObjectId",
+        "idempotencyKey"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "operation": {
+          "const": "commit-project-publication"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "publicationId": {
+          "$ref": "#/$defs/id"
+        },
+        "expectedRevision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/revision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "publish-latest",
+            "launch-only"
+          ]
+        },
+        "definitionObjectId": {
+          "$ref": "#/$defs/id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "projectCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "runtimeId",
+        "projectId",
+        "definitionRevision",
+        "execution",
+        "launchable",
+        "reason",
+        "operations"
+      ],
+      "properties": {
+        "kind": {
+          "const": "project-launch-capability"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "definitionRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "execution": {
+          "enum": [
+            "runtime",
+            "native-strong"
+          ]
+        },
+        "launchable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            null,
+            "input-unavailable",
+            "credential-unavailable",
+            "authentication-required",
+            "image-unavailable",
+            "host-dependent",
+            "quota-exceeded",
+            "migration-required",
+            "runtime-unavailable"
+          ]
+        },
+        "operations": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "enum": [
+              "create-runtime-environment",
+              "create-fresh-environment"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "launchable": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "const": null
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "reason": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "reason": {
+      "enum": [
+        "definition-conflict",
+        "project-unregistered",
+        "input-unavailable",
+        "credential-unavailable",
+        "authentication-required",
+        "image-unavailable",
+        "host-dependent",
+        "quota-exceeded",
+        "operation-conflict",
+        "ownership-mismatch",
+        "migration-required",
+        "unsupported-version",
+        "runtime-unavailable",
+        "failed-retained",
+        "uncertain"
+      ]
+    },
+    "sessionEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "containerId",
+        "networkId",
+        "port",
+        "hostPublicKey"
+      ],
+      "properties": {
+        "kind": {
+          "const": "docker-private-session"
+        },
+        "containerId": {
+          "$ref": "#/$defs/id"
+        },
+        "networkId": {
+          "$ref": "#/$defs/id"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "hostPublicKey": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 256,
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$"
+        }
+      }
+    },
+    "launchReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "operation",
+        "runtimeId",
+        "projectId",
+        "idempotencyKey",
+        "operationId",
+        "environmentId",
+        "definitionRevision",
+        "stage",
+        "attempt",
+        "cancellationRequested",
+        "disposition",
+        "retryable",
+        "reason"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "operation": {
+          "enum": [
+            "create-runtime-environment",
+            "observe-operation",
+            "retry-runtime-environment",
+            "cancel-runtime-environment"
+          ]
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        },
+        "operationId": {
+          "$ref": "#/$defs/id"
+        },
+        "environmentId": {
+          "$ref": "#/$defs/id"
+        },
+        "definitionRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "stage": {
+          "enum": [
+            "Admitted",
+            "InputsReady",
+            "ResourcesReady",
+            "ServicesReady",
+            "Completed",
+            "FailedNoEffect",
+            "FailedRetained",
+            "Uncertain"
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "cancellationRequested": {
+          "type": "boolean"
+        },
+        "disposition": {
+          "enum": [
+            "reserved",
+            "retained",
+            "absent",
+            "uncertain"
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionEndpoint": {
+          "$ref": "#/$defs/sessionEndpoint"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "enum": [
+                  "Admitted",
+                  "InputsReady",
+                  "ResourcesReady",
+                  "FailedNoEffect"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "sessionEndpoint"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "enum": [
+                  "FailedNoEffect",
+                  "FailedRetained",
+                  "Uncertain"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "$ref": "#/$defs/reason"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "reason": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "publicationObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "objectId",
+        "kind",
+        "byteLength",
+        "consumer"
+      ],
+      "properties": {
+        "objectId": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "definition",
+            "input",
+            "credential"
+          ]
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "consumer": {
+          "$ref": "#/$defs/id"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "credential"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "digest"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "digest"
+            ]
+          }
+        }
+      ]
+    },
+    "beginPublication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "runtimeId",
+        "projectId",
+        "operation",
+        "expectedRevision",
+        "idempotencyKey",
+        "objects",
+        "declaredBytes"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "operation": {
+          "const": "begin-project-publication"
+        },
+        "expectedRevision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/revision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        },
+        "objects": {
+          "type": "array",
+          "maxItems": 4097,
+          "items": {
+            "$ref": "#/$defs/publicationObject"
+          }
+        },
+        "declaredBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        }
+      }
+    },
+    "publicationChunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "runtimeId",
+        "projectId",
+        "operation",
+        "publicationId",
+        "objectId",
+        "offset",
+        "bytes"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "operation": {
+          "const": "write-project-publication"
+        },
+        "publicationId": {
+          "$ref": "#/$defs/id"
+        },
+        "objectId": {
+          "$ref": "#/$defs/id"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 268435456
+        },
+        "bytes": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 87384,
+          "contentEncoding": "base64",
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+        }
+      },
+      "description": "Opaque private frame. Decoded payload at most 65536 bytes; exact offset/length and repeated-byte equality enforced before write. Never echo or log."
+    },
+    "abortPublication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "runtimeId",
+        "projectId",
+        "operation",
+        "publicationId",
+        "idempotencyKey"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "operation": {
+          "const": "abort-project-publication"
+        },
+        "publicationId": {
+          "$ref": "#/$defs/id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "projectAdministration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "runtimeId",
+        "projectId",
+        "operation",
+        "idempotencyKey"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "operation": {
+          "enum": [
+            "project-status",
+            "unregister-project"
+          ]
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "publicationReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "runtimeId",
+        "projectId",
+        "kind",
+        "publicationId",
+        "idempotencyKey",
+        "outcome"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "const": "project-publication"
+        },
+        "publicationId": {
+          "$ref": "#/$defs/id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        },
+        "outcome": {
+          "enum": [
+            "staged",
+            "written",
+            "committed",
+            "aborted"
+          ]
+        },
+        "definitionRevision": {
+          "$ref": "#/$defs/revision"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "committed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "definitionRevision"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "definitionRevision"
+              ]
+            }
+          }
+        }
+      ]
     }
   }
 }

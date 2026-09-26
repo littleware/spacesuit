@@ -1,8 +1,9 @@
-# Prepared autonomous implementation goal
+# Autonomous implementation goal
 
-This is a handoff prompt, not an active goal. Read the whole WP-024 bundle and
-AGENTS.md. Start implementation only after T001 records owner acceptance and
-full canonical validation. The owner has selected default-allow first, native
+The owner activated this goal on 2026-09-26 by directing full implementation
+and testing of PR #165. Read the whole WP-024 bundle and AGENTS.md. Start
+production implementation only after T001 records owner acceptance and full
+canonical validation. The owner has selected default-allow first, native
 strong enforcement retained, and Kubernetes/strong runtime ownership later.
 
 ## Goal prompt

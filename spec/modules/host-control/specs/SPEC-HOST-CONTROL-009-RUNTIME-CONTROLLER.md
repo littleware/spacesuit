@@ -17,6 +17,22 @@ related_adrs: [ADR-022]
 
 # SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER: Optional bounded Runtime Controller
 
+## WP-024 execution ownership (accepted 2026-09-26)
+
+FR-HOST-CONTROL-010-RUNTIME-LAUNCH and SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
+replace the native-worker Fresh/Delete and host-only-input clauses below for
+eligible default-allow projects. Such projects use published runtime inputs
+and Controller-owned execution with no native fallback. The native worker,
+host/template registration, claims and completion described below apply only
+to the retained native-strong adapter. Retained ownership, mutation fencing,
+service-only recovery, quotas and the separate Hub trust boundary still apply.
+The v5 interface is the current wire authority; older versions below describe
+retained data read only during explicit migration, never a second active owner.
+Controller state may retain bounded prepared inputs and scoped credentials;
+Hub provider credentials/private session keys and project workspace mounts
+remain excluded. The Hub's new creation request supplies only the public half
+of its request-bound session key. See ADR-025 for the exact supersession.
+
 ## Overview
 
 The shared Rust runtime-control library supports local ephemeral CLI use and a

@@ -7,12 +7,12 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-11'
-version: 4.0.0
+updated: '2026-09-26'
+version: 5.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-001-OPERATIONS
-breaking_change_from: 3.x
+breaking_change_from: 4.x
 deprecation_date: null
 ---
 
@@ -28,6 +28,21 @@ deprecation_date: null
   forbidden effects.
 
 ## Contract definition
+
+Version 5 adds project-scoped `project` actions `register`, `status` and
+`unregister` through the existing machine envelope. Register prepares and
+publishes inputs without creating an environment; status reports safe
+capability/revision; unregister refuses live environment/operation references.
+Native managed launch prepares/publishes and invokes the same runtime lifecycle.
+With autoUpdate false an operation-scoped definition leaves remote latest
+unchanged. Local-only execution uses that lifecycle in process. No migrated
+environment silently falls back to a native writer. Optional Desktop/native
+client attachment follows runtime readiness. Existing error/ownership and
+destructive-confirmation rules remain. `init` still writes its frozen manifest;
+registration is a separate post-init step only for a complete valid project
+and already-enabled runtime. Offline skeleton creation is not registration.
+All CLI/core/Controller/Hub consumers update together; WP-024 defines migration
+and rollback without replacing healthy compute or blocking client attachment.
 
 The schema is the public native-command and shared backend control boundary. It
 publishes stable IDs and closed discriminated `ColorMode`, `Operation`, `OperationScope`, `OperationRequest`,

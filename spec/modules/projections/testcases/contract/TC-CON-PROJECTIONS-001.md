@@ -17,6 +17,16 @@ automated_by: []
 
 # TC-CON-PROJECTIONS-001: Freeze and verify IFC-PROJECTIONS-MATERIALIZATION-001
 
+## WP-024 authentication mode scope
+
+One-way snapshot/refresh and reverse-write denial cases select copy mode
+explicitly. Selected live auth defaults to an exact read-write file binding;
+TC-CON-HOST-CONTROL-003 C01/C07 and TC-INT-HOST-CONTROL-001 I15 verify parsing,
+binding availability, bounded bidirectional file bytes, copy isolation and
+host-source preservation. Live auth does not authorize the rest of the host
+home or secret delivery to ordinary argv/logs. Existing generic RO/RW mount
+cases remain unchanged. No AWS/AKS or online token-renewal test is added.
+
 ## Contract under test
 
 - Contract ID: IFC-PROJECTIONS-MATERIALIZATION-001; provider-root schema.json bundle.

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:4.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:6.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -1106,10 +1106,47 @@
             "kind": { "const": "codex-authentication-file" },
             "consumer": { "const": "official-codex" },
             "permissions": { "const": "0600" },
-            "direction": { "const": "host-to-environment" }
+            "direction": {"enum": ["host-to-environment", "bidirectional"]}
+          }
+        },
+        "mode": {"enum": ["live", "copy"], "default": "copy"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "live"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "direction": {
+                    "const": "bidirectional"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "direction": {
+                    "const": "host-to-environment"
+                  }
+                }
+              }
+            }
           }
         }
-      }
+      ]
     },
     "CopiedInputsCapability": {
       "type": "object",
@@ -2385,7 +2422,18 @@
           "additionalProperties": false,
           "required": ["id"],
           "properties": {
-            "id": { "$ref": "#/$defs/NonEmpty" }
+            "id": { "$ref": "#/$defs/NonEmpty" },
+            "registration": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {
+                "autoUpdate": {
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            }
           }
         },
         "backend": { "$ref": "#/$defs/BackendConfiguration" },

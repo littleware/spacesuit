@@ -3,7 +3,7 @@ id: TM-HOST-CONTROL-001
 aliases: []
 type: threat-model
 title: Runtime-owned launch input and lifecycle authority
-status: draft
+status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
@@ -14,7 +14,7 @@ data_assets: ['approved project definitions', 'project and environment credentia
 
 # Runtime launch threat delta
 
-WP-024 is a proposal. Current network containment is unchanged. The main new
+WP-024 is owner-accepted. Current network containment is unchanged. The main new
 authority is retention of explicitly published inputs and scoped credentials
 inside the engine-owning Controller's protected state volume.
 The owner-approved live mode also grants write access to one selected host

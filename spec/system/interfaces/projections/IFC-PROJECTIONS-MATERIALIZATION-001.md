@@ -7,12 +7,12 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-28'
-version: 2.1.0
+updated: '2026-09-26'
+version: 3.0.0
 provided_by:
   module: projections
   spec: SPEC-PROJECTIONS-001-MATERIALIZATION
-breaking_change_from: null
+breaking_change_from: 2.x
 deprecation_date: null
 ---
 
@@ -72,9 +72,10 @@ snapshot uses only the dedicated Codex authentication target.
 - INV-3: Every target consumes a configuration-policy `TargetClaim` that was
   globally validated before source reads or backend mutation; collisions are
   independent of declaration order.
-- INV-4: Only the official host Codex authentication file may seed Codex auth,
-  moving one way into owned opaque secret storage. The rest of the host Codex
-  home is not imported and environment changes never flow back. A missing,
+- INV-4: Only the selected Codex auth file (official host auth by default)
+  reaches the dedicated auth target. Live mode binds it read-write; copy mode
+  moves one way into owned opaque secret storage. The rest of the host Codex
+  home is not imported. Copy-mode changes never flow back. A missing,
   empty, unreadable, or concurrently changed source preserves a prior complete
   snapshot or yields no snapshot; it never publishes an empty replacement.
 - INV-4a: `RefreshDecision` has exactly three truthful outcomes. A
@@ -238,6 +239,17 @@ opaque-channel changes are breaking.
 - `SPEC-CODEX-002-CONTROL`
 
 ## Migration guidance
+
+Version 3 adds exact runtime input/credential references and private registered
+live bindings. Their source paths stay on the private owner/provider boundary;
+Hub metadata contains opaque references only. `authentication-live` uses the
+dedicated auth target and requires `writeBack: true`; snapshots remain false.
+Missing live sources fail without a copy fallback. Refresh inspects live
+bindings without copying or restarting solely for byte synchronization.
+Native preparation, Controller execution, configuration-policy and Docker
+consumers upgrade together. Existing applied authentication remains copy until
+explicit reconfiguration; cleanup never deletes host originals. No token
+broker, whole-home sharing or Kubernetes volume implementation is added.
 
 N/A for version 1.0.0. A future major must preview every source, target,
 direction, lifetime, and secret-channel change and preserve host originals.

@@ -19,6 +19,13 @@ applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-REL-001]
 
 ## Requirement statement
 
+WP-024 distinguishes copy publication from live bindings. The snapshot and
+no-write-back requirements below apply to copy/generated projections and
+read-only live grants. Selected live read-write inputs, including live Codex
+auth, retain their exact writable grant. Live refresh validates availability
+and binding identity and reports a required rebind when necessary; it never
+silently copies, changes mode or restarts merely to synchronize file bytes.
+
 The system SHALL refresh eligible projections from stable source versions
 atomically, publish truthful availability/version decisions, preserve
 read-only, lifetime, and no-write-back constraints, and retain the prior

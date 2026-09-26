@@ -55,6 +55,13 @@ Overrides SHALL NOT persist unless the project file is explicitly edited.
 
 ## Acceptance criteria
 
+WP-024 additionally requires strict `project.registration.autoUpdate`
+defaulting true and optional `authentication.codex.mode: live|copy`, default
+live when selected. Preserve `host` and explicit-file forms; an absent auth
+selection remains disabled. Unknown fields/types/modes fail before effects.
+FR-HOST-CONTROL-010-RUNTIME-LAUNCH R02/R13 and C01/C04 define publication and
+adoption behavior. These settings have no authority to enable a Controller.
+
 ### AC-1: Compact closed project document
 
 ```gherkin
