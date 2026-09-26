@@ -5,7 +5,7 @@ title: Native Windows conformance and distribution
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-25'
+updated: '2026-09-25'
 spec_ref: spec/work-packages/015-windows-conformance/spec.md
 requirements_impacted:
 - FR-PLATFORM-002-PLATFORM
@@ -39,6 +39,12 @@ inside the exact managed container, stop, reopen, update, recover, and clean
 only owned resources. Also qualify native PowerShell completion and packaging.
 
 ## Architecture and design
+
+The release PATH repair removes the special case that reuses an existing
+trailing separator when appending the owned entry. Appending its own separator
+lets the existing removal operation preserve every prior entry, including
+empty entries. It adds no process, store, interface, abstraction, dependency
+or runtime artifact; the existing Rust setup executable remains the owner.
 
 ### System-level impacts
 

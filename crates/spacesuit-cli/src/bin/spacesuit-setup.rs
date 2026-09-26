@@ -445,8 +445,6 @@ mod setup {
         }
         let next = if value.is_empty() {
             entry.to_owned()
-        } else if value.ends_with(';') {
-            format!("{value}{entry}")
         } else {
             format!("{value};{entry}")
         };
@@ -1542,6 +1540,25 @@ mod setup {
             assert_eq!(read_manifest(&root).unwrap().unwrap().user_path_entry, None);
             uninstall_with_user_path(&root, &mut user_path).unwrap();
             assert_eq!(user_path.value, original);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn user_path_installation_preserves_existing_empty_entries() {
+            // Implements TC-ACC-PLATFORM-001: uninstall removes only owned PATH state.
+            let entry = r"C:\Spacesuit\bin";
+            for original in ["", ";", ";;", r"C:\One;", r"C:\One;;", r";C:\One;;C:\Two;"] {
+                let installed = super::add_user_path_entry(original, entry).unwrap();
+                assert_eq!(
+                    super::add_user_path_entry(&installed, entry).unwrap(),
+                    installed
+                );
+                assert_eq!(
+                    super::remove_user_path_entry_value(&installed, entry),
+                    original,
+                    "original PATH: {original:?}",
+                );
+            }
         }
 
         #[cfg(windows)]

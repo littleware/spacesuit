@@ -5,7 +5,7 @@ title: Native Windows conformance and distribution
 status: review
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-25'
+updated: '2026-09-25'
 modules_touched: [platform, host-control]
 interfaces_touched: []
 requirements_impacted:
@@ -43,6 +43,12 @@ WP-015 delivers this outcome: Qualify native Windows 10 x64 with Docker Desktop 
 It may start only after every hard work-package dependency and entry gate listed below is complete or accepted. The gates it contributes to are outputs, not start conditions. A failed or unavailable prerequisite blocks the package; it does not authorize reduced scope, silent fallback, or a weaker realization.
 
 ## Goals and non-goals
+
+The September 25 WP-017 package check exposed loss of a pre-existing trailing
+PATH separator during uninstall. Correct that Windows-only installer defect
+under the existing `FR-PLATFORM-003-RELEASE` owned-only PATH requirement. Scope
+is the existing setup executable's PATH editor and its regression coverage;
+no requirement, interface, installer manifest or retained-state format changes.
 
 ### Goals
 
