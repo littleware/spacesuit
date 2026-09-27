@@ -242,6 +242,9 @@ impl RuntimeController {
     pub fn next_runtime_launch_execution(
         &self,
     ) -> Result<Option<RuntimeLaunchExecution>, RuntimeLaunchReason> {
+        if self.state.pending.is_some() || self.state.fresh_pending.is_some() {
+            return Ok(None);
+        }
         self.state
             .runtime_launches
             .values()
@@ -699,6 +702,87 @@ impl RuntimeController {
         receipt.idempotency_key = request_key;
         Ok(receipt)
     }
+
+    /// Called only after the selected executor has stopped. A failed response
+    /// cannot prove absence once an effect was admitted. Retain exact inputs
+    /// and quota for inspection; do not immediately dispatch this job again.
+    pub fn fail_runtime_launch(
+        &mut self,
+        operation: &Id,
+        attempt: u8,
+        reason: RuntimeLaunchReason,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| record.receipt.attempt == attempt)
+            .ok_or(RuntimeLaunchReason::OperationConflict)?;
+        if !record.requires_executor() {
+            return if record.receipt.reason == Some(reason) {
+                Ok(record.receipt.clone())
+            } else {
+                Err(RuntimeLaunchReason::OperationConflict)
+            };
+        }
+        let no_effect = !record.effects_started;
+        let known_resources = record.checkpoint.as_ref().is_some_and(|checkpoint| {
+            matches!(
+                checkpoint.stage,
+                RuntimeLaunchStage::ResourcesReady | RuntimeLaunchStage::ServicesReady
+            )
+        });
+        let (stage, disposition) = if no_effect {
+            (
+                RuntimeLaunchStage::FailedNoEffect,
+                RuntimeLaunchDisposition::Absent,
+            )
+        } else if known_resources
+            && !matches!(
+                reason,
+                RuntimeLaunchReason::Uncertain | RuntimeLaunchReason::OwnershipMismatch
+            )
+        {
+            (
+                RuntimeLaunchStage::FailedRetained,
+                RuntimeLaunchDisposition::Retained,
+            )
+        } else {
+            (
+                RuntimeLaunchStage::Uncertain,
+                RuntimeLaunchDisposition::Uncertain,
+            )
+        };
+        let publication = record.publication_id.clone();
+        let mut next = self.state.clone();
+        let failed = next
+            .runtime_launches
+            .get_mut(operation)
+            .expect("selected launch");
+        failed.receipt.stage = stage;
+        failed.receipt.disposition = disposition;
+        failed.receipt.reason = Some(reason);
+        let receipt = failed.receipt.clone();
+        let collecting = if no_effect {
+            super::publication::release_absent_launch_publication(
+                &mut next,
+                &publication,
+                operation,
+            )
+            .map_err(|_| RuntimeLaunchReason::InputUnavailable)?
+        } else {
+            Vec::new()
+        };
+        self.store
+            .save(&next)
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.state = next;
+        for publication in collecting {
+            self.finish_publication_cleanup_recorded(&publication)
+                .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        }
+        Ok(receipt)
+    }
 }
 
 impl RuntimeLaunchRecord {
@@ -751,8 +835,8 @@ pub(super) fn owns_journal_tail(state: &DurableControllerState, event: &JournalE
             && match event {
                 JournalEvent::Intent {
                     idempotency_key, ..
-                } => record.requires_executor() && idempotency_key.as_str().starts_with(&prefix),
-                JournalEvent::ProviderObserved { .. } => record.requires_executor(),
+                } => record.reserves() && idempotency_key.as_str().starts_with(&prefix),
+                JournalEvent::ProviderObserved { .. } => record.reserves(),
                 JournalEvent::Terminal { .. } => true,
                 JournalEvent::AdmissionNonceConsumed { .. } => false,
             }
@@ -856,7 +940,6 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             || receipt.attempt != 1
             || receipt.cancellation_requested
             || receipt.retryable
-            || receipt.reason.is_some()
         {
             return Err(invalid());
         }
@@ -889,6 +972,38 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
 fn valid_progress(record: &RuntimeLaunchRecord) -> bool {
     use RuntimeLaunchStage::*;
     let receipt = &record.receipt;
+    if matches!(receipt.stage, FailedNoEffect | FailedRetained | Uncertain) {
+        let retained = record
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| matches!(checkpoint.stage, ResourcesReady | ServicesReady));
+        return receipt.reason.is_some()
+            && match receipt.stage {
+                FailedNoEffect => {
+                    !record.effects_started
+                        && !retained
+                        && receipt.disposition == RuntimeLaunchDisposition::Absent
+                }
+                FailedRetained => {
+                    record.effects_started
+                        && retained
+                        && receipt.disposition == RuntimeLaunchDisposition::Retained
+                }
+                Uncertain => {
+                    record.effects_started
+                        && receipt.disposition == RuntimeLaunchDisposition::Uncertain
+                }
+                _ => false,
+            }
+            && match &record.checkpoint {
+                None => receipt.session_endpoint.is_none(),
+                Some(checkpoint) => {
+                    checkpoint.validate().is_ok()
+                        && checkpoint.stage != Completed
+                        && checkpoint.session_endpoint == receipt.session_endpoint
+                }
+            };
+    }
     let disposition = match receipt.stage {
         Admitted | InputsReady => RuntimeLaunchDisposition::Reserved,
         ResourcesReady | ServicesReady | Completed if record.effects_started => {
@@ -896,7 +1011,8 @@ fn valid_progress(record: &RuntimeLaunchRecord) -> bool {
         }
         _ => return false,
     };
-    receipt.disposition == disposition
+    receipt.reason.is_none()
+        && receipt.disposition == disposition
         && match &record.checkpoint {
             None => receipt.stage == Admitted && receipt.session_endpoint.is_none(),
             Some(checkpoint) => {

@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_worker_failure_is_durable_and_health_stays_responsive
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_launch_completion_reopens_without_engine_calls_or_duplicate_registration
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_failure_preserves_effect_uncertainty_and_releases_only_absence
   - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i01_mounted_discovery_preserves_the_registered_host_target
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_runtime_workspace_waits_for_owner_and_resumes_committed_inputs
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_runtime_services_do_not_start_after_rejected_intent

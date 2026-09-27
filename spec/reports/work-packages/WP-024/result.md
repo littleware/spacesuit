@@ -29,6 +29,43 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 server execution and settlement, tested as amendments to `b0a7000`:
+the existing server dispatches one lifecycle worker using the shared resource
+and service functions. The owner services bounded journal/checkpoint messages
+between requests, commits all state and prevents overlapping native mutation.
+Failure before effects releases only the exact operation/input reservation;
+possible effects retain resources, inputs, quota and uncertainty. Terminal
+failure survives restart without automatic redispatch. Completion imports
+executor-observed facts through the existing backend store without engine I/O.
+Reopening a ServicesReady/backend-Completed write window finishes metadata only;
+expired completion or missing recorded resources settles visibly without
+claiming absence or stopping unrelated Controller service.
+
+The server fixtures hold an acknowledged intent while health and project status
+complete, then reopen its uncertain receipt. A second fixture dispatches the
+actual worker with expired admission and verifies durable no-effect failure.
+These are deterministic server checks, not successful Docker provisioning or
+the public operation-status/cancel journey. Store fixtures cover completion
+write windows, original identity, one registration and zero provider calls.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  Windows 290/43 passed (4.04/3.25 s).
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: Windows
+  218 passed/one ignored (5.46 s); Linux 220 passed/one ignored (8.79 s).
+- `cargo test --locked -p spacesuit-provider-docker --lib i03_ --quiet`:
+  seven affected cases passed after recovery changes on Windows/Linux (1.77/1.85 s).
+- `cargo test --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet`:
+  all 13 Linux tests passed (0.78 s), including the two new server cases.
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  --all-targets --all-features -- -D warnings`: passed on Windows; the provider
+  command also passed on Linux. Formatting, diff and focused
+  schema/traces/interfaces/code-linkage/tasks/front-door checks passed.
+- No user environment, installed executable, real credential or registration
+  changed; no paid Actions or model call ran. Only ordinary build cache remains.
+
+Public dispatch, full service recovery/retry/cancel, exact removal and the
+remaining T005-T008 journeys are still incomplete. No full-case verdict changed.
+
 T004 resource/service composition, tested as amendments to `96bf472`: the
 resource phase now performs mounted-engine discovery, recorded input/source
 checks, owner-acknowledged InputsReady and shared workspace creation. Discovery
@@ -975,15 +1012,15 @@ does not complete a case that also depends on runtime execution or migration.
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
-| C08 | unverified | Durable identity/replay, quota bounds, scoped effects, backend input/resource persistence and sequential checkpoint/reference handoff pass; production execution, retries and cancellation remain |
+| C08 | unverified | Durable admission/checkpoints, terminal failure, exact absence-only release and interrupted completion pass; full production execution, retries and cancellation remain |
 | C09 | unverified | Publication stdin/framing/dispatch, live private-socket/non-root denial and public-command rejection passed; complete v5 lifecycle boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Actual runtime request preparation after deleting native copied source passes; Controller launch without a native process remains |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal acknowledgement faults and interrupted backend/core checkpoint writes preserve exact identity and uncertainty; live creation interruption and reconciliation remain |
-| I04 | unverified | Owner can reject next intent during a stalled effect; public status/cancel responsiveness remains |
+| I03 | unverified | Journal/checkpoint/completion write faults and stalled server execution preserve identity, retained resources and uncertainty without duplicate registration; live creation/service interruption and reconciliation remain |
+| I04 | unverified | Actual server health and project status remain responsive during a held executor intent; public operation-status/cancel and live provider stall remain |
 | I05 | unverified | Retry and cancellation with retained identity |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | unverified | Exact retained stop/start |

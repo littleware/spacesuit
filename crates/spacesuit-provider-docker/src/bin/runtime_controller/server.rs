@@ -14,6 +14,11 @@ use std::{
 
 use spacesuit_core::runtime_control::{
     FreshWaitLease, RuntimeControllerCapabilitySnapshot, RuntimeControllerOutcome,
+    RuntimeLaunchReason,
+};
+use spacesuit_provider_docker::{
+    DockerFoundationProvider, DockerRuntimeLaunchCheckpoint, RuntimeExecutionJournal,
+    RuntimeJournalAppend,
 };
 
 use super::*;
@@ -90,9 +95,121 @@ struct Owner {
     published: Arc<RwLock<Published>>,
     lease: Weak<FreshWaitLease>,
     waiting: Option<Waiting>,
+    launch: Option<ActiveLaunch>,
+}
+
+struct LaunchCheckpointCommit {
+    checkpoint: DockerRuntimeLaunchCheckpoint,
+    reply: SyncSender<Result<(), RuntimeLaunchReason>>,
+}
+
+struct ActiveLaunch {
+    operation: Id,
+    attempt: u8,
+    journal: Receiver<RuntimeJournalAppend>,
+    checkpoints: Receiver<LaunchCheckpointCommit>,
+    worker: thread::JoinHandle<Result<DockerRuntimeLaunchCheckpoint, RuntimeLaunchReason>>,
 }
 
 impl Owner {
+    /// The owner services bounded worker messages between client requests.
+    /// Docker and payload I/O stay on one worker without a mutable store handle.
+    fn advance_launch(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(active) = &self.launch {
+            if let Ok(append) = active.journal.try_recv() {
+                // Rejection wakes the worker and prevents its next effect.
+                let _ = self.service.commit_runtime_launch_event(
+                    &active.operation,
+                    active.attempt,
+                    append,
+                    now_ms,
+                );
+            }
+            if let Ok(commit) = active.checkpoints.try_recv() {
+                let result = self
+                    .service
+                    .commit_runtime_launch_checkpoint(commit.checkpoint, now_ms)
+                    .map(|_| ());
+                let _ = commit.reply.send(result);
+            }
+            if !active.worker.is_finished() {
+                return Ok(());
+            }
+            let active = self.launch.take().expect("selected worker");
+            let result = active
+                .worker
+                .join()
+                .unwrap_or(Err(RuntimeLaunchReason::Uncertain))
+                .and_then(|checkpoint| {
+                    self.service
+                        .commit_runtime_launch_checkpoint(checkpoint, now_ms)
+                })
+                .and_then(|_| {
+                    self.service
+                        .complete_runtime_launch(&active.operation, active.attempt, now_ms)
+                });
+            if let Err(reason) = result {
+                self.service
+                    .fail_runtime_launch(&active.operation, active.attempt, reason)
+                    .map_err(|_| {
+                        io::Error::other("runtime launch outcome could not be persisted")
+                    })?;
+            }
+            self.publish()?;
+            return Ok(());
+        }
+        let next = self
+            .service
+            .next_runtime_launch_execution(now_ms)
+            .map_err(|_| io::Error::other("runtime launch recovery could not be loaded"))?;
+        self.publish()?;
+        let Some((execution, retained)) = next else {
+            return Ok(());
+        };
+        let operation = execution.receipt.operation_id.clone();
+        let attempt = execution.receipt.attempt;
+        let target = self.service.runtime_target().clone();
+        let (mut journal, events) =
+            RuntimeExecutionJournal::from_records(execution.journal.clone());
+        let (checkpoints, received) = mpsc::sync_channel::<LaunchCheckpointCommit>(1);
+        let worker = thread::Builder::new()
+            .name("controller-lifecycle".into())
+            .spawn(move || {
+                let mut provider = DockerFoundationProvider::new_for_mounted_engine(target);
+                let mut clock = jiff::Timestamp::now;
+                let (prepared, checkpoint) = provider.realize_runtime_workspace(
+                    &execution,
+                    retained,
+                    &mut journal,
+                    |checkpoint| {
+                        let (reply, acknowledgement) = mpsc::sync_channel(1);
+                        checkpoints
+                            .try_send(LaunchCheckpointCommit { checkpoint, reply })
+                            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+                        acknowledgement
+                            .recv_timeout(Duration::from_secs(30))
+                            .map_err(|_| RuntimeLaunchReason::Uncertain)?
+                    },
+                    &mut clock,
+                )?;
+                provider.realize_runtime_services(
+                    &execution,
+                    prepared,
+                    &checkpoint,
+                    &mut journal,
+                    &mut clock,
+                )
+            })?;
+        self.launch = Some(ActiveLaunch {
+            operation,
+            attempt,
+            journal: events,
+            checkpoints: received,
+            worker,
+        });
+        Ok(())
+    }
+
     fn publish(&self) -> io::Result<()> {
         // Validate and build before taking the publication lock. No filesystem
         // or provider operation can run while a connection is reading it.
@@ -113,6 +230,11 @@ impl Owner {
     fn complete_wait(&mut self) -> io::Result<()> {
         if self.lease.strong_count() == 0 {
             self.waiting = None;
+        }
+        if self.launch.is_some() {
+            // A native strong-mode claim must not acquire lifecycle ownership
+            // while the runtime worker is executing an admitted operation.
+            return self.publish();
         }
         let response = self.waiting.as_ref().and_then(|wait| {
             let claim = (|| {
@@ -164,6 +286,35 @@ impl Owner {
     }
 
     fn handle(&mut self, work: Work) -> io::Result<()> {
+        if self.launch.is_some() {
+            match &work {
+                Work::Control(RuntimeControllerControlRequest::Runtime { .. }, reply) => {
+                    let _ = reply.send(RuntimeControllerControlResponse::Failed {
+                        failure: RuntimeControllerControlFailure::Unavailable,
+                    });
+                    return Ok(());
+                }
+                Work::Admin(request, reply)
+                    if matches!(
+                        request.as_ref(),
+                        DockerControllerAdminRequest::ReconcileEnvironment { .. }
+                            | DockerControllerAdminRequest::ImportEnvironment { .. }
+                            | DockerControllerAdminRequest::ReleaseEnvironment { .. }
+                            | DockerControllerAdminRequest::UnregisterEnvironment { .. }
+                            | DockerControllerAdminRequest::CompleteFreshLaunch { .. }
+                            | DockerControllerAdminRequest::CompleteDeleteEnvironment { .. }
+                    ) =>
+                {
+                    let _ = reply.send(AdminReply::Complete(Box::new(
+                        DockerControllerAdminResponse::Failed {
+                            failure: RuntimeControllerControlFailure::Unavailable,
+                        },
+                    )));
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         match work {
             Work::ListenerFailed(error) => return Err(error),
             Work::Control(request, reply) => {
@@ -260,18 +411,29 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         published,
         lease: Weak::new(),
         waiting: None,
+        launch: None,
     };
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
     loop {
+        let now_ms = u64::try_from(jiff::Timestamp::now().as_millisecond())
+            .map_err(|_| io::Error::other("controller clock precedes the Unix epoch"))?;
+        owner.advance_launch(now_ms)?;
         // Queued requests run before the next recovery tick. Nothing in the
         // acceptors or health/quota path waits for this loop or for Docker.
-        match requests.recv_timeout(Duration::from_secs(1)) {
+        match requests.recv_timeout(if owner.launch.is_some() {
+            Duration::from_millis(25)
+        } else {
+            Duration::from_secs(1)
+        }) {
             Ok(work) => owner.handle(work)?,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other("controller listeners stopped").into());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                if owner.launch.is_some() {
+                    continue;
+                }
                 let failed = match owner.service.recover_next_environment(&mut recovery_cursor) {
                     Ok(Some(receipt)) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
                         eprintln!(

@@ -62,6 +62,7 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         published,
         lease: Weak::new(),
         waiting: None,
+        launch: None,
     };
     (owner, connections, requests)
 }
@@ -132,6 +133,188 @@ fn health(connections: &Connections) -> RuntimeControllerCapabilitySnapshot {
         panic!("expected healthy committed capability")
     };
     *capability
+}
+
+fn admit_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::CreateRuntimeRequest {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    use spacesuit_core::configuration::ConfigurationDocument;
+
+    let document = ConfigurationDocument::from_yaml_bytes(br#"{"schema_version":"1","project":{"name":"project-1"},"workspace":{"mode":"local-only"}}"#).unwrap();
+    let claim = spacesuit_core::projections::projection_target_claims(&document)
+        .unwrap()
+        .remove(0);
+    let input = b"approval_policy = 'never'\n";
+    let definition = serde_json::to_vec(&json!({
+        "runtimeId":"runtime-1", "projectId":"project-1", "configuration":document.runtime_configuration().unwrap(),
+        "imageIdentity":Digest::of_text("synthetic-image"), "platform":"linux/amd64",
+        "projectQuota":{"maxEnvironments":2,"maxRunningEnvironments":2},"liveBindings":[],
+        "projections":[{"projectionId":"codex-configuration","mechanism":"context","outputs":[{
+            "delivery":"file","target":claim.normalized_target,"permissions":384,"sourceVersion":"auth-source-00000000000000000000000000000000",
+            "reference":{"runtimeId":"runtime-1","projectId":"project-1","objectId":"config","consumer":"workspace","targetClaimId":claim.claim_id,"kind":"copied"}
+        }]}]
+    })).unwrap();
+    let staged = owner.service.begin_project_publication(serde_json::from_value(json!({
+        "contractVersion":"5.0.0", "operation":"begin-project-publication", "runtimeId":"runtime-1", "projectId":"project-1",
+        "idempotencyKey":"begin", "expectedRevision":null, "declaredBytes":definition.len()+input.len(), "objects":[
+            {"objectId":"definition", "kind":"definition", "byteLength":definition.len(), "digest":Digest::of_bytes(&definition), "consumer":"controller"},
+            {"objectId":"config", "kind":"input", "byteLength":input.len(), "digest":Digest::of_bytes(input), "consumer":"workspace"}
+        ]
+    })).unwrap()).unwrap();
+    for (object, bytes) in [
+        ("definition", definition.as_slice()),
+        ("config", input.as_slice()),
+    ] {
+        owner.service.write_project_publication(&serde_json::from_value(json!({
+            "contractVersion":"5.0.0","operation":"write-project-publication", "runtimeId":"runtime-1", "projectId":"project-1",
+            "publicationId":staged.publication_id,"objectId":object,"offset":0,"bytes":STANDARD.encode(bytes)
+        })).unwrap()).unwrap();
+    }
+    owner.service.commit_project_publication(&serde_json::from_value(json!({
+        "contractVersion":"5.0.0","operation":"commit-project-publication", "runtimeId":"runtime-1", "projectId":"project-1",
+        "publicationId":staged.publication_id,"idempotencyKey":"commit", "expectedRevision":null,"mode":"publish-latest","definitionObjectId":"definition"
+    })).unwrap()).unwrap();
+    let mut key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+    key.extend_from_slice(&[23; 32]);
+    let request: spacesuit_core::runtime_control::CreateRuntimeRequest = serde_json::from_value(json!({
+        "contractVersion":"5.0.0", "operation":"create-runtime-environment", "runtimeId":"runtime-1", "projectId":"project-1",
+        "definitionRevision":1,"idempotencyKey":"create", "sessionPublicKey":format!("ssh-ed25519 {}", STANDARD.encode(key))
+    })).unwrap();
+    owner
+        .service
+        .admit_runtime_launch(request.clone(), 100)
+        .unwrap();
+    request
+}
+
+// TC-INT-HOST-CONTROL-001 I03/I04: exercise actual server selection and worker
+// settlement. An expired request fails before engine discovery, releases its
+// reservation and cannot be silently dispatched forever after restart.
+#[test]
+fn runtime_worker_failure_is_durable_and_health_stays_responsive() {
+    use spacesuit_core::runtime_control::{RuntimeLaunchDisposition, RuntimeLaunchStage};
+    let directory = Directory::new();
+    let (mut owner, connections, _) = fixture(&directory);
+    let request = admit_runtime(&mut owner);
+    owner.advance_launch(101).unwrap();
+    assert!(owner.launch.is_some());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while owner.launch.is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "launch failure was not settled promptly"
+        );
+        assert!(health(&connections).environments.is_empty());
+        owner.advance_launch(102).unwrap();
+        thread::yield_now();
+    }
+    let failed = owner
+        .service
+        .admit_runtime_launch(request.clone(), 103)
+        .unwrap();
+    assert_eq!(failed.stage, RuntimeLaunchStage::FailedNoEffect);
+    assert_eq!(failed.disposition, RuntimeLaunchDisposition::Absent);
+    assert_eq!(failed.reason, Some(RuntimeLaunchReason::RuntimeUnavailable));
+    owner.advance_launch(104).unwrap();
+    assert!(owner.launch.is_none());
+    drop(owner);
+    let (mut owner, _, _) = fixture(&directory);
+    owner.advance_launch(105).unwrap();
+    assert!(owner.launch.is_none());
+    assert_eq!(
+        owner.service.admit_runtime_launch(request, 106).unwrap(),
+        failed
+    );
+}
+
+// TC-INT-HOST-CONTROL-001 I03/I04: hold the worker after an owner-acknowledged
+// intent, leaving the provider outcome unknown. Owner metadata remains usable
+// and reopening preserves that uncertainty instead of claiming absence.
+#[test]
+fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
+    use spacesuit_core::{
+        backend::OperationJournal,
+        host_control::JournalEvent,
+        runtime_control::{RuntimeLaunchDisposition, RuntimeLaunchStage},
+    };
+    let directory = Directory::new();
+    let (mut owner, connections, _) = fixture(&directory);
+    let request = admit_runtime(&mut owner);
+    let (job, _) = owner
+        .service
+        .next_runtime_launch_execution(101)
+        .unwrap()
+        .unwrap();
+    let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
+    let (_checkpoints, received) = mpsc::sync_channel(1);
+    let (entered, ready) = mpsc::sync_channel(1);
+    let (release, held) = mpsc::sync_channel(1);
+    let event = JournalEvent::Intent {
+        operation_id: job.effect_id("ensure-workspace").unwrap(),
+        idempotency_key: job.effect_id("ensure-workspace-key").unwrap(),
+        intent_digest: Digest::of_text("stalled-workspace"),
+    };
+    owner.launch = Some(ActiveLaunch {
+        operation: job.receipt.operation_id,
+        attempt: job.receipt.attempt,
+        journal: events,
+        checkpoints: received,
+        worker: thread::spawn(move || {
+            journal.append("2026-09-27T00:00:00Z", event).unwrap();
+            entered.send(()).unwrap();
+            held.recv_timeout(Duration::from_secs(2)).unwrap();
+            Err(RuntimeLaunchReason::Uncertain)
+        }),
+    });
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while ready.try_recv().is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "worker intent was not acknowledged"
+        );
+        owner.advance_launch(102).unwrap();
+        thread::yield_now();
+    }
+    for _ in 0..3 {
+        assert!(health(&connections).environments.is_empty());
+        assert_eq!(
+            owner
+                .service
+                .admit_runtime_launch(request.clone(), 103)
+                .unwrap()
+                .stage,
+            RuntimeLaunchStage::Admitted
+        );
+        let (reply, result) = mpsc::sync_channel(1);
+        owner.handle(Work::Admin(Box::new(DockerControllerAdminRequest::ProjectStatus(
+            serde_json::from_value(serde_json::json!({
+                "contractVersion":"5.0.0", "operation":"project-status", "runtimeId":"runtime-1", "projectId":"project-1", "idempotencyKey":"status"
+            })).unwrap(),
+        )), reply)).unwrap();
+        assert!(
+            matches!(result.try_recv().unwrap(), AdminReply::Complete(response) if matches!(*response, DockerControllerAdminResponse::ProjectStatus(_)))
+        );
+    }
+    release.send(()).unwrap();
+    while owner.launch.is_some() {
+        assert!(Instant::now() < deadline, "worker outcome was not settled");
+        owner.advance_launch(104).unwrap();
+        thread::yield_now();
+    }
+    let receipt = owner
+        .service
+        .admit_runtime_launch(request.clone(), 105)
+        .unwrap();
+    assert_eq!(receipt.stage, RuntimeLaunchStage::Uncertain);
+    assert_eq!(receipt.disposition, RuntimeLaunchDisposition::Uncertain);
+    drop(owner);
+    let (mut owner, _, _) = fixture(&directory);
+    assert_eq!(
+        owner.service.admit_runtime_launch(request, 106).unwrap(),
+        receipt
+    );
+    owner.advance_launch(107).unwrap();
+    assert!(owner.launch.is_none());
 }
 
 #[test]

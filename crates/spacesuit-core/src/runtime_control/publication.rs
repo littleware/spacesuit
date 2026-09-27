@@ -1978,8 +1978,10 @@ pub(super) fn validate_launch_publication(
             .environments
             .contains_key(&launch.receipt.environment_id)
             .then(|| AppliedDefinitionOwner::Environment(launch.receipt.environment_id.clone()))
-    } else {
+    } else if launch.reserves() {
         Some(operation.clone())
+    } else {
+        None
     };
     if state
         .publications
@@ -1992,7 +1994,7 @@ pub(super) fn validate_launch_publication(
                     stored.state,
                     UploadState::Committed | UploadState::Collecting | UploadState::Collected
                 )
-            }) && (!completed || !stored.applied.contains(&operation))
+            }) && (launch.reserves() || !stored.applied.contains(&operation))
                 && stored.request.runtime_id == launch.request.runtime_id
                 && stored.request.project_id == launch.request.project_id
                 && stored
@@ -2005,6 +2007,27 @@ pub(super) fn validate_launch_publication(
     } else {
         Err(invalid("runtime launch lost its exact applied definition"))
     }
+}
+
+/// Release the exact operation reference in the same replacement that proves
+/// no effects were admitted. Owned payload collection follows this durable intent.
+pub(super) fn release_absent_launch_publication(
+    state: &mut DurableControllerState,
+    publication: &Id,
+    operation: &Id,
+) -> Result<Vec<Id>, HostControlError> {
+    let stored = state
+        .publications
+        .get_mut(publication)
+        .ok_or_else(|| invalid("launch publication is unavailable"))?;
+    if !stored
+        .applied
+        .remove(&AppliedDefinitionOwner::Operation(operation.clone()))
+    {
+        return Err(invalid("launch input ownership is unavailable"));
+    }
+    let project = stored.request.project_id.clone();
+    Ok(mark_superseded_inputs(state, &project))
 }
 
 /// Same state replacement as Completed: a retained environment takes over the

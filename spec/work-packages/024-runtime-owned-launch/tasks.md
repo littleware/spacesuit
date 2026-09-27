@@ -208,8 +208,19 @@ endpoint/key metadata; the store test covers an interrupted backend/core save
 and rejects crossed keys. These are component results, not a running executor
 or proof that the full service sequence succeeds against Docker.
 
-Public dispatch, the server executor, full service execution and recovery,
-retry/cancel settlement, provider removal and abandoned launch-only cleanup remain.
+The server now dispatches one lifecycle worker with bounded owner-acknowledged
+journal/checkpoint messages. Engine and materialization work use that worker;
+health and publication metadata remain available, and native lifecycle claims
+cannot overlap it. A pre-effect failure releases its exact reservation and
+superseded input reference; possible effects retain ownership and uncertainty.
+Terminal failure survives reopen without immediate redispatch. Registration and
+completion commit executor-observed facts without engine I/O; an interrupted
+final write resumes metadata only, with expired completion retained as failure.
+The server tests exercise expired execution and a stalled acknowledged intent,
+not a successful real-engine launch or the public operation-status/cancel path.
+
+Public dispatch, full service execution and recovery, retry/cancel settlement,
+provider removal and abandoned launch-only cleanup remain.
 The state tests do not establish real provider readiness or runtime launch, and
 no installed rollout follows from them.
 

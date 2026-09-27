@@ -77,6 +77,142 @@ fn launch_effect(job: &RuntimeLaunchExecution, step: &str) -> JournalEvent {
     }
 }
 
+// C08 / I03 / I16: executor failures persist without automatic redispatch;
+// only proven absence releases reservation and applied inputs.
+#[test]
+fn c08_runtime_failure_preserves_effect_uncertainty_and_releases_only_absence() {
+    use spacesuit_core::runtime_control::RuntimeLaunchDisposition;
+    for phase in 0..3 {
+        let fixture = Fixture::new();
+        let quota = RuntimeControllerQuota {
+            max_environments: 1,
+            max_running_environments: 1,
+        };
+        let open = || RuntimeController::open(&fixture.0, id("runtime"), quota).unwrap();
+        let mut controller = open();
+        let mut definition = prepared_definition("project");
+        definition.project_quota = quota;
+        let (_, commit) = stage_definition(&mut controller, &definition, "initial", None, b"old");
+        controller.commit_project_publication(&commit).unwrap();
+        let request = runtime_create("create", 1);
+        let receipt = controller
+            .admit_runtime_launch(request.clone(), 100)
+            .unwrap();
+        let job = controller.next_runtime_launch_execution().unwrap().unwrap();
+        if phase != 0 {
+            controller
+                .checkpoint_runtime_launch(
+                    &receipt.operation_id,
+                    1,
+                    launch_checkpoint(RuntimeLaunchStage::InputsReady),
+                    101,
+                )
+                .unwrap();
+            controller
+                .append_runtime_launch_event(
+                    &receipt.operation_id,
+                    1,
+                    launch_effect(&job, "ensure"),
+                    102,
+                )
+                .unwrap();
+        }
+        if phase == 2 {
+            settle_effect(&mut controller, &job, "ensure", 103);
+            controller
+                .checkpoint_runtime_launch(
+                    &receipt.operation_id,
+                    1,
+                    launch_checkpoint(RuntimeLaunchStage::ResourcesReady),
+                    104,
+                )
+                .unwrap();
+        }
+        let (_, replacement) =
+            stage_definition(&mut controller, &definition, "replacement", Some(1), b"new");
+        controller.commit_project_publication(&replacement).unwrap();
+        let before = fixture.state();
+        assert_eq!(
+            controller.fail_runtime_launch(
+                &receipt.operation_id,
+                2,
+                RuntimeLaunchReason::RuntimeUnavailable
+            ),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        assert_eq!(fixture.state(), before);
+        let failed = controller
+            .fail_runtime_launch(
+                &receipt.operation_id,
+                1,
+                RuntimeLaunchReason::RuntimeUnavailable,
+            )
+            .unwrap();
+        assert_eq!(
+            failed.stage,
+            [
+                RuntimeLaunchStage::FailedNoEffect,
+                RuntimeLaunchStage::Uncertain,
+                RuntimeLaunchStage::FailedRetained
+            ][phase]
+        );
+        assert_eq!(
+            failed.disposition,
+            [
+                RuntimeLaunchDisposition::Absent,
+                RuntimeLaunchDisposition::Uncertain,
+                RuntimeLaunchDisposition::Retained
+            ][phase]
+        );
+        assert!(
+            controller
+                .next_runtime_launch_execution()
+                .unwrap()
+                .is_none()
+        );
+        drop(controller);
+        let mut controller = open();
+        assert_eq!(
+            controller.admit_runtime_launch(request, 105).unwrap(),
+            failed
+        );
+        assert_eq!(
+            controller
+                .fail_runtime_launch(
+                    &receipt.operation_id,
+                    1,
+                    RuntimeLaunchReason::RuntimeUnavailable
+                )
+                .unwrap(),
+            failed
+        );
+        assert!(
+            controller
+                .next_runtime_launch_execution()
+                .unwrap()
+                .is_none()
+        );
+        let mut another = runtime_create("another", 2);
+        another.definition_revision = 2;
+        if phase == 0 {
+            assert!(
+                job.inputs.load_definition().is_err(),
+                "superseded unreferenced input was collected"
+            );
+            controller.admit_runtime_launch(another, 106).unwrap();
+        } else {
+            assert!(
+                job.inputs.load_definition().is_ok(),
+                "uncertain/retained work keeps its exact input"
+            );
+            assert_eq!(
+                controller.admit_runtime_launch(another, 106),
+                Err(RuntimeLaunchReason::QuotaExceeded)
+            );
+        }
+    }
+}
+
 fn settle_effect(
     controller: &mut RuntimeController,
     job: &RuntimeLaunchExecution,
