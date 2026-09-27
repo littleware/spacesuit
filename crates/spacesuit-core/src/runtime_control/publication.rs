@@ -1969,28 +1969,72 @@ pub(super) fn publication_key_used(state: &DurableControllerState, key: &Id) -> 
 
 pub(super) fn validate_launch_publication(
     state: &DurableControllerState,
-    runtime: &Id,
-    project: &Id,
-    publication: &Id,
-    revision: u64,
-    operation: &Id,
+    launch: &super::launch::RuntimeLaunchRecord,
 ) -> Result<(), HostControlError> {
-    if state.publications.get(publication).is_some_and(|stored| {
-        stored.state == UploadState::Committed
-            && &stored.request.runtime_id == runtime
-            && &stored.request.project_id == project
-            && stored
-                .commit
-                .as_ref()
-                .is_some_and(|commit| commit.revision == revision)
-            && stored
-                .applied
-                .contains(&AppliedDefinitionOwner::Operation(operation.clone()))
-    }) {
+    let operation = AppliedDefinitionOwner::Operation(launch.receipt.operation_id.clone());
+    let completed = launch.receipt.stage == super::RuntimeLaunchStage::Completed;
+    let owner = if completed {
+        state
+            .environments
+            .contains_key(&launch.receipt.environment_id)
+            .then(|| AppliedDefinitionOwner::Environment(launch.receipt.environment_id.clone()))
+    } else {
+        Some(operation.clone())
+    };
+    if state
+        .publications
+        .get(&launch.publication_id)
+        .is_some_and(|stored| {
+            (if let Some(owner) = &owner {
+                stored.state == UploadState::Committed && stored.applied.contains(owner)
+            } else {
+                matches!(
+                    stored.state,
+                    UploadState::Committed | UploadState::Collecting | UploadState::Collected
+                )
+            }) && (!completed || !stored.applied.contains(&operation))
+                && stored.request.runtime_id == launch.request.runtime_id
+                && stored.request.project_id == launch.request.project_id
+                && stored
+                    .commit
+                    .as_ref()
+                    .is_some_and(|commit| commit.revision == launch.receipt.definition_revision)
+        })
+    {
         Ok(())
     } else {
         Err(invalid("runtime launch lost its exact applied definition"))
     }
+}
+
+/// Same state replacement as Completed: a retained environment takes over the
+/// input reference before the operation releases it. No filesystem cleanup here.
+pub(super) fn handoff_launch_publication(
+    state: &mut DurableControllerState,
+    publication: &Id,
+    operation: &Id,
+    environment: &Id,
+) -> Result<(), HostControlError> {
+    let stored = state
+        .publications
+        .get(publication)
+        .ok_or_else(|| invalid("launch publication is unavailable"))?;
+    let runtime = stored.request.runtime_id.clone();
+    let project = stored.request.project_id.clone();
+    retain_publication_in_state(
+        state,
+        &runtime,
+        &project,
+        publication,
+        AppliedDefinitionOwner::Environment(environment.clone()),
+    )?;
+    state
+        .publications
+        .get_mut(publication)
+        .expect("publication retained")
+        .applied
+        .remove(&AppliedDefinitionOwner::Operation(operation.clone()));
+    Ok(())
 }
 
 fn invalid(message: &str) -> HostControlError {

@@ -168,12 +168,19 @@ selects the exact retained publication for execution without moving Controller
 state; payload integrity is checked on the reading thread. These are execution
 seams, not a running Controller executor or public lifecycle dispatch.
 
-This is admission only: no public runtime-launch dispatch, executor, checkpoints,
-retry/cancel execution, provider launch or removal has been wired yet. The new
-records currently accept only the admitted stage. These remaining steps must
-use the shared lifecycle with owner-committed effects, including applied-reference
-handoff/release and abandoned launch-only cleanup. No runtime readiness claim or
-installed rollout follows from these tests.
+The owner now selects an immutable execution snapshot, admits exact scoped
+effect identities into its bounded journal, and saves sequential input/resource/
+service checkpoints. A deadline fences new effects while allowing outstanding
+observations to be recorded. Checkpoints cannot skip stages or pass an unsettled
+effect. Completion requires the exact registered running environment and hands
+its input reference from operation to environment atomically. Reopening preserves
+unfinished runtime intents for inspection, instead of applying native receipt
+recovery. Synthetic backend tests cover these transitions and a quota of one.
+
+Public dispatch, the production executor/backend checkpoint payloads, retry/cancel
+settlement, provider launch/removal and abandoned launch-only cleanup remain.
+The state tests do not establish real provider readiness or runtime launch, and
+no installed rollout follows from them.
 
 - Depends on: [T003]
 - Impacts:

@@ -28,9 +28,9 @@ pub use definition::{
     PreparedRuntimeProjection,
 };
 pub use launch::{
-    CreateRuntimeOperation, CreateRuntimeRequest, RuntimeLaunchDisposition, RuntimeLaunchOperation,
-    RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchStage, RuntimeSessionEndpoint,
-    RuntimeSessionKind,
+    CreateRuntimeOperation, CreateRuntimeRequest, RuntimeLaunchCheckpoint,
+    RuntimeLaunchDisposition, RuntimeLaunchExecution, RuntimeLaunchOperation, RuntimeLaunchReason,
+    RuntimeLaunchReceipt, RuntimeLaunchStage, RuntimeSessionEndpoint, RuntimeSessionKind,
 };
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, AppliedDefinitionOwner,

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use spacesuit_core::{
     configuration::{ConfigurationDocument, Digest, RuntimeConfiguration, TargetAccess},
-    host_control::{Id, OwnershipProof},
+    host_control::{Id, JournalEvent, OwnershipProof, ProviderDisposition, TerminalDisposition},
     projections::{
         RuntimeInputKind, RuntimeInputReference, RuntimeLiveBinding, SecretBytes,
         configured_authentication_intent, projection_target_claims,
@@ -15,8 +15,9 @@ use spacesuit_core::{
         PreparedProjectDefinition, PublicationChunk, PublicationMode, PublicationObject,
         PublicationObjectKind, PublicationOutcome, PublicationReceipt,
         RegisteredEnvironmentProfile, RuntimeController, RuntimeControllerQuota,
-        RuntimeControllerRemoteRequest, RuntimeEnvironmentRecord, RuntimeLaunchOperation,
-        RuntimeLaunchReason, RuntimeLaunchStage, UnregisterProjectOperation,
+        RuntimeControllerRemoteRequest, RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint,
+        RuntimeLaunchExecution, RuntimeLaunchOperation, RuntimeLaunchReason, RuntimeLaunchStage,
+        RuntimeSessionEndpoint, RuntimeSessionKind, UnregisterProjectOperation,
         UnregisterProjectRequest, WritePublicationOperation,
     },
 };
@@ -48,6 +49,420 @@ fn runtime_create(key: &str, session: u8) -> CreateRuntimeRequest {
         source_ref: None,
         session_public_key: format!("ssh-ed25519 {}", STANDARD.encode(bytes)),
     }
+}
+
+fn launch_checkpoint(stage: RuntimeLaunchStage) -> RuntimeLaunchCheckpoint {
+    RuntimeLaunchCheckpoint {
+        stage,
+        backend_state_digest: Digest::of_text(&format!("checkpoint-{stage:?}")),
+        session_endpoint: matches!(
+            stage,
+            RuntimeLaunchStage::ServicesReady | RuntimeLaunchStage::Completed
+        )
+        .then(|| RuntimeSessionEndpoint {
+            kind: RuntimeSessionKind::DockerPrivateSession,
+            container_id: id("owned-container"),
+            network_id: id("owned-network"),
+            port: 22,
+            host_public_key: runtime_create("host-key", 90).session_public_key,
+        }),
+    }
+}
+
+fn launch_effect(job: &RuntimeLaunchExecution, step: &str) -> JournalEvent {
+    JournalEvent::Intent {
+        operation_id: job.effect_id(step).unwrap(),
+        idempotency_key: job.effect_id(&format!("{step}-key")).unwrap(),
+        intent_digest: Digest::of_text(step),
+    }
+}
+
+fn settle_effect(
+    controller: &mut RuntimeController,
+    job: &RuntimeLaunchExecution,
+    step: &str,
+    now: u64,
+) {
+    for event in [
+        JournalEvent::ProviderObserved {
+            operation_id: job.effect_id(step).unwrap(),
+            disposition: ProviderDisposition::Succeeded,
+            receipt_digest: Some(Digest::of_text(step)),
+        },
+        JournalEvent::Terminal {
+            operation_id: job.effect_id(step).unwrap(),
+            disposition: TerminalDisposition::Succeeded,
+        },
+    ] {
+        controller
+            .append_runtime_launch_event(&job.receipt.operation_id, job.receipt.attempt, event, now)
+            .unwrap();
+    }
+}
+
+// TC-CON-HOST-CONTROL-003 C08; TC-INT-HOST-CONTROL-001 I03/I16:
+// checkpoints survive restart and hand input ownership to the exact environment.
+// Backend observations here are synthetic; live provider execution remains separate.
+#[test]
+fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
+    let fixture = Fixture::new();
+    let quota = RuntimeControllerQuota {
+        max_environments: 1,
+        max_running_environments: 1,
+    };
+    let open = || RuntimeController::open(&fixture.0, id("runtime"), quota).unwrap();
+    let mut controller = open();
+    let mut definition = prepared_definition("project");
+    definition.project_quota = quota;
+    let (publication, commit) =
+        stage_definition(&mut controller, &definition, "publish", None, b"old");
+    controller.commit_project_publication(&commit).unwrap();
+    let request = runtime_create("create", 1);
+    let admitted = controller
+        .admit_runtime_launch(request.clone(), 1_000)
+        .unwrap();
+    let job = controller.next_runtime_launch_execution().unwrap().unwrap();
+    assert_eq!(job.receipt, admitted);
+    assert!(!job.effects_started);
+    assert!(job.journal.is_empty());
+    assert_eq!(
+        controller.checkpoint_runtime_launch(
+            &admitted.operation_id,
+            1,
+            launch_checkpoint(RuntimeLaunchStage::ResourcesReady),
+            2_000
+        ),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    for (stage, step) in [
+        (RuntimeLaunchStage::InputsReady, "inputs"),
+        (RuntimeLaunchStage::ResourcesReady, "resources"),
+        (RuntimeLaunchStage::ServicesReady, "services"),
+    ] {
+        controller
+            .append_runtime_launch_event(
+                &admitted.operation_id,
+                1,
+                launch_effect(&job, step),
+                2_000,
+            )
+            .unwrap();
+        assert_eq!(
+            controller.checkpoint_runtime_launch(
+                &admitted.operation_id,
+                1,
+                launch_checkpoint(stage),
+                2_000
+            ),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        settle_effect(&mut controller, &job, step, 2_000);
+        let checkpoint = launch_checkpoint(stage);
+        let receipt = controller
+            .checkpoint_runtime_launch(&admitted.operation_id, 1, checkpoint.clone(), 2_000)
+            .unwrap();
+        drop(controller);
+        controller = open();
+        let resumed = controller.next_runtime_launch_execution().unwrap().unwrap();
+        assert_eq!(resumed.receipt, receipt);
+        assert_eq!(resumed.checkpoint, Some(checkpoint.clone()));
+        assert!(resumed.effects_started);
+        let before = fixture.state();
+        assert_eq!(
+            controller
+                .checkpoint_runtime_launch(&admitted.operation_id, 1, checkpoint, 2_001)
+                .unwrap(),
+            receipt
+        );
+        assert_eq!(fixture.state(), before);
+    }
+    assert_eq!(
+        controller.checkpoint_runtime_launch(
+            &admitted.operation_id,
+            1,
+            launch_checkpoint(RuntimeLaunchStage::Completed),
+            2_000
+        ),
+        Err(RuntimeLaunchReason::OwnershipMismatch)
+    );
+    controller
+        .register_imported_environment(
+            RegisteredEnvironmentProfile {
+                contract_version: "3.0.0".into(),
+                profile_id: id("launch-profile"),
+                runtime_id: id("runtime"),
+                project_id: id("project"),
+                generation: 1,
+                backend_kind: id("fixture"),
+                realization_digest: Digest::of_text("fixture"),
+                project_quota: definition.project_quota,
+            },
+            RuntimeEnvironmentRecord {
+                runtime_id: id("runtime"),
+                project_id: id("project"),
+                environment_id: admitted.environment_id.clone(),
+                profile_id: id("launch-profile"),
+                profile_generation: 1,
+                environment_generation: 1,
+                app_server_process_generation: 1,
+                running: true,
+                restart_supported: true,
+                retained_workspace: true,
+                retained_codex_home: true,
+                ownership: OwnershipProof {
+                    owner_id: id("project"),
+                    resource_id: id("owned-container"),
+                    provider_id: id("fixture"),
+                    creation_nonce: id("nonce"),
+                    receipt_digest: Digest::of_text("fixture"),
+                },
+            },
+        )
+        .unwrap();
+    let mut crossed = launch_checkpoint(RuntimeLaunchStage::Completed);
+    crossed.session_endpoint.as_mut().unwrap().container_id = id("foreign-container");
+    assert_eq!(
+        controller.checkpoint_runtime_launch(&admitted.operation_id, 1, crossed, 2_000),
+        Err(RuntimeLaunchReason::OwnershipMismatch)
+    );
+    assert_eq!(
+        controller.checkpoint_runtime_launch(
+            &admitted.operation_id,
+            1,
+            launch_checkpoint(RuntimeLaunchStage::Completed),
+            job.deadline_ms
+        ),
+        Err(RuntimeLaunchReason::RuntimeUnavailable)
+    );
+    let completed = controller
+        .checkpoint_runtime_launch(
+            &admitted.operation_id,
+            1,
+            launch_checkpoint(RuntimeLaunchStage::Completed),
+            3_000,
+        )
+        .unwrap();
+    assert_eq!(completed.stage, RuntimeLaunchStage::Completed);
+    assert!(
+        controller
+            .next_runtime_launch_execution()
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        controller.admit_runtime_launch(request, 3_000).unwrap(),
+        completed
+    );
+    let (_, replacement) =
+        stage_definition(&mut controller, &definition, "replacement", Some(1), b"new");
+    controller.commit_project_publication(&replacement).unwrap();
+    assert!(fixture.directory(&publication).exists());
+    assert!(
+        controller
+            .release_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &publication.publication_id,
+                &AppliedDefinitionOwner::Environment(admitted.environment_id.clone())
+            )
+            .is_err()
+    );
+    controller
+        .unregister_imported_environment(
+            &id("runtime"),
+            &id("project"),
+            &admitted.environment_id,
+            &id("launch-profile"),
+            1,
+            1,
+        )
+        .unwrap();
+    assert!(!fixture.directory(&publication).exists());
+    drop(controller);
+    let mut controller = open();
+    assert_eq!(
+        controller
+            .runtime_launch_status(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("observe")
+            )
+            .unwrap()
+            .stage,
+        RuntimeLaunchStage::Completed
+    );
+    let mut next = runtime_create("again", 2);
+    next.definition_revision = 2;
+    assert!(controller.admit_runtime_launch(next, 4_000).is_ok());
+}
+
+// C08/I03/I04: stale/crossed executor events, pending effects and deadlines do
+// not authorize new work; completed observations still persist after a deadline.
+#[test]
+fn c08_runtime_effect_admission_fences_scope_deadline_and_pending_effects() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (_, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "publish",
+        None,
+        b"input",
+    );
+    controller.commit_project_publication(&commit).unwrap();
+    let receipt = controller
+        .admit_runtime_launch(runtime_create("create", 1), 1_000)
+        .unwrap();
+    let job = controller
+        .runtime_launch_execution(&receipt.operation_id)
+        .unwrap();
+    let before = fixture.state();
+    let intent = launch_effect(&job, "create");
+    assert_eq!(
+        controller.append_runtime_launch_event(&receipt.operation_id, 2, intent.clone(), 1_000),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    assert_eq!(
+        controller.append_runtime_launch_event(
+            &receipt.operation_id,
+            1,
+            JournalEvent::Intent {
+                operation_id: id("foreign"),
+                idempotency_key: id("foreign-key"),
+                intent_digest: Digest::of_text("foreign")
+            },
+            1_000
+        ),
+        Err(RuntimeLaunchReason::OwnershipMismatch)
+    );
+    assert_eq!(
+        controller.append_runtime_launch_event(
+            &receipt.operation_id,
+            1,
+            intent.clone(),
+            job.deadline_ms
+        ),
+        Err(RuntimeLaunchReason::RuntimeUnavailable)
+    );
+    assert_eq!(fixture.state(), before);
+    controller
+        .append_runtime_launch_event(&receipt.operation_id, 1, intent.clone(), 2_000)
+        .unwrap();
+    assert_eq!(
+        controller.append_runtime_launch_event(
+            &receipt.operation_id,
+            1,
+            launch_effect(&job, "start"),
+            2_000
+        ),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    let mut changed = intent;
+    if let JournalEvent::Intent { intent_digest, .. } = &mut changed {
+        *intent_digest = Digest::of_text("changed");
+    }
+    assert_eq!(
+        controller.append_runtime_launch_event(&receipt.operation_id, 1, changed, 2_000),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    drop(controller);
+    let mut controller = fixture.open();
+    let resumed = controller
+        .runtime_launch_execution(&receipt.operation_id)
+        .unwrap();
+    assert!(resumed.effects_started);
+    assert_eq!(resumed.journal.len(), 1);
+    settle_effect(&mut controller, &job, "create", job.deadline_ms);
+    assert_eq!(
+        controller.append_runtime_launch_event(
+            &receipt.operation_id,
+            1,
+            launch_effect(&job, "start"),
+            job.deadline_ms
+        ),
+        Err(RuntimeLaunchReason::RuntimeUnavailable)
+    );
+    let resumed = controller
+        .runtime_launch_execution(&receipt.operation_id)
+        .unwrap();
+    assert_eq!(resumed.journal.len(), 3);
+    let last = resumed.journal.last().unwrap();
+    assert_eq!(
+        controller
+            .append_runtime_launch_event(
+                &receipt.operation_id,
+                1,
+                last.event.clone(),
+                job.deadline_ms
+            )
+            .unwrap(),
+        *last
+    );
+    assert_eq!(
+        controller
+            .runtime_launch_execution(&receipt.operation_id)
+            .unwrap()
+            .journal
+            .len(),
+        3
+    );
+}
+
+// C08/I03: failure to persist the pre-effect reservation never writes an intent.
+#[test]
+fn c08_failed_effect_reservation_does_not_authorize_or_journal_work() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (_, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "publish",
+        None,
+        b"input",
+    );
+    controller.commit_project_publication(&commit).unwrap();
+    let receipt = controller
+        .admit_runtime_launch(runtime_create("create", 1), 1_000)
+        .unwrap();
+    let job = controller
+        .runtime_launch_execution(&receipt.operation_id)
+        .unwrap();
+    let before = fixture.state();
+    let fault = fixture.0.join("controller-state.json.new");
+    fs::create_dir(&fault).unwrap();
+    assert_eq!(
+        controller.append_runtime_launch_event(
+            &receipt.operation_id,
+            1,
+            launch_effect(&job, "create"),
+            2_000
+        ),
+        Err(RuntimeLaunchReason::RuntimeUnavailable)
+    );
+    assert_eq!(fixture.state(), before);
+    let snapshot = controller
+        .runtime_launch_execution(&receipt.operation_id)
+        .unwrap();
+    assert!(!snapshot.effects_started);
+    assert!(snapshot.journal.is_empty());
+    fs::remove_dir(fault).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    controller
+        .append_runtime_launch_event(
+            &receipt.operation_id,
+            1,
+            launch_effect(&job, "create"),
+            2_000,
+        )
+        .unwrap();
+    assert!(
+        controller
+            .runtime_launch_execution(&receipt.operation_id)
+            .unwrap()
+            .effects_started
+    );
 }
 
 // TC-CON-HOST-CONTROL-003 C03/C08/C09 and TC-SEC-HOST-CONTROL-001 S09:

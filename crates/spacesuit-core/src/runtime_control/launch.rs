@@ -1,13 +1,13 @@
 //! Runtime-owned launch admission. Only the Controller owner mutates this state;
 //! provider effects and their checkpoints are separate from public requests.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     configuration::Digest,
     environment::{EnvironmentInstanceId, derive_environment_id},
-    host_control::{HostControlError, Id},
+    host_control::{HostControlError, Id, JournalEvent, JournalRecord},
     workspace::WorkspaceRef,
 };
 
@@ -172,6 +172,52 @@ fn valid_key(key: &str) -> bool {
         && normalize_ed25519_public_key(key.as_bytes()).as_deref() == Some(key)
 }
 
+/// Private checkpoint binding to state already committed by the backend owner.
+/// Actual provider handles remain in the existing provider store.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeLaunchCheckpoint {
+    pub stage: RuntimeLaunchStage,
+    pub backend_state_digest: Digest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_endpoint: Option<RuntimeSessionEndpoint>,
+}
+
+impl RuntimeLaunchCheckpoint {
+    fn validate(&self) -> Result<(), RuntimeLaunchReason> {
+        use RuntimeLaunchStage::*;
+        let endpoint_required = matches!(self.stage, ServicesReady | Completed);
+        if !matches!(
+            self.stage,
+            InputsReady | ResourcesReady | ServicesReady | Completed
+        ) || endpoint_required != self.session_endpoint.is_some()
+            || self.session_endpoint.as_ref().is_some_and(|endpoint| {
+                endpoint.port == 0
+                    || !valid_key(&endpoint.host_public_key)
+                    || Id::new(endpoint.container_id.as_str()).is_err()
+                    || Id::new(endpoint.network_id.as_str()).is_err()
+            })
+        {
+            return Err(RuntimeLaunchReason::OperationConflict);
+        }
+        Ok(())
+    }
+}
+
+/// One execution snapshot selected by the state owner. This is not a public
+/// request or a store handle. The server dispatches at most one at a time.
+#[derive(Debug)]
+pub struct RuntimeLaunchExecution {
+    pub request: CreateRuntimeRequest,
+    pub receipt: RuntimeLaunchReceipt,
+    pub environment_instance_id: EnvironmentInstanceId,
+    pub deadline_ms: u64,
+    pub checkpoint: Option<RuntimeLaunchCheckpoint>,
+    pub effects_started: bool,
+    pub inputs: super::PreparedProjectInputReader,
+    pub journal: Vec<JournalRecord>,
+}
+
 /// One accepted creation, kept in the existing protected Controller state.
 /// The publication reference, request and allocation are saved atomically.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -184,9 +230,253 @@ pub(super) struct RuntimeLaunchRecord {
     pub admitted_at_ms: u64,
     pub deadline_ms: u64,
     pub receipt: RuntimeLaunchReceipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<RuntimeLaunchCheckpoint>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub effects_started: bool,
 }
 
 impl RuntimeController {
+    /// Select the oldest unfinished creation. Dispatch remains serialized by
+    /// the server; selecting a snapshot neither reads payloads nor starts work.
+    pub fn next_runtime_launch_execution(
+        &self,
+    ) -> Result<Option<RuntimeLaunchExecution>, RuntimeLaunchReason> {
+        self.state
+            .runtime_launches
+            .values()
+            .filter(|record| record.requires_executor())
+            .min_by_key(|record| (record.admitted_at_ms, &record.receipt.operation_id))
+            .map(|record| self.runtime_launch_execution(&record.receipt.operation_id))
+            .transpose()
+    }
+
+    pub fn runtime_launch_execution(
+        &self,
+        operation: &Id,
+    ) -> Result<RuntimeLaunchExecution, RuntimeLaunchReason> {
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| record.requires_executor())
+            .ok_or(RuntimeLaunchReason::OperationConflict)?;
+        let prefix = effect_prefix(operation, record.receipt.attempt);
+        Ok(RuntimeLaunchExecution {
+            request: record.request.clone(),
+            receipt: record.receipt.clone(),
+            environment_instance_id: record.environment_instance_id.clone(),
+            deadline_ms: record.deadline_ms,
+            checkpoint: record.checkpoint.clone(),
+            effects_started: record.effects_started,
+            inputs: self.runtime_launch_input_reader(operation)?,
+            journal: self
+                .store
+                .journal_records()
+                .iter()
+                .filter(|record| event_operation(&record.event).as_str().starts_with(&prefix))
+                .cloned()
+                .collect(),
+        })
+    }
+
+    /// Owner-only acknowledgement of one execution event. Deadlines and cancel
+    /// fence new effects; observations of an already admitted effect still save.
+    /// The provider never receives a writable Controller store.
+    pub fn append_runtime_launch_event(
+        &mut self,
+        operation: &Id,
+        attempt: u8,
+        event: JournalEvent,
+        now_ms: u64,
+    ) -> Result<JournalRecord, RuntimeLaunchReason> {
+        use RuntimeLaunchReason::*;
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| record.receipt.attempt == attempt && record.requires_executor())
+            .ok_or(OperationConflict)?;
+        let effect = event_operation(&event);
+        if !effect
+            .as_str()
+            .starts_with(&effect_prefix(operation, attempt))
+            || Id::new(effect.as_str()).is_err()
+            || matches!(event, JournalEvent::AdmissionNonceConsumed { .. })
+        {
+            return Err(OwnershipMismatch);
+        }
+        let prior = self
+            .store
+            .journal_records()
+            .iter()
+            .rev()
+            .find(|record| event_operation(&record.event) == effect);
+        if let JournalEvent::Intent {
+            idempotency_key,
+            intent_digest,
+            ..
+        } = &event
+        {
+            if record.receipt.cancellation_requested {
+                return Err(OperationConflict);
+            }
+            if now_ms >= record.deadline_ms {
+                return Err(RuntimeUnavailable);
+            }
+            if self
+                .unsettled_launch_effects(operation, attempt)
+                .iter()
+                .any(|pending| *pending != effect)
+            {
+                return Err(OperationConflict);
+            }
+            if Id::new(idempotency_key.as_str()).is_err()
+                || !idempotency_key.as_str().starts_with(&effect_prefix(operation, attempt))
+                || self.store.journal_records().iter().any(|record| {
+                    matches!(&record.event, JournalEvent::Intent {
+                        operation_id, idempotency_key: recorded_key, intent_digest: recorded_digest,
+                    } if (operation_id == effect && (recorded_key != idempotency_key || recorded_digest != intent_digest))
+                        || (recorded_key == idempotency_key && operation_id != effect))
+                })
+            {
+                return Err(OperationConflict);
+            }
+        } else {
+            let allowed = matches!(
+                (&event, prior.map(|record| &record.event)),
+                (
+                    JournalEvent::ProviderObserved { .. },
+                    Some(JournalEvent::Intent { .. })
+                ) | (
+                    JournalEvent::Terminal { .. },
+                    Some(JournalEvent::Intent { .. } | JournalEvent::ProviderObserved { .. }),
+                )
+            );
+            if prior.is_some_and(|record| record.event == event) {
+                return Ok(prior.expect("matching prior event").clone());
+            }
+            if !allowed {
+                return Err(OperationConflict);
+            }
+        }
+        if matches!(event, JournalEvent::Intent { .. }) && !record.effects_started {
+            let mut next = self.state.clone();
+            next.runtime_launches
+                .get_mut(operation)
+                .expect("launch selected")
+                .effects_started = true;
+            self.store.save(&next).map_err(|_| RuntimeUnavailable)?;
+            self.state = next;
+        }
+        self.store
+            .append_record(event)
+            .map_err(|_| RuntimeUnavailable)
+    }
+
+    /// The backend owner first persists the exact source/resources/service data
+    /// identified by this digest. Advancing this small record is the final step;
+    /// a crash between stores reconciles the backend checkpoint on reopening.
+    pub fn checkpoint_runtime_launch(
+        &mut self,
+        operation: &Id,
+        attempt: u8,
+        checkpoint: RuntimeLaunchCheckpoint,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        use RuntimeLaunchReason::*;
+        use RuntimeLaunchStage::*;
+        checkpoint.validate()?;
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| record.receipt.attempt == attempt)
+            .ok_or(OperationConflict)?;
+        if record.checkpoint.as_ref() == Some(&checkpoint) {
+            return Ok(record.receipt.clone());
+        }
+        if record.receipt.cancellation_requested
+            || !self.unsettled_launch_effects(operation, attempt).is_empty()
+            || !matches!(
+                (record.receipt.stage, checkpoint.stage),
+                (Admitted, InputsReady)
+                    | (InputsReady, ResourcesReady)
+                    | (ResourcesReady, ServicesReady)
+                    | (ServicesReady, Completed)
+            )
+            || (checkpoint.stage != InputsReady && !record.effects_started)
+        {
+            return Err(OperationConflict);
+        }
+        if checkpoint.stage == Completed {
+            if now_ms >= record.deadline_ms {
+                return Err(RuntimeUnavailable);
+            }
+            let endpoint = checkpoint
+                .session_endpoint
+                .as_ref()
+                .expect("checkpoint validated");
+            if record.receipt.session_endpoint.as_ref() != Some(endpoint)
+                || self
+                    .state
+                    .environments
+                    .get(&record.receipt.environment_id)
+                    .is_none_or(|environment| {
+                        environment.project_id != record.request.project_id
+                            || !environment.running
+                            || environment.ownership.resource_id != endpoint.container_id
+                    })
+            {
+                return Err(OwnershipMismatch);
+            }
+        }
+        let mut next = self.state.clone();
+        let next_record = next
+            .runtime_launches
+            .get_mut(operation)
+            .expect("launch selected");
+        next_record.receipt.stage = checkpoint.stage;
+        next_record.receipt.disposition =
+            if matches!(checkpoint.stage, ResourcesReady | ServicesReady | Completed) {
+                RuntimeLaunchDisposition::Retained
+            } else {
+                RuntimeLaunchDisposition::Reserved
+            };
+        next_record.receipt.session_endpoint = checkpoint.session_endpoint.clone();
+        next_record.checkpoint = Some(checkpoint);
+        let receipt = next_record.receipt.clone();
+        if receipt.stage == Completed {
+            super::publication::handoff_launch_publication(
+                &mut next,
+                &record.publication_id,
+                operation,
+                &receipt.environment_id,
+            )
+            .map_err(|_| InputUnavailable)?;
+        }
+        self.store.save(&next).map_err(|_| RuntimeUnavailable)?;
+        self.state = next;
+        Ok(receipt)
+    }
+
+    fn unsettled_launch_effects(&self, operation: &Id, attempt: u8) -> Vec<&Id> {
+        let prefix = effect_prefix(operation, attempt);
+        let mut latest = BTreeMap::new();
+        for record in self.store.journal_records() {
+            let effect = event_operation(&record.event);
+            if effect.as_str().starts_with(&prefix) {
+                latest.insert(effect, &record.event);
+            }
+        }
+        latest
+            .into_iter()
+            .filter_map(|(id, event)| {
+                (!matches!(event, JournalEvent::Terminal { .. })).then_some(id)
+            })
+            .collect()
+    }
+
     /// Select immutable execution input authority without reading payload files.
     /// The durable launch reservation retains this exact publication while the
     /// executor is active; this handle cannot mutate Controller state.
@@ -347,6 +637,8 @@ impl RuntimeController {
                 admitted_at_ms: now_ms,
                 deadline_ms,
                 receipt: receipt.clone(),
+                checkpoint: None,
+                effects_started: false,
             },
         );
         // A failed replacement can have committed. The existing store prevents
@@ -385,7 +677,59 @@ impl RuntimeController {
 impl RuntimeLaunchRecord {
     pub(super) fn reserves(&self) -> bool {
         self.receipt.disposition != RuntimeLaunchDisposition::Absent
+            && self.receipt.stage != RuntimeLaunchStage::Completed
     }
+
+    fn requires_executor(&self) -> bool {
+        matches!(
+            self.receipt.stage,
+            RuntimeLaunchStage::Admitted
+                | RuntimeLaunchStage::InputsReady
+                | RuntimeLaunchStage::ResourcesReady
+                | RuntimeLaunchStage::ServicesReady
+        )
+    }
+}
+
+impl RuntimeLaunchExecution {
+    pub fn effect_id(&self, step: &str) -> Result<Id, HostControlError> {
+        Id::new(format!(
+            "{}{step}",
+            effect_prefix(&self.receipt.operation_id, self.receipt.attempt)
+        ))
+    }
+}
+
+fn effect_prefix(operation: &Id, attempt: u8) -> String {
+    format!("{operation}-{attempt}-")
+}
+
+fn event_operation(event: &JournalEvent) -> &Id {
+    match event {
+        JournalEvent::Intent { operation_id, .. }
+        | JournalEvent::ProviderObserved { operation_id, .. }
+        | JournalEvent::Terminal { operation_id, .. }
+        | JournalEvent::AdmissionNonceConsumed { operation_id, .. } => operation_id,
+    }
+}
+
+pub(super) fn owns_journal_tail(state: &DurableControllerState, event: &JournalEvent) -> bool {
+    if matches!(event, JournalEvent::AdmissionNonceConsumed { .. }) {
+        return false;
+    }
+    state.runtime_launches.values().any(|record| {
+        let prefix = effect_prefix(&record.receipt.operation_id, record.receipt.attempt);
+        record.effects_started
+            && event_operation(event).as_str().starts_with(&prefix)
+            && match event {
+                JournalEvent::Intent {
+                    idempotency_key, ..
+                } => record.requires_executor() && idempotency_key.as_str().starts_with(&prefix),
+                JournalEvent::ProviderObserved { .. } => record.requires_executor(),
+                JournalEvent::Terminal { .. } => true,
+                JournalEvent::AdmissionNonceConsumed { .. } => false,
+            }
+    })
 }
 
 fn check_admission_quota(
@@ -480,25 +824,16 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             || state.pending.as_ref().is_some_and(|pending| {
                 pending.request.idempotency_key == record.request.idempotency_key
             })
-            || receipt.stage != RuntimeLaunchStage::Admitted
+            || !valid_progress(record)
             || receipt.operation != RuntimeLaunchOperation::CreateRuntimeEnvironment
             || receipt.attempt != 1
             || receipt.cancellation_requested
             || receipt.retryable
-            || receipt.disposition != RuntimeLaunchDisposition::Reserved
             || receipt.reason.is_some()
-            || receipt.session_endpoint.is_some()
         {
             return Err(invalid());
         }
-        super::publication::validate_launch_publication(
-            state,
-            &record.request.runtime_id,
-            &record.request.project_id,
-            &record.publication_id,
-            receipt.definition_revision,
-            operation,
-        )?;
+        super::publication::validate_launch_publication(state, record)?;
     }
     let reservations = state
         .runtime_launches
@@ -506,18 +841,41 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
         .filter(|record| record.reserves())
         .count();
     if reservations > MAX_QUEUE
-        || state.environments.len() + reservations + usize::from(state.fresh_pending.is_some())
+        || state.environments.len()
+            + state.reserved_runtime_environments(None)
+            + usize::from(state.fresh_pending.is_some())
             > state.installation_quota.max_environments as usize
         || state
             .environments
             .values()
             .filter(|env| env.running)
             .count()
-            + reservations
+            + state.reserved_runtime_environments(None)
             + usize::from(state.fresh_pending.is_some())
             > state.installation_quota.max_running_environments as usize
     {
         return Err(invalid());
     }
     Ok(())
+}
+
+fn valid_progress(record: &RuntimeLaunchRecord) -> bool {
+    use RuntimeLaunchStage::*;
+    let receipt = &record.receipt;
+    let disposition = match receipt.stage {
+        Admitted | InputsReady => RuntimeLaunchDisposition::Reserved,
+        ResourcesReady | ServicesReady | Completed if record.effects_started => {
+            RuntimeLaunchDisposition::Retained
+        }
+        _ => return false,
+    };
+    receipt.disposition == disposition
+        && match &record.checkpoint {
+            None => receipt.stage == Admitted && receipt.session_endpoint.is_none(),
+            Some(checkpoint) => {
+                checkpoint.validate().is_ok()
+                    && checkpoint.stage == receipt.stage
+                    && checkpoint.session_endpoint == receipt.session_endpoint
+            }
+        }
 }

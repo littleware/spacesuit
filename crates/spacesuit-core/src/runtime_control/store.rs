@@ -12,7 +12,7 @@ use crate::{
     configuration::Digest,
     host_control::{
         ErrorCategory, HostControlError, HostControlErrorCode, Id, Journal, JournalEvent,
-        ProviderDisposition, TerminalDisposition,
+        JournalRecord, ProviderDisposition, TerminalDisposition,
     },
 };
 
@@ -620,11 +620,31 @@ impl RuntimeControllerStore {
     }
 
     pub fn append(&mut self, event: JournalEvent) -> Result<(), HostControlError> {
+        self.append_record(event).map(|_| ())
+    }
+
+    pub(super) fn journal_records(&self) -> &[JournalRecord] {
+        self.journal.records()
+    }
+
+    pub(super) fn append_record(
+        &mut self,
+        event: JournalEvent,
+    ) -> Result<JournalRecord, HostControlError> {
         self.ensure_writable()?;
         self.ensure_append_capacity(1)?;
-        self.journal
-            .append(jiff::Timestamp::now().to_string(), event)?;
-        Ok(())
+        match self
+            .journal
+            .append(jiff::Timestamp::now().to_string(), event)
+        {
+            Ok(record) => Ok(record.clone()),
+            Err(error) => {
+                // A short write or failed sync may already have changed the
+                // journal. Do not append from its stale in-memory tail again.
+                self.requires_reopen.set(true);
+                Err(error)
+            }
+        }
     }
 
     pub fn ensure_append_capacity(&self, additional: usize) -> Result<(), HostControlError> {
@@ -763,6 +783,18 @@ impl RuntimeControllerStore {
                 | MutationJournalProgress::ProviderObserved { .. } => Ok(()),
                 MutationJournalProgress::Terminal => Err(journal_state_mismatch()),
             };
+        }
+
+        if self
+            .journal
+            .records()
+            .last()
+            .is_some_and(|record| super::launch::owns_journal_tail(state, &record.event))
+        {
+            // Runtime creation has durable identity before the effect but may
+            // have no final provider record yet. Preserve that uncertainty for
+            // its executor to inspect; native receipt synthesis does not apply.
+            return Ok(());
         }
 
         if let Some(JournalEvent::Intent {

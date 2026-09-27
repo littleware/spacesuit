@@ -12,6 +12,9 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_effect_admission_fences_scope_deadline_and_pending_effects
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_failed_effect_reservation_does_not_authorize_or_journal_work
   - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i03_owner_acknowledgement_orders_effects_and_retains_uncertainty
   - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i03_missing_owner_acknowledgement_is_bounded_and_stops_execution
   - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i04_owner_can_cancel_the_next_effect_while_provider_is_stalled
@@ -57,6 +60,14 @@ input-reader fixture retains its original publication across replacement and
 rechecks payload integrity without borrowing mutable Controller state. These
 cover the execution boundary only; full Controller status/cancel, process-kill
 recovery, resource checkpoints and migration remain unverified.
+
+Core checkpoint tests now reopen at each successful phase, preserve an unfinished
+intent after restart, fence crossed/stale/deadline-expired effects, reject progress
+past an unsettled effect, and prevent a failed state write from releasing an
+intent. Synthetic completion requires exact running environment ownership and
+atomically transfers its input reference; deletion then collects only superseded
+inputs and frees a quota of one. Real backend checkpoint payloads, provider
+inspection and process-kill recovery remain separate required evidence.
 
 The I16 private unregister fixtures check three input publication/removal cycles,
 immutable replay after re-registration, failure before intent persistence,

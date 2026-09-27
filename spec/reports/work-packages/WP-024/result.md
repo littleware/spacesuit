@@ -29,6 +29,46 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 durable progress, tested as amendments to `ac67e8d`: the Controller now
+selects an immutable execution snapshot, records attempt-scoped effect intents
+through its bounded journal, and saves sequential input/resource/service
+checkpoints. A deadline prevents new effects while preserving observations from
+work already started. Checkpoints cannot pass an unsettled effect. Completion
+requires the exact registered running environment and atomically transfers the
+retained input reference from the operation to that environment.
+
+Three new contract tests reopen each stage, reject skipped/crossed checkpoints,
+exercise a quota of one, inject failed state persistence before an intent,
+preserve uncertain effects across restart, and prove reference collection after
+environment deletion without losing the historical receipt. These use synthetic
+backend observations; they do not prove real container launch or readiness.
+The initial reopening test exposed native receipt recovery rejecting a runtime
+intent. Recovery now recognizes the exact admitted operation and preserves its
+unfinished intent without inventing a provider outcome.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  289 library tests passed (4.03 s); 42 contract tests passed (2.83 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (45.38 s)
+  after replacing a match expression with the equivalent `matches!` expression.
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 205 passed,
+  one existing live fixture ignored (5.45 s).
+- Local cached Linux builder: `cargo test --locked -p spacesuit-core
+  --test runtime_launch_contract --quiet` passed all 42 cases (4.92 s);
+  `cargo test --locked -p spacesuit-provider-docker --lib execution_tests --quiet`
+  passed all three cases (0.16 s); `cargo build --locked
+  -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet` passed.
+  The builder used two CPUs/two jobs, 4 GiB memory, no engine socket and `--rm`.
+- Formatting and diff checks passed. The exact labelled builder and test-owned
+  publication/journal temporary directories were absent after completion.
+- Focused schema/traces/interfaces/code-linkage/tasks/front-door checks passed.
+
+Public dispatch, production execution/backend checkpoint payloads, failure and
+retry/cancel settlement, real launch/removal and abandoned launch-only cleanup
+remain T004 work. C08/I03/I16 retain their unverified verdicts for those dependent
+assertions. No installed runtime, credential, user workload or registration
+changed, and no paid Actions job or model call ran.
+
 T004 execution boundary, tested as amendments to `959f619`: shared lifecycle
 functions now accept a narrow journal interface. Native execution still uses
 the same file journal; the execution thread has metadata and a one-message
@@ -812,14 +852,14 @@ does not complete a case that also depends on runtime execution or migration.
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, engine bindings and live provider availability passed; full Controller delivery pending |
-| C08 | unverified | Durable creation identity/replay, atomic reservation failure, session-key association and queue/quota bounds pass; executor checkpoints, retries and cancellation remain |
+| C08 | unverified | Durable identity/replay, quota bounds, scoped effects and sequential checkpoint/reference handoff pass; production execution, retries and cancellation remain |
 | C09 | unverified | Publication stdin/framing/dispatch, live private-socket/non-root denial and public-command rejection passed; complete v5 lifecycle boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Runtime-owned launch without native inputs/process |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal acknowledgement faults preserve effect ordering/uncertainty; live creation interruption and reconciliation remain |
+| I03 | unverified | Journal acknowledgement faults and checkpoint reopening preserve effect ordering/uncertainty; live creation interruption and reconciliation remain |
 | I04 | unverified | Owner can reject next intent during a stalled effect; public status/cancel responsiveness remains |
 | I05 | unverified | Retry and cancellation with retained identity |
 | I06 | unverified | Independent environments and explicit auth sharing |
@@ -832,7 +872,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
 | I15 | unverified | Windows live/copy canaries passed; runtime-owned delivery and applied-mode adoption pending |
-| I16 | unverified | Three real publication/restart/unregister cycles, core applied-reference release and interrupted collection pass; runtime executor integration remains |
+| I16 | unverified | Three real publication/restart/unregister cycles, atomic operation-to-environment reference handoff, release and interrupted collection pass; runtime executor integration remains |
 | S01 | unverified | Live non-root private administration denied; full Hub/workload engine/state denial and authorized runtime launch remain |
 | S02 | unverified | Hostile branch cannot change approved policy |
 | S03 | unverified | Unsafe upload and target rejection |

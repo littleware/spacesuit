@@ -71,10 +71,15 @@ pub struct RuntimeJournalAppend {
 impl RuntimeExecutionJournal {
     #[must_use]
     pub fn channel(journal: &Journal) -> (Self, Receiver<RuntimeJournalAppend>) {
+        Self::from_records(journal.records().to_vec())
+    }
+
+    #[must_use]
+    pub fn from_records(records: Vec<JournalRecord>) -> (Self, Receiver<RuntimeJournalAppend>) {
         let (requests, receiver) = mpsc::sync_channel(1);
         (
             Self {
-                records: journal.records().to_vec(),
+                records,
                 requests,
                 failed: None,
                 acknowledgement_timeout: Duration::from_secs(30),
@@ -131,6 +136,23 @@ impl RuntimeJournalAppend {
     pub fn commit(self, journal: &mut Journal) -> Result<(), HostControlError> {
         let result = journal.append(self.timestamp, self.event).cloned();
         let _ = self.reply.send(result.clone());
+        result.map(|_| ())
+    }
+
+    /// Production launch writes through the Controller's scoped and bounded
+    /// store API. A raw file handle never bypasses its state/recovery checks.
+    pub fn commit_runtime(
+        self,
+        controller: &mut RuntimeController,
+        operation: &Id,
+        attempt: u8,
+        now_ms: u64,
+    ) -> Result<(), spacesuit_core::runtime_control::RuntimeLaunchReason> {
+        let result = controller.append_runtime_launch_event(operation, attempt, self.event, now_ms);
+        let reply = result.clone().map_err(|_| {
+            HostControlError::invalid("runtime launch effect was not accepted by its owner")
+        });
+        let _ = self.reply.send(reply);
         result.map(|_| ())
     }
 
