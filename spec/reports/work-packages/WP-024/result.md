@@ -29,6 +29,36 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 Docker checkpoint persistence, tested as amendments to `2e6e829`: the
+existing backend store retains the resolved workspace, image and exact resource
+handles. The owner validates transitions before saving backend data, then
+acknowledges the core checkpoint. Two new tests recover interrupted writes on
+either side, preserve exact inputs/resources, reject changed or missing identity,
+and prohibit stale writes after uncertain backend persistence. No provider call
+is made by metadata reconciliation. The fixture's initially omitted managed
+configuration projection and incorrect test API names were corrected before
+the passing run; production validation was not weakened.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  289 library tests passed (3.86 s), 42 contract tests passed (2.95 s).
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 207 passed,
+  one existing live fixture ignored (5.45 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (32.20 s).
+  Formatting and diff checks passed; test-owned temporary backend roots were absent.
+- Local cached Linux builder: `cargo test --locked -p spacesuit-core
+  --test runtime_launch_contract --quiet` passed 42 tests (4.89 s);
+  `cargo test --locked -p spacesuit-provider-docker --lib --quiet` passed 209,
+  one existing live fixture ignored (7.08 s); `cargo build --locked
+  -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet` passed.
+  The labelled two-CPU/4 GiB `--rm` builder was removed; ordinary cache remains.
+- Focused schema/traces/interfaces/code-linkage/tasks/front-door checks passed.
+
+This implements input/resource persistence, not the production executor. Source
+preparation, service checkpoints, actual dispatch/launch/removal, cancellation,
+retry and full recovery remain. No user environment, installed binary, credential
+or registration changed. C08/I03 remain unverified for their complete assertions.
+
 T004 durable progress, tested as amendments to `ac67e8d`: the Controller now
 selects an immutable execution snapshot, records attempt-scoped effect intents
 through its bounded journal, and saves sequential input/resource/service
@@ -852,14 +882,14 @@ does not complete a case that also depends on runtime execution or migration.
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, engine bindings and live provider availability passed; full Controller delivery pending |
-| C08 | unverified | Durable identity/replay, quota bounds, scoped effects and sequential checkpoint/reference handoff pass; production execution, retries and cancellation remain |
+| C08 | unverified | Durable identity/replay, quota bounds, scoped effects, backend input/resource persistence and sequential checkpoint/reference handoff pass; production execution, retries and cancellation remain |
 | C09 | unverified | Publication stdin/framing/dispatch, live private-socket/non-root denial and public-command rejection passed; complete v5 lifecycle boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Runtime-owned launch without native inputs/process |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal acknowledgement faults and checkpoint reopening preserve effect ordering/uncertainty; live creation interruption and reconciliation remain |
+| I03 | unverified | Journal acknowledgement faults and interrupted backend/core checkpoint writes preserve exact identity and uncertainty; live creation interruption and reconciliation remain |
 | I04 | unverified | Owner can reject next intent during a stalled effect; public status/cancel responsiveness remains |
 | I05 | unverified | Retry and cancellation with retained identity |
 | I06 | unverified | Independent environments and explicit auth sharing |

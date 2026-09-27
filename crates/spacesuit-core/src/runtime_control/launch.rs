@@ -384,6 +384,59 @@ impl RuntimeController {
         checkpoint: RuntimeLaunchCheckpoint,
         now_ms: u64,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        self.validate_runtime_launch_checkpoint(operation, attempt, &checkpoint, now_ms)?;
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .expect("validated launch");
+        if record.checkpoint.as_ref() == Some(&checkpoint) {
+            return Ok(record.receipt.clone());
+        }
+        let mut next = self.state.clone();
+        let next_record = next
+            .runtime_launches
+            .get_mut(operation)
+            .expect("launch selected");
+        next_record.receipt.stage = checkpoint.stage;
+        next_record.receipt.disposition = if matches!(
+            checkpoint.stage,
+            RuntimeLaunchStage::ResourcesReady
+                | RuntimeLaunchStage::ServicesReady
+                | RuntimeLaunchStage::Completed
+        ) {
+            RuntimeLaunchDisposition::Retained
+        } else {
+            RuntimeLaunchDisposition::Reserved
+        };
+        next_record.receipt.session_endpoint = checkpoint.session_endpoint.clone();
+        next_record.checkpoint = Some(checkpoint);
+        let receipt = next_record.receipt.clone();
+        if receipt.stage == RuntimeLaunchStage::Completed {
+            super::publication::handoff_launch_publication(
+                &mut next,
+                &record.publication_id,
+                operation,
+                &receipt.environment_id,
+            )
+            .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        }
+        self.store
+            .save(&next)
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.state = next;
+        Ok(receipt)
+    }
+
+    /// Validate before the backend owner saves its half of a checkpoint. This
+    /// performs no provider or payload I/O and cannot advance Controller state.
+    pub fn validate_runtime_launch_checkpoint(
+        &self,
+        operation: &Id,
+        attempt: u8,
+        checkpoint: &RuntimeLaunchCheckpoint,
+        now_ms: u64,
+    ) -> Result<(), RuntimeLaunchReason> {
         use RuntimeLaunchReason::*;
         use RuntimeLaunchStage::*;
         checkpoint.validate()?;
@@ -393,8 +446,8 @@ impl RuntimeController {
             .get(operation)
             .filter(|record| record.receipt.attempt == attempt)
             .ok_or(OperationConflict)?;
-        if record.checkpoint.as_ref() == Some(&checkpoint) {
-            return Ok(record.receipt.clone());
+        if record.checkpoint.as_ref() == Some(checkpoint) {
+            return Ok(());
         }
         if record.receipt.cancellation_requested
             || !self.unsettled_launch_effects(operation, attempt).is_empty()
@@ -431,33 +484,7 @@ impl RuntimeController {
                 return Err(OwnershipMismatch);
             }
         }
-        let mut next = self.state.clone();
-        let next_record = next
-            .runtime_launches
-            .get_mut(operation)
-            .expect("launch selected");
-        next_record.receipt.stage = checkpoint.stage;
-        next_record.receipt.disposition =
-            if matches!(checkpoint.stage, ResourcesReady | ServicesReady | Completed) {
-                RuntimeLaunchDisposition::Retained
-            } else {
-                RuntimeLaunchDisposition::Reserved
-            };
-        next_record.receipt.session_endpoint = checkpoint.session_endpoint.clone();
-        next_record.checkpoint = Some(checkpoint);
-        let receipt = next_record.receipt.clone();
-        if receipt.stage == Completed {
-            super::publication::handoff_launch_publication(
-                &mut next,
-                &record.publication_id,
-                operation,
-                &receipt.environment_id,
-            )
-            .map_err(|_| InputUnavailable)?;
-        }
-        self.store.save(&next).map_err(|_| RuntimeUnavailable)?;
-        self.state = next;
-        Ok(receipt)
+        Ok(())
     }
 
     fn unsettled_launch_effects(&self, operation: &Id, attempt: u8) -> Vec<&Id> {

@@ -50,7 +50,8 @@ pub use runtime_control::{
     DockerControllerAdminResponse, DockerControllerEnvironmentFence,
     DockerControllerUnregistrationFences, DockerEnvironmentReadinessRegistration,
     DockerFreshEnvironmentImport, DockerFreshHostResult, DockerRuntimeControllerService,
-    DockerRuntimeRealization, RuntimeExecutionJournal, RuntimeJournalAppend,
+    DockerRuntimeLaunchCheckpoint, DockerRuntimeRealization, RuntimeExecutionJournal,
+    RuntimeJournalAppend,
 };
 pub use tunnel::{
     REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests,

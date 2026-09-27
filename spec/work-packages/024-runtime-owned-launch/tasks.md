@@ -177,8 +177,15 @@ its input reference from operation to environment atomically. Reopening preserve
 unfinished runtime intents for inspection, instead of applying native receipt
 recovery. Synthetic backend tests cover these transitions and a quota of one.
 
-Public dispatch, the production executor/backend checkpoint payloads, retry/cancel
-settlement, provider launch/removal and abandoned launch-only cleanup remain.
+The existing Docker store now retains the actual resolved workspace plan, image
+and exact resource handles for input/resource checkpoints. The owner validates
+progress before the backend write, then acknowledges after the core write.
+Reopening finishes an interrupted backend-first commit; missing/crossed handles
+fail without guessing or provider effects. Failed backend writes require reopen
+before another write. Deterministic store tests exercise both write boundaries.
+
+Public dispatch, production input preparation/execution, service checkpoints,
+retry/cancel settlement, provider launch/removal and abandoned launch-only cleanup remain.
 The state tests do not establish real provider readiness or runtime launch, and
 no installed rollout follows from them.
 

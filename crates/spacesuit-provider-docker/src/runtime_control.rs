@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -14,23 +15,26 @@ use spacesuit_core::{
         ProviderStatus,
     },
     configuration::Digest,
+    environment::EnvironmentInstanceId,
     host_control::{
         HostControlError, Id, Journal, JournalEvent, JournalRecord, require_exact_ownership,
         require_same_ownership_lineage,
     },
     network_control::PrivateControlIngress,
     runtime_control::{
-        AbortPublicationRequest, BeginPublicationRequest, CommitPublicationRequest, DeleteClaim,
-        DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence, FreshHostRegistration,
-        FreshReceipt, ProjectStatus, ProjectStatusRequest, ProjectUnregistrationReceipt,
-        PublicationChunk, PublicationReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION,
-        RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
-        RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
-        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
-        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
-        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
-        UnregisterProjectRequest,
+        AbortPublicationRequest, BeginPublicationRequest, CommitPublicationRequest,
+        CreateRuntimeRequest, DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim,
+        FreshClaimFence, FreshHostRegistration, FreshReceipt, ProjectStatus, ProjectStatusRequest,
+        ProjectUnregistrationReceipt, PublicationChunk, PublicationReceipt,
+        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
+        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
+        RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
+        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
+        RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchExecution,
+        RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchStage, UnregisterProjectRequest,
     },
+    workspace::WorkspacePlan,
 };
 
 use crate::{
@@ -699,6 +703,162 @@ struct DockerRuntimeBackendState {
     realizations: BTreeMap<Digest, DockerRuntimeRealization>,
     environments: BTreeMap<Id, DockerEnvironmentState>,
     pending: Option<PendingDockerMutation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    launches: BTreeMap<Id, DockerRuntimeLaunchCheckpoint>,
+}
+
+/// Private backend half of launch progress. It contains resolved source and
+/// resource identity, never copied input or credential bytes. The Controller
+/// owner saves it before acknowledging the matching core checkpoint.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerRuntimeLaunchCheckpoint {
+    operation_id: Id,
+    attempt: u8,
+    project_id: Id,
+    environment_id: Id,
+    environment_instance_id: EnvironmentInstanceId,
+    definition_revision: u64,
+    plan_fingerprint: Digest,
+    image_identity: Digest,
+    workspace: WorkspacePlan,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resources: Option<DockerResourceSet>,
+}
+
+impl std::fmt::Debug for DockerRuntimeLaunchCheckpoint {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DockerRuntimeLaunchCheckpoint([PRIVATE])")
+    }
+}
+
+impl DockerRuntimeLaunchCheckpoint {
+    pub fn inputs(
+        execution: &RuntimeLaunchExecution,
+        plan_fingerprint: Digest,
+        image_identity: Digest,
+        workspace: WorkspacePlan,
+    ) -> Self {
+        Self {
+            operation_id: execution.receipt.operation_id.clone(),
+            attempt: execution.receipt.attempt,
+            project_id: execution.request.project_id.clone(),
+            environment_id: execution.receipt.environment_id.clone(),
+            environment_instance_id: execution.environment_instance_id.clone(),
+            definition_revision: execution.receipt.definition_revision,
+            plan_fingerprint,
+            image_identity,
+            workspace,
+            resources: None,
+        }
+    }
+
+    #[must_use]
+    pub fn workspace(&self) -> &WorkspacePlan {
+        &self.workspace
+    }
+
+    #[must_use]
+    pub fn resources(&self) -> Option<&DockerResourceSet> {
+        self.resources.as_ref()
+    }
+
+    pub fn with_resources(mut self, resources: DockerResourceSet) -> Self {
+        self.resources = Some(resources);
+        self
+    }
+
+    fn core_checkpoint(&self) -> Result<RuntimeLaunchCheckpoint, RuntimeLaunchReason> {
+        let value =
+            serde_json::to_value(self).map_err(|_| RuntimeLaunchReason::OperationConflict)?;
+        Ok(RuntimeLaunchCheckpoint {
+            stage: if self.resources.is_some() {
+                RuntimeLaunchStage::ResourcesReady
+            } else {
+                RuntimeLaunchStage::InputsReady
+            },
+            backend_state_digest: Digest::of_json(&value)
+                .map_err(|_| RuntimeLaunchReason::OperationConflict)?,
+            session_endpoint: None,
+        })
+    }
+
+    fn validate(&self, target: &DockerTarget) -> Result<(), HostControlError> {
+        for id in [&self.operation_id, &self.project_id, &self.environment_id] {
+            Id::new(id.as_str())?;
+        }
+        let expected = spacesuit_core::environment::derive_environment_id(
+            self.project_id.as_str(),
+            &self.environment_instance_id,
+        )
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if self.attempt == 0
+            || self.attempt > 3
+            || self.definition_revision == 0
+            || self.environment_id.as_str() != expected
+            || self.workspace.runtime_path() != "/workspace"
+            || Id::new(self.workspace.workspace_id()).is_err()
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if let Some(resources) = &self.resources {
+            if resources.owner_id != self.project_id
+                || resources.environment_id != self.environment_id
+                || resources.environment_instance_id != self.environment_instance_id
+                || resources.creation_nonce != self.operation_id
+                || resources.workspace_id.as_str() != self.workspace.workspace_id()
+                || resources.image.digest() != self.image_identity
+                || resources.target_fingerprint != *target.fingerprint()
+                || resources.network_access != crate::DockerNetworkAccess::Unrestricted
+                || !resources.running
+                || resources.compute_instance_id.is_none()
+                || resources.private_engine.is_some()
+                || resources.pending_storage_predecessor.is_some()
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            for ownership in std::iter::once(&resources.container_ownership)
+                .chain(resources.volume_ownership.iter())
+                .chain(resources.codex_session_volume_ownership.iter())
+                .chain(resources.network_ownership.iter())
+            {
+                if ownership.owner_id != self.project_id
+                    || ownership.creation_nonce != self.operation_id
+                {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_for(
+        &self,
+        execution: &RuntimeLaunchExecution,
+        target: &DockerTarget,
+    ) -> Result<(), RuntimeLaunchReason> {
+        self.validate(target)
+            .map_err(|_| RuntimeLaunchReason::OwnershipMismatch)?;
+        if self.operation_id != execution.receipt.operation_id
+            || self.attempt != execution.receipt.attempt
+            || self.project_id != execution.request.project_id
+            || self.environment_id != execution.receipt.environment_id
+            || self.environment_instance_id != execution.environment_instance_id
+            || self.definition_revision != execution.receipt.definition_revision
+        {
+            return Err(RuntimeLaunchReason::OwnershipMismatch);
+        }
+        Ok(())
+    }
+
+    fn succeeds(&self, prior: &Self) -> bool {
+        if self == prior {
+            return true;
+        }
+        let mut without_resources = self.clone();
+        without_resources.resources = None;
+        prior.resources.is_none() && self.resources.is_some() && &without_resources == prior
+    }
 }
 
 impl DockerRuntimeBackendState {
@@ -709,6 +869,7 @@ impl DockerRuntimeBackendState {
             realizations: BTreeMap::new(),
             environments: BTreeMap::new(),
             pending: None,
+            launches: BTreeMap::new(),
         }
     }
 
@@ -716,6 +877,7 @@ impl DockerRuntimeBackendState {
         if self.contract_version != BACKEND_STATE_VERSION
             || self.realizations.len() > MAX_REALIZATIONS
             || self.environments.len() > MAX_ENVIRONMENTS
+            || self.launches.len() > MAX_ENVIRONMENTS
         {
             return Err(HostControlError::invalid(
                 "Docker runtime backend state is invalid or exceeds its bound",
@@ -732,6 +894,12 @@ impl DockerRuntimeBackendState {
         }
         for (environment_id, environment) in &self.environments {
             validate_environment_state(self, environment_id, environment)?;
+        }
+        for (operation, launch) in &self.launches {
+            launch.validate(&self.target)?;
+            if operation != &launch.operation_id {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
         }
         if let Some(pending) = &self.pending {
             pending.request.validate().map_err(|_| {
@@ -861,6 +1029,7 @@ fn retained_resource_lineage_matches(
 struct DockerBackendStore {
     root: PathBuf,
     state_path: PathBuf,
+    requires_reopen: Cell<bool>,
 }
 
 impl DockerBackendStore {
@@ -889,7 +1058,24 @@ impl DockerBackendStore {
                 "Docker runtime backend target changed",
             ));
         }
-        Ok((Self { root, state_path }, state))
+        Ok((
+            Self {
+                root,
+                state_path,
+                requires_reopen: Cell::new(false),
+            },
+            state,
+        ))
+    }
+
+    fn ensure_writable(&self) -> Result<(), HostControlError> {
+        if self.requires_reopen.get() {
+            Err(HostControlError::invalid(
+                "Docker runtime state requires reopening after an uncertain write",
+            ))
+        } else {
+            Ok(())
+        }
     }
 
     fn save(&self, state: &DockerRuntimeBackendState) -> Result<(), HostControlError> {
@@ -901,6 +1087,7 @@ impl DockerBackendStore {
         state: &DockerRuntimeBackendState,
         sync: impl FnOnce(&Path) -> Result<(), HostControlError>,
     ) -> Result<(), HostControlError> {
+        self.ensure_writable()?;
         state.validate()?;
         let bytes = serde_json::to_vec(state).map_err(|_| {
             HostControlError::invalid("Docker runtime backend state cannot serialize")
@@ -910,24 +1097,30 @@ impl DockerBackendStore {
                 "Docker runtime backend state exceeds its byte bound",
             ));
         }
-        recover_state_replace(&self.state_path)?;
-        let stage = self.state_path.with_extension("json.new");
-        let backup = self.state_path.with_extension("json.previous");
-        write_new_file(&stage, &bytes)?;
-        if self.state_path.exists() {
-            fs::rename(&self.state_path, &backup).map_err(|error| storage_failure(&error))?;
-        }
-        if let Err(error) = fs::rename(&stage, &self.state_path) {
-            if backup.exists() && !self.state_path.exists() {
-                let _ = fs::rename(&backup, &self.state_path);
+        let result = (|| {
+            recover_state_replace(&self.state_path)?;
+            let stage = self.state_path.with_extension("json.new");
+            let backup = self.state_path.with_extension("json.previous");
+            write_new_file(&stage, &bytes)?;
+            if self.state_path.exists() {
+                fs::rename(&self.state_path, &backup).map_err(|error| storage_failure(&error))?;
             }
-            return Err(storage_failure(&error));
+            if let Err(error) = fs::rename(&stage, &self.state_path) {
+                if backup.exists() && !self.state_path.exists() {
+                    let _ = fs::rename(&backup, &self.state_path);
+                }
+                return Err(storage_failure(&error));
+            }
+            sync(&self.root)?;
+            if backup.exists() {
+                fs::remove_file(&backup).map_err(|error| storage_failure(&error))?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            self.requires_reopen.set(true);
         }
-        sync(&self.root)?;
-        if backup.exists() {
-            fs::remove_file(&backup).map_err(|error| storage_failure(&error))?;
-        }
-        Ok(())
+        result
     }
 }
 
@@ -1859,6 +2052,126 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    pub fn admit_runtime_launch(
+        &mut self,
+        request: CreateRuntimeRequest,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        self.backend
+            .store
+            .ensure_writable()
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.controller.admit_runtime_launch(request, now_ms)
+    }
+
+    /// Reconcile the backend-first write before dispatching an immutable job.
+    /// No Docker calls or input payload reads run on this owner path.
+    pub fn next_runtime_launch_execution(
+        &mut self,
+        now_ms: u64,
+    ) -> Result<
+        Option<(
+            RuntimeLaunchExecution,
+            Option<DockerRuntimeLaunchCheckpoint>,
+        )>,
+        RuntimeLaunchReason,
+    > {
+        let Some(execution) = self.controller.next_runtime_launch_execution()? else {
+            return Ok(None);
+        };
+        self.runtime_launch_execution(&execution.receipt.operation_id, now_ms)
+            .map(Some)
+    }
+
+    pub fn commit_runtime_launch_event(
+        &mut self,
+        operation: &Id,
+        attempt: u8,
+        append: RuntimeJournalAppend,
+        now_ms: u64,
+    ) -> Result<(), RuntimeLaunchReason> {
+        if let Err(error) = self.backend.store.ensure_writable() {
+            append.reject(error);
+            return Err(RuntimeLaunchReason::RuntimeUnavailable);
+        }
+        append.commit_runtime(&mut self.controller, operation, attempt, now_ms)
+    }
+
+    pub fn runtime_launch_execution(
+        &mut self,
+        operation: &Id,
+        now_ms: u64,
+    ) -> Result<
+        (
+            RuntimeLaunchExecution,
+            Option<DockerRuntimeLaunchCheckpoint>,
+        ),
+        RuntimeLaunchReason,
+    > {
+        self.backend
+            .store
+            .ensure_writable()
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        let execution = self.controller.runtime_launch_execution(operation)?;
+        let retained = self.backend.state.launches.get(operation).cloned();
+        if let Some(checkpoint) = &retained {
+            checkpoint.validate_for(&execution, &self.backend.state.target)?;
+            self.controller.checkpoint_runtime_launch(
+                operation,
+                checkpoint.attempt,
+                checkpoint.core_checkpoint()?,
+                now_ms,
+            )?;
+        } else if execution.checkpoint.is_some() {
+            return Err(RuntimeLaunchReason::OwnershipMismatch);
+        }
+        Ok((
+            self.controller.runtime_launch_execution(operation)?,
+            retained,
+        ))
+    }
+
+    pub fn commit_runtime_launch_checkpoint(
+        &mut self,
+        checkpoint: DockerRuntimeLaunchCheckpoint,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        self.backend
+            .store
+            .ensure_writable()
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        let operation = &checkpoint.operation_id;
+        let execution = self.controller.runtime_launch_execution(operation)?;
+        checkpoint.validate_for(&execution, &self.backend.state.target)?;
+        let core = checkpoint.core_checkpoint()?;
+        self.controller.validate_runtime_launch_checkpoint(
+            operation,
+            checkpoint.attempt,
+            &core,
+            now_ms,
+        )?;
+        match self.backend.state.launches.get(operation) {
+            Some(prior) if !checkpoint.succeeds(prior) => {
+                return Err(RuntimeLaunchReason::OperationConflict);
+            }
+            None if checkpoint.resources.is_some() => {
+                return Err(RuntimeLaunchReason::OperationConflict);
+            }
+            _ => {}
+        }
+        if self.backend.state.launches.get(operation) != Some(&checkpoint) {
+            let mut next = self.backend.state.clone();
+            next.launches.insert(operation.clone(), checkpoint.clone());
+            self.backend
+                .store
+                .save(&next)
+                .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+            self.backend.state = next;
+        }
+        self.controller
+            .checkpoint_runtime_launch(operation, checkpoint.attempt, core, now_ms)
+    }
+
     pub fn project_status(
         &self,
         request: &ProjectStatusRequest,
@@ -3119,6 +3432,325 @@ mod tests {
 
     fn target() -> DockerTarget {
         DockerTarget::new(DockerProduct::DockerDesktop, "default").unwrap()
+    }
+
+    struct LaunchCheckpointFixture {
+        root: PathBuf,
+        fake: Arc<Mutex<FakeDockerState>>,
+    }
+
+    impl LaunchCheckpointFixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "spacesuit-wp024-backend-{}-{}",
+                std::process::id(),
+                jiff::Timestamp::now().as_nanosecond()
+            ));
+            fs::create_dir(&root).unwrap();
+            Self {
+                root,
+                fake: Arc::new(Mutex::new(FakeDockerState::default())),
+            }
+        }
+
+        fn open(&self) -> DockerRuntimeControllerService {
+            open_recovery_service(&self.root, &self.fake)
+        }
+
+        fn admit(&self, service: &mut DockerRuntimeControllerService) -> RuntimeLaunchExecution {
+            use spacesuit_core::{
+                configuration::ConfigurationDocument, projections::SecretBytes, runtime_control::*,
+            };
+            let configuration = ConfigurationDocument::from_yaml_bytes(br#"{"schema_version":"1","project":{"name":"project-1"},"workspace":{"mode":"local-only"}}"#).unwrap();
+            let claim = spacesuit_core::projections::projection_target_claims(&configuration)
+                .unwrap()
+                .remove(0);
+            let input = b"model = \"synthetic-canary\"\n";
+            let definition: PreparedProjectDefinition = serde_json::from_value(serde_json::json!({
+                "runtimeId":"runtime-1", "projectId":"project-1", "configuration":configuration.runtime_configuration().unwrap(),
+                "imageIdentity":format!("sha256:{}", "a".repeat(64)), "platform":"linux/amd64",
+                "projectQuota":{"maxEnvironments":2,"maxRunningEnvironments":2}, "liveBindings":[],
+                "projections":[{"projectionId":"codex-configuration", "mechanism":"context", "outputs":[{
+                    "delivery":"file", "target":claim.normalized_target, "permissions":384,
+                    "sourceVersion":"auth-source-00000000000000000000000000000000",
+                    "reference":{"runtimeId":"runtime-1", "projectId":"project-1", "objectId":"input", "consumer":"workspace",
+                        "targetClaimId":claim.claim_id, "kind":"copied"}
+                }]}]
+            })).unwrap();
+            let bytes = serde_json::to_vec(&definition).unwrap();
+            let begin = service.begin_project_publication(serde_json::from_value(serde_json::json!({
+                "contractVersion":"5.0.0", "operation":"begin-project-publication", "runtimeId":"runtime-1", "projectId":"project-1",
+                "idempotencyKey":"begin-runtime-inputs", "expectedRevision":null, "declaredBytes":bytes.len()+input.len(),
+                "objects":[{"objectId":"definition", "kind":"definition", "byteLength":bytes.len(), "digest":Digest::of_bytes(&bytes), "consumer":"controller"},
+                    {"objectId":"input", "kind":"input", "byteLength":input.len(), "digest":Digest::of_bytes(input), "consumer":"workspace"}]
+            })).unwrap()).unwrap();
+            service
+                .write_project_publication(&PublicationChunk {
+                    contract_version: "5.0.0".into(),
+                    operation: WritePublicationOperation::Write,
+                    runtime_id: begin.runtime_id.clone(),
+                    project_id: begin.project_id.clone(),
+                    publication_id: begin.publication_id.clone(),
+                    object_id: Id::new("definition").unwrap(),
+                    offset: 0,
+                    bytes: SecretBytes::new(bytes).unwrap(),
+                })
+                .unwrap();
+            service
+                .write_project_publication(&PublicationChunk {
+                    contract_version: "5.0.0".into(),
+                    operation: WritePublicationOperation::Write,
+                    runtime_id: begin.runtime_id.clone(),
+                    project_id: begin.project_id.clone(),
+                    publication_id: begin.publication_id.clone(),
+                    object_id: Id::new("input").unwrap(),
+                    offset: 0,
+                    bytes: SecretBytes::new(input.to_vec()).unwrap(),
+                })
+                .unwrap();
+            service
+                .commit_project_publication(&CommitPublicationRequest {
+                    contract_version: "5.0.0".into(),
+                    operation: CommitPublicationOperation::Commit,
+                    runtime_id: begin.runtime_id.clone(),
+                    project_id: begin.project_id.clone(),
+                    publication_id: begin.publication_id,
+                    idempotency_key: Id::new("commit-runtime-inputs").unwrap(),
+                    expected_revision: None,
+                    mode: PublicationMode::PublishLatest,
+                    definition_object_id: Id::new("definition").unwrap(),
+                })
+                .unwrap();
+            let receipt = service
+                .admit_runtime_launch(
+                    CreateRuntimeRequest {
+                        contract_version: "5.0.0".into(),
+                        operation: CreateRuntimeOperation::Create,
+                        runtime_id: begin.runtime_id,
+                        project_id: begin.project_id,
+                        definition_revision: 1,
+                        idempotency_key: Id::new("runtime-create").unwrap(),
+                        source_ref: None,
+                        session_public_key: public_key(23),
+                    },
+                    100,
+                )
+                .unwrap();
+            service
+                .runtime_launch_execution(&receipt.operation_id, 101)
+                .unwrap()
+                .0
+        }
+
+        fn inputs(&self, execution: &RuntimeLaunchExecution) -> DockerRuntimeLaunchCheckpoint {
+            let workspace = serde_json::from_value(serde_json::json!({
+                "workspaceId":"runtime-workspace", "runtimePath":"/workspace",
+                "creation":{"mode":"local-only", "initialBranch":"main"},
+                "durability":"durable", "pushPolicy":"disabled-until-user-configures"
+            }))
+            .unwrap();
+            DockerRuntimeLaunchCheckpoint::inputs(
+                execution,
+                Digest::of_text("runtime-plan"),
+                ContainerImage::new(format!("sha256:{}", "a".repeat(64)))
+                    .unwrap()
+                    .digest(),
+                workspace,
+            )
+        }
+
+        fn resources(&self, checkpoint: &DockerRuntimeLaunchCheckpoint) -> DockerResourceSet {
+            let mut resources = fake_resources_for(
+                &target(),
+                checkpoint.environment_id.as_str(),
+                checkpoint.operation_id.as_str(),
+                true,
+            );
+            resources.environment_instance_id = checkpoint.environment_instance_id.clone();
+            resources.workspace_id = Id::new(checkpoint.workspace.workspace_id()).unwrap();
+            resources
+        }
+    }
+
+    impl Drop for LaunchCheckpointFixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    // TC-INT-HOST-CONTROL-001 I03; TC-CON-HOST-CONTROL-003 C08:
+    // the real owner stores reopen across either side of the backend/core commit.
+    #[test]
+    fn i03_launch_checkpoints_reopen_exact_source_and_resources() {
+        let fixture = LaunchCheckpointFixture::new();
+        let mut service = fixture.open();
+        let job = fixture.admit(&mut service);
+        let input = fixture.inputs(&job);
+        let operation = job.receipt.operation_id.clone();
+        let resources = fixture.resources(&input);
+        let realized = input.clone().with_resources(resources.clone());
+        assert_eq!(
+            service.commit_runtime_launch_checkpoint(realized.clone(), 102),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        assert!(service.backend.state.launches.is_empty());
+        let committed = service
+            .commit_runtime_launch_checkpoint(input.clone(), 102)
+            .unwrap();
+        assert_eq!(committed.stage, RuntimeLaunchStage::InputsReady);
+        assert_eq!(
+            service
+                .commit_runtime_launch_checkpoint(input.clone(), 103)
+                .unwrap(),
+            committed
+        );
+        drop(service);
+        let mut service = fixture.open();
+        let (reopened, retained) = service.runtime_launch_execution(&operation, 104).unwrap();
+        assert_eq!(reopened.receipt, committed);
+        assert_eq!(retained.unwrap(), input);
+
+        let effect = reopened.effect_id("ensure-workspace").unwrap();
+        for event in [
+            JournalEvent::Intent {
+                operation_id: effect.clone(),
+                idempotency_key: reopened.effect_id("ensure-workspace-key").unwrap(),
+                intent_digest: Digest::of_text("ensure"),
+            },
+            JournalEvent::Terminal {
+                operation_id: effect,
+                disposition: spacesuit_core::host_control::TerminalDisposition::Succeeded,
+            },
+        ] {
+            service
+                .controller
+                .append_runtime_launch_event(&operation, 1, event, 105)
+                .unwrap();
+        }
+        let before = fs::read(&service.backend.store.state_path).unwrap();
+        for mutation in 0..7 {
+            let mut invalid = realized.clone();
+            let resources = invalid.resources.as_mut().unwrap();
+            match mutation {
+                0 => resources.owner_id = Id::new("other-project").unwrap(),
+                1 => resources.creation_nonce = Id::new("other-creation").unwrap(),
+                2 => resources.target_fingerprint = Digest::of_text("other-engine"),
+                3 => resources.image = ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap(),
+                4 => resources.volume_ownership.as_mut().unwrap().owner_id = Id::new("other-project").unwrap(),
+                5 => invalid.workspace = serde_json::from_value(serde_json::json!({
+                    "workspaceId":"runtime-workspace", "runtimePath":"/workspace", "creation":{"mode":"local-only","initialBranch":"changed"},
+                    "durability":"durable", "pushPolicy":"disabled-until-user-configures"
+                })).unwrap(),
+                _ => invalid.plan_fingerprint = Digest::of_text("changed-plan"),
+            }
+            assert!(
+                service
+                    .commit_runtime_launch_checkpoint(invalid, 106)
+                    .is_err()
+            );
+            assert_eq!(fs::read(&service.backend.store.state_path).unwrap(), before);
+        }
+        // Backend commits, then the core state replacement fails. Restart must
+        // finish the same checkpoint before returning a job to the executor.
+        let core_stage = fixture.root.join("controller/controller-state.json.new");
+        fs::create_dir(&core_stage).unwrap();
+        assert_eq!(
+            service.commit_runtime_launch_checkpoint(realized.clone(), 107),
+            Err(RuntimeLaunchReason::RuntimeUnavailable)
+        );
+        assert_eq!(
+            service.backend.state.launches.get(&operation),
+            Some(&realized)
+        );
+        fs::remove_dir(&core_stage).unwrap();
+        drop(service);
+        let mut service = fixture.open();
+        let (reopened, retained) = service.runtime_launch_execution(&operation, 108).unwrap();
+        assert_eq!(reopened.receipt.stage, RuntimeLaunchStage::ResourcesReady);
+        assert_eq!(
+            retained
+                .as_ref()
+                .and_then(DockerRuntimeLaunchCheckpoint::resources),
+            Some(&resources)
+        );
+        assert_eq!(
+            service
+                .commit_runtime_launch_checkpoint(realized, 109)
+                .unwrap(),
+            reopened.receipt
+        );
+        let selected = service.next_runtime_launch_execution(110).unwrap().unwrap();
+        assert_eq!(selected.0.receipt, reopened.receipt);
+        // Missing backend identity cannot be guessed from the core stage.
+        let mut missing = service.backend.state.clone();
+        missing.launches.clear();
+        service.backend.store.save(&missing).unwrap();
+        drop(service);
+        let mut service = fixture.open();
+        assert!(matches!(
+            service.runtime_launch_execution(&operation, 111),
+            Err(RuntimeLaunchReason::OwnershipMismatch)
+        ));
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+    }
+
+    // TC-INT-HOST-CONTROL-001 I03: a failed backend acknowledgement cannot
+    // authorize progress or allow stale memory to overwrite a possibly saved plan.
+    #[test]
+    fn i03_backend_checkpoint_write_failure_requires_reopen() {
+        let fixture = LaunchCheckpointFixture::new();
+        let mut service = fixture.open();
+        let job = fixture.admit(&mut service);
+        let input = fixture.inputs(&job);
+        let stage = service.backend.store.state_path.with_extension("json.new");
+        fs::create_dir(&stage).unwrap();
+        assert_eq!(
+            service.commit_runtime_launch_checkpoint(input.clone(), 102),
+            Err(RuntimeLaunchReason::RuntimeUnavailable)
+        );
+        fs::remove_dir(stage).unwrap();
+        assert!(
+            service
+                .commit_runtime_launch_checkpoint(input.clone(), 103)
+                .is_err()
+        );
+        assert_eq!(
+            service
+                .controller
+                .runtime_launch_execution(&job.receipt.operation_id)
+                .unwrap()
+                .receipt
+                .stage,
+            RuntimeLaunchStage::Admitted
+        );
+        drop(service);
+
+        let service = fixture.open();
+        let mut next = service.backend.state.clone();
+        next.launches
+            .insert(job.receipt.operation_id.clone(), input.clone());
+        assert!(
+            service
+                .backend
+                .store
+                .save_with_directory_sync(&next, |_| Err(HostControlError::backend_failure(false)))
+                .is_err()
+        );
+        let persisted = fs::read(&service.backend.store.state_path).unwrap();
+        assert!(service.backend.store.save(&service.backend.state).is_err());
+        assert_eq!(
+            fs::read(&service.backend.store.state_path).unwrap(),
+            persisted
+        );
+        drop(service);
+
+        let mut service = fixture.open();
+        let (reopened, retained) = service
+            .runtime_launch_execution(&job.receipt.operation_id, 104)
+            .unwrap();
+        assert_eq!(reopened.receipt.stage, RuntimeLaunchStage::InputsReady);
+        assert_eq!(retained, Some(input));
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
     }
 
     fn realization(
