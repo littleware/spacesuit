@@ -14734,26 +14734,7 @@ fn desktop_ssh_endpoint(
     })
 }
 
-pub(crate) fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() || bytes.len() > 1024 {
-        return None;
-    }
-    let text = std::str::from_utf8(bytes).ok()?.trim();
-    if text.is_empty() || text.chars().any(char::is_control) {
-        return None;
-    }
-    let mut fields = text.split_ascii_whitespace();
-    if fields.next()? != "ssh-ed25519" {
-        return None;
-    }
-    let encoded = fields.next()?;
-    let decoded = general_purpose::STANDARD.decode(encoded).ok()?;
-    let exact = decoded.len() == 51
-        && decoded.get(..4) == Some(&[0, 0, 0, 11])
-        && decoded.get(4..15) == Some(b"ssh-ed25519")
-        && decoded.get(15..19) == Some(&[0, 0, 0, 32]);
-    exact.then(|| format!("ssh-ed25519 {encoded}"))
-}
+pub(crate) use spacesuit_core::runtime_control::normalize_ed25519_public_key;
 
 fn restricted_radio_authorized_key(
     resources: &DockerResourceSet,

@@ -465,8 +465,8 @@ impl AppliedDefinitionOwner {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct StoredProjectDefinition {
-    publication_id: Id,
-    revision: u64,
+    pub(super) publication_id: Id,
+    pub(super) revision: u64,
     #[serde(default)]
     execution: ProjectExecution,
 }
@@ -605,7 +605,10 @@ pub(super) fn validate_publications(
                             && pending.request.project_id.as_ref() != Some(project)
                     }) || state.fresh_creations.values().any(|creation| {
                         &creation.claim.operation_id == id && &creation.claim.project_id != project
-                    })
+                    }) || state
+                        .runtime_launches
+                        .get(id)
+                        .is_some_and(|launch| &launch.request.project_id != project)
                 }
             };
             if crossed {
@@ -709,6 +712,10 @@ pub(super) fn validate_publications(
                 .as_ref()
                 .is_some_and(|pending| &pending.request.idempotency_key == *key)
             || state.fresh_creations.contains_key(*key)
+            || state
+                .runtime_launches
+                .values()
+                .any(|launch| &launch.request.idempotency_key == *key)
     }) || project_bytes.len() > 64
         || bytes > MAX_INPUT_STORAGE_BYTES
     {
@@ -737,12 +744,7 @@ impl RuntimeController {
             return Ok(());
         }
         let mut next = self.state.clone();
-        let stored = next
-            .publications
-            .get_mut(publication)
-            .expect("publication checked");
-        stored.applied.insert(owner);
-        stored.launch_claimed = true;
+        retain_publication_in_state(&mut next, runtime, project, publication, owner)?;
         self.store.save(&next)?;
         self.state = next;
         Ok(())
@@ -778,6 +780,11 @@ impl RuntimeController {
                         .as_ref()
                         .and_then(|key| self.state.fresh_creations.get(key))
                         .is_some_and(|creation| &creation.claim.operation_id == id)
+                    || self
+                        .state
+                        .runtime_launches
+                        .get(id)
+                        .is_some_and(|launch| launch.reserves())
             }
         };
         if active {
@@ -1075,6 +1082,45 @@ impl RuntimeController {
             .get(project)
             .ok_or_else(|| invalid("project is not registered"))?;
         self.load_committed_project_definition(runtime, project, &stored.publication_id)
+    }
+
+    /// Admission reads only the bounded definition object. Input payloads can
+    /// total 256 MiB and are checked by the executor before their first use,
+    /// rather than holding the administration owner while hashing every file.
+    pub(super) fn load_launch_definition(
+        &self,
+        runtime: &Id,
+        project: &Id,
+        publication_id: &Id,
+    ) -> Result<PreparedProjectDefinition, HostControlError> {
+        let publication = self.publication(runtime, project, publication_id)?;
+        let commit = publication
+            .commit
+            .as_ref()
+            .filter(|_| publication.state == UploadState::Committed)
+            .ok_or_else(|| invalid("project publication is not committed"))?;
+        let object = publication
+            .request
+            .objects
+            .iter()
+            .find(|object| {
+                object.object_id == commit.request.definition_object_id
+                    && object.kind == PublicationObjectKind::Definition
+            })
+            .ok_or_else(|| invalid("prepared definition object is missing"))?;
+        let directory = publication_directory(self.store.root(), publication_id, false)?
+            .ok_or_else(|| invalid("prepared definition is unavailable"))?;
+        let mut file = completed_object(&directory, object)?;
+        verify_object(&mut file, object)?;
+        file.rewind()
+            .map_err(|error| io("definition seek", &error))?;
+        let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
+        file.read_exact(&mut bytes)
+            .map_err(|error| io("definition read", &error))?;
+        let definition: PreparedProjectDefinition = serde_json::from_slice(&bytes)
+            .map_err(|_| invalid("prepared definition is invalid"))?;
+        definition.validate(runtime, project, &publication.request.objects)?;
+        Ok(definition)
     }
 
     /// Select retained applied inputs by exact publication, independent of any
@@ -1833,6 +1879,67 @@ fn remove_object(path: &Path) -> Result<(), HostControlError> {
         fs::remove_file(path).map_err(|error| io("object removal", &error))?;
     }
     Ok(())
+}
+
+/// Shared by owner admission and explicit retention so a reservation and its
+/// exact applied inputs can be committed in one state replacement.
+pub(super) fn retain_publication_in_state(
+    state: &mut DurableControllerState,
+    runtime: &Id,
+    project: &Id,
+    publication: &Id,
+    owner: AppliedDefinitionOwner,
+) -> Result<(), HostControlError> {
+    let stored = state
+        .publications
+        .get_mut(publication)
+        .filter(|stored| {
+            &stored.request.runtime_id == runtime
+                && &stored.request.project_id == project
+                && stored.state == UploadState::Committed
+        })
+        .ok_or_else(|| invalid("applied definition inputs are unavailable"))?;
+    stored.applied.insert(owner);
+    stored.launch_claimed = true;
+    Ok(())
+}
+
+pub(super) fn publication_key_used(state: &DurableControllerState, key: &Id) -> bool {
+    state.project_unregistrations.contains_key(key)
+        || state.publications.values().any(|stored| {
+            &stored.request.idempotency_key == key
+                || stored.abort_key.as_ref() == Some(key)
+                || stored
+                    .commit
+                    .as_ref()
+                    .is_some_and(|commit| &commit.request.idempotency_key == key)
+        })
+}
+
+pub(super) fn validate_launch_publication(
+    state: &DurableControllerState,
+    runtime: &Id,
+    project: &Id,
+    publication: &Id,
+    revision: u64,
+    operation: &Id,
+) -> Result<(), HostControlError> {
+    if state.publications.get(publication).is_some_and(|stored| {
+        stored.state == UploadState::Committed
+            && &stored.request.runtime_id == runtime
+            && &stored.request.project_id == project
+            && stored
+                .commit
+                .as_ref()
+                .is_some_and(|commit| commit.revision == revision)
+            && stored
+                .applied
+                .contains(&AppliedDefinitionOwner::Operation(operation.clone()))
+    }) {
+        Ok(())
+    } else {
+        Err(invalid("runtime launch lost its exact applied definition"))
+    }
 }
 
 fn invalid(message: &str) -> HostControlError {

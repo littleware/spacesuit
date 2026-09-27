@@ -15,7 +15,7 @@ The owner authorized full implementation and testing of PR #165 on 2026-09-26.
 T001 is complete: acceptance and contract activation are recorded, and the
 trusted full bootstrap passed on `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`
 (exit 0, 345355 ms). T002's native extraction and regression checks are complete;
-T003 publication/input qualification is complete; T004-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
+T003 publication/input qualification is complete; T004 is in progress and T005-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
 reviewable commit with its relevant tests. Design evidence does not check off
 implemented behavior.
 
@@ -148,6 +148,23 @@ runtime, user environment, real credential or Desktop registration changed.
 Coverage: R01-R03,R09,R12,R13; configuration/projection/runtime interfaces; C01-C07,C09,C10; S02-S06; I15,I16.
 
 ### T004 - Execute launch and removal in the Controller
+
+Progress: durable creation admission and metadata-only observation now extend
+existing Controller state. A single replacement reserves request/operation/
+environment identity, exact applied publication, session-key association and
+quota. Replay survives restart and later publication changes; changed requests,
+reused session keys and crossed/private authority fail before effects. Starting
+reservations count toward project/installation quotas and the 16-operation bound;
+native creation/restart count those reservations too. Admission reads only the
+bounded definition, leaving payload verification to execution. The shared SSH
+key parser moved to core without changing native normalization behavior.
+
+This is admission only: no public runtime-launch dispatch, executor, checkpoints,
+retry/cancel execution, provider launch or removal has been wired yet. The new
+records currently accept only the admitted stage. These remaining steps must
+use the shared lifecycle with owner-committed effects, including applied-reference
+handoff/release and abandoned launch-only cleanup. No runtime readiness claim or
+installed rollout follows from these tests.
 
 - Depends on: [T003]
 - Impacts:

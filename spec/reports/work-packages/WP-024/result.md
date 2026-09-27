@@ -1,6 +1,6 @@
 # WP-024 implementation and verification result
 
-Status: in progress. T001-T003 are complete; T004-T008 remain. Publication
+Status: in progress. T001-T003 are complete; T004 is underway; T005-T008 remain. Publication
 qualification is complete, but runtime launch is not. No installed runtime,
 user environment, real credential or
 registration has been changed by this implementation work.
@@ -28,6 +28,49 @@ registration has been changed by this implementation work.
 - `git diff --check`: passed.
 
 ## Implementation verification
+
+T004 durable admission, tested as amendments to `fcc01df`: the new core launch
+module implements the accepted v5 creation/receipt shapes and durable admission,
+using the existing protected Controller state. One state replacement reserves
+operation/environment identity, the exact applied publication, public session
+key, starting quota and a 30-minute deadline. Identical replay returns the same
+reservation even after restart or replacement of the project's latest definition.
+Changed request reuse, reused session keys, crossed scopes, stale definitions,
+private fields and invalid protocol/key forms fail before any provider work.
+Metadata observation does not read input payloads or write receipts.
+
+Admission reads and validates only the bounded definition object; it does not
+hash all selected payloads on the administration owner. The executor must verify
+payload availability before use. Operation retention prevents replacement or
+unregister from deleting selected inputs. Existing native creation and retained
+restart capacity checks now include runtime Starting reservations, so execution
+placements cannot independently allocate the same remaining quota. The existing
+Ed25519 public-key normalizer moved from the Docker provider into core and remains
+shared; its native behavior did not change.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  289 library tests passed (4.17 s); 38 contract tests passed (2.79 s).
+  Five new tests cover durable replay/pinned inputs, safe observation, invalid
+  authority/schema agreement, failed atomic admission, quota/queue boundaries
+  and shared native/runtime capacity. No provider is invoked by admission.
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 202 passed,
+  one existing live fixture ignored (5.45 s), after moving the key parser.
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (24.80 s)
+  after the shared-quota correction. Formatting and diff checks passed.
+- Local Linux Rust build: the shared native/runtime quota test passed (0.60 s),
+  all 38 runtime contract tests passed (4.51 s), and the Controller executable
+  built successfully. The cached builder used two jobs, two CPUs and a 4 GiB
+  memory limit, with no engine socket, model call or paid runner.
+
+This is admission evidence only. Public runtime-launch dispatch, executor
+checkpoints/journaling, actual provider launch/removal, retry/cancel and final
+reference handoff/release are still T004 work. The new private records currently
+validate the admitted stage only; there is no claim that later stages execute.
+T005/T006 still own client/Hub integration and migration. T001-T003 remain
+complete. No live runtime, installed binary, real credential, user workload or
+Desktop registration changed. Test temporary directories and the `--rm` builder
+were removed; only ordinary build caches remain.
 
 T003 final publication qualification, tested as amendments to `c8d47fa`:
 the existing live target now exercises a real isolated Controller's private
@@ -714,12 +757,12 @@ does not complete a case that also depends on runtime execution or migration.
 |---|---|---|
 | C01 | unverified | Registration/auth parsing, live default and retained normalized copy passed; applied adoption pending |
 | C02 | passed | Native capture and core identical-publication checks preserve one revision with zero environments; real private-socket publication/restart passes without engine authority |
-| C03 | unverified | Exact input restoration, durable applied references and latest replacement passed; Controller launch selection pending |
+| C03 | unverified | Admission now pins and retains the exact publication across later updates/restart; provider consumption and running-environment preservation remain |
 | C04 | unverified | Core and native publisher opt-out/initial/explicit registration passed; applied environment and full CLI journey pending |
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, engine bindings and live provider availability passed; full Controller delivery pending |
-| C08 | unverified | Creation identity, retries, cancellation and bounds |
+| C08 | unverified | Durable creation identity/replay, atomic reservation failure, session-key association and queue/quota bounds pass; executor checkpoints, retries and cancellation remain |
 | C09 | unverified | Publication stdin/framing/dispatch, live private-socket/non-root denial and public-command rejection passed; complete v5 lifecycle boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
@@ -748,7 +791,7 @@ does not complete a case that also depends on runtime execution or migration.
 | S06 | unverified | Exact auth sharing without wider grants |
 | S07 | unverified | Foreign/ambiguous resource preservation |
 | S08 | unverified | Migration writers and unknown state versions |
-| S09 | unverified | Session key and endpoint substitution rejection |
+| S09 | unverified | Admission rejects session-key reuse and crossed scope; actual enrollment and endpoint substitution remain |
 | S10 | unverified | Strong/disabled authority boundaries |
 | A01 | unverified | Real Slack launch reaches blank Ready without a model turn |
 | A02 | unverified | Actual workspace task and same-thread Remote continuation |

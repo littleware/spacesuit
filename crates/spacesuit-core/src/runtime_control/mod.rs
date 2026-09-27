@@ -1,11 +1,13 @@
 mod contract;
 mod controller;
 mod definition;
+mod launch;
 mod publication;
 mod publisher;
 mod store;
 mod wire;
 
+pub use contract::normalize_ed25519_public_key;
 pub use contract::{
     CancelFreshOperation, CancelFreshRequest, CreateFreshOperation, CreateFreshRequest,
     DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshCancelOutcome, FreshCancelReceipt,
@@ -24,6 +26,11 @@ pub use controller::{FreshWaitLease, RuntimeController};
 pub use definition::{
     PreparedEmptyInput, PreparedProjectDefinition, PreparedProjectInputs, PreparedRuntimeOutput,
     PreparedRuntimeProjection,
+};
+pub use launch::{
+    CreateRuntimeOperation, CreateRuntimeRequest, RuntimeLaunchDisposition, RuntimeLaunchOperation,
+    RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchStage, RuntimeSessionEndpoint,
+    RuntimeSessionKind,
 };
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, AppliedDefinitionOwner,

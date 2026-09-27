@@ -121,6 +121,8 @@ pub(crate) struct DurableControllerState {
     pub projects: BTreeMap<Id, super::publication::StoredProjectDefinition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_unregistrations: BTreeMap<Id, super::publication::StoredProjectUnregistration>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runtime_launches: BTreeMap<Id, super::launch::RuntimeLaunchRecord>,
 }
 
 impl DurableControllerState {
@@ -142,10 +144,12 @@ impl DurableControllerState {
             publications: BTreeMap::new(),
             projects: BTreeMap::new(),
             project_unregistrations: BTreeMap::new(),
+            runtime_launches: BTreeMap::new(),
         }
     }
 
     pub fn validate(&self) -> Result<(), HostControlError> {
+        super::launch::validate_launches(self)?;
         self.installation_quota.validate()?;
         super::publication::validate_publications(self)?;
         if !retained_version(&self.contract_version)
@@ -317,11 +321,13 @@ impl DurableControllerState {
                     .get(&creation.claim.project_id)
                     .copied()
                     .unwrap_or(0)
+                    + self.reserved_runtime_environments(Some(&creation.claim.project_id))
                     >= creation.project_quota.max_environments as usize
                 || project_running_counts
                     .get(&creation.claim.project_id)
                     .copied()
                     .unwrap_or(0)
+                    + self.reserved_runtime_environments(Some(&creation.claim.project_id))
                     >= creation.project_quota.max_running_environments as usize
             {
                 return Err(HostControlError::invalid(
@@ -435,6 +441,7 @@ impl DurableControllerState {
             .saturating_add(self.fresh_receipts.len())
             .saturating_add(self.publications.len().saturating_mul(2))
             .saturating_add(self.project_unregistrations.len())
+            .saturating_add(self.runtime_launches.len())
             // Private administration cannot consume an admitted mutation's
             // terminal slot while its provider effect is still in progress.
             .saturating_add(usize::from(self.pending.as_ref().is_some_and(|pending| {
@@ -450,6 +457,19 @@ impl DurableControllerState {
                 .as_ref()
                 .is_some_and(|pending| &pending.request.idempotency_key == key)
             || self.reserved_receipts() < MAX_RECEIPTS
+    }
+
+    pub(super) fn reserved_runtime_environments(&self, project: Option<&Id>) -> usize {
+        self.runtime_launches
+            .values()
+            .filter(|record| {
+                record.reserves()
+                    && !self
+                        .environments
+                        .contains_key(&record.receipt.environment_id)
+                    && project.is_none_or(|project| &record.request.project_id == project)
+            })
+            .count()
     }
 
     pub fn has_capacity_for_profile(&self, profile_id: &Id) -> bool {

@@ -12,6 +12,11 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_admission_is_idempotent_durable_and_pins_its_applied_inputs
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_runtime_creation_rejects_crossed_invalid_and_conflicting_requests
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_failed_admission_reserves_nothing_and_retries_after_reopen
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_admission_enforces_starting_quota_and_queue_bound
+- crates/spacesuit-core/src/runtime_control/controller.rs::tests::runtime_reservations_fence_native_creation_and_retained_restart_capacity
 - crates/spacesuit-core/src/runtime_control/publication.rs::tests::c05_upload_sync_failures_preserve_latest_and_recover_exact_staging
 - crates/spacesuit-core/src/projections/source.rs::tests::concurrent_change_is_unstable_and_returns_no_partial_value
 - crates/spacesuit-core/src/configuration/targets.rs::tests::ancestor_and_case_collisions_fail
@@ -71,6 +76,13 @@ automated_by:
 ---
 
 # Contract tests
+
+T004 admission tests cover persisted environment/request identity and applied
+publication retention, exact replay after restart/new publication, session-key
+non-reuse, schema agreement, invalid public fields, quota/queue boundaries and
+failed admission writes. Metadata observation preserves the state file. Native
+creation/restart also reserve around runtime Starting work. Provider execution,
+retry/cancel and asynchronous status responsiveness remain unverified.
 
 The target `crates/spacesuit-core/tests/runtime_launch_contract.rs` currently
 covers C01's registration preference parsing, defaults and authority boundary,

@@ -1,11 +1,36 @@
 use std::collections::BTreeSet;
 
+use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     configuration::Digest,
     host_control::{HostControlError, Id, OwnershipProof},
 };
+
+/// Normalize the existing SSH Ed25519 public-key representation. Callers that
+/// require a canonical key compare the result with their original input.
+#[must_use]
+pub fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?.trim();
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    let mut fields = text.split_ascii_whitespace();
+    if fields.next()? != "ssh-ed25519" {
+        return None;
+    }
+    let encoded = fields.next()?;
+    let decoded = general_purpose::STANDARD.decode(encoded).ok()?;
+    let exact = decoded.len() == 51
+        && decoded.get(..4) == Some(&[0, 0, 0, 11])
+        && decoded.get(4..15) == Some(b"ssh-ed25519")
+        && decoded.get(15..19) == Some(&[0, 0, 0, 32]);
+    exact.then(|| format!("ssh-ed25519 {encoded}"))
+}
 
 pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "3.0.0";
 pub(crate) fn retained_version(version: &str) -> bool {

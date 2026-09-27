@@ -792,8 +792,12 @@ impl RuntimeController {
         if self.state.pending.is_some() || (!reserved && self.state.fresh_pending.is_some()) {
             return Err(RuntimeControllerErrorCode::Conflict);
         }
+        let runtime_reserved = self.state.reserved_runtime_environments(None);
+        let project_reserved = self
+            .state
+            .reserved_runtime_environments(Some(&request.project_id));
         if !reserved
-            && (self.state.environments.len()
+            && (self.state.environments.len() + runtime_reserved
                 >= self.state.installation_quota.max_environments as usize
                 || self
                     .state
@@ -801,6 +805,7 @@ impl RuntimeController {
                     .values()
                     .filter(|env| env.running)
                     .count()
+                    + runtime_reserved
                     >= self.state.installation_quota.max_running_environments as usize
                 || self
                     .state
@@ -808,6 +813,7 @@ impl RuntimeController {
                     .values()
                     .filter(|env| env.project_id == request.project_id)
                     .count()
+                    + project_reserved
                     >= template.project_quota.max_environments as usize
                 || self
                     .state
@@ -815,6 +821,7 @@ impl RuntimeController {
                     .values()
                     .filter(|env| env.project_id == request.project_id && env.running)
                     .count()
+                    + project_reserved
                     >= template.project_quota.max_running_environments as usize)
         {
             return Err(RuntimeControllerErrorCode::Quota);
@@ -1913,7 +1920,8 @@ impl RuntimeController {
             .environments
             .values()
             .filter(|environment| environment.running)
-            .count();
+            .count()
+            + self.state.reserved_runtime_environments(None);
         let project_running = self
             .state
             .environments
@@ -1921,7 +1929,10 @@ impl RuntimeController {
             .filter(|environment| {
                 environment.running && environment.project_id == profile.project_id
             })
-            .count();
+            .count()
+            + self
+                .state
+                .reserved_runtime_environments(Some(&profile.project_id));
         installation_running.saturating_add(1)
             <= self.state.installation_quota.max_running_environments as usize
             && project_running.saturating_add(1)
@@ -2580,6 +2591,93 @@ mod tests {
             .begin_fresh_wait(&id("runtime-1"), &id("host-1"), 1)
             .unwrap();
         (controller, lease)
+    }
+
+    // TC-CON-HOST-CONTROL-003 C08: both execution placements reserve from
+    // the same installation/project capacity before any provider effect.
+    #[test]
+    fn runtime_reservations_fence_native_creation_and_retained_restart_capacity() {
+        use crate::{
+            configuration::ConfigurationDocument,
+            environment::Platform,
+            projections::{compile_recorded_projection_manifest, prepare_projection_set},
+            runtime_control::{
+                CreateRuntimeOperation, CreateRuntimeRequest, PreparedProjectPublication,
+                PublicationMode,
+            },
+        };
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let directory = TestDirectory::new();
+        let (mut controller, _lease) = fresh_controller(&directory);
+        let configuration = ConfigurationDocument::from_yaml_bytes(
+            br#"{
+            "schema_version":"1", "project":{"name":"project-1"},
+            "workspace":{"mode":"local-only"}
+        }"#,
+        )
+        .unwrap();
+        let manifest = compile_recorded_projection_manifest(
+            &configuration,
+            Digest::of_text("plan"),
+            configuration.configuration_digest(),
+        )
+        .unwrap();
+        let inputs = prepare_projection_set(manifest, directory.path()).unwrap();
+        let captured = PreparedProjectPublication::capture(
+            id("runtime-1"),
+            &configuration,
+            Digest::of_text("image"),
+            Platform::LinuxAmd64,
+            quota(),
+            &inputs,
+            None,
+        )
+        .unwrap();
+        let staged = controller
+            .begin_project_publication(captured.begin_request(id("publish"), None).unwrap())
+            .unwrap();
+        captured
+            .write_chunks(&staged, |chunk| {
+                controller.write_project_publication(&chunk)
+            })
+            .unwrap();
+        controller
+            .commit_project_publication(
+                &captured
+                    .commit_request(&staged, id("commit"), None, PublicationMode::PublishLatest)
+                    .unwrap(),
+            )
+            .unwrap();
+        for index in 0..quota().max_running_environments {
+            let mut bytes = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+            bytes.extend_from_slice(&[index as u8; 32]);
+            controller
+                .admit_runtime_launch(
+                    CreateRuntimeRequest {
+                        contract_version: "5.0.0".into(),
+                        operation: CreateRuntimeOperation::Create,
+                        runtime_id: id("runtime-1"),
+                        project_id: id("project-1"),
+                        definition_revision: 1,
+                        idempotency_key: id(&format!("runtime-{index}")),
+                        source_ref: None,
+                        session_public_key: format!("ssh-ed25519 {}", STANDARD.encode(bytes)),
+                    },
+                    1_000,
+                )
+                .unwrap();
+        }
+        let RuntimeControllerRemoteRequest::CreateFresh(request) = fresh_create("native") else {
+            unreachable!()
+        };
+        assert_eq!(
+            controller.admit_fresh(&request, false),
+            Err(RuntimeControllerErrorCode::Quota)
+        );
+        assert!(!controller.running_capacity_available(&profile()));
+        assert!(controller.state.environments.is_empty());
+        assert!(controller.state.pending.is_none());
+        assert!(controller.state.fresh_pending.is_none());
     }
 
     fn fresh_create(key: &str) -> RuntimeControllerRemoteRequest {

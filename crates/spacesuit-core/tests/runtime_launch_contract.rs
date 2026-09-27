@@ -1,4 +1,4 @@
-//! TC-CON-HOST-CONTROL-003: runtime-owned launch configuration and publication.
+//! TC-CON-HOST-CONTROL-003: runtime-owned launch admission and publication.
 
 use serde_json::{Value, json};
 use spacesuit_core::{
@@ -11,10 +11,12 @@ use spacesuit_core::{
     runtime_control::{
         AbortPublicationOperation, AbortPublicationRequest, AppliedDefinitionOwner,
         BeginPublicationOperation, BeginPublicationRequest, CommitPublicationOperation,
-        CommitPublicationRequest, PreparedProjectDefinition, PublicationChunk, PublicationMode,
-        PublicationObject, PublicationObjectKind, PublicationOutcome, PublicationReceipt,
+        CommitPublicationRequest, CreateRuntimeOperation, CreateRuntimeRequest,
+        PreparedProjectDefinition, PublicationChunk, PublicationMode, PublicationObject,
+        PublicationObjectKind, PublicationOutcome, PublicationReceipt,
         RegisteredEnvironmentProfile, RuntimeController, RuntimeControllerQuota,
-        RuntimeControllerRemoteRequest, RuntimeEnvironmentRecord, UnregisterProjectOperation,
+        RuntimeControllerRemoteRequest, RuntimeEnvironmentRecord, RuntimeLaunchOperation,
+        RuntimeLaunchReason, RuntimeLaunchStage, UnregisterProjectOperation,
         UnregisterProjectRequest, WritePublicationOperation,
     },
 };
@@ -30,6 +32,268 @@ fn project_document(registration: Option<Value>) -> Value {
         value["project"]["registration"] = registration;
     }
     value
+}
+
+fn runtime_create(key: &str, session: u8) -> CreateRuntimeRequest {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut bytes = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+    bytes.extend_from_slice(&[session; 32]);
+    CreateRuntimeRequest {
+        contract_version: "5.0.0".into(),
+        operation: CreateRuntimeOperation::Create,
+        runtime_id: id("runtime"),
+        project_id: id("project"),
+        definition_revision: 1,
+        idempotency_key: id(key),
+        source_ref: None,
+        session_public_key: format!("ssh-ed25519 {}", STANDARD.encode(bytes)),
+    }
+}
+
+// TC-CON-HOST-CONTROL-003 C03/C08/C09 and TC-SEC-HOST-CONTROL-001 S09:
+// one saved reservation owns one applied definition and session public key.
+#[test]
+fn c08_runtime_admission_is_idempotent_durable_and_pins_its_applied_inputs() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (published, commit) =
+        stage_definition(&mut controller, &definition, "publish", None, b"old");
+    controller.commit_project_publication(&commit).unwrap();
+    let request = runtime_create("create", 1);
+    let receipt = controller
+        .admit_runtime_launch(request.clone(), 1_000)
+        .unwrap();
+    assert_eq!(receipt.stage, RuntimeLaunchStage::Admitted);
+    assert_eq!(
+        controller
+            .admit_runtime_launch(request.clone(), 9_000)
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        controller.capability_snapshot().unwrap().environments.len(),
+        0
+    );
+    let state = fixture.state();
+    let mut changed = request.clone();
+    changed.definition_revision = 2;
+    assert_eq!(
+        controller.admit_runtime_launch(changed, 1_000),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    let mut duplicate_session = request.clone();
+    duplicate_session.idempotency_key = id("another-create");
+    assert_eq!(
+        controller.admit_runtime_launch(duplicate_session, 1_000),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    assert_eq!(fixture.state(), state);
+
+    let (_, replacement) =
+        stage_definition(&mut controller, &definition, "replacement", Some(1), b"new");
+    controller.commit_project_publication(&replacement).unwrap();
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(2)
+    );
+    assert!(
+        controller
+            .load_committed_project_definition(
+                &id("runtime"),
+                &id("project"),
+                &published.publication_id
+            )
+            .is_ok()
+    );
+    assert!(
+        controller
+            .release_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &published.publication_id,
+                &AppliedDefinitionOwner::Operation(receipt.operation_id.clone())
+            )
+            .is_err()
+    );
+    assert!(
+        controller
+            .unregister_project(&unregister("project", "unregister"))
+            .is_err()
+    );
+    drop(controller);
+
+    let mut controller = fixture.open();
+    assert_eq!(
+        controller.admit_runtime_launch(request, 50_000).unwrap(),
+        receipt
+    );
+    let before_observe = fixture.state();
+    let observed = controller
+        .runtime_launch_status(
+            &id("runtime"),
+            &id("project"),
+            &receipt.operation_id,
+            id("observe"),
+        )
+        .unwrap();
+    assert_eq!(observed.operation, RuntimeLaunchOperation::ObserveOperation);
+    assert_eq!(observed.environment_id, receipt.environment_id);
+    assert_eq!(observed.definition_revision, 1);
+    assert_eq!(fixture.state(), before_observe);
+    assert_eq!(
+        controller.runtime_launch_status(
+            &id("runtime"),
+            &id("other"),
+            &receipt.operation_id,
+            id("observe")
+        ),
+        Err(RuntimeLaunchReason::OwnershipMismatch)
+    );
+
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(validator.is_valid(&serde_json::to_value(runtime_create("schema", 2)).unwrap()));
+    assert!(validator.is_valid(&serde_json::to_value(receipt).unwrap()));
+    assert!(validator.is_valid(&serde_json::to_value(observed).unwrap()));
+}
+
+// TC-CON-HOST-CONTROL-003 C08/C09: invalid authority has no reservation/effect.
+#[test]
+fn c09_runtime_creation_rejects_crossed_invalid_and_conflicting_requests() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (_, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "publish",
+        None,
+        b"input",
+    );
+    controller.commit_project_publication(&commit).unwrap();
+    let request = runtime_create("create", 1);
+    let before = fixture.state();
+    let mut invalids = Vec::new();
+    let mut invalid = request.clone();
+    invalid.contract_version = "3.0.0".into();
+    invalids.push((invalid, RuntimeLaunchReason::UnsupportedVersion));
+    let mut invalid = request.clone();
+    invalid.runtime_id = id("other");
+    invalids.push((invalid, RuntimeLaunchReason::OwnershipMismatch));
+    let mut invalid = request.clone();
+    invalid.project_id = id("unknown");
+    invalids.push((invalid, RuntimeLaunchReason::ProjectUnregistered));
+    let mut invalid = request.clone();
+    invalid.definition_revision = 2;
+    invalids.push((invalid, RuntimeLaunchReason::DefinitionConflict));
+    let mut invalid = request.clone();
+    invalid.idempotency_key = id("publish");
+    invalids.push((invalid, RuntimeLaunchReason::OperationConflict));
+    for key in [
+        "ssh-ed25519 invalid".into(),
+        format!("{} comment", request.session_public_key),
+    ] {
+        let mut invalid = request.clone();
+        invalid.session_public_key = key;
+        invalids.push((invalid, RuntimeLaunchReason::OperationConflict));
+    }
+    let mut invalid = serde_json::to_value(&request).unwrap();
+    invalid["idempotencyKey"] = json!("../../unsafe");
+    invalids.push((
+        serde_json::from_value(invalid).unwrap(),
+        RuntimeLaunchReason::OperationConflict,
+    ));
+    for (invalid, reason) in invalids {
+        assert_eq!(controller.admit_runtime_launch(invalid, 1_000), Err(reason));
+        assert_eq!(fixture.state(), before);
+    }
+    for field in [
+        "prompt",
+        "image",
+        "mounts",
+        "configuration",
+        "environmentId",
+        "publicationId",
+    ] {
+        let mut unknown = serde_json::to_value(&request).unwrap();
+        unknown[field] = json!("untrusted");
+        assert!(serde_json::from_value::<CreateRuntimeRequest>(unknown).is_err());
+    }
+    assert_eq!(
+        controller.admit_runtime_launch(request, u64::MAX),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    assert_eq!(fixture.state(), before);
+}
+
+// TC-CON-HOST-CONTROL-003 C05/C08: admission and input retention commit together.
+#[test]
+fn c08_failed_admission_reserves_nothing_and_retries_after_reopen() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (_, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "publish",
+        None,
+        b"input",
+    );
+    controller.commit_project_publication(&commit).unwrap();
+    let before = fixture.state();
+    let fault = fixture.0.join("controller-state.json.new");
+    fs::create_dir(&fault).unwrap();
+    assert_eq!(
+        controller.admit_runtime_launch(runtime_create("create", 1), 1_000),
+        Err(RuntimeLaunchReason::RuntimeUnavailable)
+    );
+    assert_eq!(fixture.state(), before);
+    fs::remove_dir(fault).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    assert_eq!(
+        controller
+            .admit_runtime_launch(runtime_create("create", 1), 1_000)
+            .unwrap()
+            .attempt,
+        1
+    );
+}
+
+// TC-CON-HOST-CONTROL-003 C08: Starting reservations consume real quotas;
+// the queue remains bounded even when installation/project quotas are larger.
+#[test]
+fn c08_runtime_admission_enforces_starting_quota_and_queue_bound() {
+    for limit in [2, 32] {
+        let fixture = Fixture::new();
+        let quota = RuntimeControllerQuota {
+            max_environments: limit,
+            max_running_environments: limit,
+        };
+        let mut controller = RuntimeController::open(&fixture.0, id("runtime"), quota).unwrap();
+        let mut definition = prepared_definition("project");
+        definition.project_quota = quota;
+        let (_, commit) = stage_definition(&mut controller, &definition, "publish", None, b"input");
+        controller.commit_project_publication(&commit).unwrap();
+        for index in 0..limit.min(16) {
+            controller
+                .admit_runtime_launch(
+                    runtime_create(&format!("create-{index}"), index as u8),
+                    1_000,
+                )
+                .unwrap();
+        }
+        let before = fixture.state();
+        assert_eq!(
+            controller.admit_runtime_launch(runtime_create("overflow", 99), 1_000),
+            Err(RuntimeLaunchReason::QuotaExceeded)
+        );
+        assert_eq!(fixture.state(), before);
+        drop(controller);
+        assert!(RuntimeController::open(&fixture.0, id("runtime"), quota).is_ok());
+    }
 }
 
 // TC-CON-HOST-CONTROL-003 C01: public defaults do not rewrite retained policy.
