@@ -291,8 +291,15 @@ state while preserving later authored instructions. Credential-copy recovery
 tests reject changed/unavailable bytes without republishing; completed copies
 skip later comparisons. The live fixture loses context/policy receipts, reopens
 and settles without replacing outputs. Edited policy remains uncertain with its
-bytes and journal untouched. Other resource/service interruptions and
-normal-running input collection remain.
+bytes and journal untouched. Other resource/service interruptions remain.
+
+Deferred input collection now runs on the same lifecycle worker after launch
+work settles. Cancellation and pre-effect failure persist cleanup intent without
+removing files on the owner loop. The worker receives an immutable exact manifest;
+the owner commits only its completion. Failed cleanup retains diagnostics for
+explicit administration/reopen and cannot spin or remove unexpected files.
+Filesystem fault and Controller socket tests cover normal-running collection,
+preservation of current inputs, interruption and responsive status.
 
 - Depends on: [T003]
 - Impacts:

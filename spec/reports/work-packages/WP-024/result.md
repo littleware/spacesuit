@@ -29,6 +29,43 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 normal-running input collection, tested as amendments to `11e8e3c`:
+cancellation and proven pre-effect launch failure leave durable collection
+intent. The existing single lifecycle worker now accepts an immutable, bounded
+copied-input cleanup job when no launch is selected. It removes only recorded
+objects; the owner checks the same intent and acknowledges completion with a
+metadata-only state save. Existing explicit/reopen cleanup uses the same file
+removal. A retry syncs the parent even after the target directory is absent.
+Unexpected files block completion without recursive deletion. Failed jobs retain
+diagnostics and require explicit administration/reopen instead of a busy loop.
+No service, store, dependency or additional concurrent worker was added.
+
+- Windows `cargo test --locked -p spacesuit-core --lib --test
+  runtime_launch_contract --quiet`: 291 library / 52 contract tests passed
+  (4.07 / 7.72 s). A new test covers exact scope, latest-input preservation,
+  unexpected-file preservation, failed state save, lost acknowledgement and
+  repeated completion. Its first run exposed a fixture assumption that a new
+  Controller already had a state file; corrected before the passing suite.
+- Final Windows `cargo test --locked -p spacesuit-core --test
+  runtime_launch_contract i16_ -- --nocapture`: five passed (1.54 s), after
+  adding the absent-directory sync and revalidating the surviving definition.
+- Linux cached builder `cargo test --locked -p spacesuit-provider-docker
+  --bin spacesuit-runtime-controller --quiet`: 19 passed (1.43 s). The new
+  test uses real temporary Controller stores and Unix sockets: normal ticks
+  collect cancelled-launch inputs without reopening; a held cleanup worker
+  leaves health, operation status and cancellation replay responsive. No engine
+  or external account is required by these cases.
+- Windows core/provider/Radio/CLI all-target/all-feature Clippy passed
+  (38.63 s); Linux provider all-target/all-feature Clippy passed (39.94 s).
+  Formatting, diff and focused schema/traces/interfaces/code-linkage/tasks/
+  front-door checks passed. The cached Linux builder was automatically removed;
+  the final Windows fixture-root query is empty. Ordinary build caches remain.
+
+This adds I04/I16 component evidence. Full Controller retained lifecycle/removal,
+remaining acquisition/SSH interruption and the Hub/client journey remain
+unverified. The temporary state roots are removed by fixture ownership guards;
+no installed runtime, real credential or online model was used.
+
 T004 context/policy/copied-auth recovery, tested as amendments to `44ad5ed`:
 unfinished writes now inspect their exact output before settling the existing
 effect. Context inspection uses the existing helper's state/parser, never creates
@@ -1361,7 +1398,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
 | I15 | unverified | Windows live/copy canaries and runtime preparation preserve the chosen delivery; real runtime delivery and applied-mode adoption pending |
-| I16 | unverified | Three real publication/restart/unregister cycles, atomic operation-to-environment reference handoff, release and interrupted collection pass; runtime executor integration remains |
+| I16 | unverified | Publication/restart/unregister, exact reference handoff and cleanup faults pass; normal Controller worker collects cancelled inputs while status remains responsive. Complete retained-lifecycle/removal integration remains |
 | S01 | unverified | Live non-root private administration denied; full Hub/workload engine/state denial and authorized runtime launch remain |
 | S02 | unverified | Hostile branch cannot change approved policy |
 | S03 | unverified | Unsafe upload and target rejection |

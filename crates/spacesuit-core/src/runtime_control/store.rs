@@ -619,7 +619,7 @@ impl RuntimeControllerStore {
         Ok(())
     }
 
-    fn ensure_writable(&self) -> Result<(), HostControlError> {
+    pub(super) fn ensure_writable(&self) -> Result<(), HostControlError> {
         if self.requires_reopen.get() {
             Err(HostControlError::invalid(
                 "runtime-controller state replacement is uncertain; reopen before another mutation",

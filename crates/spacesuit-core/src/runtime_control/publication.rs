@@ -33,6 +33,55 @@ pub struct PreparedProjectInputReader {
     publication: BeginPublicationRequest,
 }
 
+/// Exact copied-input cleanup selected from an already durable terminal intent.
+/// The executor can remove these files, but cannot commit Controller state.
+#[derive(Clone)]
+pub struct PreparedProjectInputCleanup {
+    root: PathBuf,
+    publication_id: Id,
+    publication: BeginPublicationRequest,
+    terminal: UploadState,
+}
+
+impl std::fmt::Debug for PreparedProjectInputCleanup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreparedProjectInputCleanup([PRIVATE])")
+    }
+}
+
+impl PreparedProjectInputCleanup {
+    pub fn execute(&self) -> Result<(), HostControlError> {
+        if let Some(directory) = publication_directory(&self.root, &self.publication_id, false)? {
+            for object in &self.publication.objects {
+                let (partial, complete) = object_paths(&directory, &object.object_id);
+                remove_object(&partial)?;
+                remove_object(&complete)?;
+            }
+            // No recursion: an unexpected file prevents claiming success.
+            // An explicit administrative cleanup may have completed this same
+            // immutable intent while the worker was running.
+            match fs::remove_dir(&directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io("publication cleanup", &error)),
+            }
+        }
+        // Also sync when a previous removal lost its acknowledgement or its
+        // directory sync failed: absence alone does not prove durable removal.
+        let parent = self.root.join("publication-inputs");
+        match fs::symlink_metadata(&parent) {
+            Ok(metadata) if metadata.is_dir() && !is_link_or_reparse(&metadata) => {
+                sync_directory(&parent)
+            }
+            Ok(_) => Err(invalid("publication parent is not a regular directory")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                sync_directory(&self.root)
+            }
+            Err(error) => Err(io("publication cleanup parent", &error)),
+        }
+    }
+}
+
 impl std::fmt::Debug for PreparedProjectInputReader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("PreparedProjectInputReader([PRIVATE])")
@@ -1545,31 +1594,99 @@ impl RuntimeController {
     }
 
     fn finish_publication_cleanup(&mut self, id: &Id) -> Result<(), HostControlError> {
-        let publication = &self.state.publications[id];
+        let Some(cleanup) = self.prepare_publication_cleanup(id)? else {
+            return Ok(());
+        };
+        self.complete_project_input_cleanup(&cleanup, cleanup.execute())
+    }
+
+    fn prepare_publication_cleanup(
+        &self,
+        id: &Id,
+    ) -> Result<Option<PreparedProjectInputCleanup>, HostControlError> {
+        self.store.ensure_writable()?;
+        let publication = self
+            .state
+            .publications
+            .get(id)
+            .ok_or_else(|| invalid("publication cleanup is unavailable"))?;
         let terminal = match publication.state {
-            UploadState::Aborted | UploadState::Collected => return Ok(()),
+            UploadState::Aborted | UploadState::Collected => return Ok(None),
             UploadState::Aborting => UploadState::Aborted,
             UploadState::Collecting => UploadState::Collected,
             _ => return Err(invalid("publication cleanup has no durable intent")),
         };
-        if let Some(directory) = publication_directory(self.store.root(), id, false)? {
-            for object in &publication.request.objects {
-                let (partial, complete) = object_paths(&directory, &object.object_id);
-                remove_object(&partial)?;
-                remove_object(&complete)?;
-            }
-            // No recursion: an unexpected file prevents claiming cleanup success.
-            fs::remove_dir(&directory).map_err(|error| io("publication cleanup", &error))?;
-            sync_directory(directory.parent().expect("publication parent"))?;
+        Ok(Some(PreparedProjectInputCleanup {
+            root: self.store.root().to_path_buf(),
+            publication_id: id.clone(),
+            publication: publication.request.clone(),
+            terminal,
+        }))
+    }
+
+    /// Select bounded immutable work only. Failed cleanup remains diagnosable
+    /// and can be retried by explicit administration or on reopen, not a busy loop.
+    pub fn next_project_input_cleanup(
+        &self,
+    ) -> Result<Option<PreparedProjectInputCleanup>, HostControlError> {
+        self.store.ensure_writable()?;
+        let id = self
+            .state
+            .publications
+            .iter()
+            .find_map(|(id, publication)| {
+                (matches!(
+                    publication.state,
+                    UploadState::Aborting | UploadState::Collecting
+                ) && !self.publication_recovery_failures.contains_key(id))
+                .then_some(id)
+            });
+        id.map_or(Ok(None), |id| self.prepare_publication_cleanup(id))
+    }
+
+    /// Owner-only acknowledgement. Filesystem work has finished on the executor;
+    /// this method validates the same intent and saves only its terminal metadata.
+    pub fn complete_project_input_cleanup(
+        &mut self,
+        cleanup: &PreparedProjectInputCleanup,
+        result: Result<(), HostControlError>,
+    ) -> Result<(), HostControlError> {
+        let id = &cleanup.publication_id;
+        let current = self
+            .state
+            .publications
+            .get(id)
+            .ok_or_else(|| invalid("publication cleanup is unavailable"))?;
+        if cleanup.root != self.store.root() || cleanup.publication != current.request {
+            return Err(invalid("publication cleanup ownership differs"));
         }
-        let mut next = self.state.clone();
-        next.publications
-            .get_mut(id)
-            .expect("publication checked")
-            .state = terminal;
-        self.store.save(&next)?;
-        self.state = next;
-        Ok(())
+        let result = (|| {
+            let Some(selected) = self.prepare_publication_cleanup(id)? else {
+                return Ok(());
+            };
+            if selected.terminal != cleanup.terminal {
+                return Err(invalid("publication cleanup intent differs"));
+            }
+            result?;
+            let mut next = self.state.clone();
+            next.publications
+                .get_mut(id)
+                .expect("publication checked")
+                .state = cleanup.terminal;
+            self.store.save(&next)?;
+            self.state = next;
+            Ok(())
+        })();
+        match &result {
+            Ok(()) => {
+                self.publication_recovery_failures.remove(id);
+            }
+            Err(error) => {
+                self.publication_recovery_failures
+                    .insert(id.clone(), error.clone());
+            }
+        }
+        result
     }
 
     pub(super) fn finish_publication_cleanup_recorded(

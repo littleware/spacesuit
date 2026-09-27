@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_executor_collects_released_inputs_and_recovers_failed_acknowledgement
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::cancelled_launch_inputs_are_collected_without_restart_or_blocking_status
   - crates/spacesuit-provider-docker/src/provider.rs::tests::interrupted_runtime_authentication_inspects_without_republishing
   - images/base/context-injector.rs::tests::inspection_preserves_outputs_and_rejects_incomplete_or_changed_state
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_preserves_environment_work_and_three_attempt_limit
@@ -67,6 +69,15 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+Deferred copied-input collection now uses the same single lifecycle worker.
+Selection reads a durable cleanup intent; file removal runs without a Controller
+store handle; the owner acknowledges completion with a metadata-only save.
+The filesystem test covers exact released objects, preservation of the latest
+publication and unexpected files, failed state saves and lost acknowledgements.
+The Unix socket fixture exercises normal owner dispatch and holds cleanup to
+verify health/status/cancellation replay remain responsive. No environment or
+provider resources are removed by this input-only job.
 
 Cancellation is now exercised through the real public/private sockets and the
 Controller worker. A held provider operation acknowledges cancellation within

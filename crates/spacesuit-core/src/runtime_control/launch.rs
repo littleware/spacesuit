@@ -1290,24 +1290,20 @@ impl RuntimeController {
         failed.receipt.reason = Some(reason);
         failed.receipt.retryable = failed.can_retry();
         let receipt = failed.receipt.clone();
-        let collecting = if no_effect {
+        if no_effect {
             super::publication::release_absent_launch_publication(
                 &mut next,
                 &publication,
                 operation,
             )
-            .map_err(|_| RuntimeLaunchReason::InputUnavailable)?
-        } else {
-            Vec::new()
-        };
+            .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        }
         self.store
             .save(&next)
             .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
         self.state = next;
-        for publication in collecting {
-            self.finish_publication_cleanup_recorded(&publication)
-                .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
-        }
+        // The lifecycle worker collects the durably released inputs. File I/O
+        // must not delay this failure acknowledgement or other client requests.
         Ok(receipt)
     }
 }

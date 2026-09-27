@@ -24,16 +24,17 @@ use spacesuit_core::{
     runtime_control::{
         AbortPublicationRequest, BeginPublicationRequest, CommitPublicationRequest,
         CreateRuntimeRequest, DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim,
-        FreshClaimFence, FreshHostRegistration, FreshReceipt, ProjectStatus, ProjectStatusRequest,
-        ProjectUnregistrationReceipt, PublicationChunk, PublicationReceipt,
-        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
-        RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
-        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
-        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchDisposition,
-        RuntimeLaunchExecution, RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest,
-        RuntimeLaunchStage, RuntimeOperationRequest, UnregisterProjectRequest,
+        FreshClaimFence, FreshHostRegistration, FreshReceipt, PreparedProjectInputCleanup,
+        ProjectStatus, ProjectStatusRequest, ProjectUnregistrationReceipt, PublicationChunk,
+        PublicationReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile,
+        RuntimeBackend, RuntimeBackendFailure, RuntimeController,
+        RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
+        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+        RuntimeLaunchCheckpoint, RuntimeLaunchDisposition, RuntimeLaunchExecution,
+        RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest, RuntimeLaunchStage,
+        RuntimeOperationRequest, UnregisterProjectRequest,
     },
     workspace::WorkspacePlan,
 };
@@ -3008,6 +3009,21 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    pub fn next_project_input_cleanup(
+        &self,
+    ) -> Result<Option<PreparedProjectInputCleanup>, HostControlError> {
+        self.controller.next_project_input_cleanup()
+    }
+
+    pub fn complete_project_input_cleanup(
+        &mut self,
+        cleanup: &PreparedProjectInputCleanup,
+        result: Result<(), HostControlError>,
+    ) -> Result<(), HostControlError> {
+        self.controller
+            .complete_project_input_cleanup(cleanup, result)
+    }
+
     pub fn runtime_target(&self) -> &DockerTarget {
         &self.backend.state.target
     }

@@ -995,7 +995,10 @@ fn c08_retry_readmits_quota_and_preserves_private_selection() {
             RuntimeLaunchReason::RuntimeUnavailable,
         )
         .unwrap();
-    assert!(!fixture.directory(&staged).exists());
+    assert!(
+        fixture.directory(&staged).exists(),
+        "failure queues collection"
+    );
     let before = fixture.state();
     assert_eq!(
         controller.retry_native_runtime_launch(
@@ -1460,6 +1463,110 @@ fn c08_pre_effect_cancellation_is_atomic_scoped_and_releases_quota() {
             cancelled
         );
         assert_eq!(fixture.state(), before);
+    }
+}
+
+// TC-INT-HOST-CONTROL-001 I16: released copied inputs are collected without
+// restarting the owner; filesystem and acknowledgement faults keep exact scope.
+#[test]
+fn i16_executor_collects_released_inputs_and_recovers_failed_acknowledgement() {
+    for fault in ["none", "unexpected-file", "state-save", "lost-ack"] {
+        let fixture = Fixture::new();
+        let mut controller = fixture.open();
+        let definition = prepared_definition("project");
+        let (old, commit) = stage_definition(&mut controller, &definition, "old", None, b"old");
+        controller.commit_project_publication(&commit).unwrap();
+        let launch = controller
+            .admit_runtime_launch(runtime_create("create", 1), 100)
+            .unwrap();
+        let (latest, replace) =
+            stage_definition(&mut controller, &definition, "new", Some(1), b"new");
+        controller.commit_project_publication(&replace).unwrap();
+        assert!(controller.next_project_input_cleanup().unwrap().is_none());
+        controller
+            .cancel_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &launch.operation_id,
+                id("cancel"),
+            )
+            .unwrap();
+        let before = fixture.state();
+        let cleanup = controller.next_project_input_cleanup().unwrap().unwrap();
+        assert_eq!(
+            format!("{cleanup:?}"),
+            "PreparedProjectInputCleanup([PRIVATE])"
+        );
+        assert_eq!(fixture.state(), before);
+        let unexpected = fixture.directory(&old).join("unexpected-file");
+        if fault == "unexpected-file" {
+            fs::write(&unexpected, b"preserve").unwrap();
+        }
+        let result = cleanup.execute();
+        assert_eq!(result.is_err(), fault == "unexpected-file");
+        assert!(fixture.directory(&latest).exists());
+        controller
+            .load_published_project_definition(&id("runtime"), &id("project"))
+            .unwrap();
+        assert_eq!(fixture.state(), before, "executor cannot save metadata");
+        let state_stage = fixture.0.join("controller-state.json.new");
+        if fault == "state-save" {
+            fs::create_dir(&state_stage).unwrap();
+        }
+        if fault != "lost-ack" {
+            let acknowledged = controller.complete_project_input_cleanup(&cleanup, result);
+            if fault == "none" {
+                acknowledged.unwrap();
+                assert!(!fixture.directory(&old).exists());
+                let completed = fixture.state();
+                cleanup.execute().unwrap();
+                controller
+                    .complete_project_input_cleanup(&cleanup, Ok(()))
+                    .unwrap();
+                assert_eq!(
+                    fixture.state(),
+                    completed,
+                    "completed acknowledgement is idempotent"
+                );
+            } else {
+                assert!(acknowledged.is_err());
+                assert_eq!(fixture.state(), before);
+                assert!(
+                    controller
+                        .publication_recovery_failures()
+                        .contains_key(&old.publication_id)
+                );
+            }
+            assert!(controller.next_project_input_cleanup().unwrap().is_none());
+        }
+        if fault == "unexpected-file" {
+            assert_eq!(fs::read(&unexpected).unwrap(), b"preserve");
+            fs::remove_file(unexpected).unwrap();
+        }
+        if fault == "state-save" {
+            fs::remove_dir(state_stage).unwrap();
+        }
+        drop(controller);
+        let mut controller = fixture.open();
+        assert!(!fixture.directory(&old).exists());
+        assert!(fixture.directory(&latest).exists());
+        controller
+            .load_published_project_definition(&id("runtime"), &id("project"))
+            .unwrap();
+        assert!(controller.next_project_input_cleanup().unwrap().is_none());
+        controller
+            .complete_project_input_cleanup(&cleanup, Ok(()))
+            .unwrap();
+        let other = Fixture::new();
+        let mut other_controller = other.open();
+        let other_state = other.0.join("controller-state.json");
+        let untouched = fs::read(&other_state).ok();
+        assert!(
+            other_controller
+                .complete_project_input_cleanup(&cleanup, Ok(()))
+                .is_err()
+        );
+        assert_eq!(fs::read(other_state).ok(), untouched);
     }
 }
 

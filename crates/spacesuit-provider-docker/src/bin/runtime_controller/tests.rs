@@ -62,7 +62,7 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         published,
         lease: Weak::new(),
         waiting: None,
-        launch: None,
+        lifecycle: None,
     };
     (owner, connections, requests)
 }
@@ -136,6 +136,13 @@ fn health(connections: &Connections) -> RuntimeControllerCapabilitySnapshot {
 }
 
 fn publish_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::CreateRuntimeRequest {
+    publish_runtime_revision(owner, 1)
+}
+
+fn publish_runtime_revision(
+    owner: &mut Owner,
+    revision: u64,
+) -> spacesuit_core::runtime_control::CreateRuntimeRequest {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::json;
     use spacesuit_core::configuration::ConfigurationDocument;
@@ -144,7 +151,9 @@ fn publish_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::Create
     let claim = spacesuit_core::projections::projection_target_claims(&document)
         .unwrap()
         .remove(0);
-    let input = b"approval_policy = 'never'\n";
+    let input = format!("approval_policy = 'never'\n# revision {revision}\n");
+    let input = input.as_bytes();
+    let expected = (revision > 1).then_some(revision - 1);
     let definition = serde_json::to_vec(&json!({
         "runtimeId":"runtime-1", "projectId":"project-1", "configuration":document.runtime_configuration().unwrap(),
         "imageIdentity":Digest::of_text("synthetic-image"), "platform":"linux/amd64",
@@ -156,15 +165,12 @@ fn publish_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::Create
     })).unwrap();
     let staged = owner.service.begin_project_publication(serde_json::from_value(json!({
         "contractVersion":"5.0.0", "operation":"begin-project-publication", "runtimeId":"runtime-1", "projectId":"project-1",
-        "idempotencyKey":"begin", "expectedRevision":null, "declaredBytes":definition.len()+input.len(), "objects":[
+        "idempotencyKey":format!("begin-{revision}"), "expectedRevision":expected, "declaredBytes":definition.len()+input.len(), "objects":[
             {"objectId":"definition", "kind":"definition", "byteLength":definition.len(), "digest":Digest::of_bytes(&definition), "consumer":"controller"},
             {"objectId":"config", "kind":"input", "byteLength":input.len(), "digest":Digest::of_bytes(input), "consumer":"workspace"}
         ]
     })).unwrap()).unwrap();
-    for (object, bytes) in [
-        ("definition", definition.as_slice()),
-        ("config", input.as_slice()),
-    ] {
+    for (object, bytes) in [("definition", definition.as_slice()), ("config", input)] {
         owner.service.write_project_publication(&serde_json::from_value(json!({
             "contractVersion":"5.0.0","operation":"write-project-publication", "runtimeId":"runtime-1", "projectId":"project-1",
             "publicationId":staged.publication_id,"objectId":object,"offset":0,"bytes":STANDARD.encode(bytes)
@@ -172,13 +178,13 @@ fn publish_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::Create
     }
     owner.service.commit_project_publication(&serde_json::from_value(json!({
         "contractVersion":"5.0.0","operation":"commit-project-publication", "runtimeId":"runtime-1", "projectId":"project-1",
-        "publicationId":staged.publication_id,"idempotencyKey":"commit", "expectedRevision":null,"mode":"publish-latest","definitionObjectId":"definition"
+        "publicationId":staged.publication_id,"idempotencyKey":format!("commit-{revision}"), "expectedRevision":expected,"mode":"publish-latest","definitionObjectId":"definition"
     })).unwrap()).unwrap();
     let mut key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
     key.extend_from_slice(&[23; 32]);
     let request: spacesuit_core::runtime_control::CreateRuntimeRequest = serde_json::from_value(json!({
         "contractVersion":"5.0.0", "operation":"create-runtime-environment", "runtimeId":"runtime-1", "projectId":"project-1",
-        "definitionRevision":1,"idempotencyKey":"create", "sessionPublicKey":format!("ssh-ed25519 {}", STANDARD.encode(key))
+        "definitionRevision":revision,"idempotencyKey":format!("create-{revision}"), "sessionPublicKey":format!("ssh-ed25519 {}", STANDARD.encode(key))
     })).unwrap();
     request
 }
@@ -235,6 +241,95 @@ fn cancel_runtime(
 }
 
 #[test]
+// TC-INT-HOST-CONTROL-001 I04/I16: normal owner ticks collect cancelled
+// inputs; a held cleanup worker cannot stall health or operation-status sockets.
+fn cancelled_launch_inputs_are_collected_without_restart_or_blocking_status() {
+    for hold_cleanup in [false, true] {
+        let directory = Directory::new();
+        let (mut owner, connections, requests) = fixture(&directory);
+        let create = admit_runtime(&mut owner);
+        let (execution, _) = owner
+            .service
+            .next_runtime_launch_execution(101)
+            .unwrap()
+            .unwrap();
+        publish_runtime_revision(&mut owner, 2);
+        let cancellation = cancel_runtime(&execution.receipt);
+        let cancelled = runtime_exchange(&mut owner, &connections, &requests, cancellation.clone());
+        assert!(execution.inputs.load_definition().is_ok());
+        let release = if hold_cleanup {
+            let cleanup = owner.service.next_project_input_cleanup().unwrap().unwrap();
+            let work = cleanup.clone();
+            let (release, held) = mpsc::sync_channel(1);
+            owner.lifecycle = Some(ActiveLifecycle::InputCleanup {
+                cleanup,
+                worker: thread::spawn(move || {
+                    held.recv_timeout(Duration::from_secs(2)).unwrap();
+                    work.execute()
+                }),
+            });
+            Some(release)
+        } else {
+            owner.advance_lifecycle(102).unwrap();
+            assert!(matches!(
+                owner.lifecycle,
+                Some(ActiveLifecycle::InputCleanup { .. })
+            ));
+            None
+        };
+        let started = Instant::now();
+        assert!(health(&connections).environments.is_empty());
+        assert!(matches!(
+            runtime_exchange(
+                &mut owner,
+                &connections,
+                &requests,
+                observe_runtime(&execution.receipt),
+            ),
+            RuntimeControllerControlResponse::Runtime { .. }
+        ));
+        assert_eq!(
+            runtime_exchange(&mut owner, &connections, &requests, cancellation),
+            cancelled
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        if let Some(release) = release {
+            owner.advance_lifecycle(103).unwrap();
+            assert!(matches!(&owner.lifecycle,
+                Some(ActiveLifecycle::InputCleanup { worker, .. }) if !worker.is_finished()));
+            assert!(execution.inputs.load_definition().is_ok());
+            release.send(()).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while owner.lifecycle.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "input cleanup was not acknowledged"
+            );
+            owner.advance_lifecycle(104).unwrap();
+            thread::yield_now();
+        }
+        assert!(execution.inputs.load_definition().is_err());
+        assert!(
+            owner
+                .service
+                .next_project_input_cleanup()
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            owner
+                .service
+                .admit_runtime_launch(create, 105)
+                .unwrap()
+                .cancellation_requested
+        );
+        owner.advance_lifecycle(106).unwrap();
+        assert!(owner.lifecycle.is_none());
+    }
+}
+
+#[test]
 fn runtime_public_cancellation_before_effect_replays_without_launching() {
     use spacesuit_core::runtime_control::{RuntimeControllerRemoteReceipt, RuntimeLaunchStage};
     let directory = Directory::new();
@@ -253,16 +348,16 @@ fn runtime_public_cancellation_before_effect_replays_without_launching() {
     assert!(
         matches!(receipt.as_ref(), RuntimeControllerRemoteReceipt::Launch(receipt) if receipt.cancellation_requested && receipt.stage == RuntimeLaunchStage::FailedNoEffect)
     );
-    owner.advance_launch(102).unwrap();
-    assert!(owner.launch.is_none());
+    owner.advance_lifecycle(102).unwrap();
+    assert!(owner.lifecycle.is_none());
     drop(owner);
     let (mut owner, connections, requests) = fixture(&directory);
     assert_eq!(
         runtime_exchange(&mut owner, &connections, &requests, cancellation),
         RuntimeControllerControlResponse::Runtime { receipt }
     );
-    owner.advance_launch(103).unwrap();
-    assert!(owner.launch.is_none());
+    owner.advance_lifecycle(103).unwrap();
+    assert!(owner.lifecycle.is_none());
 }
 
 // C08/C09: both actual socket paths retry one creation and preserve replay.
@@ -389,7 +484,7 @@ fn native_runtime_admission_and_observation_are_private_and_durable() {
         panic!("private admission must return a durable receipt")
     };
     assert_eq!(admitted.stage, RuntimeLaunchStage::Admitted);
-    assert!(owner.launch.is_none());
+    assert!(owner.lifecycle.is_none());
     let state_path = directory.0.join("controller/controller-state.json");
     let before = std::fs::read(&state_path).unwrap();
     // Deserialize on the real public socket, not through the owner admin API.
@@ -448,8 +543,8 @@ fn native_runtime_admission_and_observation_are_private_and_durable() {
     assert!(
         matches!(exchange(&mut owner, &connections, &requests, &cancel), DockerControllerAdminResponse::RuntimeLaunch { receipt } if receipt.cancellation_requested && receipt.stage == RuntimeLaunchStage::FailedNoEffect)
     );
-    owner.advance_launch(107).unwrap();
-    assert!(owner.launch.is_none());
+    owner.advance_lifecycle(107).unwrap();
+    assert!(owner.lifecycle.is_none());
 }
 
 // TC-CON-HOST-CONTROL-003 C08/C09: the existing public frame admits a creation
@@ -469,7 +564,7 @@ fn runtime_public_create_observe_and_replay_preserve_exact_identity() {
         panic!("expected runtime receipt")
     };
     assert_eq!(admitted.stage, RuntimeLaunchStage::Admitted);
-    assert!(owner.launch.is_none());
+    assert!(owner.lifecycle.is_none());
     let state_path = directory.0.join("controller/controller-state.json");
     let before = std::fs::read(&state_path).unwrap();
     assert!(
@@ -532,16 +627,16 @@ fn runtime_worker_failure_is_durable_and_health_stays_responsive() {
     let directory = Directory::new();
     let (mut owner, connections, requests) = fixture(&directory);
     let request = admit_runtime(&mut owner);
-    owner.advance_launch(101).unwrap();
-    assert!(owner.launch.is_some());
+    owner.advance_lifecycle(101).unwrap();
+    assert!(owner.lifecycle.is_some());
     let deadline = Instant::now() + Duration::from_secs(2);
-    while owner.launch.is_some() {
+    while owner.lifecycle.is_some() {
         assert!(
             Instant::now() < deadline,
             "launch failure was not settled promptly"
         );
         assert!(health(&connections).environments.is_empty());
-        owner.advance_launch(102).unwrap();
+        owner.advance_lifecycle(102).unwrap();
         thread::yield_now();
     }
     let failed = owner
@@ -554,12 +649,12 @@ fn runtime_worker_failure_is_durable_and_health_stays_responsive() {
     assert!(
         matches!(runtime_exchange(&mut owner, &connections, &requests, RuntimeControllerRemoteRequest::CreateRuntime(request.clone())), RuntimeControllerControlResponse::Runtime { receipt } if *receipt == spacesuit_core::runtime_control::RuntimeControllerRemoteReceipt::Launch(failed.clone()))
     );
-    owner.advance_launch(104).unwrap();
-    assert!(owner.launch.is_none());
+    owner.advance_lifecycle(104).unwrap();
+    assert!(owner.lifecycle.is_none());
     drop(owner);
     let (mut owner, _, _) = fixture(&directory);
-    owner.advance_launch(105).unwrap();
-    assert!(owner.launch.is_none());
+    owner.advance_lifecycle(105).unwrap();
+    assert!(owner.lifecycle.is_none());
     assert_eq!(
         owner.service.admit_runtime_launch(request, 106).unwrap(),
         failed
@@ -608,7 +703,7 @@ fn verify_stalled_runtime_effect(cancel: bool) {
         idempotency_key: job.effect_id("start-workspace-key").unwrap(),
         intent_digest: Digest::of_text("next-effect"),
     };
-    owner.launch = Some(ActiveLaunch {
+    owner.lifecycle = Some(ActiveLifecycle::Launch(ActiveLaunch {
         operation: job.receipt.operation_id.clone(),
         attempt: job.receipt.attempt,
         cancellation_inspection: false,
@@ -642,14 +737,14 @@ fn verify_stalled_runtime_effect(cancel: bool) {
             }
             Err(RuntimeLaunchReason::Uncertain)
         }),
-    });
+    }));
     let deadline = Instant::now() + Duration::from_secs(2);
     while ready.try_recv().is_err() {
         assert!(
             Instant::now() < deadline,
             "worker intent was not acknowledged"
         );
-        owner.advance_launch(102).unwrap();
+        owner.advance_lifecycle(102).unwrap();
         thread::yield_now();
     }
     for _ in 0..3 {
@@ -696,14 +791,14 @@ fn verify_stalled_runtime_effect(cancel: bool) {
         ));
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(
-            !owner.launch.as_ref().unwrap().worker.is_finished(),
+            matches!(&owner.lifecycle, Some(ActiveLifecycle::Launch(active)) if !active.worker.is_finished()),
             "acknowledged while provider is still stalled"
         );
     }
     release.send(()).unwrap();
-    while owner.launch.is_some() {
+    while owner.lifecycle.is_some() {
         assert!(Instant::now() < deadline, "worker outcome was not settled");
-        owner.advance_launch(104).unwrap();
+        owner.advance_lifecycle(104).unwrap();
         thread::yield_now();
     }
     if cancel {
@@ -717,7 +812,7 @@ fn verify_stalled_runtime_effect(cancel: bool) {
         assert!(cancelled.receipt.cancellation_requested);
         let (_, journal) = mpsc::sync_channel(1);
         let (_, checkpoints) = mpsc::sync_channel(1);
-        owner.launch = Some(ActiveLaunch {
+        owner.lifecycle = Some(ActiveLifecycle::Launch(ActiveLaunch {
             operation: cancelled.receipt.operation_id,
             attempt: cancelled.receipt.attempt,
             journal,
@@ -728,10 +823,10 @@ fn verify_stalled_runtime_effect(cancel: bool) {
                     RuntimeLaunchDisposition::Uncertain,
                 ))
             }),
-        });
-        while owner.launch.is_some() {
+        }));
+        while owner.lifecycle.is_some() {
             assert!(Instant::now() < deadline);
-            owner.advance_launch(106).unwrap();
+            owner.advance_lifecycle(106).unwrap();
             thread::yield_now();
         }
     }
@@ -756,8 +851,8 @@ fn verify_stalled_runtime_effect(cancel: bool) {
         owner.service.admit_runtime_launch(request, 106).unwrap(),
         receipt
     );
-    owner.advance_launch(107).unwrap();
-    assert!(owner.launch.is_none());
+    owner.advance_lifecycle(107).unwrap();
+    assert!(owner.lifecycle.is_none());
 }
 
 #[test]

@@ -13,8 +13,8 @@ use std::{
 };
 
 use spacesuit_core::runtime_control::{
-    FreshWaitLease, RuntimeControllerCapabilitySnapshot, RuntimeControllerOutcome,
-    RuntimeLaunchDisposition, RuntimeLaunchReason,
+    FreshWaitLease, PreparedProjectInputCleanup, RuntimeControllerCapabilitySnapshot,
+    RuntimeControllerOutcome, RuntimeLaunchDisposition, RuntimeLaunchReason,
 };
 use spacesuit_provider_docker::{
     DockerFoundationProvider, DockerRuntimeLaunchCheckpoint, RuntimeExecutionJournal,
@@ -95,7 +95,15 @@ struct Owner {
     published: Arc<RwLock<Published>>,
     lease: Weak<FreshWaitLease>,
     waiting: Option<Waiting>,
-    launch: Option<ActiveLaunch>,
+    lifecycle: Option<ActiveLifecycle>,
+}
+
+enum ActiveLifecycle {
+    Launch(ActiveLaunch),
+    InputCleanup {
+        cleanup: PreparedProjectInputCleanup,
+        worker: thread::JoinHandle<Result<(), spacesuit_core::host_control::HostControlError>>,
+    },
 }
 
 struct LaunchCheckpointCommit {
@@ -120,8 +128,30 @@ enum LaunchOutcome {
 impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
-    fn advance_launch(&mut self, now_ms: u64) -> io::Result<()> {
-        if let Some(active) = &self.launch {
+    fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::InputCleanup { worker, .. }) = &self.lifecycle {
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::InputCleanup { cleanup, worker }) = self.lifecycle.take()
+            else {
+                unreachable!("selected input cleanup")
+            };
+            let result = worker.join().unwrap_or_else(|_| {
+                Err(spacesuit_core::host_control::HostControlError::partial_state())
+            });
+            if self
+                .service
+                .complete_project_input_cleanup(&cleanup, result)
+                .is_err()
+            {
+                eprintln!(
+                    "Deferred copied-input cleanup failed. Resolve the storage error and restart the Runtime Controller to retry."
+                );
+            }
+            return self.publish();
+        }
+        if let Some(ActiveLifecycle::Launch(active)) = &self.lifecycle {
             if let Ok(append) = active.journal.try_recv() {
                 // Rejection wakes the worker and prevents its next effect.
                 let _ = self.service.commit_runtime_launch_event(
@@ -141,7 +171,9 @@ impl Owner {
             if !active.worker.is_finished() {
                 return Ok(());
             }
-            let active = self.launch.take().expect("selected worker");
+            let Some(ActiveLifecycle::Launch(active)) = self.lifecycle.take() else {
+                unreachable!("selected launch")
+            };
             let result = active
                 .worker
                 .join()
@@ -195,6 +227,17 @@ impl Owner {
             .map_err(|_| io::Error::other("runtime launch recovery could not be loaded"))?;
         self.publish()?;
         let Some((execution, retained)) = next else {
+            if let Some(cleanup) = self
+                .service
+                .next_project_input_cleanup()
+                .map_err(|_| io::Error::other("deferred input cleanup could not be loaded"))?
+            {
+                let work = cleanup.clone();
+                let worker = thread::Builder::new()
+                    .name("controller-lifecycle".into())
+                    .spawn(move || work.execute())?;
+                self.lifecycle = Some(ActiveLifecycle::InputCleanup { cleanup, worker });
+            }
             return Ok(());
         };
         let operation = execution.receipt.operation_id.clone();
@@ -239,14 +282,14 @@ impl Owner {
                     )
                     .map(|checkpoint| LaunchOutcome::Ready(Box::new(checkpoint)))
             })?;
-        self.launch = Some(ActiveLaunch {
+        self.lifecycle = Some(ActiveLifecycle::Launch(ActiveLaunch {
             operation,
             attempt,
             cancellation_inspection,
             journal: events,
             checkpoints: received,
             worker,
-        });
+        }));
         Ok(())
     }
 
@@ -271,7 +314,7 @@ impl Owner {
         if self.lease.strong_count() == 0 {
             self.waiting = None;
         }
-        if self.launch.is_some() {
+        if self.lifecycle.is_some() {
             // A native strong-mode claim must not acquire lifecycle ownership
             // while the runtime worker is executing an admitted operation.
             return self.publish();
@@ -326,7 +369,7 @@ impl Owner {
     }
 
     fn handle(&mut self, work: Work) -> io::Result<()> {
-        if self.launch.is_some() {
+        if self.lifecycle.is_some() {
             match &work {
                 Work::Control(RuntimeControllerControlRequest::Runtime { request }, reply)
                     if !matches!(request.as_ref(),
@@ -454,17 +497,17 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         published,
         lease: Weak::new(),
         waiting: None,
-        launch: None,
+        lifecycle: None,
     };
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
     loop {
         let now_ms = u64::try_from(jiff::Timestamp::now().as_millisecond())
             .map_err(|_| io::Error::other("controller clock precedes the Unix epoch"))?;
-        owner.advance_launch(now_ms)?;
+        owner.advance_lifecycle(now_ms)?;
         // Queued requests run before the next recovery tick. Nothing in the
         // acceptors or health/quota path waits for this loop or for Docker.
-        match requests.recv_timeout(if owner.launch.is_some() {
+        match requests.recv_timeout(if owner.lifecycle.is_some() {
             Duration::from_millis(25)
         } else {
             Duration::from_secs(1)
@@ -474,7 +517,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
                 return Err(io::Error::other("controller listeners stopped").into());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if owner.launch.is_some() {
+                if owner.lifecycle.is_some() {
                     continue;
                 }
                 let failed = match owner.service.recover_next_environment(&mut recovery_cursor) {
