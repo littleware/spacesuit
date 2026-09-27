@@ -49,8 +49,8 @@ pub use radio_system::{
     RADIO_HUB_SYSTEM_NETWORK,
 };
 pub use runtime_control::{
-    DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
-    DockerControllerAdminResponse, DockerControllerEnvironmentFence,
+    DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerAbsenceCheck,
+    DockerControllerAdminRequest, DockerControllerAdminResponse, DockerControllerEnvironmentFence,
     DockerControllerUnregistrationFences, DockerEnvironmentReadinessRegistration,
     DockerFreshEnvironmentImport, DockerFreshHostResult, DockerRetainedCheckpoint,
     DockerRetainedExecution, DockerRuntimeControllerService, DockerRuntimeLaunchCheckpoint,

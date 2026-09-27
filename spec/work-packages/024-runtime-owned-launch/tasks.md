@@ -373,8 +373,15 @@ alone writes no registration, owner completion performs no engine work, missing
 readiness/foreign resources are rejected, and receipt replay survives reopen.
 Real private-endpoint reconciliation/import remain responsive during held Docker
 inspection and preserve registration identity, edited files and the later
-retained stop/restart/project journey. Native deletion/no-effect absence checks,
-remaining interruption boundaries and full Hub/client acceptance remain T004/T005.
+retained stop/restart/project journey.
+Native deletion/no-effect absence checks now run on the same worker. Preparation
+and completion revalidate owner metadata and bind results to the exact request
+and engine; only observed absence permits release. Component tests cover partial
+resources, failed queries, crossed completions and metadata-only replay. A real
+held absence query leaves health/project status under two seconds; completion
+replays after Controller restart and the host source survives. Exact cleanup
+passes. Remaining interruption boundaries, independent-environment/storage cases
+and full Hub/client acceptance remain T004/T005.
 
 - Depends on: [T003]
 - Impacts:

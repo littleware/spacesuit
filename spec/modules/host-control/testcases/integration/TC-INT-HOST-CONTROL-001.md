@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_native_absence_remains_responsive_and_replays
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::native_absence_inspection_waits_for_owner_and_binds_completion_to_request
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::fresh_no_effect_needs_independent_absence_and_keeps_partial_or_error_reserved
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::delete_requires_independent_resource_absence_before_deregistration_and_completion
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_registration_remains_responsive_and_preserves_environment
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::registration_inspection_waits_for_owner_and_preserves_completion_replay
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::registration_inspection_rejects_missing_readiness_and_foreign_completion
@@ -92,6 +96,13 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+Native absence checks use the same lifecycle worker. Component cases bind each
+result to its request and engine, preserve reservations/registrations on partial
+resources or failed queries, and verify owner-only completion and durable replay.
+The explicit live case holds a real Docker resource query, checks health and
+project status within two seconds, and replays completion after restart. This
+adds I04/I05 evidence; it does not establish the remaining client/isolation cases.
 
 Background service inspection now executes off the state owner and admits the
 existing repair sequence only for running compute with missing services. The

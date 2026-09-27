@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .get(3)
                     .and_then(|arg| arg.to_str())
                     .ok_or("hold command required")?;
-                if !matches!(command, "stop" | "inspect") {
+                if !matches!(command, "stop" | "inspect" | "ls") {
                     return Err("unsupported hold command".into());
                 }
                 fs::write(COMMAND, command)?;

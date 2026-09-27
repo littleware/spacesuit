@@ -29,6 +29,33 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 native absence dispatch, tested as amendments to `4629373`: native release,
+unregistration, Delete completion and Fresh no-effect share read-only absence
+inspection on the existing lifecycle worker. Owner preparation/completion checks
+the exact request and engine; failed or partial queries cannot release resources.
+No wire format, store, service or dependency was added.
+
+- Windows provider library: 235 pass, one existing ignore (7.10 s); fixture
+  descriptor passes. Linux provider/Controller: 237/20 pass (13.19/1.42 s),
+  one existing provider ignore. Tests prove no mutation during inspection,
+  no provider calls during completion/replay, and rejection of crossed proofs.
+  Partial resources and query errors preserve the pending claim/registration.
+- Windows provider/CLI Clippy passes (35.85 s); Linux provider all-target and
+  all-feature Clippy passes (9.52 s). Formatting, diff and six focused spec checks
+  pass. Initial compile errors in request serialization/test borrowing were
+  corrected before these passing runs.
+- Rebuilt Controller SHA-256
+  `e992bae4c33fdc91d02c731c29a9a04ad2a930f01a7025ba82aab2a09b30c8a4`.
+  With the same cached images and fixture/helper variables documented below,
+  `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_native_absence_remains_responsive_and_replays -- --ignored --exact --nocapture`
+  passes (4.78 s). Health/project status respond within two seconds during the
+  held query. Completion replays after Controller restart; the host source stays
+  intact. The exact Controller, anonymous volume and fixture files were removed;
+  workload ownership queries are empty. No user runtime or registration changed.
+
+Remaining effect interruptions, independent-environment/storage cases and full
+client acceptance remain open. This does not complete T004.
+
 T004 native registration dispatch, tested as amendments to `bdab70d`: native
 reconciliation, explicit import and successful Fresh completion use the same
 readiness inspection on the existing worker. The owner prepares and rechecks
@@ -1701,7 +1728,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults, start settlement and lost file/context/policy/auth recovery pass; changed outputs remain untouched; no-Hub restart retains process/project. Remaining creation/SSH interruption boundaries remain |
-| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection, explicit observation and private registration keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
+| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection, explicit observation, private registration and native absence checks keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |

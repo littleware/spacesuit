@@ -354,6 +354,155 @@ fn live_controller_registration_remains_responsive_and_preserves_environment() {
     verify_controller_native_launch(LiveLaunch::EnvironmentRegistration);
 }
 
+// TC-INT-HOST-CONTROL-001 I04/I05: native no-effect completion must prove
+// absence without blocking the Controller's health or metadata requests.
+#[test]
+#[ignore = "requires a fresh task-owned Controller and SPACESUIT_WP024_HOLD_DOCKER"]
+fn live_controller_native_absence_remains_responsive_and_replays() {
+    use spacesuit_core::runtime_control::{
+        CreateFreshOperation, CreateFreshRequest, FreshHostRegistration, FreshOutcome,
+        FreshTemplateCapability, ProjectStatus, RuntimeControllerControlRequest,
+        RuntimeControllerControlResponse, RuntimeControllerErrorCode, RuntimeControllerQuota,
+        RuntimeControllerRemoteRequest,
+    };
+    use spacesuit_provider_docker::{
+        DockerControllerAdminRequest, DockerControllerAdminResponse, DockerFreshHostResult,
+    };
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let runtime = Id::new(&fixture.installation_id).unwrap();
+    let host = Id::new("fixture-host").unwrap();
+    let template = Id::new("fixture-template").unwrap();
+    let revision = Digest::of_text("fixture-template");
+    let registered: DockerControllerAdminResponse =
+        fixture.admin(&DockerControllerAdminRequest::RegisterFreshHost {
+            registration: FreshHostRegistration {
+                contract_version: "3.0.0".into(),
+                runtime_id: runtime.clone(),
+                host_id: host.clone(),
+                host_generation: 1,
+                target_fingerprint: DockerTarget::new(
+                    DockerProduct::DockerDesktop,
+                    &fixture.docker_context,
+                )
+                .unwrap()
+                .fingerprint()
+                .clone(),
+                templates: vec![FreshTemplateCapability {
+                    project_id: runtime.clone(),
+                    template_id: template.clone(),
+                    template_revision: revision.clone(),
+                    project_quota: RuntimeControllerQuota {
+                        max_environments: 2,
+                        max_running_environments: 2,
+                    },
+                    configured_ref: None,
+                }],
+            },
+        });
+    assert!(matches!(
+        registered,
+        DockerControllerAdminResponse::FreshHostRegistered { .. }
+    ));
+    let claim = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            fixture.admin::<DockerControllerAdminResponse>(
+                &DockerControllerAdminRequest::WaitAndClaimFreshLaunch {
+                    runtime_id: runtime.clone(),
+                    host_id: host.clone(),
+                    host_generation: 1,
+                },
+            )
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let health: RuntimeControllerControlResponse =
+                fixture.controller_request("request", &RuntimeControllerControlRequest::Health);
+            if matches!(health, RuntimeControllerControlResponse::Healthy { capability } if capability.fresh_host.as_ref().is_some_and(|host| host.available))
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "native claim waiter not available"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let admitted: RuntimeControllerControlResponse = fixture.controller_request(
+            "request",
+            &RuntimeControllerControlRequest::Runtime {
+                request: Box::new(RuntimeControllerRemoteRequest::CreateFresh(
+                    CreateFreshRequest {
+                        contract_version: "3.0.0".into(),
+                        operation: CreateFreshOperation::CreateFreshEnvironment,
+                        runtime_id: runtime.clone(),
+                        host_id: host.clone(),
+                        host_generation: 1,
+                        project_id: runtime.clone(),
+                        template_id: template,
+                        template_revision: revision,
+                        idempotency_key: Id::new("fixture-absent-launch").unwrap(),
+                        source_ref: None,
+                    },
+                )),
+            },
+        );
+        assert!(matches!(
+            admitted,
+            RuntimeControllerControlResponse::Runtime { .. }
+        ));
+        let DockerControllerAdminResponse::FreshClaim { claim } = waiting.join().unwrap() else {
+            panic!("expected native claim")
+        };
+        claim
+    });
+    let request = DockerControllerAdminRequest::CompleteFreshLaunch {
+        fence: claim.fence(),
+        result: DockerFreshHostResult::NoEffect {
+            error_code: RuntimeControllerErrorCode::Runtime,
+        },
+    };
+    let held = HeldDocker::install(&fixture, "ls");
+    let completed = std::thread::scope(|scope| {
+        let completing = scope.spawn(|| fixture.admin::<DockerControllerAdminResponse>(&request));
+        held.wait_entered();
+        let start = std::time::Instant::now();
+        let health: RuntimeControllerControlResponse =
+            fixture.controller_request("request", &RuntimeControllerControlRequest::Health);
+        assert!(matches!(
+            health,
+            RuntimeControllerControlResponse::Healthy { .. }
+        ));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let start = std::time::Instant::now();
+        let status: ProjectStatus = fixture.admin(&json!({
+            "contractVersion":"5.0.0", "operation":"project-status", "runtimeId":runtime,
+            "projectId":runtime, "idempotencyKey":"status-during-absence"
+        }));
+        assert!(status.capability.is_none());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(!completing.is_finished());
+        assert_success(&held.action("release"));
+        completing.join().unwrap()
+    });
+    assert_success(&held.action("restore"));
+    assert!(
+        matches!(&completed, DockerControllerAdminResponse::FreshCompleted { receipt } if receipt.outcome == FreshOutcome::Failed)
+    );
+    fixture.restart_controller();
+    assert_eq!(
+        serde_json::to_value(fixture.admin::<DockerControllerAdminResponse>(&request)).unwrap(),
+        serde_json::to_value(completed).unwrap()
+    );
+    assert_eq!(
+        std::fs::read(&fixture.engine_canary_source).unwrap(),
+        fixture.installation_id.as_bytes()
+    );
+    eprintln!(
+        "Native absence inspection preserves responsive status, durable completion replay and host source"
+    );
+}
+
 // I08 provider component: creation uses the Controller; removal calls the
 // worker's provider entry point directly. This does not prove Delete admission.
 #[test]

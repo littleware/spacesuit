@@ -3025,6 +3025,27 @@ pub struct DockerServiceObservation {
     needs_recovery: bool,
 }
 
+/// One read-only native completion check, bound to its request and engine.
+/// It carries no store handle and is never accepted from the admin wire.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DockerAbsenceCheck {
+    request_digest: Digest,
+    target_fingerprint: Digest,
+    project_id: Id,
+    environment_id: Id,
+}
+
+impl DockerAbsenceCheck {
+    fn inspect(&self, provider: &mut dyn DockerLifecycle) -> Result<bool, RuntimeBackendFailure> {
+        provider
+            .fresh_resources_absent(&self.project_id, &self.environment_id)
+            .map_err(|failure| RuntimeBackendFailure {
+                retryable: failure.retryable,
+                may_have_mutated: failure.may_have_mutated,
+            })
+    }
+}
+
 #[derive(Clone)]
 enum RetainedCheckpoint {
     Restart(Box<PendingDockerMutation>),
@@ -3032,6 +3053,16 @@ enum RetainedCheckpoint {
 }
 
 impl DockerFoundationProvider {
+    pub fn inspect_native_absence(
+        &mut self,
+        check: &DockerAbsenceCheck,
+    ) -> Result<bool, RuntimeBackendFailure> {
+        if self.target().fingerprint() != &check.target_fingerprint {
+            return Err(definitive_failure());
+        }
+        check.inspect(self)
+    }
+
     pub fn inspect_environment_import(
         &mut self,
         import: &DockerFreshEnvironmentImport,
@@ -4316,6 +4347,27 @@ impl DockerRuntimeControllerService {
         environment_generation: u64,
         resources: &DockerResourceSet,
     ) -> Result<bool, HostControlError> {
+        let Some(fences) = self.release_environment_fences(
+            runtime_id,
+            project_id,
+            environment_id,
+            environment_generation,
+            resources,
+        )?
+        else {
+            return Ok(false);
+        };
+        self.unregister_environment(runtime_id, project_id, environment_id, &fences)
+    }
+
+    fn release_environment_fences(
+        &self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        environment_generation: u64,
+        resources: &DockerResourceSet,
+    ) -> Result<Option<DockerControllerUnregistrationFences>, HostControlError> {
         if environment_generation == 0
             || self.controller.capability_snapshot()?.runtime_id != *runtime_id
             || resources.owner_id != *project_id
@@ -4363,15 +4415,13 @@ impl DockerRuntimeControllerService {
             .backend
             .environment_unregistration_fence(environment_id)?;
         let Some(current) = backend_fence.or_else(|| core_fence.clone()) else {
-            return Ok(false);
+            return Ok(None);
         };
         let previous = core_fence.filter(|fence| fence != &current);
-        self.unregister_environment(
-            runtime_id,
-            project_id,
-            environment_id,
-            &DockerControllerUnregistrationFences { previous, current },
-        )
+        Ok(Some(DockerControllerUnregistrationFences {
+            previous,
+            current,
+        }))
     }
 
     pub fn unregister_environment(
@@ -4381,6 +4431,32 @@ impl DockerRuntimeControllerService {
         environment_id: &Id,
         fences: &DockerControllerUnregistrationFences,
     ) -> Result<bool, HostControlError> {
+        match self.complete_native_absence_inline(
+            DockerControllerAdminRequest::UnregisterEnvironment {
+                runtime_id: runtime_id.clone(),
+                project_id: project_id.clone(),
+                environment_id: environment_id.clone(),
+                fences: fences.clone(),
+            },
+        )? {
+            DockerControllerAdminResponse::Unregistered { removed, .. } => Ok(removed),
+            _ => Err(HostControlError::provider_contract_mismatch()),
+        }
+    }
+
+    fn validated_unregistration_fences(
+        &self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        fences: &DockerControllerUnregistrationFences,
+    ) -> Result<
+        (
+            DockerControllerEnvironmentFence,
+            DockerControllerEnvironmentFence,
+        ),
+        HostControlError,
+    > {
         fences.validate()?;
         let controller_fence = self
             .controller
@@ -4426,20 +4502,18 @@ impl DockerRuntimeControllerService {
             backend_fence.profile_generation,
             backend_fence.environment_generation,
         )?;
-        if self
-            .controller
-            .claimed_delete_for_environment(environment_id)
-            .is_some()
-            && !self
-                .backend
-                .provider
-                .fresh_resources_absent(project_id, environment_id)
-                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-        {
-            return Err(HostControlError::invalid(
-                "Delete resources remain registered in Docker",
-            ));
-        }
+        Ok((controller_fence.clone(), backend_fence))
+    }
+
+    fn commit_environment_unregistration(
+        &mut self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        fences: &DockerControllerUnregistrationFences,
+    ) -> Result<bool, HostControlError> {
+        let (controller_fence, backend_fence) =
+            self.validated_unregistration_fences(runtime_id, project_id, environment_id, fences)?;
         let backend_removed = self.backend.unregister_environment(
             runtime_id,
             project_id,
@@ -4457,6 +4531,236 @@ impl DockerRuntimeControllerService {
             controller_fence.environment_generation,
         )?;
         Ok(backend_removed || controller_removed)
+    }
+
+    /// Validate a native completion using owner metadata before any engine I/O.
+    /// None means the request can finish using metadata only (including replay).
+    pub fn prepare_native_absence(
+        &self,
+        request: &DockerControllerAdminRequest,
+    ) -> Result<Option<DockerAbsenceCheck>, HostControlError> {
+        let scope = match request {
+            DockerControllerAdminRequest::UnregisterEnvironment {
+                runtime_id,
+                project_id,
+                environment_id,
+                fences,
+            } => {
+                self.validated_unregistration_fences(
+                    runtime_id,
+                    project_id,
+                    environment_id,
+                    fences,
+                )?;
+                self.controller
+                    .claimed_delete_for_environment(environment_id)
+                    .map(|_| (project_id.clone(), environment_id.clone()))
+            }
+            DockerControllerAdminRequest::ReleaseEnvironment {
+                runtime_id,
+                project_id,
+                environment_id,
+                environment_generation,
+                resources,
+            } => {
+                if let Some(fences) = self.release_environment_fences(
+                    runtime_id,
+                    project_id,
+                    environment_id,
+                    *environment_generation,
+                    resources,
+                )? {
+                    self.validated_unregistration_fences(
+                        runtime_id,
+                        project_id,
+                        environment_id,
+                        &fences,
+                    )?;
+                    self.controller
+                        .claimed_delete_for_environment(environment_id)
+                        .map(|_| (project_id.clone(), environment_id.clone()))
+                } else {
+                    None
+                }
+            }
+            DockerControllerAdminRequest::CompleteDeleteEnvironment { fence, result } => {
+                if *result == DeleteHostResult::Deleted {
+                    if let Some(claim) = self.controller.pending_delete_claim(fence) {
+                        if self
+                            .backend
+                            .state
+                            .environments
+                            .contains_key(&claim.request.environment_id)
+                            || self
+                                .backend
+                                .state
+                                .realizations
+                                .values()
+                                .any(|realization| realization.profile_id == claim.profile_id)
+                        {
+                            return Err(HostControlError::invalid(
+                                "Delete completion still has a Docker registration",
+                            ));
+                        }
+                        Some((
+                            claim
+                                .request
+                                .project_id
+                                .clone()
+                                .expect("validated Delete project"),
+                            claim.request.environment_id.clone(),
+                        ))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            DockerControllerAdminRequest::CompleteFreshLaunch {
+                fence,
+                result: DockerFreshHostResult::NoEffect { error_code },
+            } => {
+                if *error_code == RuntimeControllerErrorCode::Uncertain {
+                    return Err(HostControlError::invalid(
+                        "Fresh no-effect cannot assert uncertainty",
+                    ));
+                }
+                let claim = self.controller.fresh_claim_for_completion(fence)?;
+                if self.controller.prepare_fresh_completion(fence)?.is_some()
+                    || self
+                        .backend
+                        .state
+                        .environments
+                        .contains_key(&claim.environment_id)
+                {
+                    None
+                } else {
+                    Some((claim.project_id, claim.environment_id))
+                }
+            }
+            _ => {
+                return Err(HostControlError::invalid(
+                    "native completion does not require an absence check",
+                ));
+            }
+        };
+        scope
+            .map(|(project_id, environment_id)| {
+                Ok(DockerAbsenceCheck {
+                    request_digest: Digest::of_json(&serde_json::json!(request))
+                        .map_err(|_| HostControlError::provider_contract_mismatch())?,
+                    target_fingerprint: self.backend.state.target.fingerprint().clone(),
+                    project_id,
+                    environment_id,
+                })
+            })
+            .transpose()
+    }
+
+    pub fn complete_native_absence(
+        &mut self,
+        request: DockerControllerAdminRequest,
+        observation: Option<(DockerAbsenceCheck, Result<bool, RuntimeBackendFailure>)>,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        let observed = match (self.prepare_native_absence(&request)?, observation) {
+            (None, None) => None,
+            (Some(expected), Some((check, result))) if expected == check => Some(result),
+            _ => return Err(HostControlError::provider_contract_mismatch()),
+        };
+        let require_absent = || match &observed {
+            Some(Ok(false)) => Err(HostControlError::invalid(
+                "owned Docker resources are not proven absent",
+            )),
+            Some(Err(failure)) => Err(HostControlError::backend_failure(failure.retryable)),
+            Some(Ok(true)) | None => Ok(()),
+        };
+        match request {
+            DockerControllerAdminRequest::UnregisterEnvironment {
+                runtime_id,
+                project_id,
+                environment_id,
+                fences,
+            } => {
+                require_absent()?;
+                let removed = self.commit_environment_unregistration(
+                    &runtime_id,
+                    &project_id,
+                    &environment_id,
+                    &fences,
+                )?;
+                Ok(DockerControllerAdminResponse::Unregistered {
+                    runtime_id,
+                    project_id,
+                    environment_id,
+                    fences,
+                    removed,
+                })
+            }
+            DockerControllerAdminRequest::ReleaseEnvironment {
+                runtime_id,
+                project_id,
+                environment_id,
+                environment_generation,
+                resources,
+            } => {
+                require_absent()?;
+                if let Some(fences) = self.release_environment_fences(
+                    &runtime_id,
+                    &project_id,
+                    &environment_id,
+                    environment_generation,
+                    &resources,
+                )? {
+                    self.commit_environment_unregistration(
+                        &runtime_id,
+                        &project_id,
+                        &environment_id,
+                        &fences,
+                    )?;
+                }
+                Ok(DockerControllerAdminResponse::Released {
+                    runtime_id,
+                    project_id,
+                    environment_id,
+                    environment_generation,
+                })
+            }
+            DockerControllerAdminRequest::CompleteDeleteEnvironment { fence, result } => {
+                require_absent()?;
+                self.controller
+                    .complete_delete(&fence, result)
+                    .map(|receipt| DockerControllerAdminResponse::DeleteCompleted { receipt })
+            }
+            DockerControllerAdminRequest::CompleteFreshLaunch {
+                fence,
+                result: DockerFreshHostResult::NoEffect { error_code },
+            } => {
+                let receipt =
+                    if let Some(receipt) = self.controller.prepare_fresh_completion(&fence)? {
+                        receipt
+                    } else if observed.is_some_and(|result| result.unwrap_or(false)) {
+                        self.controller.finish_fresh_no_effect(&fence, error_code)?
+                    } else {
+                        self.controller.finish_fresh_uncertain(&fence)?
+                    };
+                Ok(DockerControllerAdminResponse::FreshCompleted { receipt })
+            }
+            _ => Err(HostControlError::invalid(
+                "native completion does not require an absence check",
+            )),
+        }
+    }
+
+    fn complete_native_absence_inline(
+        &mut self,
+        request: DockerControllerAdminRequest,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        let observation = self.prepare_native_absence(&request)?.map(|check| {
+            let result = check.inspect(self.backend.provider.as_mut());
+            (check, result)
+        });
+        self.complete_native_absence(request, observation)
     }
 
     #[must_use]
@@ -4871,37 +5175,15 @@ impl DockerRuntimeControllerService {
         fence: &DeleteClaimFence,
         result: DeleteHostResult,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
-        if result == DeleteHostResult::Deleted
-            && let Some(claim) = self.controller.pending_delete_claim(fence)
-            && (self
-                .backend
-                .state
-                .environments
-                .contains_key(&claim.request.environment_id)
-                || self
-                    .backend
-                    .state
-                    .realizations
-                    .values()
-                    .any(|realization| realization.profile_id == claim.profile_id)
-                || !self
-                    .backend
-                    .provider
-                    .fresh_resources_absent(
-                        claim
-                            .request
-                            .project_id
-                            .as_ref()
-                            .expect("validated Delete project"),
-                        &claim.request.environment_id,
-                    )
-                    .map_err(|failure| HostControlError::backend_failure(failure.retryable))?)
-        {
-            return Err(HostControlError::invalid(
-                "Delete completion still has a Docker registration",
-            ));
+        match self.complete_native_absence_inline(
+            DockerControllerAdminRequest::CompleteDeleteEnvironment {
+                fence: fence.clone(),
+                result,
+            },
+        )? {
+            DockerControllerAdminResponse::DeleteCompleted { receipt } => Ok(receipt),
+            _ => Err(HostControlError::provider_contract_mismatch()),
         }
-        self.controller.complete_delete(fence, result)
     }
 
     pub fn end_fresh_wait(&mut self) {
@@ -4923,7 +5205,7 @@ impl DockerRuntimeControllerService {
         fence: FreshClaimFence,
         result: DockerFreshHostResult,
     ) -> Result<FreshReceipt, HostControlError> {
-        let claim = self.controller.fresh_claim_for_completion(&fence)?;
+        self.controller.fresh_claim_for_completion(&fence)?;
         match result {
             DockerFreshHostResult::Created { import } => {
                 if let Some(receipt) = self.prepare_fresh_environment_import(&fence, &import)? {
@@ -4939,30 +5221,14 @@ impl DockerRuntimeControllerService {
                 self.finish_fresh_environment_import(&fence, *import, environment)
             }
             DockerFreshHostResult::NoEffect { error_code } => {
-                if error_code == RuntimeControllerErrorCode::Uncertain {
-                    return Err(HostControlError::invalid(
-                        "Fresh no-effect cannot assert uncertainty",
-                    ));
-                }
-                if let Some(receipt) = self.controller.prepare_fresh_completion(&fence)? {
-                    return Ok(receipt);
-                }
-                // Host failures alone cannot release a reservation. Check the selected
-                // engine independently, including partial volumes and networks.
-                let absent = !self
-                    .backend
-                    .state
-                    .environments
-                    .contains_key(&claim.environment_id)
-                    && self
-                        .backend
-                        .provider
-                        .fresh_resources_absent(&claim.project_id, &claim.environment_id)
-                        .unwrap_or(false);
-                if absent {
-                    self.controller.finish_fresh_no_effect(&fence, error_code)
-                } else {
-                    self.controller.finish_fresh_uncertain(&fence)
+                match self.complete_native_absence_inline(
+                    DockerControllerAdminRequest::CompleteFreshLaunch {
+                        fence,
+                        result: DockerFreshHostResult::NoEffect { error_code },
+                    },
+                )? {
+                    DockerControllerAdminResponse::FreshCompleted { receipt } => Ok(receipt),
+                    _ => Err(HostControlError::provider_contract_mismatch()),
                 }
             }
             DockerFreshHostResult::Uncertain => self.controller.finish_fresh_uncertain(&fence),
@@ -8600,6 +8866,96 @@ mod tests {
     }
 
     #[test]
+    fn native_absence_inspection_waits_for_owner_and_binds_completion_to_request() {
+        let mut fixture = FreshFixture::new();
+        let fence = fixture.claim.fence();
+        let request = || DockerControllerAdminRequest::CompleteFreshLaunch {
+            fence: fence.clone(),
+            result: DockerFreshHostResult::NoEffect {
+                error_code: RuntimeControllerErrorCode::Runtime,
+            },
+        };
+        let state_path = fixture.root.join("controller/controller-state.json");
+        let before = fs::read(&state_path).unwrap();
+        let check = fixture
+            .service
+            .prepare_native_absence(&request())
+            .unwrap()
+            .unwrap();
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fixture.fake),
+        };
+        assert_eq!(check.inspect(&mut provider), Ok(true));
+        assert_eq!(fs::read(&state_path).unwrap(), before);
+        fixture.fake.lock().unwrap().calls.clear();
+        for crossed in [
+            DockerAbsenceCheck {
+                request_digest: Digest::of_text("other-request"),
+                ..check.clone()
+            },
+            DockerAbsenceCheck {
+                target_fingerprint: Digest::of_text("other-engine"),
+                ..check.clone()
+            },
+            DockerAbsenceCheck {
+                environment_id: Id::new("other-environment").unwrap(),
+                ..check.clone()
+            },
+        ] {
+            assert!(
+                fixture
+                    .service
+                    .complete_native_absence(request(), Some((crossed, Ok(true))))
+                    .is_err()
+            );
+            assert_eq!(fs::read(&state_path).unwrap(), before);
+        }
+        let mut wrong_engine = check.clone();
+        wrong_engine.target_fingerprint = Digest::of_text("other-engine");
+        assert!(
+            DockerFoundationProvider::new_for_mounted_engine(target())
+                .inspect_native_absence(&wrong_engine)
+                .is_err()
+        );
+        assert!(
+            fixture
+                .service
+                .complete_native_absence(request(), None)
+                .is_err()
+        );
+        assert_eq!(fs::read(&state_path).unwrap(), before);
+        let completed = fixture
+            .service
+            .complete_native_absence(request(), Some((check, Ok(true))))
+            .unwrap();
+        assert!(
+            matches!(&completed, DockerControllerAdminResponse::FreshCompleted { receipt }
+            if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Failed)
+        );
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        fixture.reopen();
+        assert!(
+            fixture
+                .service
+                .prepare_native_absence(&request())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_value(
+                fixture
+                    .service
+                    .complete_native_absence(request(), None)
+                    .unwrap()
+            )
+            .unwrap(),
+            serde_json::to_value(completed).unwrap()
+        );
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+    }
+
+    #[test]
     fn fresh_no_effect_needs_independent_absence_and_keeps_partial_or_error_reserved() {
         use spacesuit_core::runtime_control::FreshOutcome;
         for resource in ["container", "volume", "network", "provider-error", "absent"] {
@@ -8612,15 +8968,27 @@ mod tests {
                     fake.fresh_partial_resources.insert(resource);
                 }
             }
-            let receipt = fixture
+            let request = DockerControllerAdminRequest::CompleteFreshLaunch {
+                fence: fixture.claim.fence(),
+                result: DockerFreshHostResult::NoEffect {
+                    error_code: RuntimeControllerErrorCode::Runtime,
+                },
+            };
+            let check = fixture
                 .service
-                .complete_fresh_launch(
-                    fixture.claim.fence(),
-                    DockerFreshHostResult::NoEffect {
-                        error_code: RuntimeControllerErrorCode::Runtime,
-                    },
-                )
+                .prepare_native_absence(&request)
+                .unwrap()
                 .unwrap();
+            let observation = check.inspect(&mut FakeDockerLifecycle {
+                state: Arc::clone(&fixture.fake),
+            });
+            let DockerControllerAdminResponse::FreshCompleted { receipt } = fixture
+                .service
+                .complete_native_absence(request, Some((check, observation)))
+                .unwrap()
+            else {
+                panic!("expected Fresh completion")
+            };
             assert_eq!(
                 receipt.outcome,
                 if resource == "absent" {
@@ -8767,17 +9135,37 @@ mod tests {
                 .is_err()
         );
         fixture.fake.lock().unwrap().fresh_partial_resources.clear();
+        let unregister = DockerControllerAdminRequest::UnregisterEnvironment {
+            runtime_id: profile.runtime_id.clone(),
+            project_id: profile.project_id.clone(),
+            environment_id: request.environment_id.clone(),
+            fences,
+        };
+        let check = fixture
+            .service
+            .prepare_native_absence(&unregister)
+            .unwrap()
+            .unwrap();
+        let observation = check.inspect(&mut FakeDockerLifecycle {
+            state: Arc::clone(&fixture.fake),
+        });
         assert!(
+            !fixture
+                .service
+                .capability_snapshot()
+                .unwrap()
+                .environments
+                .is_empty()
+        );
+        fixture.fake.lock().unwrap().calls.clear();
+        assert!(matches!(
             fixture
                 .service
-                .unregister_environment(
-                    &profile.runtime_id,
-                    &profile.project_id,
-                    &request.environment_id,
-                    &fences
-                )
-                .unwrap()
-        );
+                .complete_native_absence(unregister, Some((check, observation)))
+                .unwrap(),
+            DockerControllerAdminResponse::Unregistered { removed: true, .. }
+        ));
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
         fixture.fake.lock().unwrap().fresh_absence_error = true;
         assert!(
             fixture

@@ -21,10 +21,10 @@ use spacesuit_core::runtime_control::{
     RuntimeLaunchReason,
 };
 use spacesuit_provider_docker::{
-    DockerCleanupReceipt, DockerFoundationProvider, DockerFreshEnvironmentImport,
-    DockerFreshHostResult, DockerResourceSet, DockerRetainedCheckpoint, DockerRetainedExecution,
-    DockerRuntimeLaunchCheckpoint, DockerServiceObservation, RuntimeExecutionJournal,
-    RuntimeJournalAppend,
+    DockerAbsenceCheck, DockerCleanupReceipt, DockerFoundationProvider,
+    DockerFreshEnvironmentImport, DockerFreshHostResult, DockerResourceSet,
+    DockerRetainedCheckpoint, DockerRetainedExecution, DockerRuntimeLaunchCheckpoint,
+    DockerServiceObservation, RuntimeExecutionJournal, RuntimeJournalAppend,
 };
 
 use super::*;
@@ -149,6 +149,12 @@ struct Owner {
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    NativeAbsence {
+        check: Box<DockerAbsenceCheck>,
+        request: Box<DockerControllerAdminRequest>,
+        reply: SyncSender<AdminReply>,
+        worker: thread::JoinHandle<Result<bool, RuntimeBackendFailure>>,
+    },
     Register {
         import: Box<DockerFreshEnvironmentImport>,
         fresh: Option<Box<FreshClaimFence>>,
@@ -235,6 +241,39 @@ enum LaunchOutcome {
 }
 
 impl Owner {
+    fn start_native_absence(
+        &mut self,
+        request: Box<DockerControllerAdminRequest>,
+        reply: SyncSender<AdminReply>,
+    ) -> io::Result<()> {
+        let result = match self.service.prepare_native_absence(&request) {
+            Ok(Some(check)) => {
+                let target = self.service.runtime_target().clone();
+                let execution = check.clone();
+                let worker = thread::Builder::new()
+                    .name("controller-lifecycle".into())
+                    .spawn(move || {
+                        DockerFoundationProvider::new_for_mounted_engine(target)
+                            .inspect_native_absence(&execution)
+                    })?;
+                self.lifecycle = Some(ActiveLifecycle::NativeAbsence {
+                    check: Box::new(check),
+                    request,
+                    reply,
+                    worker,
+                });
+                return self.publish();
+            }
+            Ok(None) => self.service.complete_native_absence(*request, None),
+            Err(error) => Err(error),
+        };
+        let response = result.unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+            failure: classify_error(&error),
+        });
+        let _ = reply.send(AdminReply::Complete(Box::new(response)));
+        self.complete_wait()
+    }
+
     fn start_registration(
         &mut self,
         import: DockerFreshEnvironmentImport,
@@ -389,6 +428,32 @@ impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::NativeAbsence { worker, .. }) = &self.lifecycle {
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::NativeAbsence {
+                check,
+                request,
+                reply,
+                worker,
+            }) = self.lifecycle.take()
+            else {
+                unreachable!()
+            };
+            let result = worker.join().unwrap_or(Err(RuntimeBackendFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }));
+            let response = self
+                .service
+                .complete_native_absence(*request, Some((*check, result)))
+                .unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                });
+            let _ = reply.send(AdminReply::Complete(Box::new(response)));
+            return self.complete_wait();
+        }
         if let Some(ActiveLifecycle::Register { worker, .. }) = &self.lifecycle {
             if !worker.is_finished() {
                 return Ok(());
@@ -941,6 +1006,18 @@ impl Owner {
                 let _ = reply.send(response);
             }
             Work::Admin(request, reply) => {
+                if matches!(
+                    request.as_ref(),
+                    DockerControllerAdminRequest::ReleaseEnvironment { .. }
+                        | DockerControllerAdminRequest::UnregisterEnvironment { .. }
+                        | DockerControllerAdminRequest::CompleteDeleteEnvironment { .. }
+                        | DockerControllerAdminRequest::CompleteFreshLaunch {
+                            result: DockerFreshHostResult::NoEffect { .. },
+                            ..
+                        }
+                ) {
+                    return self.start_native_absence(request, reply);
+                }
                 let registration = match request.as_ref() {
                     DockerControllerAdminRequest::ReconcileEnvironment {
                         plan_fingerprint,
