@@ -1119,10 +1119,7 @@ impl RuntimeControllerReceipt {
         }
     }
 
-    pub(crate) fn failed(
-        request: &RuntimeControllerRequest,
-        error: RuntimeControllerError,
-    ) -> Self {
+    pub fn failed(request: &RuntimeControllerRequest, error: RuntimeControllerError) -> Self {
         Self {
             contract_version: request.contract_version.clone(),
             idempotency_key: request.idempotency_key.clone(),

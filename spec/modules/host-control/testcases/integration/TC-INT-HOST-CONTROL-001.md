@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::explicit_observation_rejects_invalid_authority_without_starting_work
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_observation_remains_responsive_and_preserves_environment
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::explicit_observation_commits_only_owner_accepted_facts_and_preserves_absence
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::explicit_observation_rejects_a_result_superseded_by_a_retained_mutation
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_service_recovery_preserves_compute_and_remains_responsive
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::service_inspection_admits_repair_without_provider_mutation_and_preserves_compute
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::service_inspection_cannot_overwrite_a_user_stop_or_repair_stopped_compute

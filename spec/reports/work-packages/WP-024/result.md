@@ -29,6 +29,42 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 explicit observation dispatch, tested as amendments to `75684f3`: the
+existing lifecycle worker runs shared read-only inspection while the owner
+validates authority and commits observations. Pending retained recovery uses
+the existing worker before a new observation; uncertain recovery returns an
+uncertain receipt. Explicit inspection does not admit automatic service repair.
+The existing absence contract and exact cleanup ownership are preserved.
+
+- Windows core library/contract: 293/53 pass (4.15/7.95 s). Provider library:
+  232 pass, one existing ignore (6.97 s); fixture descriptor passes.
+- Linux provider/Controller: 234/20 pass (12.72/1.41 s), one existing provider
+  ignore. New cases check read-only execution followed by owner completion,
+  failed inspection versus absence, stale results after restart, and invalid
+  protocol/runtime authority before dispatch. The first fixture incorrectly
+  supplied a project field forbidden by the current observation wire contract;
+  corrected the fixture, without changing that contract.
+- Windows core/provider/CLI and Linux provider all-target/all-feature Clippy
+  pass (37.73/37.87 s). The standalone Linux hold helper compiles with warnings
+  denied. It can release all commands from one observed calling thread so a
+  subsequent explicit worker, rather than another background command, is held.
+  The helper remains test-only and is never included in a product image.
+- Rebuilt Controller SHA-256
+  `7b464da438f7165b95d9b37857d7ad22edf4cefcb94ce3070e25e8874cb26cd4`.
+  Using the same cached images and fixture variables documented below,
+  `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_observation_remains_responsive_and_preserves_environment -- --ignored --exact --nocapture`
+  passes (43.91 s). Health/project status complete within two seconds during
+  explicit inspection; the resulting receipt, edited workspace, retained
+  stop/restart, official project and replay checks pass.
+- Both live fixture attempts and their exact workload/Controller resources,
+  anonymous volumes and input files were removed. The failed Windows component
+  fixture was verified as synthetic task state and removed individually.
+  No installed runtime, user environment, credentials or registrations changed.
+- Formatting, diff and six focused specification checks pass.
+
+Native administration dispatch, remaining effect interruptions, independent
+environments and complete client acceptance remain. T004 is still in progress.
+
 T004 background recovery dispatch, tested as amendments to `f2d0ef2`: one
 read-only worker inspection returns facts to the owner; needed service repair
 uses the existing retained worker. Metadata publication does not repeat Docker
@@ -1634,7 +1670,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults, start settlement and lost file/context/policy/auth recovery pass; changed outputs remain untouched; no-Hub restart retains process/project. Remaining creation/SSH interruption boundaries remain |
-| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop and background inspection keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
+| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection and explicit observation keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |

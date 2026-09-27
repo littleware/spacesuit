@@ -29,13 +29,13 @@ use spacesuit_core::{
         PublicationReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile,
         RuntimeBackend, RuntimeBackendFailure, RuntimeController,
         RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
-        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
-        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
-        RuntimeControllerRequest, RuntimeDeleteExecution, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchDisposition,
-        RuntimeLaunchExecution, RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest,
-        RuntimeLaunchStage, RuntimeOperationRequest, RuntimeRetainedExecution,
-        UnregisterProjectRequest,
+        RuntimeControllerError, RuntimeControllerErrorCode, RuntimeControllerOperation,
+        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeDeleteExecution,
+        RuntimeEnvironmentObservation, RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint,
+        RuntimeLaunchDisposition, RuntimeLaunchExecution, RuntimeLaunchReason,
+        RuntimeLaunchReceipt, RuntimeLaunchRequest, RuntimeLaunchStage, RuntimeOperationRequest,
+        RuntimeRetainedExecution, UnregisterProjectRequest,
     },
     workspace::WorkspacePlan,
 };
@@ -2939,52 +2939,15 @@ impl RuntimeBackend for DockerRuntimeBackend {
             };
         };
         let request = observation_request(profile, environment_id)?;
-        let resources = match self
-            .effects()
-            .inspect(&request, environment.resources.clone())
-        {
-            Ok(resources) => resources,
-            Err(failure) if !failure.may_have_mutated => {
-                // An incomplete retained realization cannot promise retained
-                // state. Fresh exact removal observations may still prove no
-                // running owned compute for v3 Delete; v1/v2 stay closed.
-                let remaining = self
-                    .provider
-                    .observe_cleanup_resources(&environment.resources)
-                    .map_err(|failure| RuntimeBackendFailure {
-                        retryable: failure.retryable,
-                        may_have_mutated: failure.may_have_mutated,
-                    })?;
-                if !remaining.running
-                    && remaining
-                        .private_engine
-                        .as_ref()
-                        .is_none_or(|engine| !engine.running)
-                {
-                    return Ok(RuntimeEnvironmentObservation::Absent);
-                }
-                return Err(failure);
-            }
-            Err(failure) => return Err(failure),
+        let Some(observed) = self.effects().observe_environment(&request, environment)? else {
+            return Ok(RuntimeEnvironmentObservation::Absent);
         };
-        let process = if resources.running {
-            self.effects()
-                .discover_registered_app_server(&resources, &environment.readiness)?
-        } else {
-            None
-        };
-        let app_server_process_generation = process.map_or(
-            environment.readiness.app_server_process_generation,
-            |process| process.process_generation,
-        );
+        let app_server_process_generation =
+            observed.environment.readiness.app_server_process_generation;
+        let observation = observation(&observed.environment, app_server_process_generation);
         let mut next = self.state.clone();
-        let updated = next
-            .environments
-            .get_mut(environment_id)
-            .ok_or_else(definitive_failure)?;
-        updated.resources = resources;
-        let observation = observation(updated, app_server_process_generation);
-        updated.readiness.app_server_process_generation = app_server_process_generation;
+        next.environments
+            .insert(environment_id.clone(), observed.environment);
         self.store.save(&next).map_err(|_| unavailable_failure())?;
         self.state = next;
         Ok(observation)
@@ -3090,6 +3053,14 @@ enum RetainedCheckpoint {
 }
 
 impl DockerFoundationProvider {
+    pub fn observe_runtime_environment(
+        &mut self,
+        job: &DockerRetainedExecution,
+    ) -> Result<Option<DockerServiceObservation>, RuntimeBackendFailure> {
+        RetainedDockerEffects { provider: self }
+            .observe_environment(&job.core.request, job.environment.clone())
+    }
+
     pub fn inspect_runtime_services(
         &mut self,
         job: &DockerRetainedExecution,
@@ -3107,6 +3078,38 @@ impl DockerFoundationProvider {
 }
 
 impl RetainedDockerEffects<'_> {
+    fn observe_environment(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        mut environment: DockerEnvironmentState,
+    ) -> Result<Option<DockerServiceObservation>, RuntimeBackendFailure> {
+        environment.resources = match self.inspect(request, environment.resources.clone()) {
+            Ok(resources) => resources,
+            Err(failure) if !failure.may_have_mutated => {
+                // Preserve the retained observation contract for incomplete
+                // resources: only exact cleanup inspection can prove absence.
+                let remaining = self
+                    .provider
+                    .observe_cleanup_resources(&environment.resources)
+                    .map_err(|failure| RuntimeBackendFailure {
+                        retryable: failure.retryable,
+                        may_have_mutated: failure.may_have_mutated,
+                    })?;
+                if !remaining.running
+                    && remaining
+                        .private_engine
+                        .as_ref()
+                        .is_none_or(|engine| !engine.running)
+                {
+                    return Ok(None);
+                }
+                return Err(failure);
+            }
+            Err(failure) => return Err(failure),
+        };
+        self.discover_services(environment).map(Some)
+    }
+
     fn inspect_services(
         &mut self,
         job: &DockerRetainedExecution,
@@ -3116,6 +3119,13 @@ impl RetainedDockerEffects<'_> {
         if !job.realization.accepts_resources(&environment.resources) {
             return Err(definitive_failure());
         }
+        self.discover_services(environment)
+    }
+
+    fn discover_services(
+        &mut self,
+        mut environment: DockerEnvironmentState,
+    ) -> Result<DockerServiceObservation, RuntimeBackendFailure> {
         let process = if environment.resources.running {
             self.discover_registered_app_server(&environment.resources, &environment.readiness)?
         } else {
@@ -4398,6 +4408,72 @@ impl DockerRuntimeControllerService {
             })
     }
 
+    pub fn prepare_environment_observation(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<DockerRetainedExecution, RuntimeControllerError> {
+        reject_service_recovery_key(&request.idempotency_key).map_err(|_| {
+            RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false)
+        })?;
+        let core = self.controller.prepare_environment_observation(request)?;
+        let environment = self
+            .backend
+            .state
+            .environments
+            .get(&request.environment_id)
+            .cloned()
+            .ok_or_else(|| {
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Registration, false)
+            })?;
+        let realization = self.backend.realization(&core.profile).map_err(|failure| {
+            RuntimeControllerError::new(RuntimeControllerErrorCode::Runtime, failure.retryable)
+        })?;
+        Ok(DockerRetainedExecution {
+            core,
+            environment,
+            realization,
+            pending: None,
+            completed: false,
+        })
+    }
+
+    pub fn complete_environment_observation(
+        &mut self,
+        job: &DockerRetainedExecution,
+        result: Result<Option<DockerServiceObservation>, RuntimeBackendFailure>,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        let observed = match result {
+            Ok(observed) => observed,
+            Err(failure) => {
+                let receipt = RuntimeControllerReceipt::failed(
+                    &job.core.request,
+                    RuntimeControllerError::new(
+                        if failure.may_have_mutated {
+                            RuntimeControllerErrorCode::Uncertain
+                        } else {
+                            RuntimeControllerErrorCode::Runtime
+                        },
+                        failure.retryable,
+                    ),
+                );
+                receipt.validate_for_request(&job.core.request)?;
+                return Ok(receipt);
+            }
+        };
+        self.commit_environment_inspection(job, observed.as_ref())?;
+        let observation = observed.map_or(RuntimeEnvironmentObservation::Absent, |observed| {
+            observation(
+                &observed.environment,
+                observed.environment.readiness.app_server_process_generation,
+            )
+        });
+        self.controller.complete_environment_observation(
+            &job.core.request,
+            &job.core.environment,
+            observation,
+        )
+    }
+
     /// Select one retained environment using metadata only. The returned job
     /// owns no store and its inspection cannot start or stop compute.
     pub fn next_service_inspection(
@@ -4475,49 +4551,7 @@ impl DockerRuntimeControllerService {
         job: &DockerRetainedExecution,
         observed: DockerServiceObservation,
     ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
-        self.backend.store.ensure_writable()?;
-        if self.backend.state.pending.is_some()
-            || self.controller.pending_retained_execution()?.is_some()
-            || self
-                .controller
-                .runtime_deletion_pending(&job.core.environment.environment_id)
-        {
-            return Err(HostControlError::partial_state());
-        }
-        if self
-            .controller
-            .environment(&job.core.environment.environment_id)
-            != Some(&job.core.environment)
-            || self.controller.profile(&job.core.profile.profile_id) != Some(&job.core.profile)
-            || self
-                .backend
-                .state
-                .environments
-                .get(&job.core.environment.environment_id)
-                != Some(&job.environment)
-            || observed.environment.realization_digest != job.environment.realization_digest
-            || observed.environment.environment_generation != job.environment.environment_generation
-            || observed.environment.resources.container_ownership
-                != job.environment.resources.container_ownership
-            || !job
-                .realization
-                .accepts_resources(&observed.environment.resources)
-        {
-            return Err(HostControlError::provider_contract_mismatch());
-        }
-        observed
-            .environment
-            .readiness
-            .validate_for_resources(&observed.environment.resources)?;
-        if observed.environment != job.environment {
-            let mut next = self.backend.state.clone();
-            next.environments.insert(
-                job.core.environment.environment_id.clone(),
-                observed.environment.clone(),
-            );
-            self.backend.store.save(&next)?;
-            self.backend.state = next;
-        }
+        self.commit_environment_inspection(job, Some(&observed))?;
         let current = imported_environment_record(
             &job.core.profile,
             observed.environment.environment_generation,
@@ -4543,8 +4577,7 @@ impl DockerRuntimeControllerService {
             return Ok(receipt);
         }
         if !observed.needs_recovery {
-            // Publish an externally stopped observation, but preserve the
-            // recovery result's distinction between a repair and no work.
+            // An intentional stop is an observation, not a service repair.
             return Ok(if observed.environment.resources.running {
                 receipt
             } else {
@@ -4572,6 +4605,63 @@ impl DockerRuntimeControllerService {
         };
         self.controller
             .admit_retained_execution(request, &mut self.backend)
+    }
+
+    fn commit_environment_inspection(
+        &mut self,
+        job: &DockerRetainedExecution,
+        observed: Option<&DockerServiceObservation>,
+    ) -> Result<(), HostControlError> {
+        self.backend.store.ensure_writable()?;
+        if self.backend.state.pending.is_some()
+            || self.controller.pending_retained_execution()?.is_some()
+            || self
+                .controller
+                .runtime_deletion_pending(&job.core.environment.environment_id)
+        {
+            return Err(HostControlError::partial_state());
+        }
+        if self
+            .controller
+            .environment(&job.core.environment.environment_id)
+            != Some(&job.core.environment)
+            || self.controller.profile(&job.core.profile.profile_id) != Some(&job.core.profile)
+            || self
+                .backend
+                .state
+                .environments
+                .get(&job.core.environment.environment_id)
+                != Some(&job.environment)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let Some(observed) = observed else {
+            return Ok(());
+        };
+        if observed.environment.realization_digest != job.environment.realization_digest
+            || observed.environment.environment_generation != job.environment.environment_generation
+            || observed.environment.resources.container_ownership
+                != job.environment.resources.container_ownership
+            || !job
+                .realization
+                .accepts_resources(&observed.environment.resources)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        observed
+            .environment
+            .readiness
+            .validate_for_resources(&observed.environment.resources)?;
+        if observed.environment != job.environment {
+            let mut next = self.backend.state.clone();
+            next.environments.insert(
+                job.core.environment.environment_id.clone(),
+                observed.environment.clone(),
+            );
+            self.backend.store.save(&next)?;
+            self.backend.state = next;
+        }
+        Ok(())
     }
 
     /// Synchronous caller of the same inspection/admission/repair sequence.
@@ -8674,6 +8764,126 @@ mod tests {
             .unwrap();
         fake.lock().unwrap().calls.clear();
         (root, service, fake)
+    }
+
+    #[test]
+    fn explicit_observation_commits_only_owner_accepted_facts_and_preserves_absence() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let environment_id = Id::new("env-project-1").unwrap();
+        let profile = service
+            .controller
+            .profile(
+                &service
+                    .controller
+                    .environment(&environment_id)
+                    .unwrap()
+                    .profile_id,
+            )
+            .unwrap()
+            .clone();
+        let request = observation_request(&profile, &environment_id).unwrap();
+        let job = service.prepare_environment_observation(&request).unwrap();
+        assert!(fake.lock().unwrap().calls.is_empty());
+        let before = service.capability_snapshot().unwrap();
+        fake.lock()
+            .unwrap()
+            .environments
+            .get_mut(&environment_id)
+            .unwrap()
+            .running = true;
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fake),
+        };
+        let observed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .observe_environment(&request, job.environment.clone())
+        .unwrap();
+        assert_eq!(service.capability_snapshot().unwrap(), before);
+        let receipt = service
+            .complete_environment_observation(&job, Ok(observed))
+            .unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(receipt.running, Some(true));
+        assert!(
+            service.pending_retained_execution().unwrap().is_none(),
+            "explicit observation must not repair services"
+        );
+        assert_eq!(fake.lock().unwrap().calls, ["inspect", "inspect-app"]);
+        let job = service.prepare_environment_observation(&request).unwrap();
+        fake.lock().unwrap().environments.clear();
+        fake.lock().unwrap().fresh_absence_error = true;
+        let failed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .observe_environment(&request, job.environment.clone());
+        assert!(failed.is_err());
+        let receipt = service
+            .complete_environment_observation(&job, failed)
+            .unwrap();
+        assert_eq!(
+            receipt.error_code,
+            Some(RuntimeControllerErrorCode::Runtime)
+        );
+        fake.lock().unwrap().fresh_absence_error = false;
+        let absent = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .observe_environment(&request, job.environment.clone())
+        .unwrap();
+        assert!(absent.is_none());
+        let receipt = service
+            .complete_environment_observation(&job, Ok(absent))
+            .unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(receipt.running, Some(false));
+        assert_eq!(
+            service.controller.environment(&environment_id),
+            Some(&job.core.environment),
+            "absence must preserve exact cleanup ownership"
+        );
+        let mut crossed = request;
+        crossed.runtime_id = Id::new("another-runtime").unwrap();
+        assert_eq!(
+            service
+                .prepare_environment_observation(&crossed)
+                .err()
+                .unwrap()
+                .code,
+            RuntimeControllerErrorCode::Auth
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn explicit_observation_rejects_a_result_superseded_by_a_retained_mutation() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let job = service.next_service_inspection(&mut None).unwrap().unwrap();
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fake),
+        };
+        let observed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .observe_environment(&job.core.request, job.environment.clone())
+        .unwrap();
+        service
+            .handle(request(
+                RuntimeControllerOperation::RestartEnvironment,
+                "restart-after-inspection",
+                Some(1),
+            ))
+            .unwrap();
+        let current = service.capability_snapshot().unwrap();
+        assert!(
+            service
+                .complete_environment_observation(&job, Ok(observed))
+                .is_err()
+        );
+        assert_eq!(service.capability_snapshot().unwrap(), current);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

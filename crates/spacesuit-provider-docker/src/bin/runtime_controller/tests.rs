@@ -224,6 +224,63 @@ fn runtime_exchange(
     response
 }
 
+#[test]
+fn explicit_observation_rejects_invalid_authority_without_starting_work() {
+    let directory = Directory::new();
+    let (mut owner, connections, requests) = fixture(&directory);
+    for case in 0..4 {
+        let request = RuntimeControllerRequest {
+            contract_version: if case == 0 { "99.0.0" } else { "3.0.0" }.into(),
+            operation: RuntimeControllerOperation::ObserveEnvironment,
+            runtime_id: id(if case == 2 {
+                "another-runtime"
+            } else {
+                "runtime-1"
+            }),
+            project_id: (case == 1).then(|| id("project-1")),
+            environment_id: id("unregistered-environment"),
+            profile_generation: None,
+            expected_environment_generation: None,
+            idempotency_key: id("observation"),
+            retain_state: None,
+        };
+        let response = runtime_exchange(
+            &mut owner,
+            &connections,
+            &requests,
+            RuntimeControllerRemoteRequest::Retained(request.clone()),
+        );
+        if case < 2 {
+            assert_eq!(
+                response,
+                RuntimeControllerControlResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Invalid
+                }
+            );
+        } else {
+            let RuntimeControllerControlResponse::Runtime { receipt } = response else {
+                panic!("expected bounded authority failure");
+            };
+            receipt
+                .validate_for_request(&RuntimeControllerRemoteRequest::Retained(request))
+                .unwrap();
+            let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+                unreachable!()
+            };
+            assert_eq!(
+                receipt.error_code,
+                Some(if case == 2 {
+                    RuntimeControllerErrorCode::Auth
+                } else {
+                    RuntimeControllerErrorCode::Registration
+                })
+            );
+        }
+        assert!(owner.lifecycle.is_none());
+        assert!(health(&connections).environments.is_empty());
+    }
+}
+
 fn observe_runtime(
     receipt: &spacesuit_core::runtime_control::RuntimeLaunchReceipt,
 ) -> RuntimeControllerRemoteRequest {

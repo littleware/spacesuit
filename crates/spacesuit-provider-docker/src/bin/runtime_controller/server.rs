@@ -14,8 +14,9 @@ use std::{
 
 use spacesuit_core::runtime_control::{
     FreshWaitLease, PreparedProjectInputCleanup, RuntimeBackendFailure,
-    RuntimeControllerCapabilitySnapshot, RuntimeControllerOperation, RuntimeControllerOutcome,
-    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+    RuntimeControllerCapabilitySnapshot, RuntimeControllerError, RuntimeControllerErrorCode,
+    RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerReceipt,
+    RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
     RuntimeDeleteExecution, RuntimeEnvironmentObservation, RuntimeLaunchDisposition,
     RuntimeLaunchReason,
 };
@@ -147,6 +148,11 @@ struct Owner {
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    Observe {
+        job: Box<DockerRetainedExecution>,
+        reply: SyncSender<RuntimeControllerControlResponse>,
+        worker: thread::JoinHandle<Result<Option<DockerServiceObservation>, RuntimeBackendFailure>>,
+    },
     InspectServices {
         job: Box<DockerRetainedExecution>,
         deferred: Vec<Work>,
@@ -156,6 +162,12 @@ enum ActiveLifecycle {
         job: Box<DockerRetainedExecution>,
         checkpoints: Receiver<RetainedCheckpointCommit>,
         replies: Vec<SyncSender<RuntimeControllerControlResponse>>,
+        observation: Option<
+            Box<(
+                RuntimeControllerRequest,
+                SyncSender<RuntimeControllerControlResponse>,
+            )>,
+        >,
         worker: thread::JoinHandle<Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>>,
     },
     Delete {
@@ -216,6 +228,55 @@ enum LaunchOutcome {
 }
 
 impl Owner {
+    fn start_observation(
+        &mut self,
+        request: RuntimeControllerRequest,
+        reply: SyncSender<RuntimeControllerControlResponse>,
+    ) -> io::Result<()> {
+        let job = match self.service.prepare_environment_observation(&request) {
+            Ok(job) => job,
+            Err(error) => {
+                let response = if error.code == RuntimeControllerErrorCode::Forbidden {
+                    RuntimeControllerControlResponse::Failed {
+                        failure: RuntimeControllerControlFailure::Invalid,
+                    }
+                } else {
+                    retained_response(Ok(RuntimeControllerReceipt::failed(&request, error)))
+                };
+                let _ = reply.send(response);
+                return Ok(());
+            }
+        };
+        if let Some(pending) = self
+            .service
+            .pending_retained_execution()
+            .map_err(|_| io::Error::other("pending retained operation could not be loaded"))?
+        {
+            // Preserve recovery-before-observation without running its Docker
+            // effects on the owner or taking a snapshot before recovery finishes.
+            self.start_retained(pending, Vec::new())?;
+            let Some(ActiveLifecycle::Retained { observation, .. }) = &mut self.lifecycle else {
+                unreachable!()
+            };
+            *observation = Some(Box::new((request, reply)));
+            return Ok(());
+        }
+        let target = self.service.runtime_target().clone();
+        let execution = job.clone();
+        let worker = thread::Builder::new()
+            .name("controller-lifecycle".into())
+            .spawn(move || {
+                DockerFoundationProvider::new_for_mounted_engine(target)
+                    .observe_runtime_environment(&execution)
+            })?;
+        self.lifecycle = Some(ActiveLifecycle::Observe {
+            job: Box::new(job),
+            reply,
+            worker,
+        });
+        Ok(())
+    }
+
     fn report_recovery(&mut self, result: Result<Option<&RuntimeControllerReceipt>, ()>) {
         let failed = match result {
             Ok(Some(receipt)) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
@@ -289,6 +350,7 @@ impl Owner {
             job: Box::new(job),
             checkpoints: received,
             replies,
+            observation: None,
             worker,
         });
         self.publish()
@@ -297,6 +359,22 @@ impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::Observe { worker, .. }) = &self.lifecycle {
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::Observe { job, reply, worker }) = self.lifecycle.take()
+            else {
+                unreachable!()
+            };
+            let result = worker.join().unwrap_or(Err(RuntimeBackendFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }));
+            let receipt = self.service.complete_environment_observation(&job, result);
+            let _ = reply.send(retained_response(receipt));
+            return self.publish();
+        }
         if let Some(ActiveLifecycle::InspectServices { worker, .. }) = &self.lifecycle {
             if !worker.is_finished() {
                 return Ok(());
@@ -351,6 +429,7 @@ impl Owner {
             let Some(ActiveLifecycle::Retained {
                 job,
                 replies,
+                observation,
                 worker,
                 ..
             }) = self.lifecycle.take()
@@ -362,10 +441,10 @@ impl Owner {
             if replies.is_empty() {
                 self.report_recovery(receipt.as_ref().map(Some).map_err(|_| ()));
             }
-            if receipt
+            let uncertain = receipt
                 .as_ref()
-                .is_ok_and(|receipt| receipt.outcome == RuntimeControllerOutcome::Uncertain)
-            {
+                .is_ok_and(|receipt| receipt.outcome == RuntimeControllerOutcome::Uncertain);
+            if uncertain {
                 // Do not spin on uncertain Docker failures. An explicit replay
                 // or Controller reopen resumes the same durable operation.
                 self.retained_failed = Some(job.core.request.idempotency_key.clone());
@@ -380,6 +459,17 @@ impl Owner {
                 return Err(io::Error::other(
                     "retained operation completion could not be persisted",
                 ));
+            }
+            if let Some(observation) = observation {
+                let (request, reply) = *observation;
+                if uncertain {
+                    let _ = reply.send(retained_response(Ok(RuntimeControllerReceipt::failed(
+                        &request,
+                        RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
+                    ))));
+                } else {
+                    self.start_observation(request, reply)?;
+                }
             }
             return Ok(());
         }
@@ -735,6 +825,12 @@ impl Owner {
         match work {
             Work::ListenerFailed(error) => return Err(error),
             Work::Control(request, reply) => {
+                if let RuntimeControllerControlRequest::Runtime { request } = &request
+                    && let RuntimeControllerRemoteRequest::Retained(request) = request.as_ref()
+                    && request.operation == RuntimeControllerOperation::ObserveEnvironment
+                {
+                    return self.start_observation(request.clone(), reply);
+                }
                 if let RuntimeControllerControlRequest::Runtime { request } = &request
                     && let RuntimeControllerRemoteRequest::Retained(request) = request.as_ref()
                     && matches!(

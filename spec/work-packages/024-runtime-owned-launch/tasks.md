@@ -356,8 +356,17 @@ are reused. User lifecycle requests queued during read-only inspection take
 precedence over automatic repair. The live fixture kills its app-server while
 inspection is held: health/status respond within two seconds, recovery preserves
 compute start time, edited files and project, and a queued stop/restart preserves
-the same environment. Exact fixture cleanup passes. Explicit provider-observation
-and native administration dispatch, remaining interruption boundaries and full
+the same environment. Exact fixture cleanup passes.
+
+Explicit observation now uses the same lifecycle worker and shared read-only
+Docker effects. The owner captures authority and commits returned facts; an
+outstanding retained mutation recovers before taking a fresh observation.
+Inspection failures cannot prove absence, and stale results cannot overwrite
+a subsequent restart. Malformed/cross-runtime requests are rejected before
+execution. The live fixture releases a background worker, holds the explicit
+observation worker, and verifies health/project status within two seconds,
+followed by observation and retained stop/restart/file/project preservation.
+Native administration dispatch, remaining interruption boundaries and full
 Hub/client acceptance remain T004/T005.
 
 - Depends on: [T003]

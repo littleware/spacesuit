@@ -12,8 +12,34 @@ const CLI: &str = "/usr/local/bin/docker";
 const REAL: &str = "/usr/local/bin/docker.wp024-real";
 const ENTERED: &str = "/tmp/wp024-docker-entered";
 const RELEASE: &str = "/tmp/wp024-docker-release";
+const STEP: &str = "/tmp/wp024-docker-step";
 const CALLS: &str = "/tmp/wp024-stop-calls";
 const COMMAND: &str = "/tmp/wp024-docker-command";
+
+// Release all Docker commands belonging to one inspection worker, not just
+// its first command. The next worker remains held without a product test hook.
+fn calling_thread() -> Result<String, Box<dyn std::error::Error>> {
+    let status = fs::read_to_string("/proc/self/status")?;
+    let parent: u32 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("PPid:"))
+        .ok_or("parent process missing")?
+        .trim()
+        .parse()?;
+    let pid = std::process::id().to_string();
+    for entry in fs::read_dir(format!("/proc/{parent}/task"))? {
+        let entry = entry?;
+        if fs::read_to_string(entry.path().join("children"))
+            .is_ok_and(|children| children.split_whitespace().any(|child| child == pid))
+        {
+            return entry
+                .file_name()
+                .into_string()
+                .map_err(|_| "invalid thread ID".into());
+        }
+    }
+    Err("calling thread missing".into())
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -54,11 +80,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Some("release") => fs::write(RELEASE, b"")?,
+            Some("step") => {
+                fs::write(STEP, fs::read(ENTERED)?)?;
+                fs::remove_file(ENTERED)?;
+            }
             Some("calls") => std::io::stdout().write_all(&fs::read(CALLS)?)?,
             Some("restore") => {
                 fs::rename(REAL, CLI)?;
                 for path in [ENTERED, RELEASE, CALLS, COMMAND] {
                     fs::remove_file(path)?;
+                }
+                if Path::new(STEP).exists() {
+                    fs::remove_file(STEP)?;
                 }
                 fs::remove_file(std::env::current_exe()?)?;
             }
@@ -75,9 +108,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let command = fs::read_to_string(COMMAND)?;
     if args.iter().any(|arg| arg == command.as_str()) {
-        fs::write(ENTERED, b"")?;
+        let caller = calling_thread()?;
+        let stepped = || fs::read_to_string(STEP).is_ok_and(|allowed| allowed == caller);
+        if !stepped() {
+            fs::write(ENTERED, caller.as_bytes())?;
+        }
         let deadline = Instant::now() + Duration::from_secs(15);
-        while !Path::new(RELEASE).exists() {
+        while !Path::new(RELEASE).exists() && !stepped() {
             if Instant::now() >= deadline {
                 return Err("fixture hold expired".into());
             }

@@ -2159,30 +2159,58 @@ impl RuntimeController {
         Ok(None)
     }
 
+    /// Capture the authority and record for a read-only observation without
+    /// invoking the backend. Lifecycle recovery runs before taking this snapshot.
+    pub fn prepare_environment_observation(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeRetainedExecution, RuntimeControllerError> {
+        request.validate()?;
+        if request.operation != RuntimeControllerOperation::ObserveEnvironment {
+            return Err(RuntimeControllerError::new(
+                RuntimeControllerErrorCode::Forbidden,
+                false,
+            ));
+        }
+        if request.runtime_id != self.state.runtime_id {
+            return Err(RuntimeControllerError::new(
+                RuntimeControllerErrorCode::Auth,
+                false,
+            ));
+        }
+        let registration =
+            || RuntimeControllerError::new(RuntimeControllerErrorCode::Registration, false);
+        let environment = self
+            .state
+            .environments
+            .get(&request.environment_id)
+            .ok_or_else(registration)?;
+        let profile = self
+            .state
+            .profiles
+            .get(&environment.profile_id)
+            .ok_or_else(registration)?;
+        Ok(RuntimeRetainedExecution {
+            request: request.clone(),
+            profile: profile.clone(),
+            environment: environment.clone(),
+        })
+    }
+
     fn observe<B: RuntimeBackend>(
         &mut self,
         request: &RuntimeControllerRequest,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
-        let Some(recorded) = self
-            .state
-            .environments
-            .get(&request.environment_id)
-            .cloned()
-        else {
-            return validated_failure(
-                request,
-                RuntimeControllerError::new(RuntimeControllerErrorCode::Registration, false),
-            );
+        let job = match self.prepare_environment_observation(request) {
+            Ok(job) => job,
+            Err(error) => return validated_failure(request, error),
         };
-        let Some(profile) = self.state.profiles.get(&recorded.profile_id).cloned() else {
-            return validated_failure(
-                request,
-                RuntimeControllerError::new(RuntimeControllerErrorCode::Registration, false),
-            );
-        };
-        let observation = match backend.observe(&profile, &request.environment_id, Some(&recorded))
-        {
+        let observation = match backend.observe(
+            &job.profile,
+            &request.environment_id,
+            Some(&job.environment),
+        ) {
             Ok(observation) => observation,
             Err(failure) => {
                 return validated_failure(
@@ -2198,7 +2226,7 @@ impl RuntimeController {
                 );
             }
         };
-        self.complete_environment_observation(request, &recorded, observation)
+        self.complete_environment_observation(request, &job.environment, observation)
     }
 
     /// Commit a read-only executor's observation only while its selected record

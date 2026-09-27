@@ -341,6 +341,13 @@ fn live_controller_service_recovery_preserves_compute_and_remains_responsive() {
     verify_controller_native_launch(LiveLaunch::ServiceRecovery);
 }
 
+// I04: an explicit retained observation cannot monopolize the state owner.
+#[test]
+#[ignore = "requires a fresh task-owned Controller and SPACESUIT_WP024_HOLD_DOCKER"]
+fn live_controller_observation_remains_responsive_and_preserves_environment() {
+    verify_controller_native_launch(LiveLaunch::EnvironmentObservation);
+}
+
 // I08 provider component: creation uses the Controller; removal calls the
 // worker's provider entry point directly. This does not prove Delete admission.
 #[test]
@@ -391,6 +398,7 @@ enum LiveLaunch {
     Ready,
     RetainedLifecycle,
     ServiceRecovery,
+    EnvironmentObservation,
     RuntimeRemoval,
     ControllerRemoval(RemovalState),
     CancelFailed,
@@ -780,9 +788,14 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
     if scenario == LiveLaunch::ServiceRecovery {
         verify_service_recovery(&fixture, &resources, &resumed, &projects);
     }
+    if scenario == LiveLaunch::EnvironmentObservation {
+        verify_environment_observation(&fixture, &resources);
+    }
     if matches!(
         scenario,
-        LiveLaunch::RetainedLifecycle | LiveLaunch::ServiceRecovery
+        LiveLaunch::RetainedLifecycle
+            | LiveLaunch::ServiceRecovery
+            | LiveLaunch::EnvironmentObservation
     ) {
         verify_retained_lifecycle(
             &fixture,
@@ -959,6 +972,87 @@ fn verify_controller_deletion(
     );
     eprintln!(
         "Controller deleted {state:?} environment and volumes; replay, project registration and host canary preserved"
+    );
+}
+
+fn verify_environment_observation(
+    fixture: &Fixture,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+) {
+    use spacesuit_core::runtime_control::{
+        ProjectStatus, RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+        RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerRemoteReceipt,
+        RuntimeControllerRemoteRequest, RuntimeControllerRequest,
+    };
+    let request = RuntimeControllerRemoteRequest::Retained(RuntimeControllerRequest {
+        contract_version: "3.0.0".into(),
+        operation: RuntimeControllerOperation::ObserveEnvironment,
+        runtime_id: Id::new(&fixture.installation_id).unwrap(),
+        project_id: None,
+        environment_id: resources.environment_id.clone(),
+        profile_generation: None,
+        expected_environment_generation: None,
+        idempotency_key: Id::new("fixture-explicit-observation").unwrap(),
+        retain_state: None,
+    });
+    let held = HeldDocker::install(fixture, "inspect");
+    held.wait_entered();
+    std::thread::scope(|scope| {
+        let observing = scope.spawn(|| {
+            fixture.controller_request::<RuntimeControllerControlResponse>(
+                "request",
+                &RuntimeControllerControlRequest::Runtime {
+                    request: Box::new(request.clone()),
+                },
+            )
+        });
+        // Release the background inspection once. The queued request takes
+        // precedence, and its Docker inspection is held again by the helper.
+        std::thread::sleep(Duration::from_millis(100));
+        assert_success(&held.action("step"));
+        held.wait_entered();
+        let started = std::time::Instant::now();
+        let health: RuntimeControllerControlResponse =
+            fixture.controller_request("request", &RuntimeControllerControlRequest::Health);
+        assert!(matches!(
+            health,
+            RuntimeControllerControlResponse::Healthy { .. }
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let started = std::time::Instant::now();
+        let _: ProjectStatus = fixture.admin(&json!({
+            "contractVersion":"5.0.0", "operation":"project-status", "runtimeId":fixture.installation_id,
+            "projectId":resources.owner_id, "idempotencyKey":"status-during-explicit-observation"
+        }));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!observing.is_finished());
+        assert_success(&held.action("release"));
+        let RuntimeControllerControlResponse::Runtime { receipt } = observing.join().unwrap()
+        else {
+            panic!("expected observation receipt");
+        };
+        receipt.validate_for_request(&request).unwrap();
+        let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+            unreachable!()
+        };
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(receipt.running, Some(true));
+        assert_eq!(receipt.environment_id, resources.environment_id);
+    });
+    assert_success(&held.action("restore"));
+    let edited = fixture.docker(
+        &[
+            "exec",
+            resources.container_ownership.resource_id.as_str(),
+            "cat",
+            "/workspace/canary",
+        ],
+        None,
+    );
+    assert_success(&edited);
+    assert_eq!(edited.stdout, b"edited-after-launch");
+    eprintln!(
+        "Explicit observation leaves health/project status responsive and preserves the environment and edits"
     );
 }
 
