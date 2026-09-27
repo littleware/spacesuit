@@ -17,6 +17,7 @@ automated_by:
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_deletes_stopped_environment
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_deletes_absent_compute_and_retained_volumes
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i08_runtime_deletion_reconciles_metadata_and_rejects_foreign_receipts
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::retained_restart_checkpoint_acknowledgements_fence_and_resume_effects
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i08_runtime_deletion_admission_recovery_and_input_release_are_atomic
   - crates/spacesuit-provider-docker/src/provider.rs::tests::runtime_removal_preserves_scope_and_recovers_lost_acknowledgements
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_stop_restart_preserves_workspace_and_codex_home

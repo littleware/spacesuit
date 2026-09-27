@@ -334,6 +334,14 @@ commands and cleanup are recorded in the WP-024 result.
 Hub route removal, the full client journey and remaining lifecycle interruption
 cases still prevent completion of T004/T005.
 
+Retained restart effects are now separated from backend persistence in the
+existing provider module. The synchronous caller uses the same extracted
+sequence with owner-committed checkpoints. Rejected or lost checkpoint
+acknowledgements after stop/start prevent subsequent effects, and the next
+executor observes retained compute without repeating the stop/start. This is
+the shared execution prerequisite; stop/restart dispatch still runs on the
+request owner and must move to the lifecycle worker before T004 completes.
+
 - Depends on: [T003]
 - Impacts:
   - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]

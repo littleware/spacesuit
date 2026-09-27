@@ -29,6 +29,39 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 retained-executor extraction, tested as amendments to `5664fe6`: existing
+Docker inspect/stop/start/service-restoration effects now execute without a
+mutable backend store handle. The synchronous backend uses that same sequence
+and persists each restart checkpoint through an explicit acknowledgement.
+No new service, store, dependency or second restart sequence was added.
+
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: existing
+  Windows suite passed (225, one existing ignored, 6.76 s). The subsequently
+  added `retained_restart_checkpoint_acknowledgements_fence_and_resume_effects`
+  test passes (0.02 s): reject or lose acknowledgement at stop/start, then
+  resume from the saved checkpoint. No subsequent effect runs after rejection;
+  recovered stop/start/app-server/SSH effects each execute exactly once.
+- Linux `cargo test --locked -p spacesuit-provider-docker --lib --bin
+  spacesuit-runtime-controller --quiet`: 228 provider tests passed with one
+  existing ignore (12.18 s), and 19 Controller tests passed (1.40 s).
+- Real Windows Docker `cargo test --locked -p spacesuit-provider-docker --test
+  runtime_owned_launch live_controller_stop_restart_preserves_workspace_and_codex_home
+  -- --ignored --exact --nocapture`: passed (35.22 s). Intentional stop survives
+  Controller reopening; explicit restart preserves compute, workspace/Codex-home
+  files and the official project. Replaying old requests does not repeat effects.
+  Uses the same cached image identities recorded below, with rebuilt Controller
+  SHA-256 `978615d57c7a2793436721d39c3612c12834d23857f404b3c91dad6b867f8a9a`.
+  Exact workload container/network and fixture Controller/state volume were
+  removed after ownership checks; owner-filtered queries were empty. Synthetic
+  canary/descriptor files and their empty directory were removed.
+- Windows provider/CLI all-target/all-feature Clippy passed (51.92 s); Linux
+  provider Clippy passed (46.30 s). Formatting, diff and the six focused
+  specification checks passed.
+
+This prepares the existing sequence for the single worker. Stop/restart still
+dispatch synchronously on the request owner; moving dispatch and verifying
+responsive status during a held retained effect remain required T004 work.
+
 T004 Controller-owned deletion, tested as amendments to `5c39dab`: the public
 retained Delete request now persists exact ownership before dispatching the
 shared removal path on the existing lifecycle worker. No native worker or

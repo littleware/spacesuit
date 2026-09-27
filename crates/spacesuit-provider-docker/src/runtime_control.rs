@@ -2227,6 +2227,7 @@ impl DockerRuntimeBackend {
         let request = observation_request(profile, &resources.environment_id)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let observed = self
+            .effects()
             .inspect(&request, resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         if observed.owner_id != profile.project_id
@@ -2239,18 +2240,19 @@ impl DockerRuntimeBackend {
         }
         readiness.validate_for_resources(&observed)?;
         if observed.running {
-            self.inspect_registered_app_server(
-                &request,
-                &observed,
-                &readiness,
-                readiness.app_server_process_generation,
-            )
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-            .ok_or_else(|| {
-                HostControlError::invalid(
-                    "running Docker registration lacks its exact app-server readiness",
+            self.effects()
+                .inspect_registered_app_server(
+                    &request,
+                    &observed,
+                    &readiness,
+                    readiness.app_server_process_generation,
                 )
-            })?;
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "running Docker registration lacks its exact app-server readiness",
+                    )
+                })?;
         }
         self.commit_observed_environment(
             profile,
@@ -2570,6 +2572,48 @@ impl DockerRuntimeBackend {
         Ok(observation(&environment, app_server_process_generation))
     }
 
+    fn effects(&mut self) -> RetainedDockerEffects<'_> {
+        RetainedDockerEffects {
+            provider: self.provider.as_mut(),
+        }
+    }
+
+    fn reconcile_pending_restart(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+        let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
+        let realization = self.realization(profile)?;
+        let readiness = self
+            .state
+            .environments
+            .get(&pending.request.environment_id)
+            .map(|environment| environment.readiness.clone())
+            .ok_or_else(definitive_failure)?;
+        let store = &self.store;
+        let state = &mut self.state;
+        let mut effects = RetainedDockerEffects {
+            provider: self.provider.as_mut(),
+        };
+        let (resources, readiness) =
+            effects.resume_restart(pending, &realization, &readiness, |pending| {
+                let mut next = state.clone();
+                next.pending = Some(pending);
+                store.save(&next).map_err(|_| uncertain_failure())?;
+                *state = next;
+                Ok(())
+            })?;
+        self.finish_pending(resources, readiness)
+    }
+}
+
+/// Shared retained lifecycle effects. Persistence stays with the caller through
+/// acknowledged checkpoints; this executor has no mutable store handle.
+struct RetainedDockerEffects<'a> {
+    provider: &'a mut dyn DockerLifecycle,
+}
+
+impl RetainedDockerEffects<'_> {
     fn provider_request(
         &mut self,
         request: &RuntimeControllerRequest,
@@ -2733,26 +2777,24 @@ impl DockerRuntimeBackend {
             .map_err(|_| uncertain_failure())
     }
 
-    fn reconcile_pending_restart(
+    /// Resume one retained restart from its recorded checkpoint. The caller
+    /// persists each checkpoint before the next effect; this executor has no
+    /// Controller/backend store handle and never consults host configuration.
+    fn resume_restart(
         &mut self,
-        profile: &RegisteredEnvironmentProfile,
-    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
-        let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
-        let realization = self.realization(profile)?;
-        let readiness = self
-            .state
-            .environments
-            .get(&pending.request.environment_id)
-            .map(|environment| environment.readiness.clone())
-            .ok_or_else(definitive_failure)?;
-        let resources = if let Some(resources) = pending.resources {
+        mut pending: PendingDockerMutation,
+        realization: &DockerRuntimeRealization,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        mut checkpoint: impl FnMut(PendingDockerMutation) -> Result<(), RuntimeBackendFailure>,
+    ) -> Result<(DockerResourceSet, DockerEnvironmentReadinessRegistration), RuntimeBackendFailure>
+    {
+        let resources = if let Some(resources) = pending.resources.clone() {
             self.inspect(&pending.request, resources)?
         } else {
             if pending.recovery_only {
                 return Err(definitive_failure());
             }
-            let prior = pending.prior.clone();
-            let mut resources = self.inspect(&pending.request, prior)?;
+            let mut resources = self.inspect(&pending.request, pending.prior.clone())?;
             if resources.environment_id != pending.request.environment_id
                 || resources.owner_id != realization.project_id
                 || resources.creation_nonce != pending.prior.creation_nonce
@@ -2763,10 +2805,8 @@ impl DockerRuntimeBackend {
             if resources.running {
                 resources = self.stop(&pending.request, resources)?;
             }
-            let mut updated = pending.clone();
-            updated.resources = Some(resources.clone());
-            self.save_pending(updated)
-                .map_err(|_| uncertain_failure())?;
+            pending.resources = Some(resources.clone());
+            checkpoint(pending.clone())?;
             resources
         };
         let resources = if resources.running {
@@ -2778,28 +2818,20 @@ impl DockerRuntimeBackend {
             self.start(&pending.request, resources)
                 .map_err(|_| uncertain_failure())?
         };
-        if self
-            .state
-            .pending
-            .as_ref()
-            .and_then(|pending| pending.resources.as_ref())
-            != Some(&resources)
-        {
-            let mut updated = self.state.pending.clone().ok_or_else(definitive_failure)?;
-            updated.resources = Some(resources.clone());
-            self.save_pending(updated)
-                .map_err(|_| uncertain_failure())?;
+        if pending.resources.as_ref() != Some(&resources) {
+            pending.resources = Some(resources.clone());
+            checkpoint(pending.clone())?;
         }
         let readiness = self
             .restore_registered_readiness(
                 &pending.request,
                 &resources,
-                &readiness,
+                readiness,
                 pending.environment_generation,
                 pending.target_app_server_process_generation,
             )
             .map_err(|_| uncertain_failure())?;
-        self.finish_pending(resources, readiness)
+        Ok((resources, readiness))
     }
 }
 
@@ -2854,7 +2886,10 @@ impl RuntimeBackend for DockerRuntimeBackend {
             };
         };
         let request = observation_request(profile, environment_id)?;
-        let resources = match self.inspect(&request, environment.resources.clone()) {
+        let resources = match self
+            .effects()
+            .inspect(&request, environment.resources.clone())
+        {
             Ok(resources) => resources,
             Err(failure) if !failure.may_have_mutated => {
                 // An incomplete retained realization cannot promise retained
@@ -2880,7 +2915,8 @@ impl RuntimeBackend for DockerRuntimeBackend {
             Err(failure) => return Err(failure),
         };
         let process = if resources.running {
-            self.discover_registered_app_server(&resources, &environment.readiness)?
+            self.effects()
+                .discover_registered_app_server(&resources, &environment.readiness)?
         } else {
             None
         };
@@ -2919,7 +2955,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
-        let resources = self.stop(request, environment.resources)?;
+        let resources = self.effects().stop(request, environment.resources)?;
         let mut next = self.state.clone();
         let updated = next
             .environments
@@ -2968,9 +3004,12 @@ impl RuntimeBackend for DockerRuntimeBackend {
         }
         let recovery_only = is_service_recovery(request);
         let prior = if recovery_only {
-            let resources = self.inspect(request, environment.resources.clone())?;
+            let resources = self
+                .effects()
+                .inspect(request, environment.resources.clone())?;
             if !resources.running
                 || self
+                    .effects()
                     .inspect_registered_app_server(
                         request,
                         &resources,
@@ -4133,6 +4172,7 @@ impl DockerRuntimeControllerService {
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let resources = self
             .backend
+            .effects()
             .inspect(&observed_request, environment.resources.clone())
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         if !resources.running || resources.network_access == crate::DockerNetworkAccess::Isolated {
@@ -4148,6 +4188,7 @@ impl DockerRuntimeControllerService {
         }
         if let Some(process) = self
             .backend
+            .effects()
             .discover_registered_app_server(&resources, &environment.readiness)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
         {
@@ -6515,6 +6556,7 @@ mod tests {
         let observation = observation_request(&profile, &resources.environment_id).unwrap();
         let restored = service
             .backend
+            .effects()
             .restore_registered_readiness(&observation, &resources, &ready, 1, 1)
             .unwrap();
         assert_eq!(restored, ready);
@@ -9474,6 +9516,90 @@ mod tests {
             .unwrap();
         assert_eq!(drifted.outcome, RuntimeControllerOutcome::Failed);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    // I03/I07: the same retained restart can execute without a writable store.
+    // A rejected/lost checkpoint acknowledgement stops further effects; the
+    // next executor observes what actually happened instead of stopping twice.
+    #[test]
+    fn retained_restart_checkpoint_acknowledgements_fence_and_resume_effects() {
+        for (boundary, saved_before_failure) in
+            (0..2).flat_map(|boundary| [false, true].map(|saved| (boundary, saved)))
+        {
+            let target = target();
+            let resources = fake_resources(&target, true);
+            let realization = realization(&target, &resources);
+            let readiness = readiness(&resources, 1);
+            let pending = PendingDockerMutation {
+                request: request(
+                    RuntimeControllerOperation::RestartEnvironment,
+                    "restart-checkpoint",
+                    Some(1),
+                ),
+                realization_digest: realization.digest().unwrap(),
+                environment_generation: 2,
+                target_app_server_process_generation: 2,
+                prior: resources.clone(),
+                resources: None,
+                recovery_only: false,
+            };
+            let fake = Arc::new(Mutex::new(FakeDockerState {
+                environments: BTreeMap::from([(
+                    resources.environment_id.clone(),
+                    resources.clone(),
+                )]),
+                ..FakeDockerState::default()
+            }));
+            let mut provider = FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            };
+            let mut durable = pending.clone();
+            let mut checkpoints = 0;
+            let first = RetainedDockerEffects {
+                provider: &mut provider,
+            }
+            .resume_restart(pending, &realization, &readiness, |next| {
+                let failing = checkpoints == boundary;
+                checkpoints += 1;
+                if !failing || saved_before_failure {
+                    durable = next;
+                }
+                if failing {
+                    Err(uncertain_failure())
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(first.unwrap_err().may_have_mutated);
+            {
+                let state = fake.lock().unwrap();
+                assert_eq!(
+                    state.calls.iter().filter(|call| **call == "start").count(),
+                    boundary
+                );
+                assert!(!state.calls.contains(&"start-app"));
+                assert!(!state.calls.contains(&"restore-ssh"));
+            }
+            let mut restarted_provider = FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            };
+            let (restored, ready) = RetainedDockerEffects {
+                provider: &mut restarted_provider,
+            }
+            .resume_restart(durable, &realization, &readiness, |_| Ok(()))
+            .unwrap();
+            assert_eq!(restored, resources);
+            assert_eq!(ready.app_server_process_generation, 2);
+            assert_eq!(ready.ssh_host_public_key, readiness.ssh_host_public_key);
+            let state = fake.lock().unwrap();
+            for effect in ["stop", "start", "start-app", "restore-ssh"] {
+                assert_eq!(
+                    state.calls.iter().filter(|call| **call == effect).count(),
+                    1,
+                    "repeated {effect}"
+                );
+            }
+        }
     }
 
     #[test]
