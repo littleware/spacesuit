@@ -29,6 +29,39 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 retained stop/restart, tested as amendments to `7842368`: an opt-in live
+case uses the existing isolated no-Hub fixture and the real Controller control
+socket. It proves intentional stop remains stopped after Controller reopening;
+explicit restart retains the exact container/resource set, edited workspace,
+synthetic Codex-home file and authenticated official project. Reopening and
+replaying both operations preserves the running app-server PID: replay of the
+old stop cannot stop newer work. No production behavior changed in this slice.
+
+- Windows `cargo test --locked -p spacesuit-provider-docker --test
+  runtime_owned_launch live_controller_stop_restart_preserves_workspace_and_codex_home
+  -- --ignored --exact --nocapture`: passed (34.91 s).
+- Linux Controller rebuilt with `cargo build --locked -p
+  spacesuit-provider-docker --bin spacesuit-runtime-controller` in the cached
+  builder (18.08 s), SHA-256
+  `0bc5d7434affda42e1ded0d49264b7f8dcc15b95c2b964e3435b53f0a830ede9`.
+  It ran in cached Controller image
+  `sha256:0fe74c224d063907351a1122f7aa55a2316b008efb128971bf75cf52c86b55d3`;
+  development image
+  `sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`.
+- Windows `cargo clippy --locked -p spacesuit-provider-docker --test
+  runtime_owned_launch -- -D warnings`: passed (28.76 s).
+  The ordinary target run passes its descriptor guard (seven explicit live
+  cases ignored). Formatting, diff and focused schema/traces/interfaces/
+  code-linkage/tasks/front-door checks pass.
+- Exact workload and Controller containers, environment network, anonymous
+  Controller state volume and synthetic input files removed. Owner-filtered
+  container/network/volume queries are empty. Ordinary build caches remain.
+
+This is partial I07 evidence through the current retained wire contract, not
+the coordinated v5 client cutover. Active/archived/approval-waiting task cases,
+independent-environment scope, deletion and full Hub/client behavior remain
+unverified. No installed runtime, real credential or online model was used.
+
 T004 normal-running input collection, tested as amendments to `11e8e3c`:
 cancellation and proven pre-effect launch failure leave durable collection
 intent. The existing single lifecycle worker now accepts an immutable, bounded
@@ -1389,7 +1422,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I04 | unverified | Actual server health/status and public cancellation remain responsive during a held executor intent; live engine-stall verification remains |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
-| I07 | unverified | Exact retained stop/start |
+| I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
 | I08 | unverified | Exact cleanup and interrupted deletion |
 | I09 | unverified | Hub/session enrollment and recovery |
 | I10 | unverified | External removal without resurrection |

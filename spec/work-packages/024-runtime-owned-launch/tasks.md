@@ -301,6 +301,13 @@ explicit administration/reopen and cannot spin or remove unexpected files.
 Filesystem fault and Controller socket tests cover normal-running collection,
 preservation of current inputs, interruption and responsive status.
 
+The real no-Hub Controller control endpoint now passes retained stop/restart:
+an intentional stop survives Controller reopening, explicit restart preserves
+the same compute, edited workspace, Codex-home canary and official project,
+and replaying the old stop after restart does not stop the new process. This
+is partial I07 evidence; active/archived/approval-waiting task cases, scoped
+removal and the Hub/client journey remain unverified.
+
 - Depends on: [T003]
 - Impacts:
   - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]

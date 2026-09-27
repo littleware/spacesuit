@@ -181,18 +181,26 @@ impl Fixture {
     }
 
     fn admin<T: serde::de::DeserializeOwned>(&self, request: &impl serde::Serialize) -> T {
+        self.controller_request("admin", request)
+    }
+
+    fn controller_request<T: serde::de::DeserializeOwned>(
+        &self,
+        command: &str,
+        request: &impl serde::Serialize,
+    ) -> T {
         let result = self.docker(
             &[
                 "exec",
                 "-i",
                 self.controller_id(),
                 "/usr/local/bin/spacesuit-runtime-controller",
-                "admin",
+                command,
             ],
             Some(serde_json::to_vec(request).unwrap()),
         );
         assert_success(&result);
-        serde_json::from_slice(&result.stdout).expect("typed private Controller response")
+        serde_json::from_slice(&result.stdout).expect("typed Controller response")
     }
 
     fn restart_controller(&self) {
@@ -257,6 +265,14 @@ fn live_controller_native_launch_consumes_retained_inputs_without_hub() {
     verify_controller_native_launch(LiveLaunch::Ready);
 }
 
+// TC-INT-HOST-CONTROL-001 I07: stop and explicit restart through the real
+// control endpoint retain the same compute, workspace and Codex home.
+#[test]
+#[ignore = "requires a fresh socket-mounted task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_stop_restart_preserves_workspace_and_codex_home() {
+    verify_controller_native_launch(LiveLaunch::RetainedLifecycle);
+}
+
 // TC-INT-HOST-CONTROL-001 I05/I11: use a disposable base_image with the
 // packaged Codex binary's executable permission removed. Workspace setup must
 // succeed before service inspection fails; cancellation retains those files.
@@ -277,6 +293,7 @@ fn live_controller_retry_preserves_edited_workspace_after_service_failure() {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum LiveLaunch {
     Ready,
+    RetainedLifecycle,
     CancelFailed,
     RetryFailed,
 }
@@ -373,7 +390,7 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         "projectId":configuration.project_id(), "operationId":admitted.operation_id, "idempotencyKey":"fixture-observe"
     }});
     let deadline = std::time::Instant::now() + Duration::from_secs(180);
-    let expect_failure = scenario != LiveLaunch::Ready;
+    let expect_failure = matches!(scenario, LiveLaunch::CancelFailed | LiveLaunch::RetryFailed);
     let mut completed = loop {
         let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&status)
         else {
@@ -648,8 +665,176 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         .unwrap(),
         projects
     );
+    if scenario == LiveLaunch::RetainedLifecycle {
+        verify_retained_lifecycle(&fixture, &resources, &completed.environment_id, &projects);
+    }
     eprintln!(
         "Controller-owned launch and restart preserve file edits, process and official project; no Hub or Desktop enrollment"
+    );
+}
+
+fn verify_retained_lifecycle(
+    fixture: &Fixture,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+    environment_id: &Id,
+    projects: &[serde_json::Value],
+) {
+    use spacesuit_core::{
+        backend::{Provider, ProviderRequest},
+        runtime_control::{
+            RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerControlRequest,
+            RuntimeControllerControlResponse, RuntimeControllerOperation, RuntimeControllerOutcome,
+            RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+            RuntimeControllerRequest,
+        },
+    };
+    use spacesuit_provider_docker::{
+        AppServerRequest, DockerEnvironmentReadinessRegistration, DockerFoundationRequest,
+        DockerFoundationResponse, DockerResourceSet, app_server_requests,
+    };
+    let container = resources.container_ownership.resource_id.as_str();
+    assert_success(&fixture.docker(
+        &[
+            "exec",
+            "-i",
+            "--user",
+            resources.runtime_user.as_str(),
+            container,
+            "tee",
+            "/home/developer/.codex/retained-canary",
+        ],
+        Some(b"retained-codex-home".to_vec()),
+    ));
+    let capability = || {
+        let RuntimeControllerControlResponse::Healthy { capability } =
+            fixture.controller_request("request", &RuntimeControllerControlRequest::Health)
+        else {
+            panic!("expected Controller health snapshot")
+        };
+        capability.validate().unwrap();
+        assert_eq!(capability.environments.len(), 1);
+        let environment = capability.environments.into_iter().next().unwrap();
+        assert_eq!(&environment.environment_id, environment_id);
+        environment
+    };
+    let request = |operation, key: &str| {
+        let current = capability();
+        RuntimeControllerRemoteRequest::Retained(RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.into(),
+            operation,
+            runtime_id: current.runtime_id,
+            project_id: Some(current.project_id),
+            environment_id: current.environment_id,
+            profile_generation: Some(current.profile_generation),
+            expected_environment_generation: Some(current.environment_generation),
+            idempotency_key: Id::new(key).unwrap(),
+            retain_state: (operation == RuntimeControllerOperation::StopEnvironment)
+                .then_some(true),
+        })
+    };
+    let invoke = |request: &RuntimeControllerRemoteRequest| {
+        let RuntimeControllerControlResponse::Runtime { receipt } = fixture.controller_request(
+            "request",
+            &RuntimeControllerControlRequest::Runtime {
+                request: Box::new(request.clone()),
+            },
+        ) else {
+            panic!("expected retained lifecycle response")
+        };
+        receipt.validate_for_request(request).unwrap();
+        let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+            panic!("expected retained lifecycle receipt")
+        };
+        receipt
+    };
+    assert!(capability().running);
+    assert!(capability().restart_supported);
+    let stop = request(RuntimeControllerOperation::StopEnvironment, "fixture-stop");
+    let stopped = invoke(&stop);
+    assert_eq!(stopped.outcome, RuntimeControllerOutcome::StoppedRetained);
+    assert_eq!(stopped.running, Some(false));
+    assert_eq!(stopped.retained_workspace, Some(true));
+    assert_eq!(stopped.retained_codex_home, Some(true));
+    fixture.restart_controller();
+    assert!(!capability().running);
+    let actual = fixture.docker(
+        &["inspect", "--format", "{{.State.Running}}", container],
+        None,
+    );
+    assert_success(&actual);
+    assert_eq!(String::from_utf8(actual.stdout).unwrap().trim(), "false");
+    assert_eq!(invoke(&stop), stopped);
+
+    let restart = request(
+        RuntimeControllerOperation::RestartEnvironment,
+        "fixture-restart",
+    );
+    let restarted = invoke(&restart);
+    assert_eq!(restarted.outcome, RuntimeControllerOutcome::Restarted);
+    assert_eq!(restarted.running, Some(true));
+    assert!(capability().running);
+    let state = fixture.backend_state();
+    let record = &state["environments"][environment_id.as_str()];
+    let resumed_resources: DockerResourceSet =
+        serde_json::from_value(record["resources"].clone()).unwrap();
+    assert_eq!(&resumed_resources, resources);
+    for (path, expected) in [
+        ("/workspace/canary", "edited-after-launch"),
+        (
+            "/home/developer/.codex/retained-canary",
+            "retained-codex-home",
+        ),
+    ] {
+        let actual = fixture.docker(&["exec", container, "cat", path], None);
+        assert_success(&actual);
+        assert_eq!(actual.stdout, expected.as_bytes());
+    }
+    let readiness: DockerEnvironmentReadinessRegistration =
+        serde_json::from_value(record["readiness"].clone()).unwrap();
+    let mut provider = DockerFoundationProvider::new(
+        DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap(),
+    );
+    let inspect = || ProviderRequest {
+        operation_id: Id::new("retained-inspect").unwrap(),
+        idempotency_key: Id::new("retained-inspect-key").unwrap(),
+        intent_digest: Digest::of_text("retained-inspect"),
+        payload: DockerFoundationRequest::InspectAppServer(
+            AppServerRequest::new(
+                resources.clone(),
+                readiness.app_server_instance_id.clone(),
+                readiness.app_server_process_generation,
+                readiness.app_server_runtime_digest.clone(),
+            )
+            .unwrap(),
+        ),
+    };
+    let DockerFoundationResponse::AppServer(process) = provider.invoke(inspect()).unwrap().payload
+    else {
+        panic!("expected restarted app-server")
+    };
+    assert!(process.running);
+    assert_eq!(
+        app_server_requests(
+            &mut provider,
+            resources,
+            &process,
+            &[("project/list", json!({"limit":100,"cursor":null}))]
+        )
+        .unwrap(),
+        projects
+    );
+    fixture.restart_controller();
+    assert_eq!(invoke(&restart), restarted);
+    // A replayed stop reports its original result; it must not stop newer work.
+    assert_eq!(invoke(&stop), stopped);
+    let DockerFoundationResponse::AppServer(replayed) = provider.invoke(inspect()).unwrap().payload
+    else {
+        panic!("expected replayed app-server")
+    };
+    assert!(replayed.running);
+    assert_eq!(replayed.pid, process.pid);
+    eprintln!(
+        "Retained stop stays stopped; explicit restart preserves compute, saved files and official project; request replay has no repeated effects"
     );
 }
 
