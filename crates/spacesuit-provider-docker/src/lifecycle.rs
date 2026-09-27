@@ -249,6 +249,34 @@ pub(crate) fn completed_launch_effect(
     Ok(true)
 }
 
+/// After excluding a completed step, only a recorded no-effect failure permits
+/// replay without inspection. A missing acknowledgement says nothing about the
+/// target bytes, even if the caller recorded a failed/partial terminal result.
+fn launch_effect_needs_inspection(journal: &impl OperationJournal, operation: &Id) -> bool {
+    let mut intended = false;
+    let mut failed_without_effect = false;
+    for record in journal.records() {
+        match &record.event {
+            JournalEvent::Intent { operation_id, .. } if operation_id == operation => {
+                intended = true;
+                failed_without_effect = false;
+            }
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition,
+                ..
+            } if operation_id == operation => {
+                failed_without_effect = matches!(
+                    disposition,
+                    ProviderDisposition::Failed | ProviderDisposition::Unsupported
+                );
+            }
+            _ => {}
+        }
+    }
+    intended && !failed_without_effect
+}
+
 /// Realize prepared workspace inputs without consulting a client filesystem or
 /// store. Both callers use this sequence; their owner commits the returned state.
 /// The strong adapter must keep its admission authority alive throughout this call.
@@ -410,10 +438,22 @@ impl DockerFoundationProvider {
         let files_digest = Digest::of_json(&json!(records))
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
         if !completed_launch_effect(journal, &files, &files_digest, clock)? {
-            record_launch_effect(journal, files, clock, || {
-                self.reconcile_projection_files(resources, prior, content.files)?;
-                Ok(((), files_digest))
-            })?;
+            if launch_effect_needs_inspection(journal, &files.operation_id) {
+                if !self
+                    .projection_materialization_matches(resources, prior, &records)
+                    .map_err(lifecycle_provider_failure)?
+                {
+                    return Err(HostControlError::partial_state());
+                }
+                // Record the inspected outcome through the same owner journal;
+                // losing this acknowledgement still cannot cause another write.
+                record_launch_effect(journal, files, clock, || Ok(((), files_digest)))?;
+            } else {
+                record_launch_effect(journal, files, clock, || {
+                    self.reconcile_projection_files(resources, prior, content.files)?;
+                    Ok(((), files_digest))
+                })?;
+            }
         }
         let context = request("materialize-context", journal.records().len())?;
         let context_digest = context.intent_digest.clone();
@@ -1615,7 +1655,9 @@ mod tests {
         for disposition in [
             None,
             Some(ProviderDisposition::Failed),
+            Some(ProviderDisposition::Unsupported),
             Some(ProviderDisposition::Partial),
+            Some(ProviderDisposition::ContractMismatch),
             Some(ProviderDisposition::Succeeded),
         ] {
             let path = root.join(format!("{disposition:?}.jsonl"));
@@ -1623,6 +1665,10 @@ mod tests {
             assert!(
                 !completed_launch_effect(&mut journal, &request, &receipt, &mut clock).unwrap()
             );
+            assert!(!launch_effect_needs_inspection(
+                &journal,
+                &request.operation_id
+            ));
             journal
                 .append(
                     clock(),
@@ -1650,6 +1696,13 @@ mod tests {
             let mut journal = Journal::open(&path).unwrap();
             let before = journal.records().to_vec();
             let succeeded = disposition == Some(ProviderDisposition::Succeeded);
+            assert_eq!(
+                launch_effect_needs_inspection(&journal, &request.operation_id),
+                !matches!(
+                    disposition,
+                    Some(ProviderDisposition::Failed | ProviderDisposition::Unsupported)
+                )
+            );
             if succeeded {
                 assert_eq!(
                     completed_launch_effect(

@@ -101,8 +101,12 @@ rejects mismatched identity/intent/receipt, and preserves uncertainty when the
 terminal acknowledgement fails. The existing live app-server fixture also
 checks that replay after reopening preserves a subsequently edited workspace
 file, returns the original applied file metadata, adds no setup events and
-retains the running process. These cover completed setup recovery; ambiguous
-provider outcomes without a success receipt still require separate reconciliation.
+retains the running process. The fixture now also loses the file-write receipt
+after Docker succeeds and proves recovery preserves the file inode. Exact owned
+targets are inspected before settling that step; changed or missing bytes stay
+uncertain without replaying writes. A changed-file fixture preserves both the
+edit and its pending journal. Context, policy and copied-auth outcome recovery
+still require separate reconciliation.
 
 Service-start recovery also reopens real Controller stores at missing/partial/
 successful provider-observation boundaries. Simulated read-only inspections

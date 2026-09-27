@@ -2845,10 +2845,10 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         reuse_or_start_app_server, start_app_server_for_launch,
     };
 
-    // Save the start intent but lose its provider result and terminal record,
-    // as if the Controller exited immediately after Docker started the process.
-    struct LostStartResult<'a>(&'a mut Journal);
-    impl OperationJournal for LostStartResult<'_> {
+    // Save an effect intent but lose its result and terminal record, as if
+    // the Controller exited immediately after the provider completed the work.
+    struct LostEffectResult<'a>(&'a mut Journal);
+    impl OperationJournal for LostEffectResult<'_> {
         fn records(&self) -> &[JournalRecord] {
             self.0.records()
         }
@@ -2929,19 +2929,57 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         }
     };
     let initial_inputs = capture();
+    let retry_inputs = capture();
+    let uncertain_inputs = capture();
     let recovery_inputs = capture();
     fs::remove_file(source).unwrap();
     let mut setup_identity = |kind: &str, _sequence| Id::new(format!("service-setup-{kind}"));
-    let initial_files = provider
+    let lost_files_result = provider
         .materialize_launch_inputs(
-            &mut journal,
+            &mut LostEffectResult(&mut journal),
             &resources,
             &[],
             initial_inputs,
             &mut setup_identity,
             &mut clock,
         )
+        .unwrap_err();
+    assert_eq!(
+        lost_files_result.code,
+        HostControlError::partial_state().code
+    );
+    drop(journal);
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let original_inode = exec(
+        &mut provider,
+        &mut journal,
+        "inspect-written-input",
+        resources.clone(),
+        ["stat", "-c", "%i", "/workspace/launch-canary.txt"],
+    );
+    assert_eq!(original_inode.exit_code, Some(0));
+    let initial_files = provider
+        .materialize_launch_inputs(
+            &mut journal,
+            &resources,
+            &[],
+            retry_inputs,
+            &mut setup_identity,
+            &mut clock,
+        )
         .unwrap();
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "inspect-recovered-input",
+            resources.clone(),
+            ["stat", "-c", "%i", "/workspace/launch-canary.txt"],
+        )
+        .stdout,
+        original_inode.stdout,
+        "recovering a lost success must inspect, not republish the file"
+    );
 
     let identity_started = Instant::now();
     let runtime = inspect_codex_for_launch(&mut provider, &resources).unwrap();
@@ -2986,7 +3024,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
             assert!(prepared.get(), "lifecycle preparation precedes start");
             start_app_server_for_launch(
                 *provider,
-                &mut LostStartResult(journal),
+                &mut LostEffectResult(journal),
                 &resources,
                 &runtime_digest,
                 generation,
@@ -3079,6 +3117,47 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
             &mut provider,
             &mut journal,
             "read-recovered-input",
+            resources.clone(),
+            ["cat", "/workspace/launch-canary.txt"],
+        )
+        .stdout,
+        b"edited-after-launch"
+    );
+    // The same lost receipt with externally edited targets cannot be settled
+    // from bytes. Preserve both the file and journal and expose uncertainty.
+    let mut interrupted = Journal::open(temporary.join("interrupted-setup.jsonl")).unwrap();
+    let intent = journal
+        .records()
+        .iter()
+        .find_map(|record| match &record.event {
+            JournalEvent::Intent { operation_id, .. }
+                if operation_id.as_str() == "service-setup-materialize-files" =>
+            {
+                Some(record.event.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    interrupted.append(TIMESTAMP, intent).unwrap();
+    let before = interrupted.records().to_vec();
+    let uncertain = provider
+        .materialize_launch_inputs(
+            &mut interrupted,
+            &resources,
+            &[],
+            uncertain_inputs,
+            &mut setup_identity,
+            &mut clock,
+        )
+        .unwrap_err();
+    assert_eq!(uncertain.code, HostControlError::partial_state().code);
+    assert_eq!(interrupted.records(), before);
+    drop(interrupted);
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "read-uncertain-input",
             resources.clone(),
             ["cat", "/workspace/launch-canary.txt"],
         )

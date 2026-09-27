@@ -281,6 +281,12 @@ after Codex repair, retaining the same resources and edited file through retry
 and Controller restart. Normal-running deferred input collection and remaining
 interruption/removal boundaries are still unfinished.
 
+Ambiguous projection writes now inspect exact owned target bytes/modes and
+removed paths before settlement. The live lost-receipt fixture recovers without
+replacing the file; later edits remain untouched with visible uncertainty.
+Completed setup still preserves edits without rereading content. Context,
+policy and copied-auth ambiguous effects remain to be qualified.
+
 - Depends on: [T003]
 - Impacts:
   - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]

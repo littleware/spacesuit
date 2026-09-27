@@ -3467,6 +3467,57 @@ impl DockerFoundationProvider {
         self.check_projection_targets(recorded, files, false, false, Some(&codex_config))
     }
 
+    /// Resolve an interrupted publication using only its exact owned targets.
+    /// Unlike healthy-service inspection, initial setup requires exact bytes,
+    /// including config.toml; a later edit cannot prove that setup completed.
+    pub(crate) fn projection_materialization_matches(
+        &mut self,
+        recorded: &DockerResourceSet,
+        prior: &[DockerProjectionFileRecord],
+        files: &[DockerProjectionFileRecord],
+    ) -> Result<bool, ProviderFailure> {
+        if !self.check_projection_targets(recorded, files, false, false, None)? {
+            return Ok(false);
+        }
+        let removed: Vec<_> = prior
+            .iter()
+            .filter(|prior| {
+                !files
+                    .iter()
+                    .any(|file| file.target_path == prior.target_path)
+            })
+            .collect();
+        if removed.is_empty() {
+            return Ok(true);
+        }
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            "for target do parent=${target%/*}; while test -n \"$parent\"; do test ! -L \"$parent\" || exit 2; parent=${parent%/*}; done; test ! -e \"$target\" && test ! -L \"$target\" || exit 1; done",
+            "spacesuit-projection-removal-inspect",
+        ]);
+        for file in removed {
+            if !safe_absolute_container_path(&file.target_path) {
+                return Err(provider_contract());
+            }
+            arguments.push(file.target_path.clone());
+        }
+        match self.docker(arguments)?.exit_code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(provider_contract()),
+        }
+    }
+
     fn check_projection_targets(
         &mut self,
         recorded: &DockerResourceSet,

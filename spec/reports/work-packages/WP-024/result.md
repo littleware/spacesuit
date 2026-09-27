@@ -29,6 +29,33 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 ambiguous projection-write recovery, tested as amendments to `5895e99`:
+after a missing/partial provider receipt, compare the exact owned targets and
+required removals before any write. Matching state settles the original effect
+through the existing journal. Changed/missing files stay uncertain and untouched;
+completed receipts still preserve later edits without content comparison. No new
+store, process or dependency is added.
+
+- Windows `cargo test --locked -p spacesuit-provider-docker --lib --quiet`:
+  222 passed, one existing ignored (5.70 s). Existing journal faults now distinguish
+  a proven no-effect failure from missing/partial/invalid observations.
+- Windows Docker `cargo test --locked -p spacesuit-provider-docker --test
+  docker_foundation_smoke native_docker_runs_one_verified_app_server_through_authenticated_loopback
+  -- --ignored --exact --nocapture --test-threads=1`: passed (62.98 s), with the
+  exact unchanged development image recorded below. The fixture loses a real
+  file-write receipt, reopens and recovers without changing its inode. A pending
+  receipt with later edited bytes remains uncertain; no file or journal change.
+  Authenticated connections and process reuse also pass. Exact workload, volumes,
+  network and local source/journal directory are removed; owner queries are empty.
+- Windows provider all-target/all-feature Clippy passed (26.88 s).
+- Final focused journal fault test passed (0.13 s), including unsupported and
+  mismatched provider observations. Formatting, diff and the six focused
+  schema/trace/interface/linkage/task/front-door checks passed.
+
+This adds partial I03 evidence. Context, policy and copied-auth ambiguous-effect
+recovery, the complete Controller/Hub journey and other remaining cells are not
+claimed complete.
+
 T004 explicit retry, tested as amendments to `440a725`: public/private requests
 reuse the original environment and operation. Retained work preserves inputs,
 effect identities and journal history; proven no-effect retry readmits quota and
@@ -1279,7 +1306,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion faults and start settlement pass; real no-Hub Controller restart retains the same process/project and edited file. Remaining creation/service interruption boundaries remain |
+| I03 | unverified | Journal/checkpoint/completion faults and start settlement pass; real lost file-write receipt settles without replacement, later edits remain untouched; no-Hub restart retains process/project. Remaining context/policy/auth/creation/service interruption boundaries remain |
 | I04 | unverified | Actual server health/status and public cancellation remain responsive during a held executor intent; live engine-stall verification remains |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
