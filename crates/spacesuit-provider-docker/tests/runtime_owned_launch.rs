@@ -104,7 +104,7 @@ impl<'a> HeldDocker<'a> {
 
     fn wait_entered(&self) {
         let deadline = std::time::Instant::now()
-            + Duration::from_secs(if self.operation == "primary-start" {
+            + Duration::from_secs(if matches!(self.operation, "primary-start" | "clone") {
                 180
             } else {
                 5
@@ -428,28 +428,20 @@ fn assert_success(result: &SupervisedProcessOutcome) {
     );
 }
 
-// I01/I03: two synthetic SSH repositories, copied sources absent, and loss of
-// the real start response before the owner can checkpoint resource handles.
-// git.json describes the fixture-labelled bridge-only SSH server; keys are
-// disposable files git-key/known_hosts beside the descriptor. No host ports.
-#[test]
-#[ignore = "requires a disposable Controller, synthetic Git server and held-Docker helper"]
-fn live_controller_git_launch_recovers_started_compute_without_resetting_work() {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitFixture {
+    container: String,
+    host: String,
+    commits: [String; 2],
+}
+
+fn publish_git_projects(fixture: &Fixture) -> (GitFixture, Vec<(String, u64)>) {
     use spacesuit_core::{
         environment::Platform,
         projections::{compile_recorded_projection_manifest, prepare_projection_set},
-        runtime_control::{PreparedProjectPublication, RuntimeControllerQuota, RuntimeLaunchStage},
+        runtime_control::{PreparedProjectPublication, RuntimeControllerQuota},
     };
-    use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerResourceSet};
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct GitFixture {
-        container: String,
-        host: String,
-        commits: [String; 2],
-    }
-    let fixture = Fixture::load();
-    fixture.check_controller();
     let root = std::path::Path::new(&fixture.engine_canary_source)
         .parent()
         .unwrap();
@@ -516,6 +508,21 @@ fn live_controller_git_launch_recovers_started_compute_without_resetting_work() 
     for name in ["git-copy", "git-key", "known_hosts"] {
         std::fs::remove_file(root.join(name)).unwrap();
     }
+    (git, projects)
+}
+
+// I01/I03: two synthetic SSH repositories, copied sources absent, and loss of
+// the real start response before the owner can checkpoint resource handles.
+// git.json describes the fixture-labelled bridge-only SSH server; keys are
+// disposable files git-key/known_hosts beside the descriptor. No host ports.
+#[test]
+#[ignore = "requires a disposable Controller, synthetic Git server and held-Docker helper"]
+fn live_controller_git_launch_recovers_started_compute_without_resetting_work() {
+    use spacesuit_core::runtime_control::RuntimeLaunchStage;
+    use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerResourceSet};
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let (git, projects) = publish_git_projects(&fixture);
     for (index, (project, revision)) in projects.iter().enumerate() {
         let held = HeldDocker::install(&fixture, "primary-start");
         let DockerControllerAdminResponse::RuntimeLaunch {receipt: admitted} = fixture.admin(&json!({"kind":"launch-runtime","request":{
@@ -633,6 +640,217 @@ fn live_controller_git_launch_recovers_started_compute_without_resetting_work() 
         std::fs::read(&fixture.engine_canary_source).unwrap(),
         fixture.installation_id.as_bytes()
     );
+}
+
+// I04/I05: hold the acquisition command after workspace allocation. Cancellation
+// fences the next provider effect; the current call may finish with stopped
+// compute. Another real app-server remains usable throughout, without a model turn.
+#[test]
+#[ignore = "requires a disposable Controller, synthetic Git server and held-Docker helper"]
+fn live_controller_cancel_during_git_acquisition_retains_work_and_client_access() {
+    use spacesuit_core::runtime_control::{
+        ProjectStatus, RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+        RuntimeLaunchDisposition, RuntimeLaunchReason, RuntimeLaunchStage,
+    };
+    use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerResourceSet};
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let (_, projects) = publish_git_projects(&fixture);
+    let (project, revision) = &projects[0];
+    let neighbor = fixture.launch_ready(&projects[1].0, projects[1].1, "neighbor-create");
+    let started = fixture.app_requests(
+        &neighbor,
+        &[(
+            "thread/start",
+            json!({
+                "cwd":"/workspace", "approvalPolicy":"never",
+                "permissions":":danger-full-access", "ephemeral":false
+            }),
+        )],
+    );
+    let thread = started[0]["thread"]["id"].as_str().unwrap();
+    let read_neighbor = || {
+        let read = fixture.app_requests(
+            &neighbor,
+            &[(
+                "thread/read",
+                json!({
+                    "threadId":thread, "includeTurns":false
+                }),
+            )],
+        );
+        assert_eq!(read[0]["thread"]["id"], thread);
+    };
+    let mut held = HeldDocker::install(&fixture, "inspect");
+    held.wait_entered();
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: admitted } = fixture.admin(&json!({"kind":"launch-runtime","request":{
+        "contractVersion":"5.0.0", "operation":"create-runtime-environment", "runtimeId":fixture.installation_id,
+        "projectId":project, "definitionRevision":revision, "idempotencyKey":"cancelled-git-create"
+    }})) else { panic!("expected acquisition admission") };
+    // Admit while background inspection owns the worker. After it finishes,
+    // queued launch must run without another socket request waking the owner.
+    assert_success(&held.action("hold-clone"));
+    assert_success(&held.action("step"));
+    held.operation = "clone";
+    held.wait_entered();
+    let status = json!({"kind":"runtime-launch-status","request":{
+        "contractVersion":"5.0.0", "operation":"observe-operation", "runtimeId":fixture.installation_id,
+        "projectId":project, "operationId":admitted.operation_id, "idempotencyKey":"cancelled-git-status"
+    }});
+    let start = std::time::Instant::now();
+    let health: RuntimeControllerControlResponse =
+        fixture.controller_request("request", &RuntimeControllerControlRequest::Health);
+    assert!(matches!(
+        health,
+        RuntimeControllerControlResponse::Healthy { .. }
+    ));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let start = std::time::Instant::now();
+    let _: ProjectStatus = fixture.admin(&json!({
+        "contractVersion":"5.0.0", "operation":"project-status", "runtimeId":fixture.installation_id,
+        "projectId":project, "idempotencyKey":"project-status-during-clone"
+    }));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let start = std::time::Instant::now();
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: acquiring } =
+        fixture.admin(&status)
+    else {
+        panic!("expected acquisition status")
+    };
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(acquiring.stage, RuntimeLaunchStage::InputsReady);
+    let cancellation = json!({"kind":"cancel-runtime-launch","request":{
+        "contractVersion":"5.0.0", "operation":"cancel-runtime-environment", "runtimeId":fixture.installation_id,
+        "projectId":project, "operationId":admitted.operation_id, "idempotencyKey":"cancel-git"
+    }});
+    let start = std::time::Instant::now();
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: accepted } =
+        fixture.admin(&cancellation)
+    else {
+        panic!("expected cancellation acknowledgement")
+    };
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(accepted.cancellation_requested);
+    read_neighbor();
+    assert_success(&held.action("release"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(90);
+    let settled = loop {
+        let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&status)
+        else {
+            panic!("expected cancellation status")
+        };
+        if receipt.reason == Some(RuntimeLaunchReason::Uncertain) {
+            break receipt;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "cancellation did not settle: {:?}",
+            receipt.reason
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(settled.stage, RuntimeLaunchStage::Uncertain);
+    assert_eq!(settled.disposition, RuntimeLaunchDisposition::Uncertain);
+    assert!(settled.cancellation_requested);
+    assert!(settled.retryable);
+    assert_success(&held.action("restore"));
+    let primary = fixture.docker(
+        &[
+            "ps",
+            "--all",
+            "--no-trunc",
+            "--filter",
+            &format!("label=dev.spacesuit.owner={project}"),
+            "--filter",
+            &format!(
+                "label=dev.spacesuit.environment={}",
+                admitted.environment_id
+            ),
+            "--filter",
+            "label=dev.spacesuit.resource-kind=primary-container",
+            "--format",
+            "{{.ID}}",
+        ],
+        None,
+    );
+    assert_success(&primary);
+    let primary = String::from_utf8(primary.stdout).unwrap().trim().to_owned();
+    assert_eq!(primary.len(), 64, "expected exactly one retained primary");
+    let running = fixture.docker(
+        &["inspect", "--format", "{{.State.Running}}", &primary],
+        None,
+    );
+    assert_success(&running);
+    assert_eq!(
+        running.stdout, b"false\n",
+        "cancel must fence the subsequent start"
+    );
+    // Even work saved into stopped compute must survive explicit retry.
+    assert_success(&fixture.docker(
+        &[
+            "cp",
+            &fixture.engine_canary_source,
+            &format!("{primary}:/workspace/saved-after-cancel"),
+        ],
+        None,
+    ));
+    fixture.restart_controller();
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: reopened } = fixture.admin(&status)
+    else {
+        panic!("expected reopened cancellation")
+    };
+    assert_eq!(reopened, settled);
+    read_neighbor();
+    let retry = json!({"kind":"retry-runtime-launch","request":{
+        "contractVersion":"5.0.0", "operation":"retry-runtime-environment", "runtimeId":fixture.installation_id,
+        "projectId":project, "operationId":admitted.operation_id, "idempotencyKey":"retry-cancelled-git"
+    }});
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: accepted } = fixture.admin(&retry)
+    else {
+        panic!("expected acquisition retry")
+    };
+    assert_eq!(accepted.attempt, 2);
+    assert_eq!(accepted.environment_id, admitted.environment_id);
+    assert_eq!(accepted.operation_id, admitted.operation_id);
+    let deadline = std::time::Instant::now() + Duration::from_secs(90);
+    let completed = loop {
+        let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&status)
+        else {
+            panic!("expected retry status")
+        };
+        assert!(
+            receipt.reason.is_none(),
+            "acquisition retry failed: {:?}",
+            receipt.reason
+        );
+        if receipt.stage == RuntimeLaunchStage::Completed {
+            break receipt;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "acquisition retry did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let resources: DockerResourceSet = serde_json::from_value(
+        fixture.backend_state()["environments"][completed.environment_id.as_str()]["resources"]
+            .clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        resources.compute_instance_id.as_ref().unwrap().as_str(),
+        primary
+    );
+    let saved = fixture.docker(
+        &["exec", &primary, "cat", "/workspace/saved-after-cancel"],
+        None,
+    );
+    assert_success(&saved);
+    assert_eq!(saved.stdout, fixture.installation_id.as_bytes());
+    read_neighbor();
+    delete_registered_environment(&fixture, &resources);
+    read_neighbor();
+    delete_registered_environment(&fixture, &neighbor);
 }
 
 // TC-INT-HOST-CONTROL-001 I01/I02: the real Controller worker launches from

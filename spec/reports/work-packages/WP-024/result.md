@@ -29,6 +29,43 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 Git-acquisition cancellation/retry, tested against `59433da` plus this
+amendment: two live failures identified permanent retry rejection after settled
+cancellation and background inspection starving an admitted launch. The fixes
+reuse existing cancellation observation/retry state and executor scheduling.
+Pending inspection still blocks retry; explicit retry clears cancellation within
+the original deadline/attempt bound; an older cancellation key cannot cancel it.
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_cancel_during_git_acquisition_retains_work_and_client_access -- --ignored --exact --nocapture`:
+  passes on Windows Docker (94.06 s), Controller SHA-256
+  `460749ac96b668b829ba5272938406d579850d49571882c3a587b357594a0fda`.
+  Launch is deliberately admitted during held background inspection, then clone
+  is held after workspace allocation. Health/project/operation status and cancel
+  each finish within two seconds; an unrelated real app-server thread remains
+  usable. Cancellation retains stopped compute with visible uncertainty. After
+  Controller restart, explicit retry keeps the same operation/environment/compute
+  and saved file; selected deletion preserves the neighboring thread.
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract --quiet`:
+  53 pass on Windows/Linux (8.22/10.08 s). Extended cancellation tests cover
+  pending inspection, failed retry writes, absent/retained/uncertain settlement,
+  restart, private/public scope, stale cancellation replay and three attempts.
+  Core library: 293 pass on Windows (3.87 s).
+- Windows provider library: 238 pass, one ignore (7.13 s); descriptor passes,
+  19 live tests opt-in. Linux provider/Controller: 240/20 pass, one provider
+  ignore (13.51/1.43 s). Core/provider Windows Clippy and provider/Controller
+  Linux Clippy pass with all targets/features and warnings denied. Test-only
+  hold helper builds with warnings denied. Format/diff and six focused spec
+  checks pass.
+- Passing fixture `wp024-test-929deaadcc2340a2920b683c489a4675`, both project
+  scopes, synthetic Git server, Controller/anonymous volume and exact files are
+  removed. Failed fixtures `wp024-test-6d72a52fd5d244aa9629797bb465ba57` and
+  `wp024-test-3c01bc4b0e3a40cea1da156274ab85bf` were also fully removed. Only
+  ordinary build caches remain; no user runtime, credential, registration,
+  model call or paid Actions job was used.
+- I04 passes on Windows with the existing 16-operation queue-overflow regression.
+  I05 has real acquisition cancellation/retry evidence; post-service cancellation
+  and mid-clone crash recovery remain unverified. T004 remains in progress.
+
 T004 real Git acquisition and lost-start recovery, tested against `667db48`
 plus this amendment: exact resource inspection now settles an interrupted
 primary start before a subsequent mutation. Published remote compute reuses
@@ -1843,8 +1880,8 @@ does not complete a case that also depends on runtime execution or migration.
 | I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kill after Docker start recovers the same compute and preserves tracked/untracked edits in container/volume workspaces. Mid-clone and service-SSH interruption boundaries remain. |
-| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection, explicit observation, private registration and native absence checks keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
-| I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
+| I04 | passed | Windows: held clone/engine calls keep health/status/cancel under two seconds; an unrelated real app-server thread remains usable. Launch queued during background inspection proceeds without another client wakeup. Core admission rejects operation 17 without mutation. |
+| I05 | partial | Pre-effect cancellation and worker fencing pass. Real cancellation during Git acquisition retains stopped compute; retry after Controller restart preserves identity and saved work. Post-service cancellation remains. |
 | I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
 | I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Three-environment/two-project deletion preserves unrelated backend records, files and threads. Before/after every individual physical removal, journal reopen finishes the exact remaining graph once. Hub/client teardown remains. |

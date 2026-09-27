@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_cancel_during_git_acquisition_retains_work_and_client_access
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_git_launch_recovers_started_compute_without_resetting_work
   - crates/spacesuit-provider-docker/src/provider.rs::tests::published_remote_compute_recovery_observes_resources_without_git_or_staging
   - crates/spacesuit-provider-docker/src/provider.rs::tests::resolver_recovery_reclaims_only_exact_uncheckpointed_helpers
@@ -102,6 +103,17 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+The Git-acquisition cancellation case admits launch during a held background
+inspection, releases that worker, then holds the clone command after workspace
+allocation. Health/project/operation status and cancel must each respond within
+two seconds; an unrelated real app-server thread remains readable. The current
+provider call may finish, but cancellation fences the next start. After resource
+inspection and Controller restart, explicit retry preserves compute and a saved
+file. Selected deletion preserves the neighboring thread. This covers I04 and
+the acquisition boundary of I05; it does not prove recovery of a half-written
+clone or post-service cancellation. The existing core admission test proves
+overflow rejection at the 16-operation queue bound.
 
 The I10 live fixture covers all four workspace/Codex-home storage combinations.
 After external compute deletion it reopens the Controller, observes absence,

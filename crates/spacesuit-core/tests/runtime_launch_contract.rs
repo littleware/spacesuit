@@ -876,14 +876,34 @@ fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
                 id("cancel"),
             )
             .unwrap();
+        let third = controller
+            .retry_native_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("after-cancel"),
+                104,
+            )
+            .unwrap();
+        assert_eq!(third.attempt, 3);
+        assert_eq!(third.environment_id, admitted.environment_id);
+        let cancelled = controller
+            .cancel_native_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("cancel-third"),
+            )
+            .unwrap();
+        assert!(!cancelled.retryable);
         let before = fixture.state();
         assert_eq!(
             controller.retry_native_runtime_launch(
                 &id("runtime"),
                 &id("project"),
                 &admitted.operation_id,
-                id("after-cancel"),
-                104
+                id("fourth"),
+                105
             ),
             Err(RuntimeLaunchReason::OperationConflict)
         );
@@ -1141,6 +1161,18 @@ fn c08_cancellation_preserves_identity_and_requires_resource_observation() {
                     .unwrap();
                 assert!(cancelled.cancellation_requested);
                 assert!(!cancelled.retryable);
+                let before = fixture.state();
+                assert_eq!(
+                    controller.retry_native_runtime_launch(
+                        &id("runtime"),
+                        &id("project"),
+                        &admitted.operation_id,
+                        id("retry-before-inspection"),
+                        106,
+                    ),
+                    Err(RuntimeLaunchReason::OperationConflict)
+                );
+                assert_eq!(fixture.state(), before);
                 assert_eq!(
                     cancelled.operation,
                     RuntimeLaunchOperation::CancelRuntimeEnvironment
@@ -1250,7 +1282,7 @@ fn c08_cancellation_preserves_identity_and_requires_resource_observation() {
                 );
                 assert_eq!(fixture.state(), before);
                 assert!(job.inputs.load_definition().is_ok());
-                fs::remove_dir(fault).unwrap();
+                fs::remove_dir(&fault).unwrap();
                 drop(controller);
                 let mut controller = fixture.open();
                 assert!(
@@ -1265,6 +1297,7 @@ fn c08_cancellation_preserves_identity_and_requires_resource_observation() {
                     .settle_runtime_launch_cancellation(&admitted.operation_id, 1, observed)
                     .unwrap();
                 assert_eq!(settled.disposition, observed);
+                assert!(settled.retryable);
                 assert_eq!(settled.environment_id, admitted.environment_id);
                 assert_eq!(settled.definition_revision, 1);
                 assert!(
@@ -1310,6 +1343,102 @@ fn c08_cancellation_preserves_identity_and_requires_resource_observation() {
                         .next_runtime_launch_execution()
                         .unwrap()
                         .is_none()
+                );
+                let before = fixture.state();
+                fs::create_dir(&fault).unwrap();
+                assert_eq!(
+                    controller.retry_native_runtime_launch(
+                        &id("runtime"),
+                        &id("project"),
+                        &admitted.operation_id,
+                        id("retry-after-cancel"),
+                        111,
+                    ),
+                    Err(RuntimeLaunchReason::RuntimeUnavailable)
+                );
+                assert_eq!(fixture.state(), before);
+                fs::remove_dir(&fault).unwrap();
+                drop(controller);
+                let mut controller = fixture.open();
+                let retried = controller
+                    .retry_native_runtime_launch(
+                        &id("runtime"),
+                        &id("project"),
+                        &admitted.operation_id,
+                        id("retry-after-cancel"),
+                        112,
+                    )
+                    .unwrap();
+                assert_eq!(retried.attempt, 2);
+                assert_eq!(retried.environment_id, admitted.environment_id);
+                assert_eq!(retried.operation_id, admitted.operation_id);
+                assert!(!retried.cancellation_requested);
+                retried.validate_for_session(has_session).unwrap();
+                let resumed = controller
+                    .runtime_launch_execution(&admitted.operation_id)
+                    .unwrap();
+                assert_eq!(resumed.environment_instance_id, job.environment_instance_id);
+                assert_eq!(resumed.deadline_ms, job.deadline_ms);
+                assert_eq!(
+                    resumed.effect_id("ensure").unwrap() == job.effect_id("ensure").unwrap(),
+                    observed != Disposition::Absent
+                );
+                assert_eq!(
+                    retried.definition_revision,
+                    if observed == Disposition::Absent {
+                        2
+                    } else {
+                        1
+                    }
+                );
+                drop(controller);
+                let mut controller = fixture.open();
+                assert_eq!(
+                    controller
+                        .retry_native_runtime_launch(
+                            &id("runtime"),
+                            &id("project"),
+                            &admitted.operation_id,
+                            id("retry-after-cancel"),
+                            113,
+                        )
+                        .unwrap(),
+                    retried
+                );
+                let before = fixture.state();
+                let stale_cancel = controller
+                    .cancel_native_runtime_launch(
+                        &id("runtime"),
+                        &id("project"),
+                        &admitted.operation_id,
+                        id("cancel"),
+                    )
+                    .unwrap();
+                assert!(!stale_cancel.cancellation_requested);
+                assert_eq!(
+                    fixture.state(),
+                    before,
+                    "old cancellation must not stop the retry"
+                );
+                assert!(
+                    !controller
+                        .next_runtime_launch_execution()
+                        .unwrap()
+                        .unwrap()
+                        .receipt
+                        .cancellation_requested
+                );
+                // A new cancel request still applies to the current attempt.
+                assert!(
+                    controller
+                        .cancel_native_runtime_launch(
+                            &id("runtime"),
+                            &id("project"),
+                            &admitted.operation_id,
+                            id("cancel-retry"),
+                        )
+                        .unwrap()
+                        .cancellation_requested
                 );
             }
         }

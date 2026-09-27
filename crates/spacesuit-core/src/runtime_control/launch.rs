@@ -243,7 +243,7 @@ impl RuntimeLaunchReceipt {
             || !(1..=3).contains(&self.attempt)
             || self.disposition != disposition
             || self.reason.is_some() != failed
-            || (self.retryable && (!failed || self.attempt == 3 || self.cancellation_requested))
+            || (self.retryable && (!failed || self.attempt == 3))
             || (has_session
                 && matches!(self.stage, ServicesReady | Completed)
                 && self.session_endpoint.is_none())
@@ -1043,6 +1043,8 @@ impl RuntimeController {
         };
         retried.receipt.reason = None;
         retried.receipt.retryable = false;
+        retried.receipt.cancellation_requested = false;
+        retried.cancellation_observation = None;
         let mut receipt = retried.receipt.clone();
         receipt.operation = RuntimeLaunchOperation::RetryRuntimeEnvironment;
         receipt.idempotency_key = request_key.clone();
@@ -1129,6 +1131,7 @@ impl RuntimeController {
             cancelled.receipt.disposition = RuntimeLaunchDisposition::Absent;
             cancelled.receipt.reason = Some(OperationConflict);
             cancelled.cancellation_observation = Some(RuntimeLaunchDisposition::Absent);
+            cancelled.receipt.retryable = cancelled.can_retry();
             let publication = cancelled.publication_id.clone();
             if release {
                 super::publication::release_absent_launch_publication(
@@ -1207,6 +1210,7 @@ impl RuntimeController {
             cancelled.checkpoint = None;
             cancelled.receipt.session_endpoint = None;
         }
+        cancelled.receipt.retryable = cancelled.can_retry();
         let receipt = cancelled.receipt.clone();
         let publication = cancelled.publication_id.clone();
         if observed == Absent {
@@ -1311,7 +1315,7 @@ impl RuntimeController {
 impl RuntimeLaunchRecord {
     fn can_retry(&self) -> bool {
         self.receipt.attempt < 3
-            && !self.receipt.cancellation_requested
+            && (!self.receipt.cancellation_requested || self.cancellation_observation.is_some())
             && matches!(
                 self.receipt.stage,
                 RuntimeLaunchStage::FailedNoEffect

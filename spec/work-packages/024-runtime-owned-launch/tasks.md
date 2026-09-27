@@ -409,6 +409,17 @@ preserve their exact compute, tracked/untracked edits, captured input and offici
 app-server project. Published remote reuse no longer inspects/reset-checks Git or
 touches retired staging. Exact environment/server/Controller cleanup passes.
 Mid-clone recovery, service SSH and the full Hub/client journey remain open.
+Git-acquisition cancellation now passes with a neighboring real app-server
+thread. Health/project/operation status and cancellation each respond within
+two seconds while clone is held. The existing provider call may finish with
+stopped compute; cancellation prevents its subsequent start. Resource inspection
+settles uncertainty, and explicit retry after Controller restart preserves that
+same container and saved work. Retry waits for cancellation inspection, keeps
+the original deadline/attempt limits, and ignores replay of older cancellation.
+The live case also exposed and fixes background inspection starving an admitted
+launch: queued lifecycle work is selected before another inspection tick. Exact
+fixture cleanup passes; I04 passes on Windows. Mid-clone crash recovery and
+post-service cancellation/SSH cases remain part of T004.
 
 - Depends on: [T003]
 - Impacts:

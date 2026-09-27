@@ -66,7 +66,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .get(3)
                     .and_then(|arg| arg.to_str())
                     .ok_or("hold command required")?;
-                if !matches!(command, "stop" | "inspect" | "ls" | "primary-start") {
+                if !matches!(
+                    command,
+                    "stop" | "inspect" | "ls" | "primary-start" | "clone"
+                ) {
                     return Err("unsupported hold command".into());
                 }
                 fs::write(COMMAND, command)?;
@@ -80,6 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Some("release") => fs::write(RELEASE, b"")?,
+            Some("hold-clone") => fs::write(COMMAND, b"clone")?,
             Some("step") => {
                 fs::write(STEP, fs::read(ENTERED)?)?;
                 fs::remove_file(ENTERED)?;

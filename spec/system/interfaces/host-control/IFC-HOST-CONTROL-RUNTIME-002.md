@@ -137,6 +137,10 @@ and completed journal steps. A proven no-effect retry reclaims quota and, for a
 latest-based creation, selects the latest published definition. An explicit private
 publication remains exact; if its released inputs were collected, retry reports
 input-unavailable rather than substituting the registered definition.
+Cancellation blocks retry until its resource observation settles. Explicit retry
+then clears that attempt's cancellation while preserving the original identity,
+deadline and attempt bound. An old cancellation key returns current state without
+cancelling the new attempt; cancelling it requires a new request key.
 
 Credentials are separately provisioned with project/environment and consumer
 scope. Definition objects contain references only. Default auto-update cannot

@@ -205,6 +205,9 @@ the environment identity and existing maximum-three-attempt policy. Cancel
 before effects releases reservation; cancel after possible effects inspects
 and retains owned state, releasing quota only for proven absence. Creation has
 no prompt, so no model message is replayable as a provisioning recovery step.
+After cancellation inspection settles, explicit retry can resume that same
+creation within its original attempt/deadline limits. Pending inspection blocks
+retry. Replaying an earlier cancellation cannot cancel the resumed attempt.
 
 ## 6. Hub enrollment, clients and deletion
 

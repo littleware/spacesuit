@@ -1199,7 +1199,13 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
                 {
                     continue;
                 }
-                owner.start_service_inspection(&mut recovery_cursor)?;
+                // Completing a worker can leave admitted work queued. Select
+                // it before another background inspection, even without a new
+                // socket request to wake the owner between inspection ticks.
+                owner.advance_lifecycle(now_ms)?;
+                if owner.lifecycle.is_none() {
+                    owner.start_service_inspection(&mut recovery_cursor)?;
+                }
                 owner.complete_wait()?;
             }
         }
