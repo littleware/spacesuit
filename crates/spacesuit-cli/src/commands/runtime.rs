@@ -1768,10 +1768,7 @@ impl ActiveDockerEnvironment {
     pub(crate) fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
         Ok(spacesuit_provider_docker::inspect_codex_for_launch(
             &mut self.provider,
-            &mut self.journal,
             &self.resources,
-            &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
-            &mut current_timestamp,
         )?)
     }
 
@@ -2041,12 +2038,10 @@ impl ActiveDockerEnvironment {
         .max();
         Ok(spacesuit_provider_docker::inspect_app_server_for_launch(
             &mut self.provider,
-            &mut self.journal,
+            &self.journal,
             &self.resources,
             &runtime_digest,
             recorded_generation,
-            &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
-            &mut current_timestamp,
         )?)
     }
 

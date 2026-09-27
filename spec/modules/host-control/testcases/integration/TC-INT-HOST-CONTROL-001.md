@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_interrupted_app_server_start_inspects_before_settlement_or_new_effects
   - crates/spacesuit-provider-docker/src/lifecycle.rs::tests::i03_completed_setup_recovery_requires_exact_success_and_repairs_terminal
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_public_create_observe_and_replay_preserve_exact_identity
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_worker_failure_is_durable_and_health_stays_responsive
@@ -78,6 +79,15 @@ checks that replay after reopening preserves a subsequently edited workspace
 file, returns the original applied file metadata, adds no setup events and
 retains the running process. These cover completed setup recovery; ambiguous
 provider outcomes without a success receipt still require separate reconciliation.
+
+Service-start recovery also reopens real Controller stores at missing/partial/
+successful provider-observation boundaries. Simulated read-only inspections
+preserve the journal and settle only the original start before the next effect;
+running, absent and existing-but-unready process cases stay distinct. A changed
+Codex package does not hide the admitted process endpoint. The live app-server
+fixture loses its start observation/terminal record, reopens the journal and
+inspects the actual surviving process before authenticated connections. This
+covers service-start observation, not the complete runtime launch/SSH journey.
 
 The shared workspace phase also runs on a separate thread with bounded journal
 requests to its owner. Faults before/after each acknowledgement prove that

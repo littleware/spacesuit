@@ -321,8 +321,7 @@ pub fn reconcile_launch_content<E: From<HostControlError>>(
             && prior.source_digest.as_ref() != Some(&content.source_digest)
             && prior.codex_runtime.is_some()
     }) {
-        let runtime =
-            inspect_codex_for_launch(provider, journal, resources, operation_identity, clock)?;
+        let runtime = inspect_codex_for_launch(provider, resources)?;
         let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
         if let Some(process) = provider
             .discover_app_server(resources, &instance, &runtime.runtime_digest)
@@ -438,26 +437,16 @@ impl DockerFoundationProvider {
 
 pub fn inspect_codex_for_launch(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
-    journal: &mut impl OperationJournal,
     resources: &DockerResourceSet,
-    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
-    clock: &mut impl FnMut() -> String,
 ) -> Result<CodexRuntimeIdentity, HostControlError> {
     let intent_digest = Digest::of_json(&json!({
         "kind": "inspect-image-codex", "resources": resources,
     }))
     .map_err(|_| HostControlError::provider_contract_mismatch())?;
-    let operation_id = operation_identity("inspect-image-codex", journal.records().len())?;
-    let response = accept_foundation_response(invoke_recorded_operation(
+    let response = accept_foundation_response(observe_launch_state(
         provider,
-        journal,
-        ProviderRequest {
-            idempotency_key: Id::new(format!("{operation_id}-key"))?,
-            operation_id,
-            intent_digest,
-            payload: DockerFoundationRequest::InspectCodex(resources.clone()),
-        },
-        clock,
+        intent_digest,
+        DockerFoundationRequest::InspectCodex(resources.clone()),
     )?)?;
     match response.payload {
         DockerFoundationResponse::CodexRuntime(runtime) => Ok(runtime),
@@ -477,6 +466,9 @@ pub fn reuse_or_start_app_server<T, E: From<HostControlError>>(
     if inspected.running {
         return Ok(inspected);
     }
+    if inspected.pid.is_some() {
+        return Err(HostControlError::partial_state().into());
+    }
     let generation = match known_generation {
         Some(generation) => generation.checked_add(1).ok_or_else(|| {
             HostControlError::invalid("app-server process generation is exhausted")
@@ -489,12 +481,10 @@ pub fn reuse_or_start_app_server<T, E: From<HostControlError>>(
 
 pub fn inspect_app_server_for_launch(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
-    journal: &mut impl OperationJournal,
+    journal: &impl OperationJournal,
     resources: &DockerResourceSet,
     runtime_digest: &Digest,
     recorded_generation: Option<u64>,
-    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
-    clock: &mut impl FnMut() -> String,
 ) -> Result<(AppServerProcess, Option<u64>), HostControlError> {
     if recorded_generation == Some(0) {
         return Err(HostControlError::provider_contract_mismatch());
@@ -523,20 +513,49 @@ pub fn inspect_app_server_for_launch(
             "runtime": inspection.runtime_digest,
         }))
         .map_err(|_| HostControlError::provider_contract_mismatch())?;
-        let operation_id = operation_identity("inspect-app-server", journal.records().len())?;
-        invoke_recorded_operation(
+        observe_launch_state(
             provider,
-            journal,
-            ProviderRequest {
-                idempotency_key: Id::new(format!("{operation_id}-key"))?,
-                operation_id,
-                intent_digest: intent,
-                payload: DockerFoundationRequest::InspectAppServer(inspection),
-            },
-            clock,
+            intent,
+            DockerFoundationRequest::InspectAppServer(inspection),
         )
     })?;
     Ok((inspected, known_generation))
+}
+
+/// Read-only inspection must remain possible while a mutation is unsettled.
+/// It neither obtains mutation authority nor changes the operation journal.
+fn observe_launch_state(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    intent_digest: Digest,
+    payload: DockerFoundationRequest,
+) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
+    if !matches!(
+        payload,
+        DockerFoundationRequest::InspectCodex(_) | DockerFoundationRequest::InspectAppServer(_)
+    ) {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let operation_id = Id::new(format!("inspect-{}", &intent_digest.as_str()[7..31]))?;
+    let idempotency_key = Id::new(format!("{operation_id}-key"))?;
+    let response = provider
+        .invoke(ProviderRequest {
+            operation_id: operation_id.clone(),
+            idempotency_key: idempotency_key.clone(),
+            intent_digest,
+            payload,
+        })
+        .map_err(lifecycle_provider_failure)?;
+    if response.operation_id != operation_id
+        || response.idempotency_key != idempotency_key
+        || (response.status == ProviderStatus::Succeeded && response.receipt_digest.is_none())
+        || (matches!(
+            response.status,
+            ProviderStatus::Failed | ProviderStatus::Unsupported
+        ) && response.receipt_digest.is_some())
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    Ok(response)
 }
 
 pub fn start_app_server_for_launch(
@@ -788,9 +807,10 @@ pub fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64>
 
     operation_id
         .as_str()
-        .strip_prefix(GENERATION_PREFIX)
-        .and_then(|remainder| remainder.split_once('-'))
-        .and_then(|(generation, _)| generation.parse::<u64>().ok())
+        .rsplit_once(GENERATION_PREFIX)
+        .filter(|(prefix, _)| prefix.is_empty() || prefix.ends_with('-'))
+        .and_then(|(_, remainder)| remainder.split('-').next())
+        .and_then(|generation| generation.parse::<u64>().ok())
         .filter(|generation| *generation > 0)
 }
 

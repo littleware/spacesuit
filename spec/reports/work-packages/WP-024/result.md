@@ -29,6 +29,41 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 interrupted app-server start, tested as amendments to `2e387bc`: shared
+Codex/process inspections no longer append mutation intents. The Controller
+can inspect an unsettled start, recognize its scoped process-generation identity
+and settle that original operation before a later effect. A current Codex
+package change does not hide the admitted endpoint. An existing process without
+a ready socket stays uncertain; only observed absence permits another start.
+Completed project registration is skipped ahead of pending SSH preparation.
+
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: Windows
+  220 passed/one ignored (5.45 s); Linux 222 passed/one ignored (9.72 s).
+  The new `i03_interrupted_app_server_start_inspects_before_settlement_or_new_effects`
+  case uses actual reopened Controller stores with simulated provider reads.
+  Nine combinations of missing/partial/successful observations and running/
+  absent/unready processes preserve scoped identity and the effect barrier.
+- Linux `cargo test --locked -p spacesuit-provider-docker
+  --bin spacesuit-runtime-controller --quiet`: 14 passed (0.87 s).
+- Windows `cargo test --locked -p spacesuit-provider-docker
+  --test docker_foundation_smoke native_docker_runs_one_verified_app_server_through_authenticated_loopback
+  -- --ignored --exact --nocapture --test-threads=1`: passed (60.59 s), using
+  the same cached development image recorded below. The fixture loses the actual
+  Docker start observation and terminal record, reopens, then finds the original
+  process through read-only inspection. Two authenticated connections, later
+  file-edit preservation and failed-commit service protection pass. Exact
+  container/volume/network and temporary-directory cleanup queries are empty.
+- Provider/CLI all-target/all-feature Clippy passed on Windows (1.68 s), and
+  provider Clippy passed on Linux (45.63 s), after removing a test-only `mut`.
+  Windows CLI all-target tests: 160 command tests passed/four existing live
+  tests ignored (42.90 s), and eight setup tests passed (0.28 s).
+  Formatting, diff and focused specification checks pass.
+
+This adds real service-start observation and deterministic owner-settlement
+evidence. Other ambiguous effects, the complete Controller launch/SSH journey,
+retry/cancel, removal and T005-T008 remain. No user installation, environment,
+credential or registration changed; no paid Actions or model call ran.
+
 T004 completed-setup recovery, tested as amendments to `c20430d`: shared
 file/context/policy materialization recognizes its exact intent and successful
 provider receipt, reconstructs applied metadata and skips completed writes.
@@ -1089,7 +1124,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Actual runtime request preparation after deleting native copied source passes; Controller launch without a native process remains |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion write faults and stalled server execution preserve identity, retained resources and uncertainty without duplicate registration; live creation/service interruption and reconciliation remain |
+| I03 | unverified | Journal/checkpoint/completion faults, completed-input recovery and interrupted app-server observation preserve identity and edits; real-store start settlement passes. Full Controller creation/service interruption and reconciliation remain |
 | I04 | unverified | Actual server health, project status and public operation status remain responsive during a held executor intent; cancel and live provider stall remain |
 | I05 | unverified | Retry and cancellation with retained identity |
 | I06 | unverified | Independent environments and explicit auth sharing |

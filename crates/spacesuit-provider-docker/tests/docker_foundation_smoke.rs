@@ -2834,8 +2834,9 @@ fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
 #[ignore = "requires SPACESUIT_WP006_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     use spacesuit_core::{
+        backend::OperationJournal,
         configuration::ConfigurationDocument,
-        host_control::HostControlError,
+        host_control::{HostControlError, JournalEvent, JournalRecord},
         projections::{compile_recorded_projection_manifest, prepare_projection_set},
     };
     use spacesuit_provider_docker::{
@@ -2843,6 +2844,22 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         inspect_app_server_for_launch, inspect_codex_for_launch, reconcile_launch_content,
         reuse_or_start_app_server, start_app_server_for_launch,
     };
+
+    // Save the start intent but lose its provider result and terminal record,
+    // as if the Controller exited immediately after Docker started the process.
+    struct LostStartResult<'a>(&'a mut Journal);
+    impl OperationJournal for LostStartResult<'_> {
+        fn records(&self) -> &[JournalRecord] {
+            self.0.records()
+        }
+        fn append(&mut self, timestamp: &str, event: JournalEvent) -> Result<(), HostControlError> {
+            if matches!(event, JournalEvent::Intent { .. }) {
+                self.0.append(timestamp, event).map(|_| ())
+            } else {
+                Err(HostControlError::backend_failure(false))
+            }
+        }
+    }
 
     let smoke_started = Instant::now();
     let context = std::env::var("SPACESUIT_WP006_DOCKER_CONTEXT")
@@ -2927,14 +2944,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         .unwrap();
 
     let identity_started = Instant::now();
-    let runtime = inspect_codex_for_launch(
-        &mut provider,
-        &mut journal,
-        &resources,
-        &mut operation_identity,
-        &mut clock,
-    )
-    .unwrap();
+    let runtime = inspect_codex_for_launch(&mut provider, &resources).unwrap();
     let identity_elapsed = identity_started.elapsed();
     let runtime_digest = runtime.runtime_digest.clone();
     let headless_help = supervise_child(
@@ -2958,20 +2968,13 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     assert!(String::from_utf8_lossy(&headless_help.stdout).contains("codex exec"));
 
     let app_server_started = Instant::now();
-    let (missing, known_generation) = inspect_app_server_for_launch(
-        &mut provider,
-        &mut journal,
-        &resources,
-        &runtime_digest,
-        None,
-        &mut operation_identity,
-        &mut clock,
-    )
-    .unwrap();
+    let (missing, known_generation) =
+        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
+            .unwrap();
     assert!(!missing.running);
     assert_eq!(known_generation, None);
     let prepared = std::cell::Cell::new(false);
-    let process = reuse_or_start_app_server::<_, HostControlError>(
+    let lost_result = reuse_or_start_app_server::<_, HostControlError>(
         &mut (&mut provider, &mut journal),
         missing,
         known_generation,
@@ -2983,16 +2986,25 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
             assert!(prepared.get(), "lifecycle preparation precedes start");
             start_app_server_for_launch(
                 *provider,
-                journal,
+                &mut LostStartResult(journal),
                 &resources,
                 &runtime_digest,
                 generation,
-                &mut operation_identity,
+                &mut |kind, _| Id::new(format!("fixture-launch-1-{kind}")),
                 &mut clock,
             )
         },
     )
-    .unwrap();
+    .unwrap_err();
+    assert_eq!(lost_result.code, HostControlError::partial_state().code);
+    drop(journal);
+    let journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let before_inspection = journal.records().to_vec();
+    let (process, known_generation) =
+        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
+            .unwrap();
+    assert_eq!(known_generation, Some(1));
+    assert_eq!(journal.records(), before_inspection);
     let app_server_elapsed = app_server_started.elapsed();
     assert!(process.running);
     assert!(process.pid.is_some());
@@ -3016,16 +3028,9 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
 
     drop(journal);
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
-    let (inspected, known_generation) = inspect_app_server_for_launch(
-        &mut provider,
-        &mut journal,
-        &resources,
-        &runtime_digest,
-        None,
-        &mut operation_identity,
-        &mut clock,
-    )
-    .unwrap();
+    let (inspected, known_generation) =
+        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
+            .unwrap();
     assert_eq!(known_generation, Some(process.process_generation));
     assert_eq!(inspected.pid, process.pid);
     assert!(inspected.running);
@@ -3156,16 +3161,9 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     )
     .unwrap();
     assert!(committed.get());
-    let (stopped, _) = inspect_app_server_for_launch(
-        &mut provider,
-        &mut journal,
-        &resources,
-        &runtime_digest,
-        None,
-        &mut operation_identity,
-        &mut clock,
-    )
-    .unwrap();
+    let (stopped, _) =
+        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
+            .unwrap();
     assert!(!stopped.running);
 
     drop(journal);

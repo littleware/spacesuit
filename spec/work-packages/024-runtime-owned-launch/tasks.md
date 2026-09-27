@@ -237,6 +237,14 @@ receipt without rewriting inputs. Input checks and copied-auth seeding share
 that validation, including repair of an interrupted terminal acknowledgement.
 The journal fault test and live edited-file regression cover this completed-step
 boundary; unacknowledged provider success and full service recovery remain.
+Codex and app-server inspections are now read-only shared provider calls, so
+unfinished mutation intents cannot block recovery inspection. Controller-scoped
+start identities are recognized, and the original pending start is settled from
+the observed process before new effects. Completed project registration is not
+repeated ahead of a later pending SSH step. Real-store fault cases cover running,
+absent and unready processes; the live service fixture loses its start receipt
+and inspects the surviving process. Other ambiguous effects and the complete
+Controller-owned launch/SSH journey remain unverified.
 The state tests do not establish real provider readiness or runtime launch, and
 no installed rollout follows from them.
 
