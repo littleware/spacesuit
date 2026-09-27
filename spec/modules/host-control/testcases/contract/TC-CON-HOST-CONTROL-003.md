@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c02_native_capture_publishes_exact_bytes_without_rereading_sources
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c05_capture_retry_preserves_bytes_and_rejects_crossed_receipt_before_upload
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_incomplete_native_capture_cannot_become_a_publication
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_captured_auth_forwarding_and_context_keep_their_exact_consumers
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_registration_defaults_true_without_enabling_runtime_or_authentication
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_registration_rejects_wrong_types_and_undeclared_authority
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c02_runtime_configuration_roundtrip_preserves_policy_without_reading_host_inputs
@@ -45,8 +49,13 @@ host files are removed, with resolved secret values absent. Live-binding tests
 validate scope and exact declared target/access while preserving Unix, drive and
 UNC engine representations. These are binding-contract assertions, not live
 engine availability or file propagation proof.
-Definition closure/commit/CAS, source capture, transport authorization, live delivery
-and auth-mode/adoption assertions remain pending; these cases are not complete.
+Core definition closure/commit/CAS and private framed dispatch have partial
+evidence in the WP-024 result. Publisher tests now convert actual native
+preparation into committed inputs after copied sources are removed, preserve
+credential consumers and live bindings, and retry an interrupted upload.
+Native command integration, optional/empty inputs, remaining delivery validation,
+live transport authorization/delivery and auth-mode/adoption assertions remain
+pending; these cases are not complete.
 The linked core facade tests cover C08's shared journal boundary during T002
 extraction; C01/C08 as a whole and the remaining cases remain unverified.
 Add further `automated_by` paths only when the actual tests exist and name this ID.

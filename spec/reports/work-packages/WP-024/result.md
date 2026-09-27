@@ -227,6 +227,40 @@ commit are still pending; this is not a committed-project or live-mount verdict.
 
 ## Required case ledger
 
+T003 prepared-input capture, tested as amendments to `9b9ec9b`: the native
+publisher conversion consumes the existing `PreparedProjectionSet` and selected
+authentication snapshot without reading host files or acquiring credentials.
+It binds concrete files/environment/forwarding/context outputs to configured
+claims, preserves exact engine RO/RW bindings and reconstructs deterministic
+managed Codex requirements through the existing renderer. Captured file and
+environment values use private credential objects because they can contain
+secrets; their stable object identities derive from projection/target metadata,
+not content. All payload buffers are zeroed on drop. Manifest and definition
+closure checks run before upload, which streams 64 KiB chunks and rejects a
+crossed receipt before passing any bytes to the transport.
+
+- `cargo test --locked -p spacesuit-core --lib runtime_control::publisher --quiet`:
+  4 passed (0.94 s). Actual public configuration and native projection preparation
+  feed a real temporary Controller store. A 140,000-byte canary is captured, its
+  source removed before conversion, uploaded, committed and compared byte-for-byte
+  after reopening. Identical recapture retains the revision. Other checks cover
+  lost upload acknowledgement/retry, incomplete required capture, missing managed
+  policy, copied synthetic Codex auth, scoped Git forwarding and deferred context
+  delivery. Initial fixture/import mistakes were corrected before this passing run.
+- `cargo test --locked -p spacesuit-core --lib --quiet`: 274 passed (2.47 s).
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract --quiet`:
+  25 passed (2.01 s).
+- Core/provider/CLI all-target/all-feature Clippy with warnings denied passed
+  (23.85 s), after removing one unnecessary test argument borrow. Formatting,
+  diff and focused schema/traces/code-linkage/tasks/front-door checks passed.
+  The post-test query found no `spacesuit-wp003-test-*` temporary roots.
+
+This is partial C02/C05/C07/C09 and S04/S05 evidence. The converter is not yet
+called by project commands or native activation. Optional/empty captures and
+remaining delivery validation are unfinished; selected live-auth realization,
+provider source availability and full publication cleanup also remain pending.
+No live engine, user credential, installed binary or project registration changed.
+
 T003 private transport wiring, tested as amendments to `7448e3a`: begin/write/
 commit/abort publication now dispatch through the existing Docker Controller
 admin handler and service, retaining canonical flat requests and receipts.
@@ -298,7 +332,7 @@ remain unverified until their required automated and live evidence is present.
 | Case | Result | Evidence still required |
 |---|---|---|
 | C01 | unverified | Configuration parsing and retained-mode behavior |
-| C02 | unverified | Core commit/identical retry/reopen passed; native publisher and private transport pending |
+| C02 | unverified | Capture/commit/identical retry/reopen and private dispatch passed; command integration and full input support pending |
 | C03 | unverified | Latest pointer preservation passed; applied environment selection pending |
 | C04 | unverified | Core launch-only/initial registration passed; CLI preference and explicit commands pending |
 | C05 | unverified | Core CAS/failed-write/reopen and uncertain-store guard passed; remaining durable-boundary faults pending |

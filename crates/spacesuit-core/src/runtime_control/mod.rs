@@ -2,6 +2,7 @@ mod contract;
 mod controller;
 mod definition;
 mod publication;
+mod publisher;
 mod store;
 mod wire;
 
@@ -27,6 +28,7 @@ pub use publication::{
     PublicationChunk, PublicationMode, PublicationObject, PublicationObjectKind,
     PublicationOutcome, PublicationReceipt, PublicationReceiptKind, WritePublicationOperation,
 };
+pub use publisher::PreparedProjectPublication;
 pub use wire::{
     MAX_RUNTIME_CONTROLLER_FRAME_BYTES, read_bounded_runtime_controller_json,
     read_runtime_controller_frame, write_runtime_controller_frame,

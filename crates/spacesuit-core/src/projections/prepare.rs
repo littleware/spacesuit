@@ -1226,6 +1226,16 @@ fn prepare_codex_configuration(
     )
 }
 
+pub(crate) fn runtime_managed_codex_requirements(
+    configuration: &crate::configuration::ConfigurationDocument,
+) -> Result<Option<PreparedManagedCodexRequirements>, ProjectionError> {
+    configuration
+        .codex_commit_attribution()
+        .map(ManagedCodexRequirementsIntent::new)
+        .map(prepare_managed_codex_requirements)
+        .transpose()
+}
+
 fn prepare_managed_codex_requirements(
     intent: ManagedCodexRequirementsIntent,
 ) -> Result<PreparedManagedCodexRequirements, ProjectionError> {

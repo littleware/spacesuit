@@ -248,7 +248,7 @@ pub struct CommitPublicationRequest {
 }
 
 impl CommitPublicationRequest {
-    fn validate(&self) -> Result<(), HostControlError> {
+    pub(super) fn validate(&self) -> Result<(), HostControlError> {
         validate_scope(&self.contract_version, &self.runtime_id, &self.project_id)?;
         for id in [
             &self.publication_id,

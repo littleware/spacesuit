@@ -1,0 +1,814 @@
+//! Convert the native projection capture into a private, bounded publication.
+//! This module performs no host reads, engine effects or secret acquisition.
+
+use std::collections::BTreeMap;
+
+use zeroize::Zeroizing;
+
+use crate::{
+    configuration::{ConfigurationDocument, Digest, TargetAccess},
+    environment::Platform,
+    host_control::{HostControlError, Id},
+    projections::{
+        AuthenticationSnapshot, PreparedManagedCodexRequirements, PreparedProjectionSet,
+        RuntimeInputKind, RuntimeInputReference, RuntimeLiveBinding, SecretBytes,
+        runtime_managed_codex_requirements, runtime_projection_contract,
+    },
+};
+
+use super::{
+    BeginPublicationOperation, BeginPublicationRequest, CommitPublicationOperation,
+    CommitPublicationRequest, PreparedProjectDefinition, PreparedRuntimeOutput,
+    PreparedRuntimeProjection, PublicationChunk, PublicationMode, PublicationObject,
+    PublicationObjectKind, PublicationOutcome, PublicationReceipt, RuntimeControllerQuota,
+    WritePublicationOperation,
+};
+
+/// Retained only for the duration of native publication. Payloads are private,
+/// zeroed on drop and streamed through the existing administration transport.
+#[derive(Debug)]
+pub struct PreparedProjectPublication {
+    definition: PreparedProjectDefinition,
+    objects: BTreeMap<Id, (PublicationObject, SecretBytes)>,
+}
+
+impl PreparedProjectPublication {
+    pub fn capture(
+        runtime_id: Id,
+        configuration: &ConfigurationDocument,
+        image_identity: Digest,
+        platform: Platform,
+        project_quota: RuntimeControllerQuota,
+        projections: PreparedProjectionSet,
+        authentication: Option<AuthenticationSnapshot>,
+    ) -> Result<Self, HostControlError> {
+        let (descriptors, claims) = runtime_projection_contract(configuration)
+            .map_err(|_| invalid("captured projection contract is invalid"))?;
+        let mut captured = Self {
+            definition: PreparedProjectDefinition {
+                runtime_id,
+                project_id: Id::new(configuration.project_id())?,
+                configuration: configuration
+                    .runtime_configuration()
+                    .map_err(|_| invalid("captured configuration is invalid"))?,
+                image_identity,
+                platform,
+                project_quota,
+                projections: descriptors
+                    .iter()
+                    .map(|descriptor| {
+                        Ok(PreparedRuntimeProjection {
+                            projection_id: Id::new(descriptor.id())?,
+                            mechanism: descriptor.mechanism(),
+                            outputs: Vec::new(),
+                        })
+                    })
+                    .collect::<Result<_, HostControlError>>()?,
+                live_bindings: Vec::new(),
+            },
+            objects: BTreeMap::new(),
+        };
+        let claim_id = |digest: &Digest| -> Result<Id, HostControlError> {
+            claims
+                .iter()
+                .find(|claim| &Digest::of_text(&claim.claim_id) == digest)
+                .ok_or_else(|| invalid("captured target is not declared"))
+                .and_then(|claim| Id::new(&claim.claim_id))
+        };
+        let PreparedProjectionSet {
+            mounts,
+            environment,
+            files,
+            context_injection,
+            forwarded_secrets,
+            authentication: intent,
+            managed_codex_requirements,
+        } = projections;
+        if let Some(intent) = intent {
+            let snapshot = authentication
+                .as_ref()
+                .ok_or_else(|| invalid("selected authentication has not been captured"))?;
+            if snapshot.projection_id != intent.projection_id
+                || snapshot.plan_fingerprint != intent.plan_fingerprint
+                || snapshot.target_claim_id_digest != intent.target_claim_id_digest
+                || snapshot.target_path != intent.target_path
+            {
+                return Err(invalid(
+                    "captured authentication differs from selected intent",
+                ));
+            }
+        }
+        let expected_requirements = captured.definition.managed_codex_requirements()?;
+        match (managed_codex_requirements, expected_requirements) {
+            (None, None) => {}
+            (Some(actual), Some(expected))
+                if actual
+                    .content
+                    .expose(|a| expected.content.expose(|b| a == b)) => {}
+            _ => {
+                return Err(invalid(
+                    "captured managed requirements differ from configuration",
+                ));
+            }
+        }
+        for mount in mounts {
+            let claim = claim_id(&mount.target_claim_id_digest)?;
+            let object_id = object_id(&mount.projection_id, &mount.target_path)?;
+            let source = mount
+                .source_path
+                .to_str()
+                .ok_or_else(|| invalid("captured engine source cannot be represented"))?;
+            captured.definition.live_bindings.push(
+                RuntimeLiveBinding::new(
+                    captured.definition.runtime_id.clone(),
+                    captured.definition.project_id.clone(),
+                    object_id.clone(),
+                    source.to_owned(),
+                    mount.target_path,
+                    if mount.writable {
+                        TargetAccess::ReadWrite
+                    } else {
+                        TargetAccess::ReadOnly
+                    },
+                )
+                .map_err(|_| invalid("captured live binding is invalid"))?,
+            );
+            let reference =
+                captured.reference(object_id, claim, "workspace", RuntimeInputKind::LiveBinding)?;
+            captured.output(
+                &mount.projection_id,
+                PreparedRuntimeOutput::Live { reference },
+            )?;
+        }
+        for file in files {
+            let reference = captured.credential(
+                &file.projection_id,
+                claim_id(&file.target_claim_id_digest)?,
+                &file.target_path,
+                "workspace",
+                file.content,
+            )?;
+            captured.output(
+                &file.projection_id,
+                PreparedRuntimeOutput::File {
+                    reference,
+                    target: file.target_path,
+                    permissions: file.permissions,
+                    source_version: file.source_version.as_str().to_owned(),
+                },
+            )?;
+        }
+        for value in environment {
+            let bytes =
+                SecretBytes::from_zeroizing(Zeroizing::new(value.value.as_bytes().to_vec()));
+            let reference = captured.credential(
+                &value.projection_id,
+                claim_id(&value.target_claim_id_digest)?,
+                &value.name,
+                "workspace",
+                bytes,
+            )?;
+            captured.output(
+                &value.projection_id,
+                PreparedRuntimeOutput::Environment {
+                    reference,
+                    name: value.name,
+                },
+            )?;
+        }
+        for secret in forwarded_secrets {
+            let reference = captured.credential(
+                &secret.projection_id,
+                claim_id(&secret.target_claim_id_digest)?,
+                &secret.consumer,
+                &secret.consumer,
+                secret.value,
+            )?;
+            captured.output(
+                &secret.projection_id,
+                PreparedRuntimeOutput::Forward { reference },
+            )?;
+        }
+        for context in context_injection {
+            let object_id = object_id(&context.projection_id, context.source_identity.as_str())?;
+            captured.object(
+                object_id.clone(),
+                PublicationObjectKind::Input,
+                "workspace",
+                context.content,
+            )?;
+            captured.output(
+                &context.projection_id,
+                PreparedRuntimeOutput::Context {
+                    object_id,
+                    source_identity: context.source_identity,
+                    preferred_name: context.preferred_name,
+                    source_version: context.source_version.as_str().to_owned(),
+                },
+            )?;
+        }
+        if let Some(snapshot) = authentication {
+            let reference = captured.credential(
+                &snapshot.projection_id,
+                claim_id(&snapshot.target_claim_id_digest)?,
+                &snapshot.target_path,
+                "codex",
+                snapshot.secret,
+            )?;
+            captured.output(
+                &snapshot.projection_id,
+                PreparedRuntimeOutput::File {
+                    reference,
+                    target: snapshot.target_path,
+                    permissions: 0o600,
+                    source_version: snapshot.source_version.as_str().to_owned(),
+                },
+            )?;
+        }
+        let bytes = Zeroizing::new(
+            serde_json::to_vec(&captured.definition)
+                .map_err(|_| invalid("captured definition cannot serialize"))?,
+        );
+        captured.object(
+            Id::new("definition")?,
+            PublicationObjectKind::Definition,
+            "controller",
+            SecretBytes::from_zeroizing(bytes),
+        )?;
+        // Validate the same closure and limits before any upload side effect.
+        let request = captured.begin_request(Id::new("capture-validation")?, None)?;
+        captured
+            .definition
+            .validate(&request.runtime_id, &request.project_id, &request.objects)?;
+        Ok(captured)
+    }
+
+    pub fn definition(&self) -> &PreparedProjectDefinition {
+        &self.definition
+    }
+
+    pub fn begin_request(
+        &self,
+        idempotency_key: Id,
+        expected_revision: Option<u64>,
+    ) -> Result<BeginPublicationRequest, HostControlError> {
+        let objects: Vec<_> = self
+            .objects
+            .values()
+            .map(|(object, _)| object.clone())
+            .collect();
+        let request = BeginPublicationRequest {
+            contract_version: "5.0.0".into(),
+            operation: BeginPublicationOperation::Begin,
+            runtime_id: self.definition.runtime_id.clone(),
+            project_id: self.definition.project_id.clone(),
+            idempotency_key,
+            expected_revision,
+            declared_bytes: objects.iter().map(|object| object.byte_length).sum(),
+            objects,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    /// Repeating this after a lost reply is safe: uploads compare each repeated
+    /// chunk. A failed write is returned immediately, without implicit commit.
+    pub fn write_chunks(
+        &self,
+        staged: &PublicationReceipt,
+        mut write: impl FnMut(&PublicationChunk) -> Result<PublicationReceipt, HostControlError>,
+    ) -> Result<(), HostControlError> {
+        self.validate_receipt(staged)?;
+        for (id, (_, bytes)) in &self.objects {
+            bytes.expose(|bytes| -> Result<(), HostControlError> {
+                for (index, part) in bytes.chunks(64 * 1024).enumerate() {
+                    let receipt = write(&PublicationChunk {
+                        contract_version: "5.0.0".into(),
+                        operation: WritePublicationOperation::Write,
+                        runtime_id: staged.runtime_id.clone(),
+                        project_id: staged.project_id.clone(),
+                        publication_id: staged.publication_id.clone(),
+                        object_id: id.clone(),
+                        offset: (index * 64 * 1024) as u64,
+                        bytes: SecretBytes::from_zeroizing(Zeroizing::new(part.to_vec())),
+                    })?;
+                    if receipt.contract_version != "5.0.0"
+                        || receipt.runtime_id != staged.runtime_id
+                        || receipt.project_id != staged.project_id
+                        || receipt.publication_id != staged.publication_id
+                        || receipt.idempotency_key != staged.idempotency_key
+                        || receipt.outcome != PublicationOutcome::Written
+                        || receipt.definition_revision.is_some()
+                    {
+                        return Err(invalid("publication write receipt differs"));
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn commit_request(
+        &self,
+        staged: &PublicationReceipt,
+        idempotency_key: Id,
+        expected_revision: Option<u64>,
+        mode: PublicationMode,
+    ) -> Result<CommitPublicationRequest, HostControlError> {
+        self.validate_receipt(staged)?;
+        let request = CommitPublicationRequest {
+            contract_version: "5.0.0".into(),
+            operation: CommitPublicationOperation::Commit,
+            runtime_id: staged.runtime_id.clone(),
+            project_id: staged.project_id.clone(),
+            publication_id: staged.publication_id.clone(),
+            idempotency_key,
+            expected_revision,
+            mode,
+            definition_object_id: Id::new("definition")?,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    fn validate_receipt(&self, receipt: &PublicationReceipt) -> Result<(), HostControlError> {
+        Id::new(receipt.publication_id.as_str())?;
+        Id::new(receipt.idempotency_key.as_str())?;
+        if receipt.contract_version != "5.0.0"
+            || receipt.runtime_id != self.definition.runtime_id
+            || receipt.project_id != self.definition.project_id
+            || receipt.outcome != PublicationOutcome::Staged
+            || receipt.definition_revision.is_some()
+        {
+            return Err(invalid("publication staging receipt differs"));
+        }
+        Ok(())
+    }
+
+    fn reference(
+        &self,
+        object_id: Id,
+        target_claim_id: Id,
+        consumer: &str,
+        kind: RuntimeInputKind,
+    ) -> Result<RuntimeInputReference, HostControlError> {
+        Ok(RuntimeInputReference {
+            runtime_id: self.definition.runtime_id.clone(),
+            project_id: self.definition.project_id.clone(),
+            object_id,
+            consumer: Id::new(consumer)?,
+            target_claim_id,
+            kind,
+        })
+    }
+
+    fn credential(
+        &mut self,
+        projection: &Id,
+        claim: Id,
+        target: &str,
+        consumer: &str,
+        content: SecretBytes,
+    ) -> Result<RuntimeInputReference, HostControlError> {
+        let id = object_id(projection, target)?;
+        // Copied files and generated substitutions may contain credentials.
+        // Preserve their bytes without exporting a content-derived identifier.
+        self.object(
+            id.clone(),
+            PublicationObjectKind::Credential,
+            consumer,
+            content,
+        )?;
+        self.reference(id, claim, consumer, RuntimeInputKind::Credential)
+    }
+
+    fn object(
+        &mut self,
+        id: Id,
+        kind: PublicationObjectKind,
+        consumer: &str,
+        content: SecretBytes,
+    ) -> Result<(), HostControlError> {
+        let object = PublicationObject {
+            object_id: id.clone(),
+            kind,
+            byte_length: content.len() as u64,
+            consumer: Id::new(consumer)?,
+            digest: (kind != PublicationObjectKind::Credential)
+                .then(|| content.expose(Digest::of_bytes)),
+        };
+        if self.objects.insert(id, (object, content)).is_some() {
+            return Err(invalid("captured publication repeats an object identity"));
+        }
+        Ok(())
+    }
+
+    fn output(
+        &mut self,
+        projection: &Id,
+        output: PreparedRuntimeOutput,
+    ) -> Result<(), HostControlError> {
+        self.definition
+            .projections
+            .iter_mut()
+            .find(|group| &group.projection_id == projection)
+            .ok_or_else(|| invalid("captured output has no configured projection"))?
+            .outputs
+            .push(output);
+        Ok(())
+    }
+}
+
+impl PreparedProjectDefinition {
+    /// Deterministic policy is regenerated from the retained configuration,
+    /// through the same renderer as native preparation, with no host reads.
+    pub fn managed_codex_requirements(
+        &self,
+    ) -> Result<Option<PreparedManagedCodexRequirements>, HostControlError> {
+        let configuration = self
+            .configuration
+            .clone()
+            .into_document()
+            .map_err(|_| invalid("prepared configuration is invalid"))?;
+        runtime_managed_codex_requirements(&configuration)
+            .map_err(|_| invalid("prepared managed requirements are invalid"))
+    }
+}
+
+fn object_id(projection: &Id, target: &str) -> Result<Id, HostControlError> {
+    let digest = Digest::of_json(&serde_json::json!([projection, target]))
+        .map_err(|_| invalid("captured object identity is invalid"))?;
+    Id::new(format!("input-{}", &digest.as_str()[7..]))
+}
+
+fn invalid(message: &str) -> HostControlError {
+    HostControlError::invalid(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        configuration::compile_test_plan_with_claims,
+        host_control::test_support::TestDirectory,
+        projections::{
+            compile_projection_manifest, prepare_projection_set, projection_target_claims,
+        },
+        runtime_control::RuntimeController,
+    };
+    use serde_json::json;
+    use std::{fs, path::Path};
+
+    fn quota() -> RuntimeControllerQuota {
+        RuntimeControllerQuota {
+            max_environments: 4,
+            max_running_environments: 4,
+        }
+    }
+
+    fn configuration() -> ConfigurationDocument {
+        ConfigurationDocument::from_yaml_bytes(
+            &serde_json::to_vec(&json!({
+                "schema_version": "1", "project": { "name": "capture-test" },
+                "workspace": { "mode": "local-only" },
+                "seed": { "files": [{ "source": "canary", "target": "/workspace/canary" }] },
+                "environment": { "values": { "CAPTURE_CANARY": "captured-value" } },
+                "mounts": { "read_write": [{ "source": "live", "target": "/workspace/live" }] },
+                "agents": { "codex": { "commit_attribution": "Fixture <fixture@example.test>" } }
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn prepare(configuration: &ConfigurationDocument, root: &Path) -> PreparedProjectionSet {
+        let claims = projection_target_claims(configuration).unwrap();
+        let plan = compile_test_plan_with_claims(configuration, &claims);
+        prepare_projection_set(
+            compile_projection_manifest(configuration, &plan).unwrap(),
+            root,
+        )
+        .unwrap()
+    }
+
+    fn capture(
+        configuration: &ConfigurationDocument,
+        prepared: PreparedProjectionSet,
+    ) -> PreparedProjectPublication {
+        PreparedProjectPublication::capture(
+            Id::new("runtime").unwrap(),
+            configuration,
+            Digest::of_text("fixture-image"),
+            Platform::LinuxAmd64,
+            quota(),
+            prepared,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn publish(
+        captured: &PreparedProjectPublication,
+        controller: &mut RuntimeController,
+        key: &str,
+    ) -> PublicationReceipt {
+        let staged = controller
+            .begin_project_publication(captured.begin_request(Id::new(key).unwrap(), None).unwrap())
+            .unwrap();
+        captured
+            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .unwrap();
+        controller
+            .commit_project_publication(
+                &captured
+                    .commit_request(
+                        &staged,
+                        Id::new(format!("commit-{key}")).unwrap(),
+                        None,
+                        PublicationMode::PublishLatest,
+                    )
+                    .unwrap(),
+            )
+            .unwrap()
+    }
+
+    // TC-CON-HOST-CONTROL-003 C02/C07: real native preparation, private upload
+    // and reopened committed storage, with copied source absent before capture.
+    #[test]
+    fn c02_native_capture_publishes_exact_bytes_without_rereading_sources() {
+        let directory = TestDirectory::new_in(&std::env::temp_dir());
+        let source = directory.path().join("source");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(source.join("live")).unwrap();
+        let content = vec![b'x'; 140_000];
+        fs::write(source.join("canary"), &content).unwrap();
+        let configuration = configuration();
+        let first = prepare(&configuration, &source);
+        let repeated = prepare(&configuration, &source);
+        let live_source = first.mounts[0].source_path().to_str().unwrap().to_owned();
+        fs::remove_file(source.join("canary")).unwrap();
+        let captured = capture(&configuration, first);
+        let begin = captured
+            .begin_request(Id::new("begin").unwrap(), None)
+            .unwrap();
+        let debug = format!("{captured:?}");
+        assert!(!debug.contains("captured-value"));
+        assert!(!debug.contains(&live_source));
+        assert!(!debug.contains(Digest::of_bytes(&content).as_str()));
+        assert!(
+            begin
+                .objects
+                .iter()
+                .filter(|object| object.kind == PublicationObjectKind::Credential)
+                .all(|object| object.digest.is_none())
+        );
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+        ))
+        .unwrap();
+        assert!(
+            jsonschema::validator_for(&schema)
+                .unwrap()
+                .is_valid(&serde_json::to_value(&begin).unwrap())
+        );
+        let store = directory.path().join("controller");
+        let mut controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let receipt = publish(&captured, &mut controller, "first");
+        assert_eq!(receipt.definition_revision, Some(1));
+        // Recapture timestamps do not turn identical prepared bytes into a new revision.
+        let repeated = capture(&configuration, repeated);
+        assert_eq!(
+            publish(&repeated, &mut controller, "second").definition_revision,
+            Some(1)
+        );
+        drop(controller);
+        let controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let definition = controller
+            .load_published_project_definition(
+                &Id::new("runtime").unwrap(),
+                &Id::new("capture-test").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(definition.live_bindings[0].source(), live_source);
+        assert_eq!(
+            definition.live_bindings[0].access(),
+            TargetAccess::ReadWrite
+        );
+        let requirements = definition.managed_codex_requirements().unwrap().unwrap();
+        requirements
+            .content
+            .expose(|bytes| assert!(std::str::from_utf8(bytes).unwrap().contains("Fixture")));
+        let input_directory = store
+            .join("publication-inputs")
+            .join(&Digest::of_text(receipt.publication_id.as_str()).as_str()[7..]);
+        for (id, (manifest, expected)) in &captured.objects {
+            let path = input_directory.join(format!(
+                "{}.object",
+                &Digest::of_text(id.as_str()).as_str()[7..]
+            ));
+            let stored = fs::read(path).unwrap();
+            expected.expose(|bytes| assert_eq!(stored, bytes));
+            assert_eq!(stored.len() as u64, manifest.byte_length);
+        }
+        let state = fs::read_to_string(store.join("controller-state.json")).unwrap();
+        assert!(!state.contains("captured-value"));
+        assert!(!state.contains(&live_source));
+        assert!(source.join("live").is_dir());
+    }
+
+    // TC-CON-HOST-CONTROL-003 C05/C09: stop on a failed transport and resume
+    // the same upload; reject a crossed receipt before handing bytes to it.
+    #[test]
+    fn c05_capture_retry_preserves_bytes_and_rejects_crossed_receipt_before_upload() {
+        let directory = TestDirectory::new_in(&std::env::temp_dir());
+        fs::write(directory.path().join("canary"), vec![b'y'; 140_000]).unwrap();
+        fs::create_dir(directory.path().join("live")).unwrap();
+        let configuration = configuration();
+        let captured = capture(&configuration, prepare(&configuration, directory.path()));
+        let store = directory.path().join("controller");
+        let mut controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let staged = controller
+            .begin_project_publication(
+                captured
+                    .begin_request(Id::new("begin").unwrap(), None)
+                    .unwrap(),
+            )
+            .unwrap();
+        let mut crossed = staged.clone();
+        crossed.project_id = Id::new("other-project").unwrap();
+        assert!(
+            captured
+                .write_chunks(&crossed, |_| panic!("no bytes may cross project scope"))
+                .is_err()
+        );
+        let mut writes = 0;
+        assert!(
+            captured
+                .write_chunks(&staged, |chunk| {
+                    writes += 1;
+                    let _ = controller.write_project_publication(chunk)?;
+                    Err(invalid("synthetic lost acknowledgement"))
+                })
+                .is_err()
+        );
+        assert_eq!(writes, 1);
+        assert_eq!(
+            controller.published_project_revision(&Id::new("capture-test").unwrap()),
+            None
+        );
+        captured
+            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .unwrap();
+        let committed = controller
+            .commit_project_publication(
+                &captured
+                    .commit_request(
+                        &staged,
+                        Id::new("commit").unwrap(),
+                        None,
+                        PublicationMode::PublishLatest,
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(committed.definition_revision, Some(1));
+    }
+
+    // TC-CON-HOST-CONTROL-003 C07: do not silently drop required capture or
+    // replace managed policy with caller-provided material.
+    #[test]
+    fn c07_incomplete_native_capture_cannot_become_a_publication() {
+        let directory = TestDirectory::new_in(&std::env::temp_dir());
+        fs::write(directory.path().join("canary"), b"canary").unwrap();
+        fs::create_dir(directory.path().join("live")).unwrap();
+        let configuration = configuration();
+        for omit_policy in [false, true] {
+            let mut prepared = prepare(&configuration, directory.path());
+            if omit_policy {
+                prepared.managed_codex_requirements = None;
+            } else {
+                prepared
+                    .files
+                    .retain(|file| file.target_path() != "/workspace/canary");
+            }
+            assert!(
+                PreparedProjectPublication::capture(
+                    Id::new("runtime").unwrap(),
+                    &configuration,
+                    Digest::of_text("image"),
+                    Platform::LinuxAmd64,
+                    quota(),
+                    prepared,
+                    None
+                )
+                .is_err()
+            );
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-003 C02/C07 and TC-SEC-HOST-CONTROL-001 S04/S05:
+    // selected opaque credentials remain distinct from definition metadata;
+    // context delivery keeps its existing deferred target selection.
+    #[test]
+    fn c07_captured_auth_forwarding_and_context_keep_their_exact_consumers() {
+        use crate::{
+            configuration::ConfiguredSecretValue,
+            projections::{
+                AuthenticationCapture, ConfiguredSecretManager, ProjectionError,
+                capture_authentication, prepare_projection_set_with_manager,
+            },
+        };
+        struct Manager<'a>(&'a ConfigurationDocument);
+        impl ConfiguredSecretManager for Manager<'_> {
+            fn resolve(
+                &mut self,
+                manager: &str,
+                entry: &str,
+            ) -> Result<SecretBytes, ProjectionError> {
+                assert_eq!(manager, "spacesuit-configuration");
+                let Some(ConfiguredSecretValue::Literal(value)) = self.0.configured_secret(entry)
+                else {
+                    panic!("fixture credential must be explicitly selected");
+                };
+                SecretBytes::new(value.as_bytes().to_vec())
+            }
+        }
+        let directory = TestDirectory::new();
+        let auth = directory.path().join("auth.json");
+        fs::write(
+            &auth,
+            b"{\"auth_mode\":\"apikey\",\"OPENAI_API_KEY\":\"synthetic-auth-canary\"}",
+        )
+        .unwrap();
+        fs::write(directory.path().join("CONTEXT.md"), b"captured context").unwrap();
+        let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+            "schema_version": "1", "project": { "name": "capture-test" },
+            "workspace": { "mode": "remote", "repository": { "url": "https://example.test/project.git" } },
+            "authentication": { "codex": { "file": auth, "mode": "copy" },
+                "hosts": { "example.test": { "token": "synthetic-forward-canary" } } },
+            "spacesuit_context": { "injection": { "files": ["CONTEXT.md"] } }
+        })).unwrap()).unwrap();
+        let claims = projection_target_claims(&configuration).unwrap();
+        let plan = compile_test_plan_with_claims(&configuration, &claims);
+        let mut prepared = prepare_projection_set_with_manager(
+            compile_projection_manifest(&configuration, &plan).unwrap(),
+            directory.path(),
+            &mut Manager(&configuration),
+        )
+        .unwrap();
+        assert_eq!(prepared.forwarded_secrets.len(), 1);
+        let AuthenticationCapture::Available(authentication) =
+            capture_authentication(prepared.authentication.take().unwrap(), None)
+        else {
+            panic!("synthetic auth source must be captured");
+        };
+        fs::remove_file(&auth).unwrap();
+        fs::remove_file(directory.path().join("CONTEXT.md")).unwrap();
+        let captured = PreparedProjectPublication::capture(
+            Id::new("runtime").unwrap(),
+            &configuration,
+            Digest::of_text("fixture-image"),
+            Platform::LinuxAmd64,
+            quota(),
+            prepared,
+            Some(authentication),
+        )
+        .unwrap();
+        let definition = serde_json::to_string(captured.definition()).unwrap();
+        for canary in [
+            "synthetic-auth-canary",
+            "synthetic-forward-canary",
+            "captured context",
+        ] {
+            assert!(!definition.contains(canary));
+            assert!(!format!("{captured:?}").contains(canary));
+        }
+        assert!(captured.definition.projections.iter().flat_map(|group| &group.outputs).any(|output|
+            matches!(output, PreparedRuntimeOutput::Forward { reference } if reference.consumer.as_str() == "example.test")));
+        assert!(
+            captured
+                .objects
+                .values()
+                .any(|(object, bytes)| object.consumer.as_str() == "codex"
+                    && object.kind == PublicationObjectKind::Credential
+                    && object.digest.is_none()
+                    && bytes.expose(|bytes| std::str::from_utf8(bytes)
+                        .unwrap()
+                        .contains("synthetic-auth-canary")))
+        );
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            Id::new("runtime").unwrap(),
+            quota(),
+        )
+        .unwrap();
+        assert_eq!(
+            publish(&captured, &mut controller, "captured").definition_revision,
+            Some(1)
+        );
+    }
+}

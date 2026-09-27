@@ -7,6 +7,7 @@ mod prepare;
 mod source;
 
 pub(crate) use compile::runtime_projection_contract;
+pub(crate) use prepare::runtime_managed_codex_requirements;
 
 pub use compile::{
     compile_projection_manifest, compile_recorded_projection_manifest,

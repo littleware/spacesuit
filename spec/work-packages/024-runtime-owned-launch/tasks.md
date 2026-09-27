@@ -123,9 +123,14 @@ and Docker service dispatch, preserving their canonical flat wire shape and
 excluding them from both public request unions. Framed dispatch/reopen checks
 pass with synthetic inputs; request buffers are zeroed on drop. Extra fields on
 the no-argument quota query now fail closed without changing its valid wire form.
-Publisher capture (including optional/empty inputs), input collection/unregister,
-project commands and live/copy delivery remain pending. Private publication
-transport alone does not establish remote launch capability.
+Conversion of native prepared inputs now produces a validated private definition
+and bounded upload chunks without reopening host sources. It retains exact live
+bindings, separate credential consumers and context delivery, and regenerates
+managed Codex policy from the retained configuration. Synthetic capture/upload/
+commit/reopen and interrupted-upload retry checks pass. Optional/empty inputs,
+remaining delivery validation, native command wiring, input collection/unregister
+and live/copy delivery remain pending. Private publication and capture alone do
+not establish remote launch capability.
 
 - Depends on: [T002]
 - Impacts:
