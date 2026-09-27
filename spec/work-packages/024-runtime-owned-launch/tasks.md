@@ -56,8 +56,12 @@ state, resources, journal, operation identity and clock; the caller commits
 the returned state. Command-level equivalence and interrupted-removal replay
 pass. Native activation no longer changes process cwd; image resolution takes
 an explicit directory and activation selects the store held by its existing
-environment-set lock. Launch extraction and complete live equivalence remain pending; this
-is not T002 completion.
+environment-set lock. Native default-allow creation now calls shared workspace
+ensure/start effects; app-server inspection/start and generation recovery also
+use shared provider functions. The local Docker workspace regression passes
+through shared creation and exact removal, including stop/restart persistence.
+Complete launch composition and local/Controller equivalence remain pending;
+this is not T002 completion.
 
 - Depends on: [T001]
 - Impacts:

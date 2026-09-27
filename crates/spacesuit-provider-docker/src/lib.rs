@@ -27,7 +27,12 @@ pub use contract::{
     RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolver};
-pub use lifecycle::{DockerCleanupOperation, resource_observations};
+pub use lifecycle::{
+    DockerCleanupOperation, accept_foundation_response, app_server_generation_candidates,
+    app_server_generation_from_operation_id, app_server_start_intent, ensure_started_workspace,
+    inspect_app_server_for_launch, inspect_app_server_generations, resource_observations,
+    start_app_server_for_launch, successful_app_server_generation_from_events,
+};
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,
     local_interface_inventory_digest,

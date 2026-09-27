@@ -695,6 +695,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     let owner = Id::new(format!("wp005-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
+    eprintln!("Local Docker lifecycle fixture owner={owner}; creationNonce={nonce}");
     let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let journal_directory = temporary_directory(serial);
@@ -720,35 +721,27 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         }
         _ => panic!("provider did not return Docker discovery"),
     }
-    let first = invoke_operation(
+    // TC-INT-HOST-CONTROL-001 I02: exercise the same prepared resource phase
+    // that native launch and the runtime-owned executor share.
+    let started = spacesuit_provider_docker::ensure_started_workspace(
         &mut provider,
         &mut journal,
-        "ensure-1",
-        "ensure-workspace",
-        DockerFoundationRequest::EnsureWorkspace(
-            EnsureWorkspaceRequest::new(
-                owner.clone(),
-                environment.clone(),
-                nonce.clone(),
-                image.clone(),
-                "developer",
-                PreparedWorkspace::Local(plan.clone()),
-            )
-            .unwrap()
-            .with_unrestricted_network(),
-        ),
-    );
-    let resources = workspace_response(first);
-    cleanup.track(&resources);
-    assert!(!resources.running);
-
-    let started = workspace_response(invoke_operation(
-        &mut provider,
-        &mut journal,
-        "start-1",
-        "start-workspace",
-        DockerFoundationRequest::Start(resources),
-    ));
+        EnsureWorkspaceRequest::new(
+            owner.clone(),
+            environment.clone(),
+            nonce.clone(),
+            image.clone(),
+            "developer",
+            PreparedWorkspace::Local(plan.clone()),
+        )
+        .unwrap()
+        .with_unrestricted_network(),
+        Digest::of_text("ensure-workspace"),
+        &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
+        &mut || TIMESTAMP.to_owned(),
+    )
+    .unwrap();
+    cleanup.track(&started);
     assert!(started.running);
 
     let branch = exec(
@@ -921,24 +914,24 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         "timed-out or cancelled container process was left running"
     );
 
-    let reused = workspace_response(invoke_operation(
+    let reused = spacesuit_provider_docker::ensure_started_workspace(
         &mut restarted_provider,
         &mut journal,
-        "ensure-2",
-        "ensure-workspace",
-        DockerFoundationRequest::EnsureWorkspace(
-            EnsureWorkspaceRequest::new(
-                owner,
-                environment,
-                nonce,
-                image,
-                "developer",
-                PreparedWorkspace::Local(plan),
-            )
-            .unwrap()
-            .with_unrestricted_network(),
-        ),
-    ));
+        EnsureWorkspaceRequest::new(
+            owner,
+            environment,
+            nonce,
+            image,
+            "developer",
+            PreparedWorkspace::Local(plan),
+        )
+        .unwrap()
+        .with_unrestricted_network(),
+        Digest::of_text("ensure-workspace"),
+        &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
+        &mut || TIMESTAMP.to_owned(),
+    )
+    .unwrap();
     assert_eq!(reused.volume_ownership, restarted.volume_ownership);
     assert_eq!(reused.container_ownership, restarted.container_ownership);
 
@@ -949,20 +942,54 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         "stop-workspace",
         DockerFoundationRequest::Stop(reused),
     ));
-    let receipt = cleanup_response(invoke_operation(
+    use spacesuit_core::operations::{
+        DestructiveOperation, DestructivePreview, DurabilityScope, EnvironmentStateRecord,
+        LifecycleState, OperationScope, ResolvedSchemaVersions,
+    };
+    let state = EnvironmentStateRecord::new(
+        stopped.owner_id.clone(),
+        stopped.environment_id.clone(),
+        LifecycleState::Stopped,
+        Some(Digest::of_text("prepared-local-plan")),
+        ResolvedSchemaVersions::current(),
+        None,
+        None,
+        None,
+        None,
+        spacesuit_provider_docker::resource_observations(&stopped).unwrap(),
+        TIMESTAMP,
+    )
+    .unwrap();
+    let preview = DestructivePreview::new(
+        DestructiveOperation::Remove,
+        OperationScope::Environment {
+            project_id: state.project_id.clone(),
+            environment_id: state.environment_id.clone(),
+        },
+        state.plan_fingerprint.clone(),
+        vec![DurabilityScope::Compute, DurabilityScope::Workspace],
+        &state.resources,
+    )
+    .unwrap();
+    let (next, receipt) = spacesuit_provider_docker::DockerCleanupOperation::prepare(
+        &state,
+        &stopped,
+        &preview,
+        &preview.destructive_authorization_id,
+    )
+    .unwrap()
+    .execute(
         &mut restarted_provider,
         &mut journal,
-        "remove-1",
-        "remove-workspace",
-        DockerFoundationRequest::Remove(
-            RemoveWorkspaceRequest::new(
-                stopped.clone(),
-                Id::new("remove-authorization-1").unwrap(),
-                [DockerCleanupScope::Compute, DockerCleanupScope::Workspace],
-            )
-            .unwrap(),
-        ),
-    ));
+        Id::new("remove-1").unwrap(),
+        &mut || TIMESTAMP.to_owned(),
+    )
+    .unwrap();
+    assert_eq!(next.resources.len(), 1);
+    assert_eq!(
+        next.resources[0].recorded_ownership,
+        stopped.codex_session_volume_ownership.clone().unwrap()
+    );
     assert_eq!(
         receipt.removed_resources,
         vec![

@@ -68,6 +68,31 @@ registration has been changed by this implementation work.
   the same core/provider/CLI Clippy command passed. These tests do not establish
   live launch equivalence. Focused schema, trace, code-linkage, task and
   work-package front-door validation also passed.
+- T002 workspace/service extraction, tested as amendments to
+  `5912e5e928c3a57e6034591ff0be4495ac4f4e68`: native default-allow ensure/start,
+  app-server inspection/start and existing generation recovery now call shared
+  provider functions. Native before-start lifecycle fencing remains intact.
+  The shared workspace test covers running reuse, stopped start, provider faults
+  before/after possible effects, foreign returned ownership and strong-mode
+  refusal before dispatch. `cargo test --locked -p spacesuit-provider-docker
+  --lib shared_workspace_launch_preserves_reuse_and_failure_boundaries`: 1 passed.
+  CLI runtime tests: 40 passed, 3 existing live fixtures ignored. Provider/CLI
+  all-target/all-feature Clippy with warnings denied and `cargo fmt --all --
+  --check` passed. A first CLI invocation incorrectly selected `--lib`; the CLI
+  has no library target, so the corrected command above was used.
+- Real Windows Docker regression: set `SPACESUIT_WP005_DOCKER_CONTEXT` to
+  `desktop-linux` and `SPACESUIT_WP005_DOCKER_IMAGE` to cached Linux/amd64 image
+  `sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`, then
+  ran `cargo test --locked -p spacesuit-provider-docker --test
+  docker_foundation_smoke native_docker_foundation_preserves_the_local_workspace
+  -- --ignored --exact --test-threads=1 --nocapture`: 1 passed (38.29 s).
+  Shared creation and selected cleanup preserve the actual workspace sentinel
+  across stop/restart/reuse, retain the unselected Codex volume until final
+  fixture cleanup, and preserve existing exec behavior. Exact owner-label
+  queries for fixture `wp005-smoke-1790468369746` returned no containers, volumes
+  or networks; its temporary journal directory was absent. No image pull/build,
+  real auth, Hub/Desktop registration or model call occurred. This is local
+  Docker extraction evidence, not the pending Controller-equivalence verdict.
 
 ## Required case ledger
 

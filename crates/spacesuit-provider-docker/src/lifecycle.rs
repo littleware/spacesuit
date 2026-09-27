@@ -1,10 +1,16 @@
 //! Shared Docker lifecycle effects. The caller owns locking and state commits.
 
+use serde_json::json;
 use std::collections::BTreeSet;
 
 use spacesuit_core::{
-    backend::{Provider, ProviderRequest, ProviderStatus, invoke_recorded_operation},
-    host_control::{HostControlError, Id, Journal},
+    backend::{
+        Provider, ProviderRequest, ProviderResponse, ProviderStatus, invoke_recorded_operation,
+    },
+    configuration::Digest,
+    host_control::{
+        HostControlError, Id, Journal, JournalEvent, ProviderDisposition, TerminalDisposition,
+    },
     operations::{
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
         EnvironmentStateRecord, ResourceActivity, ResourceObservation,
@@ -12,9 +18,317 @@ use spacesuit_core::{
 };
 
 use crate::{
-    DockerCleanupReceipt, DockerCleanupScope, DockerEngineDurability, DockerFoundationRequest,
-    DockerFoundationResponse, DockerResourceSet, RemoveWorkspaceRequest,
+    AppServerProcess, AppServerRequest, DockerCleanupReceipt, DockerCleanupScope,
+    DockerEngineDurability, DockerFoundationRequest, DockerFoundationResponse, DockerNetworkAccess,
+    DockerResourceSet, EnsureWorkspaceRequest, FoundationRejectionCode, RemoveWorkspaceRequest,
 };
+
+pub fn inspect_app_server_for_launch(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+    runtime_digest: &Digest,
+    recorded_generation: Option<u64>,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<(AppServerProcess, Option<u64>), HostControlError> {
+    if recorded_generation == Some(0) {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let instance_id = Id::new(format!("app-server-{}", resources.environment_id))?;
+    let mut generations = app_server_generation_candidates(
+        journal,
+        &resources.environment_id,
+        runtime_digest,
+        recorded_generation,
+    )?;
+    let known_generation = generations.last().copied();
+    if generations.is_empty() {
+        generations.insert(1);
+    }
+    let inspected = inspect_app_server_generations(&generations, |generation| {
+        let inspection = AppServerRequest::new(
+            resources.clone(),
+            instance_id.clone(),
+            generation,
+            runtime_digest.clone(),
+        )?;
+        let intent = Digest::of_json(&serde_json::json!({
+            "kind": "inspect-app-server", "environment": resources.environment_id,
+            "instance": inspection.instance_id, "generation": inspection.process_generation,
+            "runtime": inspection.runtime_digest,
+        }))
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let operation_id = operation_identity("inspect-app-server", journal.records().len())?;
+        invoke_recorded_operation(
+            provider,
+            journal,
+            ProviderRequest {
+                idempotency_key: Id::new(format!("{operation_id}-key"))?,
+                operation_id,
+                intent_digest: intent,
+                payload: DockerFoundationRequest::InspectAppServer(inspection),
+            },
+            clock,
+        )
+    })?;
+    Ok((inspected, known_generation))
+}
+
+pub fn start_app_server_for_launch(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+    runtime_digest: &Digest,
+    generation: u64,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<AppServerProcess, HostControlError> {
+    let request = AppServerRequest::new(
+        resources.clone(),
+        Id::new(format!("app-server-{}", resources.environment_id))?,
+        generation,
+        runtime_digest.clone(),
+    )?;
+    let intent_digest = app_server_start_intent(
+        &resources.environment_id,
+        &request.instance_id,
+        generation,
+        runtime_digest,
+    )?;
+    let operation_id = operation_identity(
+        &format!("start-app-server-generation-{generation}"),
+        journal.records().len(),
+    )?;
+    let response = accept_foundation_response(invoke_recorded_operation(
+        provider,
+        journal,
+        ProviderRequest {
+            idempotency_key: Id::new(format!("{operation_id}-key"))?,
+            operation_id,
+            intent_digest,
+            payload: DockerFoundationRequest::StartAppServer(request),
+        },
+        clock,
+    )?)?;
+    match response.payload {
+        DockerFoundationResponse::AppServer(process) => Ok(process),
+        _ => Err(HostControlError::provider_contract_mismatch()),
+    }
+}
+
+/// Realize and start prepared default-allow compute through the shared provider.
+/// Input capture/builds, lifecycle ownership and client setup belong to the caller.
+pub fn ensure_started_workspace(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    journal: &mut Journal,
+    request: EnsureWorkspaceRequest,
+    intent_digest: Digest,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<DockerResourceSet, HostControlError> {
+    if request.network_access != DockerNetworkAccess::Unrestricted {
+        return Err(HostControlError::backend_unsupported());
+    }
+    let owner = request.owner_id.clone();
+    let environment = request.environment_id.clone();
+    let instance = request.environment_instance_id.clone();
+    let mut invoke = |kind: &str, intent_digest, payload| {
+        let operation_id = operation_identity(kind, journal.records().len())?;
+        accept_foundation_response(invoke_recorded_operation(
+            provider,
+            journal,
+            ProviderRequest {
+                idempotency_key: Id::new(format!("{operation_id}-key"))?,
+                operation_id,
+                intent_digest,
+                payload,
+            },
+            clock,
+        )?)
+    };
+    let response = invoke(
+        "ensure-workspace",
+        intent_digest,
+        DockerFoundationRequest::EnsureWorkspace(request),
+    )?;
+    let DockerFoundationResponse::Workspace(resources) = response.payload else {
+        return Err(HostControlError::provider_contract_mismatch());
+    };
+    if resources.owner_id != owner
+        || resources.environment_id != environment
+        || resources.environment_instance_id != instance
+        || resources.network_access != DockerNetworkAccess::Unrestricted
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    if resources.running {
+        return Ok(*resources);
+    }
+    let start_intent = Digest::of_json(&serde_json::json!({
+        "kind": "start-workspace", "resources": &resources,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    let response = invoke(
+        "start-workspace",
+        start_intent,
+        DockerFoundationRequest::Start(*resources),
+    )?;
+    let DockerFoundationResponse::Workspace(started) = response.payload else {
+        return Err(HostControlError::provider_contract_mismatch());
+    };
+    if started.owner_id != owner
+        || started.environment_id != environment
+        || started.environment_instance_id != instance
+        || !started.running
+        || started.network_access != DockerNetworkAccess::Unrestricted
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    Ok(*started)
+}
+
+pub fn accept_foundation_response(
+    response: ProviderResponse<DockerFoundationResponse>,
+) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
+    if let DockerFoundationResponse::Rejected(rejection) = &response.payload {
+        return Err(HostControlError::backend_rejected(
+            rejection.message.clone(),
+        ));
+    }
+    match response.status {
+        ProviderStatus::Succeeded => Ok(response),
+        ProviderStatus::Unsupported => Err(HostControlError::backend_unsupported()),
+        ProviderStatus::Failed => Err(HostControlError::backend_failure(false)),
+        ProviderStatus::Partial => Err(HostControlError::partial_state()),
+    }
+}
+
+pub fn app_server_start_intent(
+    environment_id: &Id,
+    instance_id: &Id,
+    generation: u64,
+    runtime_digest: &Digest,
+) -> Result<Digest, HostControlError> {
+    Digest::of_json(&json!({
+        "kind": "start-app-server",
+        "environment": environment_id,
+        "instance": instance_id,
+        "generation": generation,
+        "runtime": runtime_digest,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())
+}
+
+pub fn app_server_generation_candidates(
+    journal: &Journal,
+    environment_id: &Id,
+    runtime_digest: &Digest,
+    recorded_generation: Option<u64>,
+) -> Result<BTreeSet<u64>, HostControlError> {
+    let confirmed = successful_app_server_generation_from_events(
+        journal.records().iter().map(|record| &record.event),
+    )
+    .into_iter()
+    .chain(recorded_generation)
+    .max();
+    let mut generations: BTreeSet<_> = confirmed.into_iter().collect();
+    let rejected: BTreeSet<_> = journal
+        .records()
+        .iter()
+        .filter_map(|record| match &record.event {
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition: ProviderDisposition::Failed | ProviderDisposition::Unsupported,
+                receipt_digest: None,
+            } => Some(operation_id),
+            _ => None,
+        })
+        .collect();
+    let instance_id = Id::new(format!("app-server-{environment_id}"))?;
+    for record in journal.records() {
+        let JournalEvent::Intent {
+            operation_id,
+            intent_digest,
+            ..
+        } = &record.event
+        else {
+            continue;
+        };
+        let Some(intended) = app_server_generation_from_operation_id(operation_id) else {
+            continue;
+        };
+        if rejected.contains(operation_id) || confirmed.is_some_and(|current| intended < current) {
+            continue;
+        }
+        if *intent_digest
+            == app_server_start_intent(environment_id, &instance_id, intended, runtime_digest)?
+        {
+            // Intent is durable before provider dispatch. A crash or uncertain
+            // response may leave this exact generation running without a
+            // success receipt. Reserve it for inspection, never infer liveness
+            // or replay a start from the journal alone.
+            generations.insert(intended);
+        }
+    }
+    Ok(generations)
+}
+
+pub fn inspect_app_server_generations(
+    generations: &BTreeSet<u64>,
+    mut inspect: impl FnMut(u64) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
+) -> Result<AppServerProcess, HostControlError> {
+    let mut remaining = generations.iter().rev().peekable();
+    while let Some(generation) = remaining.next() {
+        let response = inspect(*generation)?;
+        if remaining.peek().is_some()
+            && response.status == ProviderStatus::Failed
+            && response.receipt_digest.is_none()
+            && matches!(&response.payload, DockerFoundationResponse::Rejected(rejection)
+                if rejection.code == FoundationRejectionCode::DkrProcessConflict)
+        {
+            // An uncertain later start can coexist with an earlier pending
+            // intent. Inspect each exact candidate instead of assuming the
+            // highest journaled generation is the running process.
+            continue;
+        }
+        return match accept_foundation_response(response)?.payload {
+            DockerFoundationResponse::AppServer(process) => Ok(process),
+            _ => Err(HostControlError::provider_contract_mismatch()),
+        };
+    }
+    Err(HostControlError::provider_contract_mismatch())
+}
+
+pub fn successful_app_server_generation_from_events<'a>(
+    events: impl Iterator<Item = &'a JournalEvent>,
+) -> Option<u64> {
+    events
+        .filter_map(|event| match event {
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition: ProviderDisposition::Succeeded,
+                receipt_digest: Some(_),
+            }
+            | JournalEvent::Terminal {
+                operation_id,
+                disposition: TerminalDisposition::Succeeded,
+            } => app_server_generation_from_operation_id(operation_id),
+            _ => None,
+        })
+        .max()
+}
+
+pub fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {
+    const GENERATION_PREFIX: &str = "start-app-server-generation-";
+
+    operation_id
+        .as_str()
+        .strip_prefix(GENERATION_PREFIX)
+        .and_then(|remainder| remainder.split_once('-'))
+        .and_then(|(generation, _)| generation.parse::<u64>().ok())
+        .filter(|generation| *generation > 0)
+}
 
 /// A frozen, ownership-checked removal. Contains no ambient paths or store access.
 pub struct DockerCleanupOperation {
@@ -103,17 +417,7 @@ impl DockerCleanupOperation {
             },
             clock,
         )?;
-        if let DockerFoundationResponse::Rejected(rejection) = &response.payload {
-            return Err(HostControlError::backend_rejected(
-                rejection.message.clone(),
-            ));
-        }
-        match response.status {
-            ProviderStatus::Succeeded => (),
-            ProviderStatus::Unsupported => return Err(HostControlError::backend_unsupported()),
-            ProviderStatus::Failed => return Err(HostControlError::backend_failure(false)),
-            ProviderStatus::Partial => return Err(HostControlError::partial_state()),
-        }
+        let response = accept_foundation_response(response)?;
         let DockerFoundationResponse::Cleanup(receipt) = response.payload else {
             return Err(HostControlError::provider_contract_mismatch());
         };

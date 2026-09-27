@@ -16618,6 +16618,160 @@ mod tests {
         .with_unrestricted_network()
     }
 
+    // TC-INT-HOST-CONTROL-001 I02/I03: the shared resource phase preserves
+    // typed input, phase identity, reuse, and uncertainty without implicit retry.
+    #[test]
+    fn shared_workspace_launch_preserves_reuse_and_failure_boundaries() {
+        use spacesuit_core::{
+            backend::{ProviderFailure, ProviderResponse},
+            host_control::{HostControlErrorCode, Journal, JournalEvent},
+        };
+        struct LaunchProvider {
+            resources: crate::DockerResourceSet,
+            calls: Vec<DockerFoundationRequest>,
+            failure: Option<usize>,
+            may_have_mutated: bool,
+        }
+        impl Provider for LaunchProvider {
+            type Request = DockerFoundationRequest;
+            type Response = DockerFoundationResponse;
+            fn invoke(
+                &mut self,
+                request: ProviderRequest<Self::Request>,
+            ) -> Result<ProviderResponse<Self::Response>, ProviderFailure> {
+                self.calls.push(request.payload.clone());
+                if self.failure == Some(self.calls.len()) {
+                    return Err(ProviderFailure {
+                        retryable: true,
+                        may_have_mutated: self.may_have_mutated,
+                    });
+                }
+                match request.payload {
+                    DockerFoundationRequest::EnsureWorkspace(_) => (),
+                    DockerFoundationRequest::Start(resources) => {
+                        assert_eq!(resources, self.resources);
+                        self.resources.running = true;
+                    }
+                    _ => panic!("unexpected resource phase effect"),
+                }
+                Ok(ProviderResponse {
+                    operation_id: request.operation_id,
+                    idempotency_key: request.idempotency_key,
+                    status: ProviderStatus::Succeeded,
+                    receipt_digest: Some(Digest::of_text("resource-phase-receipt")),
+                    payload: DockerFoundationResponse::Workspace(Box::new(self.resources.clone())),
+                })
+            }
+        }
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1", "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable", "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        for (running, failure, may_have_mutated, foreign, restricted) in [
+            (false, None, false, false, false),
+            (true, None, false, false, false),
+            (false, Some(1), false, false, false),
+            (false, Some(1), true, false, false),
+            (false, Some(2), false, false, false),
+            (false, Some(2), true, false, false),
+            (false, None, false, true, false),
+            (false, None, false, false, true),
+        ] {
+            let mut resources = recorded_resources().0;
+            resources.running = running;
+            if foreign {
+                resources.owner_id = Id::new("other-owner").unwrap();
+            }
+            let mut provider = LaunchProvider {
+                resources,
+                calls: Vec::new(),
+                failure,
+                may_have_mutated,
+            };
+            let mut request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+            if restricted {
+                request.network_access = DockerNetworkAccess::Isolated;
+            }
+            let serial = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let directory = std::env::temp_dir().join(format!(
+                "spacesuit-launch-phase-{}-{serial}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let journal_path = directory.join("journal.jsonl");
+            let mut journal = Journal::open(&journal_path).unwrap();
+            let result = crate::ensure_started_workspace(
+                &mut provider,
+                &mut journal,
+                request.clone(),
+                Digest::of_text("prepared-definition"),
+                &mut |kind, _| Id::new(format!("fixed-{kind}")),
+                &mut || "2026-09-26T00:01:00Z".to_owned(),
+            );
+            let expected_calls = if restricted {
+                0
+            } else if running || foreign || failure == Some(1) {
+                1
+            } else {
+                2
+            };
+            assert_eq!(provider.calls.len(), expected_calls);
+            if !restricted {
+                assert_eq!(
+                    provider.calls[0],
+                    DockerFoundationRequest::EnsureWorkspace(request)
+                );
+            }
+            if restricted {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    spacesuit_core::host_control::HostControlError::backend_unsupported().code
+                );
+                assert!(journal.records().is_empty());
+            } else if foreign {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    HostControlErrorCode::ProviderContractMismatch
+                );
+            } else if failure.is_some() {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    if may_have_mutated {
+                        HostControlErrorCode::PartialState
+                    } else {
+                        HostControlErrorCode::BackendFailure
+                    }
+                );
+            } else {
+                let result = result.unwrap();
+                assert!(result.running);
+                assert_eq!(result, provider.resources);
+            }
+            drop(journal);
+            let reopened = Journal::open(&journal_path).unwrap();
+            let intents = reopened
+                .records()
+                .iter()
+                .filter_map(|record| match &record.event {
+                    JournalEvent::Intent { operation_id, .. } => Some(operation_id.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                intents,
+                ["fixed-ensure-workspace", "fixed-start-workspace"][..expected_calls]
+            );
+            drop(reopened);
+            std::fs::remove_file(&journal_path).unwrap();
+            std::fs::remove_dir(&directory).unwrap();
+        }
+    }
+
     #[test]
     fn two_environment_instances_of_one_project_compile_disjoint_owned_resources() {
         let plan: WorkspacePlan = serde_json::from_value(json!({

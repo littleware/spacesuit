@@ -18,13 +18,18 @@ automated_by:
   - crates/spacesuit-core/src/operations/destructive.rs::tests::environment_cleanup_preserves_unselected_resources_and_original_state
   - crates/spacesuit-core/src/operations/destructive.rs::tests::environment_cleanup_rechecks_scope_plan_activity_and_authorization
   - crates/spacesuit-provider-docker/src/provider.rs::tests::shared_cleanup_preserves_provider_effects_and_recovery
+  - crates/spacesuit-provider-docker/src/provider.rs::tests::shared_workspace_launch_preserves_reuse_and_failure_boundaries
+  - crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::native_docker_foundation_preserves_the_local_workspace
 ---
 
 # Integration and recovery tests
 
-The linked tests cover explicit preparation inputs, the extracted cleanup
-transition and Docker command equivalence portions of I02/I08. They do not establish live Controller launch,
-process interruption or complete integration acceptance; this artifact stays draft.
+The linked tests cover explicit preparation inputs, extracted creation/cleanup,
+deterministic provider failure boundaries and command equivalence portions of
+I02/I03/I08. The existing local Docker workspace regression exercises shared
+creation/removal and real stop/restart persistence. They do not establish live
+Controller launch, process interruption or complete integration acceptance;
+this artifact stays draft.
 
 Planned target: `crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs`.
 One test target supports deterministic recording-provider cases and explicitly
