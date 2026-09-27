@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_storage_modes_preserve_only_owned_volumes_after_external_removal
+  - crates/spacesuit-provider-docker/src/provider.rs::tests::runtime_removal_recovers_each_physical_deletion_boundary
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_independent_environments_preserve_unselected_work
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_native_absence_remains_responsive_and_replays
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::native_absence_inspection_waits_for_owner_and_binds_completion_to_request
@@ -97,6 +99,20 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+The I10 live fixture covers all four workspace/Codex-home storage combinations.
+After external compute deletion it reopens the Controller, observes absence,
+and reads only the exact owned retained volumes through a disposable read-only
+container. Explicit Fresh allocates independent storage without importing old
+markers. Removing the old environment preserves the new environment; both are
+then cleaned through the Controller. Container-local loss is not reported as
+recovered data. The recorded-source fixtures separately cover source selection.
+
+The I03/I08 physical-removal fixture interrupts before and after each container,
+network and volume removal. It reopens the actual journal over the same recording
+engine state and verifies original ownership, one removal per object and replay
+without additional removals. This complements the existing journal/store faults
+and live running/stopped/absent-compute cases; Hub teardown remains separate.
 
 The I06 live fixture launches two environments from one project and one from
 another. It checks distinct workspace/Codex-home volumes and saved file bytes,

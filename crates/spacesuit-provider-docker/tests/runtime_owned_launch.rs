@@ -20,6 +20,10 @@
 //! that disposable Controller and matching host context/endpoint arguments.
 //! Its runner must remove exact owner+creation-nonce workload resources and the
 //! Controller/state volume even on failure; no Hub network is involved.
+//! The isolation case also owns project <installation_id>-other; storage cases
+//! own projects with -cc/-cv/-vc/-vv suffixes. Failure cleanup must include those
+//! exact owner labels. The storage read probe is named <installation_id>-read,
+//! carries the Controller's fixture label and is otherwise automatically removed.
 //! Retained lifecycle also requires SPACESUIT_WP024_HOLD_DOCKER pointing to the
 //! Linux executable built from tests/fixtures/held_docker.rs using rustc. It
 //! holds the fixture's Docker stop command to test responsive socket handling;
@@ -824,6 +828,270 @@ fn live_controller_independent_environments_preserve_unselected_work() {
     );
 }
 
+// TC-INT-HOST-CONTROL-001 I10: actual Docker deletion follows each selected
+// storage scope, and an explicit Fresh does not adopt an old environment's data.
+#[test]
+#[ignore = "requires a fresh socket-mounted task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_storage_modes_preserve_only_owned_volumes_after_external_removal() {
+    use spacesuit_core::{
+        environment::Platform,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+        runtime_control::{
+            PreparedProjectPublication, RuntimeControllerControlRequest,
+            RuntimeControllerControlResponse, RuntimeControllerOperation, RuntimeControllerOutcome,
+            RuntimeControllerQuota, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+            RuntimeControllerRequest,
+        },
+    };
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let root = std::path::Path::new(&fixture.engine_canary_source)
+        .parent()
+        .unwrap();
+    for (workspace_mode, home_mode) in [
+        ("container", "container"),
+        ("container", "volume"),
+        ("volume", "container"),
+        ("volume", "volume"),
+    ] {
+        let case = format!("{}{}", &workspace_mode[..1], &home_mode[..1]);
+        let project = format!("{}-{case}", fixture.installation_id);
+        let configuration = ConfigurationDocument::from_yaml_bytes(
+            &serde_json::to_vec(&json!({
+                "schema_version":"1", "project":{"name":project}, "workspace":{"mode":"local-only"},
+                "storage":{"workspace":workspace_mode,"codex_home":home_mode}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let prepared = prepare_projection_set(
+            compile_recorded_projection_manifest(
+                &configuration,
+                Digest::of_text("fixture-plan"),
+                configuration.configuration_digest(),
+            )
+            .unwrap(),
+            root,
+        )
+        .unwrap();
+        let captured = PreparedProjectPublication::capture(
+            Id::new(&fixture.installation_id).unwrap(),
+            &configuration,
+            fixture.base_image.clone(),
+            Platform::LinuxAmd64,
+            RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            },
+            &prepared,
+            None,
+        )
+        .unwrap();
+        let published = fixture.publish(&captured);
+        let old = fixture.launch_ready(
+            &project,
+            published.definition_revision.unwrap(),
+            &format!("old-{case}"),
+        );
+        assert_eq!(old.volume_name.is_some(), workspace_mode == "volume");
+        assert_eq!(
+            old.codex_session_volume_name.is_some(),
+            home_mode == "volume"
+        );
+        let marker = format!("storage-{case}");
+        for path in [
+            "/workspace/storage-marker",
+            "/home/developer/.codex/storage-marker",
+        ] {
+            assert_success(&fixture.docker(
+                &[
+                    "exec",
+                    "-i",
+                    "--user",
+                    old.runtime_user.as_str(),
+                    old.container_ownership.resource_id.as_str(),
+                    "tee",
+                    path,
+                ],
+                Some(marker.as_bytes().to_vec()),
+            ));
+        }
+        assert_success(&fixture.docker(
+            &[
+                "rm",
+                "--force",
+                old.container_ownership.resource_id.as_str(),
+            ],
+            None,
+        ));
+        fixture.restart_controller();
+        let observe = RuntimeControllerRemoteRequest::Retained(RuntimeControllerRequest {
+            contract_version: "3.0.0".into(),
+            operation: RuntimeControllerOperation::ObserveEnvironment,
+            runtime_id: Id::new(&fixture.installation_id).unwrap(),
+            project_id: None,
+            environment_id: old.environment_id.clone(),
+            profile_generation: None,
+            expected_environment_generation: None,
+            idempotency_key: Id::new(format!("observe-removed-{case}")).unwrap(),
+            retain_state: None,
+        });
+        let RuntimeControllerControlResponse::Runtime { receipt } = fixture.controller_request(
+            "request",
+            &RuntimeControllerControlRequest::Runtime {
+                request: Box::new(observe.clone()),
+            },
+        ) else {
+            panic!("expected observation")
+        };
+        receipt.validate_for_request(&observe).unwrap();
+        let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+            panic!("expected retained observation")
+        };
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(receipt.running, Some(false));
+        assert_eq!(receipt.retained_workspace, None);
+        assert_eq!(receipt.retained_codex_home, None);
+        let check_absent = || {
+            let found = fixture.docker(
+                &[
+                    "container",
+                    "ls",
+                    "--all",
+                    "--quiet",
+                    "--filter",
+                    &format!("label=dev.spacesuit.environment={}", old.environment_id),
+                ],
+                None,
+            );
+            assert_success(&found);
+            assert!(
+                found.stdout.is_empty(),
+                "removed compute was automatically recreated"
+            );
+        };
+        let check_volumes = || {
+            for volume in [
+                old.volume_name.as_deref(),
+                old.codex_session_volume_name.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let labels = fixture.docker(
+                    &["volume", "inspect", "--format", "{{json .Labels}}", volume],
+                    None,
+                );
+                assert_success(&labels);
+                let labels: serde_json::Value = serde_json::from_slice(&labels.stdout).unwrap();
+                assert_eq!(labels["dev.spacesuit.owner"], project);
+                assert_eq!(
+                    labels["dev.spacesuit.environment"],
+                    old.environment_id.as_str()
+                );
+                assert_eq!(
+                    labels["dev.spacesuit.creation-nonce"],
+                    old.creation_nonce.as_str()
+                );
+                let read = fixture.docker(
+                    &[
+                        "run",
+                        "--rm",
+                        "--pull",
+                        "never",
+                        "--name",
+                        &format!("{}-read", fixture.installation_id),
+                        "--label",
+                        &format!(
+                            "io.github.littleware.spacesuit.fixture={}",
+                            fixture.installation_id
+                        ),
+                        "--network",
+                        "none",
+                        "--read-only",
+                        "--cap-drop",
+                        "ALL",
+                        "--security-opt",
+                        "no-new-privileges",
+                        "--cpus",
+                        "1",
+                        "--memory",
+                        "128m",
+                        "--user",
+                        old.runtime_user.as_str(),
+                        "--mount",
+                        &format!("type=volume,source={volume},target=/retained,readonly"),
+                        "--entrypoint",
+                        "cat",
+                        fixture.base_image.as_str(),
+                        "/retained/storage-marker",
+                    ],
+                    None,
+                );
+                assert_success(&read);
+                assert_eq!(read.stdout, marker.as_bytes());
+            }
+        };
+        check_absent();
+        check_volumes();
+        let fresh = fixture.launch_ready(
+            &project,
+            published.definition_revision.unwrap(),
+            &format!("fresh-{case}"),
+        );
+        assert_ne!(fresh.environment_id, old.environment_id);
+        assert_eq!(fresh.volume_name.is_some(), workspace_mode == "volume");
+        assert_eq!(
+            fresh.codex_session_volume_name.is_some(),
+            home_mode == "volume"
+        );
+        for (old_name, fresh_name) in [
+            (old.volume_name.as_ref(), fresh.volume_name.as_ref()),
+            (
+                old.codex_session_volume_name.as_ref(),
+                fresh.codex_session_volume_name.as_ref(),
+            ),
+        ] {
+            if old_name.is_some() {
+                assert_ne!(fresh_name, old_name);
+            }
+        }
+        for path in [
+            "/workspace/storage-marker",
+            "/home/developer/.codex/storage-marker",
+        ] {
+            assert_success(&fixture.docker(
+                &[
+                    "exec",
+                    fresh.container_ownership.resource_id.as_str(),
+                    "test",
+                    "!",
+                    "-e",
+                    path,
+                ],
+                None,
+            ));
+        }
+        check_absent();
+        check_volumes();
+        delete_registered_environment(&fixture, &old);
+        assert_success(&fixture.docker(
+            &[
+                "exec",
+                fresh.container_ownership.resource_id.as_str(),
+                "test",
+                "-d",
+                "/workspace",
+            ],
+            None,
+        ));
+        delete_registered_environment(&fixture, &fresh);
+        eprintln!(
+            "Storage {workspace_mode}/{home_mode}: exact retained volume bytes, absent compute, independent Fresh and selected cleanup passed"
+        );
+    }
+}
+
 fn verify_controller_native_launch(scenario: LiveLaunch) {
     use spacesuit_core::{
         backend::{Provider, ProviderRequest},
@@ -1280,6 +1548,26 @@ fn verify_controller_deletion(
     resources: &spacesuit_provider_docker::DockerResourceSet,
     state: RemovalState,
 ) {
+    let container = resources.container_ownership.resource_id.as_str();
+    match state {
+        RemovalState::Running => {}
+        RemovalState::Stopped => {
+            assert_success(&fixture.docker(&["stop", "--time", "1", container], None))
+        }
+        RemovalState::Absent => {
+            assert_success(&fixture.docker(&["rm", "--force", container], None))
+        }
+    }
+    delete_registered_environment(fixture, resources);
+    eprintln!(
+        "Controller deleted {state:?} environment and volumes; replay, project registration and host canary preserved"
+    );
+}
+
+fn delete_registered_environment(
+    fixture: &Fixture,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+) {
     use spacesuit_core::runtime_control::*;
     let before = fixture.backend_state();
     let RuntimeControllerControlResponse::Healthy { capability } =
@@ -1292,16 +1580,6 @@ fn verify_controller_deletion(
         .into_iter()
         .find(|entry| entry.environment_id == resources.environment_id)
         .unwrap();
-    let container = resources.container_ownership.resource_id.as_str();
-    match state {
-        RemovalState::Running => {}
-        RemovalState::Stopped => {
-            assert_success(&fixture.docker(&["stop", "--time", "1", container], None))
-        }
-        RemovalState::Absent => {
-            assert_success(&fixture.docker(&["rm", "--force", container], None))
-        }
-    }
     let request = RuntimeControllerRemoteRequest::Retained(RuntimeControllerRequest {
         contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.into(),
         operation: RuntimeControllerOperation::DeleteEnvironment,
@@ -1407,9 +1685,6 @@ fn verify_controller_deletion(
     assert_eq!(
         std::fs::read(&fixture.engine_canary_source).unwrap(),
         fixture.installation_id.as_bytes()
-    );
-    eprintln!(
-        "Controller deleted {state:?} environment and volumes; replay, project registration and host canary preserved"
     );
 }
 

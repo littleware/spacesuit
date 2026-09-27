@@ -20409,6 +20409,130 @@ mod tests {
         }
     }
 
+    // I03/I08: reopen after interruption on either side of every physical
+    // removal, preserving the same authority and deleting each object once.
+    #[test]
+    fn runtime_removal_recovers_each_physical_deletion_boundary() {
+        use spacesuit_core::host_control::Journal;
+        use std::fs;
+        struct InterruptedCleanup {
+            engine: Arc<Mutex<CleanupRunner>>,
+            boundary: Option<(usize, bool)>,
+            removals: usize,
+        }
+        impl CommandRunner for InterruptedCleanup {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                let removing = arguments.windows(2).any(|pair| {
+                    matches!(pair[0].as_str(), "container" | "network" | "volume")
+                        && pair[1] == "rm"
+                });
+                if removing {
+                    self.removals += 1;
+                    assert_ne!(
+                        self.boundary,
+                        Some((self.removals, false)),
+                        "simulated process exit before removal"
+                    );
+                }
+                let result = self.engine.lock().unwrap().run(arguments);
+                if removing {
+                    assert_ne!(
+                        self.boundary,
+                        Some((self.removals, true)),
+                        "simulated process exit after removal"
+                    );
+                }
+                result
+            }
+        }
+        for boundary in 1..=4 {
+            for after in [false, true] {
+                let (resources, volume, codex_volume, container, network) =
+                    stopped_recorded_resources();
+                let calls = Arc::new(Mutex::new(Vec::new()));
+                let engine = Arc::new(Mutex::new(CleanupRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output: volume,
+                    codex_session_volume_output: codex_volume,
+                    container_output: container,
+                    network_output: network,
+                    volume_present: true,
+                    container_present: true,
+                    network_present: true,
+                }));
+                let provider = |fault| {
+                    DockerFoundationProvider::with_runner(
+                        target(),
+                        Box::new(InterruptedCleanup {
+                            engine: Arc::clone(&engine),
+                            boundary: fault,
+                            removals: 0,
+                        }),
+                    )
+                };
+                let directory = std::env::temp_dir().join(format!(
+                    "spacesuit-removal-boundary-{}-{}",
+                    std::process::id(),
+                    jiff::Timestamp::now().as_nanosecond()
+                ));
+                fs::create_dir(&directory).unwrap();
+                let path = directory.join("journal.jsonl");
+                let execute = |provider: &mut DockerFoundationProvider, journal: &mut Journal| {
+                    provider.remove_runtime_environment(
+                        &resources,
+                        &Id::new("removal-authority").unwrap(),
+                        &Id::new("removal-operation").unwrap(),
+                        journal,
+                        &mut || "2026-09-27T00:00:00Z".into(),
+                    )
+                };
+                let mut journal = Journal::open(&path).unwrap();
+                let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    execute(&mut provider(Some((boundary, after))), &mut journal)
+                }));
+                assert!(
+                    interrupted.is_err(),
+                    "physical removal boundary was not reached"
+                );
+                drop(journal);
+                let mut journal = Journal::open(&path).unwrap();
+                let mut resumed = provider(None);
+                let receipt = execute(&mut resumed, &mut journal).unwrap();
+                assert_eq!(receipt.creation_nonce, resources.creation_nonce);
+                assert_eq!(receipt.environment_id, resources.environment_id);
+                assert_eq!(receipt.removed_resources.len(), 4);
+                let removed = || {
+                    calls
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|call| call.iter().any(|argument| argument == "rm"))
+                        .map(|call| call.last().unwrap().clone())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(
+                    removed(),
+                    [
+                        resources.container_name.clone(),
+                        resources.network_name.clone().unwrap(),
+                        resources.codex_session_volume_name.clone().unwrap(),
+                        resources.volume_name.clone().unwrap()
+                    ]
+                );
+                let before_replay = calls.lock().unwrap().len();
+                assert_eq!(execute(&mut resumed, &mut journal).unwrap(), receipt);
+                assert!(
+                    !calls.lock().unwrap()[before_replay..]
+                        .iter()
+                        .any(|call| call.iter().any(|argument| argument == "rm"))
+                );
+                drop(journal);
+                fs::remove_file(path).unwrap();
+                fs::remove_dir(directory).unwrap();
+            }
+        }
+    }
+
     // I03/I08: the runtime worker uses the native removal graph, including
     // interrupted stop/removal and exact ownership rejection before mutation.
     #[test]

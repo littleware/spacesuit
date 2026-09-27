@@ -386,8 +386,15 @@ one from another, using separate workspace/Codex-home volumes. Distinct saved
 files and actual empty app-server threads survive Controller restart and selected
 deletion of neighboring environments. Exact backend records and all surviving
 work remain; both project registrations and the host source survive. No credential
-or model call is involved, and exact two-project cleanup is verified. Storage-mode,
-active-task, remaining interruption and full Hub/client cases remain T004/T005.
+or model call is involved, and exact two-project cleanup is verified.
+All four workspace/Codex-home storage-mode pairs now pass real external-removal
+and explicit Fresh checks. Container-local markers disappear; exact owned volume
+bytes remain; Controller restart/observation never recreate compute; Fresh uses
+independent storage. Old-environment deletion preserves the new one and exact
+cleanup removes all test resources. Physical-removal faults before/after each
+container/network/volume removal reopen the same journal and remove each object
+once, preserving ownership and replay. Active-task, acquisition/SSH interruption
+and full Hub/client cases remain T004/T005.
 
 - Depends on: [T003]
 - Impacts:

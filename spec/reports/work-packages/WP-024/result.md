@@ -29,6 +29,35 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 storage and physical-removal qualification, tested against `392558e`:
+production behavior is unchanged. All four workspace/Codex-home container/volume
+pairs pass external container removal, Controller reopening/absence observation,
+exact retained-volume byte checks and explicit independent Fresh. Old containers
+stay absent; new environments never inherit the old markers. Selected cleanup
+preserves the neighboring environment and reusable project definition.
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_storage_modes_preserve_only_owned_volumes_after_external_removal -- --ignored --exact --nocapture`:
+  passes on Windows Docker (193.49 s). It uses the same cached images and
+  Controller hash `e992bae4c33fdc91d02c731c29a9a04ad2a930f01a7025ba82aab2a09b30c8a4`.
+  Each read probe has no network/capabilities, a read-only root/mount, and
+  1 CPU/128 MiB limits. No real credentials, model call or source tree is used.
+- `runtime_removal_recovers_each_physical_deletion_boundary` interrupts before
+  and after each of four physical removals, then reopens the journal over the
+  same recording engine. Original ownership survives; each object is removed
+  once and replay performs no removal. Windows provider library: 236 pass,
+  one existing ignore (7.25 s); descriptor test passes. Linux provider/Controller:
+  238/20 pass (13.05/1.41 s), one existing provider ignore.
+- Windows/Linux provider all-target/all-feature Clippy pass (25.81/38.10 s).
+  Formatting/diff and six focused specification checks pass.
+- Eight environments across four synthetic projects were removed through the
+  Controller. Queries for exact owners `<fixture>-cc`, `-cv`, `-vc`, `-vv`
+  found no containers, networks or volumes; the exact `<fixture>-read` probe
+  was absent. The disposable Controller, anonymous state volume, canary and
+  descriptor were removed after checking their identity and path.
+
+I10 passes on Windows; this adds the individual physical-removal boundaries to
+I03/I08. Acquisition/SSH interruption, active-task and Hub/client cases remain.
+
 T004 independent-environment qualification, tested against `42d858f`: no product
 changes. The live fixture launches two environments from one project and one
 from another with separate workspace/Codex-home volumes. It writes distinct file
@@ -1756,9 +1785,9 @@ does not complete a case that also depends on runtime execution or migration.
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
-| I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Three-environment/two-project deletion preserves unrelated backend records, files and threads. Each individual removal interruption and Hub/client teardown remain. |
+| I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Three-environment/two-project deletion preserves unrelated backend records, files and threads. Before/after every individual physical removal, journal reopen finishes the exact remaining graph once. Hub/client teardown remains. |
 | I09 | unverified | Hub/session enrollment and recovery |
-| I10 | unverified | External removal without resurrection |
+| I10 | passed | Windows: all four workspace/Codex-home container/volume pairs preserve only exact owned volume bytes after external removal. Controller restart/observation never recreates compute; explicit Fresh uses independent storage; selected cleanup preserves the new environment and project. |
 | I11 | unverified | Exact image/input absence and recovery passed through Windows/Linux clients; deterministic helper ownership/engine-loss cases pass; full lifecycle faults pending |
 | I12 | unverified | In-place adoption with live work |
 | I13 | unverified | Single-writer cutover faults |
