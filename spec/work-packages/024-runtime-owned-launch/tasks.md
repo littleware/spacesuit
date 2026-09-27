@@ -166,8 +166,9 @@ are removed; no installed runtime, real credential or Desktop entry was changed.
 
 The small runtime auth-file fixture passes for default live and explicit copy,
 including host/container writes, read-only denial and preservation on deletion.
-Remaining T004 evidence includes service-SSH interruption, cancellation after
-service creation and active/approval-waiting teardown. The full two-caller
+Service-start interruption and cancellation now preserve the original process,
+saved thread and workspace through recovery/retry. Remaining T004 evidence
+includes SSH interruption and task-independent teardown. The full two-caller
 comparison and CLI/Slack/Remote journey require
 T005; adoption/rollback require T006. Component evidence is not full acceptance.
 The owner-requested footprint review found material growth beyond the plan;

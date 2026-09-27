@@ -61,6 +61,28 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T004 service-start recovery/cancellation, tested at `ac7c9f4` plus test-only
+amendments: the existing Docker barrier holds a successful detached service
+start. A real saved thread and file are created before Controller kill or
+cancellation. Recovery/retry preserves the same process, environment, thread
+and bytes; cancellation is acknowledged within two seconds. No production
+hook or model request is involved.
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_launch_recovery_preserves_started_service_and_saved_work -- --ignored --exact --nocapture`:
+  passed on Windows Docker (38.94 s).
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_cancellation_preserves_started_service_and_saved_work -- --ignored --exact --nocapture`:
+  passed (43.06 s). Both runs used Controller SHA-256
+  `1978527d7ce55d88b679bb8927df9bf109d69adb2e65ff50f5d2f71d7956065f`.
+- Fixture owners `wp024-test-364e1514934948cdb5103432e45849b6` and
+  `wp024-test-76360fdc083b488ea53390832cacd801`, exact environment graphs,
+  Controllers, anonymous volumes and synthetic files were removed.
+  SSH/Hub enrollment and actual active/approval-waiting client work are not
+  established by these saved-thread checks. T004 remains incomplete.
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch --quiet`:
+  one descriptor check passed, 21 live scenarios opt-in. Linux hold helper
+  builds with warnings denied; provider Clippy with all targets/features
+  passes (19.02 s). Six focused specification checks, formatting and diff pass.
+
 The existing publication fixture now verifies actual Controller auth-file
 delivery rather than only mount metadata. Its two synthetic modes cover default
 live host/container writes, explicit copy with its original source absent at
@@ -1958,9 +1980,9 @@ does not complete a case that also depends on runtime execution or migration.
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kills during SSH clone and after Docker start recover the original operation in container/volume workspaces; existing tracked/untracked edits survive. Service-SSH interruption boundaries remain. |
+| I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kills during clone, after compute start and after service start preserve original identity, files and saved threads. SSH interruption remains. |
 | I04 | passed | Windows: held clone/engine calls keep health/status/cancel under two seconds; an unrelated real app-server thread remains usable. Launch queued during background inspection proceeds without another client wakeup. Core admission rejects operation 17 without mutation. |
-| I05 | partial | Pre-effect cancellation and worker fencing pass. Real cancellation during Git acquisition retains stopped compute; retry after Controller restart preserves identity and saved work. Post-service cancellation remains. |
+| I05 | passed | Windows cancellation before allocation, during Git acquisition and after service start retains observed resources or proves absence. Explicit retry after Controller restart preserves the original environment, saved files and service thread. |
 | I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
 | I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Three-environment/two-project deletion preserves unrelated backend records, files and threads. Before/after every individual physical removal, journal reopen finishes the exact remaining graph once. Hub/client teardown remains. |

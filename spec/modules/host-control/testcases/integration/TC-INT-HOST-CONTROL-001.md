@@ -57,7 +57,8 @@ automated_by:
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_is_atomic_scoped_and_keeps_the_total_deadline
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_readmits_quota_and_preserves_private_selection
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_retry_preserves_edited_workspace_after_service_failure
-  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_cancellation_retains_workspace_after_service_failure
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_cancellation_preserves_started_service_and_saved_work
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_launch_recovery_preserves_started_service_and_saved_work
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_native_launch_consumes_retained_inputs_without_hub
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i05_cancellation_inspects_partial_resources_and_input_probes_without_effects
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::stalled_runtime_cancellation_fences_effects_and_acknowledges_before_inspection

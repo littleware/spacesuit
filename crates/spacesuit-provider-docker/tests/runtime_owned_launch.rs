@@ -104,11 +104,13 @@ impl<'a> HeldDocker<'a> {
 
     fn wait_entered(&self) {
         let deadline = std::time::Instant::now()
-            + Duration::from_secs(if matches!(self.operation, "primary-start" | "clone") {
-                180
-            } else {
-                5
-            });
+            + Duration::from_secs(
+                if matches!(self.operation, "primary-start" | "service-start" | "clone") {
+                    180
+                } else {
+                    5
+                },
+            );
         loop {
             if self.action("entered").process == (NativeProcessTermination::Exit { exit_code: 0 }) {
                 return;
@@ -1285,13 +1287,18 @@ fn live_controller_deletes_absent_compute_and_retained_volumes() {
     verify_controller_native_launch(LiveLaunch::ControllerRemoval(RemovalState::Absent));
 }
 
-// TC-INT-HOST-CONTROL-001 I05/I11: use a disposable base_image with the
-// packaged Codex binary's executable permission removed. Workspace setup must
-// succeed before service inspection fails; cancellation retains those files.
+// I03/I05: a started service and its saved work survive Controller loss or
+// cancellation before creation completes; retry keeps the same environment.
 #[test]
-#[ignore = "requires a fresh task-owned Controller and a fixture image with non-executable Codex"]
-fn live_controller_cancellation_retains_workspace_after_service_failure() {
-    verify_controller_native_launch(LiveLaunch::CancelFailed);
+#[ignore = "requires a fresh task-owned Controller and SPACESUIT_WP024_HOLD_DOCKER"]
+fn live_controller_cancellation_preserves_started_service_and_saved_work() {
+    verify_controller_native_launch(LiveLaunch::CancelStarted);
+}
+
+#[test]
+#[ignore = "requires a fresh task-owned Controller and SPACESUIT_WP024_HOLD_DOCKER"]
+fn live_controller_launch_recovery_preserves_started_service_and_saved_work() {
+    verify_controller_native_launch(LiveLaunch::RecoverStarted);
 }
 
 // TC-INT-HOST-CONTROL-001 I03/I05: repair only the disposable image fault;
@@ -1311,7 +1318,8 @@ enum LiveLaunch {
     EnvironmentRegistration,
     RuntimeRemoval,
     ControllerRemoval(RemovalState),
-    CancelFailed,
+    CancelStarted,
+    RecoverStarted,
     RetryFailed,
 }
 
@@ -1824,6 +1832,11 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
             )
             .unwrap(),
     );
+    let held_service = matches!(
+        scenario,
+        LiveLaunch::CancelStarted | LiveLaunch::RecoverStarted
+    )
+    .then(|| HeldDocker::install(&fixture, "service-start"));
     let create = json!({"kind":"launch-runtime", "request":{
         "contractVersion":"5.0.0", "operation":"create-runtime-environment",
         "runtimeId":fixture.installation_id, "projectId":configuration.project_id(),
@@ -1837,8 +1850,45 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         "contractVersion":"5.0.0", "operation":"observe-operation", "runtimeId":fixture.installation_id,
         "projectId":configuration.project_id(), "operationId":admitted.operation_id, "idempotencyKey":"fixture-observe"
     }});
+    let started_service = held_service.as_ref().map(|held| {
+        held.wait_entered();
+        let resources: DockerResourceSet = serde_json::from_value(
+            fixture.backend_state()["launches"][admitted.operation_id.as_str()]["resources"].clone(),
+        ).unwrap();
+        let mut provider = DockerFoundationProvider::new(
+            DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap(),
+        );
+        let runtime = spacesuit_provider_docker::inspect_codex_for_launch(&mut provider, &resources).unwrap();
+        let process = provider.discover_app_server(
+            &resources, &Id::new(format!("app-server-{}", resources.environment_id)).unwrap(), &runtime.runtime_digest,
+        ).unwrap().expect("started service must be observable before its reply");
+        let thread = app_server_requests(&mut provider, &resources, &process, &[("thread/start", json!({
+            "cwd":"/workspace", "approvalPolicy":"never", "permissions":":danger-full-access", "ephemeral":false,
+        }))]).unwrap()[0]["thread"]["id"].as_str().unwrap().to_owned();
+        assert_success(&fixture.docker(
+            &["exec", "-i", resources.container_ownership.resource_id.as_str(), "tee", "/workspace/starting-work"],
+            Some(fixture.installation_id.as_bytes().to_vec()),
+        ));
+        if scenario == LiveLaunch::CancelStarted {
+            let started = std::time::Instant::now();
+            let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&json!({"kind":"cancel-runtime-launch", "request":{
+                "contractVersion":"5.0.0", "operation":"cancel-runtime-environment", "runtimeId":fixture.installation_id,
+                "projectId":configuration.project_id(), "operationId":admitted.operation_id,"idempotencyKey":"fixture-cancel"
+            }})) else { panic!("expected cancellation") };
+            assert!(receipt.cancellation_requested);
+            assert!(started.elapsed() < Duration::from_secs(2));
+        } else {
+            assert_success(&fixture.docker(&["kill", fixture.controller_id()], None));
+            fixture.restart_controller();
+        }
+        assert_success(&held.action("release"));
+        (process, thread)
+    });
     let deadline = std::time::Instant::now() + Duration::from_secs(180);
-    let expect_failure = matches!(scenario, LiveLaunch::CancelFailed | LiveLaunch::RetryFailed);
+    let expect_failure = matches!(
+        scenario,
+        LiveLaunch::CancelStarted | LiveLaunch::RetryFailed
+    );
     let mut completed = loop {
         let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&status)
         else {
@@ -1887,7 +1937,7 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
     let canary = fixture.docker(&["exec", container, "cat", "/workspace/canary"], None);
     assert_success(&canary);
     assert_eq!(canary.stdout, b"retained-launch-canary");
-    if expect_failure {
+    if scenario == LiveLaunch::RetryFailed {
         assert_success(&fixture.docker(
             &[
                 "exec",
@@ -1901,6 +1951,8 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
             ],
             None,
         ));
+    }
+    if expect_failure {
         assert_success(&fixture.docker(
             &[
                 "exec",
@@ -1927,6 +1979,16 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
             ],
             None,
         ));
+    }
+    if expect_failure {
+        if scenario == LiveLaunch::CancelStarted {
+            assert!(completed.cancellation_requested);
+            assert_eq!(
+                completed.reason,
+                Some(spacesuit_core::runtime_control::RuntimeLaunchReason::FailedRetained)
+            );
+        }
+        fixture.restart_controller();
         let retry = json!({"kind":"retry-runtime-launch", "request":{
             "contractVersion":"5.0.0", "operation":"retry-runtime-environment", "runtimeId":fixture.installation_id,
             "projectId":configuration.project_id(), "operationId":completed.operation_id,"idempotencyKey":"fixture-retry"
@@ -1975,59 +2037,6 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         assert_success(&edited);
         assert_eq!(edited.stdout, b"edited-after-failure");
     }
-    if scenario == LiveLaunch::CancelFailed {
-        let cancellation = json!({"kind":"cancel-runtime-launch", "request":{
-            "contractVersion":"5.0.0", "operation":"cancel-runtime-environment", "runtimeId":fixture.installation_id,
-            "projectId":configuration.project_id(), "operationId":completed.operation_id,"idempotencyKey":"fixture-cancel"
-        }});
-        let DockerControllerAdminResponse::RuntimeLaunch { receipt: accepted } =
-            fixture.admin(&cancellation)
-        else {
-            panic!("cancel was not accepted")
-        };
-        assert!(accepted.cancellation_requested);
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        let settled = loop {
-            let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&status)
-            else {
-                panic!("status unavailable")
-            };
-            if receipt.reason
-                == Some(spacesuit_core::runtime_control::RuntimeLaunchReason::FailedRetained)
-            {
-                break receipt;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "cancellation did not settle: {:?}",
-                receipt.reason
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        assert_eq!(settled.stage, RuntimeLaunchStage::FailedRetained);
-        assert_eq!(settled.environment_id, completed.environment_id);
-        fixture.restart_controller();
-        let DockerControllerAdminResponse::RuntimeLaunch { receipt: reopened } =
-            fixture.admin(&status)
-        else {
-            panic!("status did not reopen")
-        };
-        assert_eq!(reopened, settled);
-        let edited = fixture.docker(&["exec", container, "cat", "/workspace/canary"], None);
-        assert_success(&edited);
-        assert_eq!(edited.stdout, b"edited-after-failure");
-        let DockerControllerAdminResponse::RuntimeLaunch { receipt: replayed } =
-            fixture.admin(&cancellation)
-        else {
-            panic!("cancel did not replay")
-        };
-        assert!(replayed.cancellation_requested);
-        assert_eq!(replayed.stage, RuntimeLaunchStage::FailedRetained);
-        eprintln!(
-            "Cancellation inspected and retained the same running workspace and edited file across restart"
-        );
-        return;
-    }
     let record = &state["environments"][completed.environment_id.as_str()];
     let readiness: DockerEnvironmentReadinessRegistration =
         serde_json::from_value(record["readiness"].clone()).unwrap();
@@ -2056,6 +2065,26 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         panic!("expected app-server observation")
     };
     assert!(process.running);
+    if let Some((original, thread)) = &started_service {
+        assert_eq!(&process, original);
+        let saved = fixture.docker(
+            &["exec", container, "cat", "/workspace/starting-work"],
+            None,
+        );
+        assert_success(&saved);
+        assert_eq!(saved.stdout, fixture.installation_id.as_bytes());
+        let read = app_server_requests(
+            &mut provider,
+            &resources,
+            &process,
+            &[(
+                "thread/read",
+                json!({"threadId":thread, "includeTurns":false}),
+            )],
+        )
+        .unwrap();
+        assert_eq!(read[0]["thread"]["id"], *thread);
+    }
     let projects = app_server_requests(
         &mut provider,
         &resources,
@@ -2185,6 +2214,10 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         eprintln!(
             "Runtime removal stopped and removed exact compute, network and both volumes; replay accepted absence and preserved the host canary"
         );
+    }
+    if let Some(held) = held_service {
+        assert_success(&held.action("restore"));
+        delete_registered_environment(&fixture, &resources);
     }
     eprintln!(
         "Controller-owned launch and restart preserve file edits, process and official project; no Hub or Desktop enrollment"

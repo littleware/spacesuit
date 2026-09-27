@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok_or("hold command required")?;
                 if !matches!(
                     command,
-                    "stop" | "inspect" | "ls" | "primary-start" | "clone"
+                    "stop" | "inspect" | "ls" | "primary-start" | "service-start" | "clone"
                 ) {
                     return Err("unsupported hold command".into());
                 }
@@ -130,6 +130,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             completed_start = true;
         }
+    }
+    if command == "service-start"
+        && args.windows(2).any(|pair| pair == ["app-server", "--listen"])
+    {
+        let status = Command::new(REAL).args(&args).status()?;
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        completed_start = true;
     }
     if completed_start || args.iter().any(|arg| arg == command.as_str()) {
         let caller = calling_thread()?;
