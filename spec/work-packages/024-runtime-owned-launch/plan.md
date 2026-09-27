@@ -219,5 +219,6 @@ cross-platform replacement semantics.
 One `spec/reports/work-packages/WP-024/result.md` records exact source revision,
 commands, case outcomes, images, cleanup and remaining external cells. Do not
 invent a full-release verdict. No file is marked active merely because a
-design validator passed. `goal.md` is a prepared implementation instruction;
-this planning task does not start an implementation goal or schedule.
+design validator passed. `goal.md` supplies the owner-activated implementation
+instruction; `tasks.md` and the result ledger record its progress separately
+from the design and entry-validation evidence.

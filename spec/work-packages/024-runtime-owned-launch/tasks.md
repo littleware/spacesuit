@@ -54,7 +54,9 @@ intent-before-effect and uncertain-result reopening. Exact cleanup now uses
 core authorization/state transitions and shared Docker effects with explicit
 state, resources, journal, operation identity and clock; the caller commits
 the returned state. Command-level equivalence and interrupted-removal replay
-pass. Launch extraction and complete live equivalence remain pending; this
+pass. Native activation no longer changes process cwd; image resolution takes
+an explicit directory and activation selects the store held by its existing
+environment-set lock. Launch extraction and complete live equivalence remain pending; this
 is not T002 completion.
 
 - Depends on: [T001]

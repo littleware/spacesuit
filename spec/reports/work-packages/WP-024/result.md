@@ -57,6 +57,17 @@ registration has been changed by this implementation work.
   fixtures explicitly ignored. No test was discarded.
 - `cargo test --locked -p spacesuit-cli commands::extensions::operations`:
   20 passed, including frozen authorization through stop and cleanup finalization.
+- T002 explicit-input extraction: native activation no longer changes process
+  cwd. The image resolver receives an absolute working directory, and activation
+  receives the operations store selected by its held environment-set lock.
+  `cargo test --locked -p spacesuit-provider-docker --lib environment_build::tests`
+  passed 9 tests; `cargo test --locked -p spacesuit-core --lib
+  operations::store::tests` passed 14. Independent project directories and
+  store roots remain isolated without changing process environment variables.
+- After the explicit-input changes, the 3 CLI launch-format/status tests and
+  the same core/provider/CLI Clippy command passed. These tests do not establish
+  live launch equivalence. Focused schema, trace, code-linkage, task and
+  work-package front-door validation also passed.
 
 ## Required case ledger
 

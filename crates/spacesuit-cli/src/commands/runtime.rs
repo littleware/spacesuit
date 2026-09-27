@@ -2468,7 +2468,7 @@ pub(crate) fn activate_persistent_for_project_instance_with_configuration_locked
 }
 
 pub(crate) fn activate_fresh_or_retained_locked(
-    _environment_set: &EnvironmentSetGuard,
+    environment_set: &EnvironmentSetGuard,
     project_root: &Path,
     configuration: ConfigurationDocument,
     environment_instance: &EnvironmentInstanceId,
@@ -2477,6 +2477,7 @@ pub(crate) fn activate_fresh_or_retained_locked(
     fresh: Option<super::fresh::FreshOperation>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     activate_for_project_with_configuration(
+        environment_set.store(),
         project_root,
         configuration,
         environment_instance,
@@ -2616,6 +2617,7 @@ fn projection_sources_digest(
 }
 
 fn activate_for_project_with_configuration(
+    store: OperationsStore,
     project_root: &Path,
     configuration: ConfigurationDocument,
     environment_instance: &EnvironmentInstanceId,
@@ -2737,7 +2739,6 @@ fn activate_for_project_with_configuration(
     let environment = prepare_environment_instance(&configuration, &plan, environment_instance)?;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
-    let store = OperationsStore::for_current_user()?;
     let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
     let mut prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
     let local_fresh_claim = if fresh.is_none() {
@@ -2807,7 +2808,11 @@ fn activate_for_project_with_configuration(
         let local = if rebuild {
             None
         } else {
-            DockerImageResolver::new(target.clone()).resolve_local(&reference, platform)?
+            DockerImageResolver::new(target.clone()).resolve_local(
+                &local_project_root,
+                &reference,
+                platform,
+            )?
         };
         if let Some(image) = local {
             image
@@ -2820,8 +2825,12 @@ fn activate_for_project_with_configuration(
         }
     } else {
         let reference = compose_default_image_reference(&local_project_root)?;
-        DockerImageResolver::new(target.clone())
-            .resolve_with_refresh(&reference, platform, false)?
+        DockerImageResolver::new(target.clone()).resolve_with_refresh(
+            &local_project_root,
+            &reference,
+            platform,
+            false,
+        )?
     };
     // A CLI upgrade does not recreate an unchanged retained container solely
     // to install the newly qualified default policy. Rebuilds opt into it.

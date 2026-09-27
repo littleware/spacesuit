@@ -141,10 +141,11 @@ impl DockerImageResolver {
 
     pub fn resolve(
         &mut self,
+        current_directory: &Path,
         reference: &str,
         platform: Platform,
     ) -> Result<ContainerImage, EnvironmentError> {
-        self.resolve_with_refresh(reference, platform, false)
+        self.resolve_with_refresh(current_directory, reference, platform, false)
     }
 
     /// Resolve a configured image and, when explicitly requested for a mutable
@@ -152,25 +153,26 @@ impl DockerImageResolver {
     /// an already-compatible local image unusable.
     pub fn resolve_with_refresh(
         &mut self,
+        current_directory: &Path,
         reference: &str,
         platform: Platform,
         refresh_mutable_tag: bool,
     ) -> Result<ContainerImage, EnvironmentError> {
         validate_image_reference(reference)?;
-        let current_directory = std::env::current_dir().map_err(|_| {
-            build_error(
+        if !current_directory.is_absolute() {
+            return Err(build_error(
                 "/environment/image/reference",
-                "the native working directory is unavailable",
-            )
-        })?;
-        let mut output = self.inspect(&current_directory, reference)?;
+                "image resolution requires an absolute working directory",
+            ));
+        }
+        let mut output = self.inspect(current_directory, reference)?;
         let local_available = output.exit_code == Some(0);
         let refresh = refresh_mutable_tag && local_available && !reference.contains("@sha256:");
         if !local_available || refresh {
             let pull = self
                 .runner
                 .run(
-                    &current_directory,
+                    current_directory,
                     &strings([
                         "--context",
                         self.target.context(),
@@ -194,7 +196,7 @@ impl DockerImageResolver {
                 ));
             }
             if pull.exit_code == Some(0) {
-                output = self.inspect(&current_directory, reference)?;
+                output = self.inspect(current_directory, reference)?;
             }
         }
         if output.exit_code != Some(0) {
@@ -211,17 +213,18 @@ impl DockerImageResolver {
     /// fast existence check used by opt-in Compose build-on-missing.
     pub fn resolve_local(
         &mut self,
+        current_directory: &Path,
         reference: &str,
         platform: Platform,
     ) -> Result<Option<ContainerImage>, EnvironmentError> {
         validate_image_reference(reference)?;
-        let current_directory = std::env::current_dir().map_err(|_| {
-            build_error(
+        if !current_directory.is_absolute() {
+            return Err(build_error(
                 "/environment/image/reference",
-                "the native working directory is unavailable",
-            )
-        })?;
-        let output = self.inspect(&current_directory, reference)?;
+                "image resolution requires an absolute working directory",
+            ));
+        }
+        let output = self.inspect(current_directory, reference)?;
         if output.exit_code != Some(0) {
             return Ok(None);
         }
@@ -750,10 +753,89 @@ mod tests {
             calls: Arc::clone(&calls),
         };
         let image = DockerImageResolver::with_runner(target(), Box::new(runner))
-            .resolve("ghcr.io/example/spacesuit:latest", Platform::LinuxAmd64)
+            .resolve(
+                &std::env::temp_dir(),
+                "ghcr.io/example/spacesuit:latest",
+                Platform::LinuxAmd64,
+            )
             .unwrap();
         assert_eq!(image.as_str(), id);
         assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+
+    // TC-INT-HOST-CONTROL-001 I02: native preparation never changes process cwd.
+    #[test]
+    fn image_resolution_uses_each_explicit_directory() {
+        struct DirectoryRunner {
+            directories: Arc<Mutex<Vec<PathBuf>>>,
+            image: Vec<u8>,
+        }
+        impl DockerRunner for DirectoryRunner {
+            fn run(&mut self, directory: &Path, _: &[String]) -> Result<CommandOutput, ()> {
+                self.directories
+                    .lock()
+                    .unwrap()
+                    .push(directory.to_path_buf());
+                output(0, self.image.clone())
+            }
+        }
+        let first = TestDirectory::new();
+        let second = TestDirectory::new();
+        let directories = Arc::new(Mutex::new(Vec::new()));
+        let id = format!("sha256:{}", "a".repeat(64));
+        let mut resolver = DockerImageResolver::with_runner(
+            target(),
+            Box::new(DirectoryRunner {
+                directories: Arc::clone(&directories),
+                image: image_inspection(&id, json!({CONTRACT_LABEL: CONTRACT_VERSION})),
+            }),
+        );
+        for directory in [&first.0, &second.0, &first.0] {
+            assert_eq!(
+                resolver
+                    .resolve_local(directory, &id, Platform::LinuxAmd64)
+                    .unwrap()
+                    .unwrap()
+                    .as_str(),
+                id
+            );
+        }
+        assert_eq!(
+            *directories.lock().unwrap(),
+            vec![first.0.clone(), second.0.clone(), first.0.clone()]
+        );
+    }
+
+    // TC-INT-HOST-CONTROL-001 I02: relative input cannot select ambient project state.
+    #[test]
+    fn image_resolution_rejects_relative_directories_before_docker() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut resolver = DockerImageResolver::with_runner(
+            target(),
+            Box::new(FakeRunner {
+                outputs: VecDeque::new(),
+                calls: Arc::clone(&calls),
+            }),
+        );
+        assert!(
+            resolver
+                .resolve_local(
+                    Path::new("relative-project"),
+                    "spacesuit:test",
+                    Platform::LinuxAmd64
+                )
+                .is_err()
+        );
+        assert!(
+            resolver
+                .resolve(
+                    Path::new("relative-project"),
+                    "spacesuit:test",
+                    Platform::LinuxAmd64
+                )
+                .is_err()
+        );
+        assert!(calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -772,7 +854,11 @@ mod tests {
             calls: Arc::clone(&calls),
         };
         DockerImageResolver::with_runner(target(), Box::new(runner))
-            .resolve("ghcr.io/example/spacesuit:latest", Platform::LinuxAmd64)
+            .resolve(
+                &std::env::temp_dir(),
+                "ghcr.io/example/spacesuit:latest",
+                Platform::LinuxAmd64,
+            )
             .unwrap();
         let calls = calls.lock().unwrap();
         assert_eq!(calls.len(), 3);
@@ -787,7 +873,11 @@ mod tests {
             calls: Arc::clone(&calls),
         };
         let image = DockerImageResolver::with_runner(target(), Box::new(runner))
-            .resolve_local("spacesuit-project:example-project", Platform::LinuxAmd64)
+            .resolve_local(
+                &std::env::temp_dir(),
+                "spacesuit-project:example-project",
+                Platform::LinuxAmd64,
+            )
             .unwrap();
         assert!(image.is_none());
         let calls = calls.lock().unwrap();
@@ -816,6 +906,7 @@ mod tests {
         };
         let image = DockerImageResolver::with_runner(target(), Box::new(runner))
             .resolve_with_refresh(
+                &std::env::temp_dir(),
                 "ghcr.io/example/spacesuit:latest",
                 Platform::LinuxAmd64,
                 true,
@@ -841,6 +932,7 @@ mod tests {
         };
         let image = DockerImageResolver::with_runner(target(), Box::new(runner))
             .resolve_with_refresh(
+                &std::env::temp_dir(),
                 "ghcr.io/example/spacesuit:latest",
                 Platform::LinuxAmd64,
                 true,
@@ -863,7 +955,12 @@ mod tests {
             calls: Arc::clone(&calls),
         };
         DockerImageResolver::with_runner(target(), Box::new(runner))
-            .resolve_with_refresh(&reference, Platform::LinuxAmd64, true)
+            .resolve_with_refresh(
+                &std::env::temp_dir(),
+                &reference,
+                Platform::LinuxAmd64,
+                true,
+            )
             .unwrap();
         assert_eq!(calls.lock().unwrap().len(), 1);
     }

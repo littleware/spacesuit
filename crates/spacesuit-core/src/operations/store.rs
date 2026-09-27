@@ -21,6 +21,17 @@ pub struct OperationsStore {
 #[must_use]
 pub struct EnvironmentSetGuard {
     lock: File,
+    root: PathBuf,
+}
+
+impl EnvironmentSetGuard {
+    /// Select the same store whose environment set this guard already locks.
+    #[must_use]
+    pub fn store(&self) -> OperationsStore {
+        OperationsStore {
+            root: self.root.clone(),
+        }
+    }
 }
 
 impl Drop for EnvironmentSetGuard {
@@ -52,6 +63,7 @@ impl OperationsStore {
         ensure_directory(&self.root)?;
         Ok(EnvironmentSetGuard {
             lock: locked_file(&self.root.join("environment-set.lock"))?,
+            root: self.root.clone(),
         })
     }
 
@@ -730,6 +742,47 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(actual.lifecycle, LifecycleState::Stopped);
+    }
+
+    // TC-INT-HOST-CONTROL-001 I02: lifecycle uses the locked caller-selected store.
+    #[test]
+    fn environment_guard_selects_its_own_store_without_ambient_user_state() {
+        let directory = TestDirectory::new();
+        let first = OperationsStore::open(directory.path().join("first")).unwrap();
+        let second = OperationsStore::open(directory.path().join("second")).unwrap();
+        let first_guard = first.lock_environment_set().unwrap();
+        let second_guard = second.lock_environment_set().unwrap();
+        let expected = state();
+        first_guard.store().write_environment(&expected).unwrap();
+        assert_eq!(
+            first
+                .read_environment(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            second_guard
+                .store()
+                .read_environment(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+            None
+        );
+        let mut other = expected.clone();
+        other.updated_at = "2026-09-26T00:01:00Z".to_owned();
+        second_guard.store().write_environment(&other).unwrap();
+        assert_eq!(
+            second
+                .read_environment(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+            Some(other)
+        );
+        assert_eq!(
+            first_guard
+                .store()
+                .read_environment(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+            Some(expected)
+        );
     }
 
     #[test]

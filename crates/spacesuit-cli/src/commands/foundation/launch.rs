@@ -600,8 +600,6 @@ pub(crate) fn activate_prepared_project_locked(
         .then(|| prepared.configuration.clone());
     let private_control_ingress =
         radio::private_control_ingress_for_activation(radio_configuration.is_some())?;
-    std::env::set_current_dir(&prepared.canonical_root)
-        .map_err(|_| HostControlError::invalid("project root cannot be selected"))?;
     let mut active = runtime::activate_fresh_or_retained_locked(
         environment_set,
         &prepared.canonical_root,
