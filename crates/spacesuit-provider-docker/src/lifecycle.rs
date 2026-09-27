@@ -147,6 +147,38 @@ pub struct DockerLaunchWorkspace {
     pub files: Vec<DockerProjectionFileRecord>,
 }
 
+/// Use the existing provider journal for launch helpers whose private, consumed
+/// inputs cannot be put in the cloneable foundation request enum. The closure
+/// runs only after durable intent acknowledgement; it returns a redacted receipt.
+pub(crate) fn record_launch_effect<T>(
+    journal: &mut impl OperationJournal,
+    request: ProviderRequest<()>,
+    clock: &mut impl FnMut() -> String,
+    effect: impl FnOnce() -> Result<(T, Digest), ProviderFailure>,
+) -> Result<T, HostControlError> {
+    struct Effect<F>(Option<F>);
+    impl<T, F: FnOnce() -> Result<(T, Digest), ProviderFailure>> Provider for Effect<F> {
+        type Request = ();
+        type Response = T;
+
+        fn invoke(
+            &mut self,
+            request: ProviderRequest<()>,
+        ) -> Result<ProviderResponse<T>, ProviderFailure> {
+            let (payload, digest) = self.0.take().expect("one recorded provider invocation")()?;
+            Ok(ProviderResponse {
+                operation_id: request.operation_id,
+                idempotency_key: request.idempotency_key,
+                status: ProviderStatus::Succeeded,
+                receipt_digest: Some(digest),
+                payload,
+            })
+        }
+    }
+    invoke_recorded_operation(&mut Effect(Some(effect)), journal, request, clock)
+        .map(|response| response.payload)
+}
+
 /// Realize prepared workspace inputs without consulting a client filesystem or
 /// store. Both callers use this sequence; their owner commits the returned state.
 /// The strong adapter must keep its admission authority alive throughout this call.
@@ -256,13 +288,13 @@ pub fn reconcile_launch_content<E: From<HostControlError>>(
     }
     provider
         .materialize_launch_inputs(
+            journal,
             resources,
             prior.map_or(&[], |prior| prior.files.as_slice()),
-            content.files,
-            content.context,
-            content.requirements,
+            content,
+            operation_identity,
+            clock,
         )
-        .map_err(lifecycle_provider_failure)
         .map_err(Into::into)
 }
 
@@ -279,15 +311,48 @@ impl DockerFoundationProvider {
     /// Source capture and persistence of the returned records belong to the caller.
     pub fn materialize_launch_inputs(
         &mut self,
+        journal: &mut impl OperationJournal,
         resources: &DockerResourceSet,
         prior: &[DockerProjectionFileRecord],
-        files: Vec<ProjectionFile>,
-        context: Vec<ContextInjectionFile>,
-        requirements: Option<PreparedManagedCodexRequirements>,
-    ) -> Result<Vec<DockerProjectionFileRecord>, ProviderFailure> {
-        let records = self.reconcile_projection_files(resources, prior, files)?;
-        self.publish_context_injection(resources, context)?;
-        self.reconcile_codex_managed_requirements(resources, requirements)?;
+        content: DockerLaunchContent,
+        operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+        clock: &mut impl FnMut() -> String,
+    ) -> Result<Vec<DockerProjectionFileRecord>, HostControlError> {
+        let mut request = |kind: &str, sequence| {
+            let operation_id = operation_identity(kind, sequence)?;
+            Ok::<_, HostControlError>(ProviderRequest {
+                idempotency_key: Id::new(format!("{operation_id}-key"))?,
+                operation_id,
+                intent_digest: Digest::of_json(&json!({
+                    "kind": kind, "resources": resources, "priorFiles": prior,
+                    "configuration": content.configuration_digest,
+                    "source": content.source_digest,
+                }))
+                .map_err(|_| HostControlError::provider_contract_mismatch())?,
+                payload: (),
+            })
+        };
+        let files = request("materialize-files", journal.records().len())?;
+        let records = record_launch_effect(journal, files, clock, || {
+            let records = self.reconcile_projection_files(resources, prior, content.files)?;
+            let digest = Digest::of_json(&json!(records)).map_err(|_| ProviderFailure {
+                retryable: false,
+                may_have_mutated: true,
+            })?;
+            Ok((records, digest))
+        })?;
+        let context = request("materialize-context", journal.records().len())?;
+        let context_digest = context.intent_digest.clone();
+        record_launch_effect(journal, context, clock, || {
+            self.publish_context_injection(resources, content.context)?;
+            Ok(((), context_digest))
+        })?;
+        let requirements = request("materialize-policy", journal.records().len())?;
+        let requirements_digest = requirements.intent_digest.clone();
+        record_launch_effect(journal, requirements, clock, || {
+            self.reconcile_codex_managed_requirements(resources, content.requirements)?;
+            Ok(((), requirements_digest))
+        })?;
         Ok(records)
     }
 }

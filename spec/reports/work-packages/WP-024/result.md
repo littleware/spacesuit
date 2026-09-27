@@ -29,6 +29,57 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 resource/service composition, tested as amendments to `96bf472`: the
+resource phase now performs mounted-engine discovery, recorded input/source
+checks, owner-acknowledged InputsReady and shared workspace creation. Discovery
+uses the registered host endpoint and observed engine architecture rather than
+the Controller process OS. The service function composes journaled input
+materialization, copy-auth seeding, shared app-server startup, official workspace
+project registration and the restricted Hub SSH route. Desktop keys are optional
+in readiness; existing native records retain their serialized key shape. The
+bounded project-registration protocol and its five tests moved from CLI to the
+existing provider transport module; CLI still calls that same protocol.
+
+The production workspace function runs with simulated Docker responses and real
+Controller stores. Refusing InputsReady prevents creation; reopening an accepted
+checkpoint resumes its exact workspace without repeating input checks. Rejecting
+the first service intent prevents all content/startup effects. The existing
+acknowledgement-loss matrix also covers the private helper adapter. Service
+checkpoints survive an interrupted backend/core write and reject crossed session
+keys, host-key reuse and an unexpected Desktop key. These are component checks,
+not completed Controller dispatch, service recovery or live runtime launch.
+
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 217 passed,
+  one existing live fixture ignored (5.46 s).
+- `cargo clippy --locked -p spacesuit-provider-docker -p spacesuit-cli
+  --all-targets --all-features -- -D warnings`: passed (31.77 s).
+- `cargo test --locked -p spacesuit-cli --all-targets --quiet`: 160 passed,
+  four existing fixtures ignored (42.87 s); eight setup tests passed (0.24 s).
+  The five moved project-registration tests now run in the provider suite.
+- Local Linux builder, limited to two CPUs/4 GiB, using the existing cache:
+  `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 219 passed,
+  one existing fixture ignored (8.29 s). `cargo check --locked
+  -p spacesuit-provider-docker -p spacesuit-cli --all-targets --all-features
+  --quiet` passed, including the Linux Controller. The builder exited zero and
+  removed itself; its ordinary cache remains.
+- With `SPACESUIT_WP006_DOCKER_CONTEXT=desktop-linux` and cached image
+  `sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`,
+  `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke
+  native_docker_runs_one_verified_app_server_through_authenticated_loopback
+  -- --ignored --exact --nocapture --test-threads=1`: passed (49.75 s).
+  It verifies shared materialization/startup, authenticated reconnect, process
+  reuse after journal reopening and refusal to stop after a failed state commit.
+  Exact owner-label queries found no remaining container, volume or network,
+  and the temporary directory was absent. No Hub/Desktop registration
+  or model request was involved.
+- Formatting, diff and focused schema/traces/interfaces/code-linkage/tasks/
+  front-door checks passed. Initial fixture/import/compiler mistakes were
+  corrected without weakening production validation or test assertions.
+
+The single server executor, public dispatch, complete service recovery,
+cancellation/retry, removal, migration and full launch acceptance remain open.
+No installed runtime or user workload was updated.
+
 T004 retained-input preparation, tested as amendments to `813de86`: native and
 runtime callers now share policy, source-ref, engine/GPU/security and workspace
 credential preparation. The runtime constructs the actual provider request from

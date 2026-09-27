@@ -1,11 +1,9 @@
 use std::{
-    collections::BTreeSet,
     io::{self, IsTerminal as _, Write as _},
     path::PathBuf,
 };
 
 use clap::{Args, Subcommand};
-use serde::Deserialize;
 use serde_json::json;
 use spacesuit_core::{
     codex::{RemotePairing, RemoteStatus},
@@ -17,6 +15,7 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, DockerFoundationProvider, DockerFoundationRequest,
     DockerFoundationResponse, DockerNetworkAccess, DockerResourceSet, app_server_requests,
+    ensure_app_server_project,
 };
 
 use super::{
@@ -160,119 +159,11 @@ pub(crate) fn register_project(
     process: &AppServerProcess,
     label: &str,
 ) -> Result<(), CommandError> {
-    ensure_project(&resources.environment_id, label, |method, params| {
+    ensure_app_server_project(&resources.environment_id, label, |method, params| {
         app_server_requests(provider, resources, process, &[(method, params)])?
             .pop()
             .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
     })
-}
-
-#[derive(Deserialize)]
-struct RemoteProject {
-    id: Id,
-    roots: Vec<RemoteProjectRoot>,
-}
-
-impl RemoteProject {
-    fn validate(&self) -> Result<(), CommandError> {
-        Id::new(self.id.as_str()).map_err(|_| invalid_project_response())?;
-        if self
-            .roots
-            .iter()
-            .any(|root| !root.path.starts_with('/') || root.path.chars().any(char::is_control))
-        {
-            return Err(invalid_project_response());
-        }
-        Ok(())
-    }
-}
-
-#[derive(Deserialize)]
-struct RemoteProjectRoot {
-    path: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteProjectPage {
-    data: Vec<RemoteProject>,
-    next_cursor: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct CreatedProject {
-    project: RemoteProject,
-}
-
-fn ensure_project(
-    environment: &Id,
-    label: &str,
-    mut request: impl FnMut(&str, serde_json::Value) -> Result<serde_json::Value, CommandError>,
-) -> Result<(), CommandError> {
-    let mut cursor = None;
-    let mut cursors = BTreeSet::new();
-    let mut ids = BTreeSet::new();
-    let mut found = false;
-    let mut complete = false;
-    for _ in 0..10 {
-        let page: RemoteProjectPage = serde_json::from_value(request(
-            "project/list",
-            json!({"limit":100,"cursor":cursor}),
-        )?)
-        .map_err(|_| invalid_project_response())?;
-        if page.data.len() > 100 {
-            return Err(invalid_project_response());
-        }
-        for project in page.data {
-            project.validate()?;
-            if !ids.insert(project.id) {
-                return Err(invalid_project_response());
-            }
-            if project.roots.iter().any(|root| root.path == "/workspace") {
-                if found || project.roots.len() != 1 {
-                    return Err(HostControlError::invalid(
-                        "Codex has ambiguous projects for /workspace; select one project before launching",
-                    )
-                    .into());
-                }
-                found = true;
-            }
-        }
-        let Some(next) = page.next_cursor else {
-            complete = true;
-            break;
-        };
-        if next.is_empty() || next.len() > 4096 || !cursors.insert(next.clone()) {
-            return Err(invalid_project_response());
-        }
-        cursor = Some(next);
-    }
-    if !complete {
-        return Err(HostControlError::invalid(
-            "Codex project discovery exceeded its bounded catalog; workspace registration is incomplete",
-        )
-        .into());
-    }
-    if !found {
-        let created: CreatedProject = serde_json::from_value(request(
-            "project/create",
-            json!({
-                "idempotencyKey":format!("spacesuit-project:{environment}"),
-                "name":label,
-                "roots":[{"path":"/workspace"}]
-            }),
-        )?)
-        .map_err(|_| invalid_project_response())?;
-        created.project.validate()?;
-        if created.project.roots.len() != 1 || created.project.roots[0].path != "/workspace" {
-            return Err(invalid_project_response());
-        }
-    }
-    Ok(())
-}
-
-fn invalid_project_response() -> CommandError {
-    HostControlError::invalid("Codex returned an invalid workspace project response").into()
 }
 
 /// Return whether an offer was shown or an existing pairing made one unnecessary.
@@ -396,125 +287,6 @@ pub(crate) fn interactive_terminal() -> (bool, bool) {
 mod tests {
     use super::*;
     use clap::Parser;
-
-    // TC-CON-CODEX-001 / TC-ACC-HOST-CONTROL-001: bounded native registration.
-    #[test]
-    fn workspace_registration_reuses_a_project_after_complete_paginated_discovery() {
-        let mut pages = 0;
-        ensure_project(&Id::new("environment").unwrap(), "new label", |method, params| {
-            assert_eq!(method, "project/list");
-            pages += 1;
-            if pages == 1 {
-                assert_eq!(params, json!({"limit":100,"cursor":null}));
-                Ok(json!({"data":[{"id":"other-project","roots":[{"path":"/other"}]}],"nextCursor":"page-2"}))
-            } else {
-                assert_eq!(params, json!({"limit":100,"cursor":"page-2"}));
-                Ok(json!({"data":[{"id":"workspace-project","name":"existing label","roots":[{"path":"/workspace"}]}],"nextCursor":null}))
-            }
-        })
-        .unwrap();
-        assert_eq!(pages, 2);
-    }
-
-    #[test]
-    fn workspace_registration_creates_once_and_preserves_the_existing_name() {
-        let mut project = None;
-        let mut creations = 0;
-        for label in ["Project (review)", "changed label"] {
-            ensure_project(&Id::new("environment-review").unwrap(), label, |method, params| {
-                match method {
-                    "project/list" => Ok(json!({"data":project.iter().collect::<Vec<_>>(),"nextCursor":null})),
-                    "project/create" => {
-                        creations += 1;
-                        assert_eq!(params, json!({"idempotencyKey":"spacesuit-project:environment-review","name":"Project (review)","roots":[{"path":"/workspace"}]}));
-                        let created = json!({"id":"workspace-project","name":params["name"],"roots":params["roots"]});
-                        project = Some(created.clone());
-                        Ok(json!({"project":created}))
-                    }
-                    _ => panic!("unexpected project bootstrap method"),
-                }
-            })
-            .unwrap();
-        }
-        assert_eq!(creations, 1);
-        assert_eq!(project.unwrap()["name"], "Project (review)");
-    }
-
-    #[test]
-    fn malformed_or_ambiguous_project_discovery_never_creates_a_project() {
-        let workspace = json!({"id":"workspace-project","roots":[{"path":"/workspace"}]});
-        for page in [
-            json!({"data":{}}),
-            json!({"data":[{"roots":[]}]}),
-            json!({"data":[{"id":"","roots":[]}]}),
-            json!({"data":[workspace.clone(), workspace.clone()]}),
-            json!({"data":[workspace.clone(),{"id":"another-project","roots":[{"path":"/workspace"}]}]}),
-            json!({"data":[{"id":"workspace-project","roots":[{"path":"/workspace"},{"path":"/other"}]}]}),
-            json!({"data":[],"nextCursor":42}),
-            json!({"data":[],"nextCursor":""}),
-            json!({"data":[],"nextCursor":"x".repeat(4097)}),
-            json!({"data":vec![workspace;101]}),
-        ] {
-            assert!(
-                ensure_project(&Id::new("environment").unwrap(), "project", |method, _| {
-                    assert_eq!(method, "project/list");
-                    Ok(page.clone())
-                })
-                .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn incomplete_or_cyclic_project_catalogs_fail_without_creation() {
-        for cyclic in [false, true] {
-            let mut requests = 0;
-            let outcome =
-                ensure_project(&Id::new("environment").unwrap(), "project", |method, _| {
-                    assert_eq!(method, "project/list");
-                    requests += 1;
-                    let cursor = if cyclic {
-                        "same".to_owned()
-                    } else {
-                        format!("page-{requests}")
-                    };
-                    Ok(json!({"data":[],"nextCursor":cursor}))
-                });
-            assert!(outcome.is_err());
-            assert_eq!(requests, if cyclic { 2 } else { 10 });
-        }
-    }
-
-    #[test]
-    fn project_registration_cannot_succeed_after_request_or_creation_failure() {
-        let environment = Id::new("environment").unwrap();
-        let mut requests = 0;
-        assert!(
-            ensure_project(&environment, "project", |_, _| {
-                requests += 1;
-                Err(HostControlError::backend_failure(false).into())
-            })
-            .is_err()
-        );
-        assert_eq!(requests, 1);
-        for result in [
-            json!({}),
-            json!({"project":{"id":"","roots":[{"path":"/workspace"}]}}),
-            json!({"project":{"id":"project","roots":[]}}),
-            json!({"project":{"id":"project","roots":[{"path":"/other"}]}}),
-        ] {
-            assert!(
-                ensure_project(&environment, "project", |method, _| {
-                    Ok(if method == "project/list" {
-                        json!({"data":[],"nextCursor":null})
-                    } else {
-                        result.clone()
-                    })
-                })
-                .is_err()
-            );
-        }
-    }
 
     #[test]
     fn automatic_offer_is_first_interactive_human_launch_only() {

@@ -219,6 +219,406 @@ impl DockerFoundationProvider {
             authentication: inputs.authentication,
         })
     }
+
+    /// Execute the shared creation phase on the lifecycle worker. The caller
+    /// acknowledges checkpoints only after the owner has committed them. This
+    /// function holds no store handle and never reports session readiness.
+    pub fn realize_runtime_workspace(
+        &mut self,
+        execution: &RuntimeLaunchExecution,
+        retained: Option<DockerRuntimeLaunchCheckpoint>,
+        journal: &mut impl OperationJournal,
+        mut commit: impl FnMut(DockerRuntimeLaunchCheckpoint) -> Result<(), RuntimeLaunchReason>,
+        clock: &mut impl FnMut() -> jiff::Timestamp,
+    ) -> Result<
+        (
+            DockerRuntimeLaunchPreparation,
+            DockerRuntimeLaunchCheckpoint,
+        ),
+        RuntimeLaunchReason,
+    > {
+        use spacesuit_core::{
+            host_control::HostControlErrorCode, runtime_control::ProjectUnavailableReason,
+        };
+        let started = clock().as_millisecond();
+        if started < 0 || started as u64 >= execution.deadline_ms {
+            return Err(RuntimeLaunchReason::RuntimeUnavailable);
+        }
+        // Discovery is read-only and must remain possible while an earlier
+        // mutating effect awaits ownership inspection after a lost reply.
+        let discovery_request = ProviderRequest {
+            operation_id: execution
+                .effect_id("discover")
+                .map_err(runtime_launch_effect_error)?,
+            idempotency_key: execution
+                .effect_id("discover-key")
+                .map_err(runtime_launch_effect_error)?,
+            intent_digest: self.target().fingerprint().clone(),
+            payload: DockerFoundationRequest::Discover,
+        };
+        let discovery_operation = discovery_request.operation_id.clone();
+        let discovery_key = discovery_request.idempotency_key.clone();
+        let response = Provider::invoke(self, discovery_request)
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        if response.operation_id != discovery_operation || response.idempotency_key != discovery_key
+        {
+            return Err(RuntimeLaunchReason::OwnershipMismatch);
+        }
+        let response =
+            crate::accept_foundation_response(response).map_err(runtime_launch_effect_error)?;
+        let DockerFoundationResponse::Discovery(discovery) = response.payload else {
+            return Err(RuntimeLaunchReason::OwnershipMismatch);
+        };
+        let prepared =
+            self.prepare_runtime_launch(execution, &discovery, retained.as_ref(), clock())?;
+        if let Some(checkpoint) = &retained {
+            self.retain_workspace_checkpoint(checkpoint.workspace.clone());
+            if checkpoint.resources.is_some() {
+                // Later phases inspect these exact resources. Repeating ensure
+                // here could recreate externally removed compute, which is not
+                // permitted by retained-service recovery.
+                return Ok((prepared, checkpoint.clone()));
+            }
+        }
+        let mut operation_identity = |step: &str, _sequence: usize| execution.effect_id(step);
+        let mut timestamp = || clock().to_string();
+        let mut checkpoint = if let Some(checkpoint) = retained {
+            checkpoint
+        } else {
+            let operation = execution
+                .effect_id("check-inputs")
+                .map_err(runtime_launch_effect_error)?;
+            let input_request = ProviderRequest {
+                operation_id: operation.clone(),
+                idempotency_key: execution
+                    .effect_id("check-inputs-key")
+                    .map_err(runtime_launch_effect_error)?,
+                intent_digest: Digest::of_json(&serde_json::json!(prepared.definition))
+                    .map_err(|_| RuntimeLaunchReason::InputUnavailable)?,
+                payload: (),
+            };
+            let mut unavailable = None;
+            if !launch_effect_succeeded(journal, &operation) {
+                crate::lifecycle::record_launch_effect(
+                    journal,
+                    input_request,
+                    &mut timestamp,
+                    || {
+                        match self.check_runtime_project_inputs(&prepared.definition, &operation) {
+                            Ok(()) => Ok(((), prepared.definition.image_identity.clone())),
+                            Err(reason) => {
+                                unavailable = Some(match reason {
+                                    ProjectUnavailableReason::ImageUnavailable => {
+                                        RuntimeLaunchReason::ImageUnavailable
+                                    }
+                                    ProjectUnavailableReason::HostDependent => {
+                                        RuntimeLaunchReason::HostDependent
+                                    }
+                                    ProjectUnavailableReason::CredentialUnavailable => {
+                                        RuntimeLaunchReason::CredentialUnavailable
+                                    }
+                                    _ => RuntimeLaunchReason::InputUnavailable,
+                                });
+                                Err(ProviderFailure {
+                                    retryable: true,
+                                    // Engine loss may leave the exact availability
+                                    // probe retained; never treat it as proven absence.
+                                    may_have_mutated: reason
+                                        == ProjectUnavailableReason::RuntimeUnavailable,
+                                })
+                            }
+                        }
+                    },
+                )
+                .map_err(|error| {
+                    if error.code == HostControlErrorCode::PartialState {
+                        RuntimeLaunchReason::Uncertain
+                    } else {
+                        unavailable.unwrap_or_else(|| runtime_launch_effect_error(error))
+                    }
+                })?;
+            }
+            let workspace = if let Some(plan) = prepared.request.workspace.local_plan() {
+                plan.clone()
+            } else {
+                let source_request = ProviderRequest {
+                    operation_id: execution
+                        .effect_id("resolve-source")
+                        .map_err(runtime_launch_effect_error)?,
+                    idempotency_key: execution
+                        .effect_id("resolve-source-key")
+                        .map_err(runtime_launch_effect_error)?,
+                    intent_digest: Digest::of_json(&serde_json::json!({
+                        "workspace":prepared.request.workspace,
+                        "image":prepared.definition.image_identity,
+                    }))
+                    .map_err(|_| RuntimeLaunchReason::InputUnavailable)?,
+                    payload: prepared.request.clone(),
+                };
+                let recorded_request = ProviderRequest {
+                    operation_id: source_request.operation_id.clone(),
+                    idempotency_key: source_request.idempotency_key.clone(),
+                    intent_digest: source_request.intent_digest.clone(),
+                    payload: (),
+                };
+                crate::lifecycle::record_launch_effect(
+                    journal,
+                    recorded_request,
+                    &mut timestamp,
+                    || {
+                        let workspace =
+                            self.resolve_workspace_checkpoint(&source_request, None, false)?;
+                        let digest =
+                            Digest::of_json(&serde_json::json!(workspace)).map_err(|_| {
+                                ProviderFailure {
+                                    retryable: false,
+                                    may_have_mutated: true,
+                                }
+                            })?;
+                        Ok((workspace, digest))
+                    },
+                )
+                .map_err(runtime_launch_effect_error)?
+            };
+            let checkpoint = DockerRuntimeLaunchCheckpoint::inputs(
+                execution,
+                prepared.plan.fingerprint().clone(),
+                prepared.request.image.digest(),
+                workspace,
+            );
+            commit(checkpoint.clone())?;
+            checkpoint
+        };
+        self.retain_workspace_checkpoint(checkpoint.workspace.clone());
+        let intent_digest = Digest::of_json(&serde_json::json!({
+            "kind":"runtime-workspace", "operation":execution.receipt.operation_id,
+            "definition":prepared.definition.configuration, "image":prepared.definition.image_identity,
+            "workspace":checkpoint.workspace, "target":self.target().fingerprint(),
+        })).map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        let resources = crate::ensure_started_workspace(
+            self,
+            journal,
+            prepared.request.clone(),
+            intent_digest,
+            &mut operation_identity,
+            &mut timestamp,
+        )
+        .map_err(runtime_launch_effect_error)?;
+        checkpoint = checkpoint.with_resources(resources);
+        commit(checkpoint.clone())?;
+        Ok((prepared, checkpoint))
+    }
+
+    /// Finish a newly realized workspace using the shared native service steps.
+    /// Readiness is returned only after the app-server project and restricted
+    /// Hub SSH route exist. The owner must persist this result before enrollment.
+    pub fn realize_runtime_services(
+        &mut self,
+        execution: &RuntimeLaunchExecution,
+        prepared: DockerRuntimeLaunchPreparation,
+        checkpoint: &DockerRuntimeLaunchCheckpoint,
+        journal: &mut impl OperationJournal,
+        clock: &mut impl FnMut() -> jiff::Timestamp,
+    ) -> Result<DockerRuntimeLaunchCheckpoint, RuntimeLaunchReason> {
+        checkpoint.validate_for(execution, self.target())?;
+        let resources = checkpoint
+            .resources()
+            .ok_or(RuntimeLaunchReason::OperationConflict)?;
+        let mut identity = |step: &str, _sequence: usize| execution.effect_id(step);
+        let mut timestamp = || clock().to_string();
+        self.materialize_launch_inputs(
+            journal,
+            resources,
+            &[],
+            prepared.content,
+            &mut identity,
+            &mut timestamp,
+        )
+        .map_err(runtime_launch_effect_error)?;
+        if let Some(authentication) = prepared.authentication {
+            let operation = execution
+                .effect_id("seed-authentication")
+                .map_err(runtime_launch_effect_error)?;
+            if !launch_effect_succeeded(journal, &operation) {
+                let source = authentication.source_version().clone();
+                let intent = Digest::of_json(&serde_json::json!({
+                    "resources": resources, "source": source,
+                }))
+                .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+                crate::lifecycle::record_launch_effect(
+                    journal,
+                    ProviderRequest {
+                        operation_id: operation,
+                        idempotency_key: execution
+                            .effect_id("seed-authentication-key")
+                            .map_err(runtime_launch_effect_error)?,
+                        intent_digest: intent.clone(),
+                        payload: (),
+                    },
+                    &mut timestamp,
+                    || {
+                        self.seed_codex_authentication(resources, authentication, None)?;
+                        Ok(((), intent))
+                    },
+                )
+                .map_err(runtime_launch_effect_error)?;
+            }
+        }
+        let runtime = crate::inspect_codex_for_launch(
+            self,
+            journal,
+            resources,
+            &mut identity,
+            &mut timestamp,
+        )
+        .map_err(runtime_launch_effect_error)?;
+        let (inspected, known_generation) = crate::inspect_app_server_for_launch(
+            self,
+            journal,
+            resources,
+            &runtime.runtime_digest,
+            None,
+            &mut identity,
+            &mut timestamp,
+        )
+        .map_err(runtime_launch_effect_error)?;
+        let process = crate::reuse_or_start_app_server(
+            self,
+            inspected,
+            known_generation,
+            |_| Ok::<_, HostControlError>(()),
+            |provider, generation| {
+                crate::start_app_server_for_launch(
+                    provider,
+                    journal,
+                    resources,
+                    &runtime.runtime_digest,
+                    generation,
+                    &mut identity,
+                    &mut timestamp,
+                )
+            },
+        )
+        .map_err(runtime_launch_effect_error)?;
+        let project_intent = Digest::of_json(&serde_json::json!({
+            "environment": resources.environment_id,
+            "container": resources.container_ownership.resource_id,
+        }))
+        .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        crate::lifecycle::record_launch_effect(
+            journal,
+            ProviderRequest {
+                operation_id: execution
+                    .effect_id("register-project")
+                    .map_err(runtime_launch_effect_error)?,
+                idempotency_key: execution
+                    .effect_id("register-project-key")
+                    .map_err(runtime_launch_effect_error)?,
+                intent_digest: project_intent.clone(),
+                payload: (),
+            },
+            &mut timestamp,
+            || {
+                crate::ensure_app_server_project::<HostControlError>(
+                    &resources.environment_id,
+                    execution.request.project_id.as_str(),
+                    |method, params| {
+                        crate::app_server_requests(self, resources, &process, &[(method, params)])
+                            .map_err(|_| HostControlError::backend_failure(true))?
+                            .pop()
+                            .ok_or_else(HostControlError::provider_contract_mismatch)
+                    },
+                )
+                .map_err(|_| ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                })?;
+                Ok(((), project_intent))
+            },
+        )
+        .map_err(runtime_launch_effect_error)?;
+        let ssh_intent = Digest::of_json(&serde_json::json!({
+            "resources": resources, "sessionKey": execution.request.session_public_key,
+        }))
+        .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        let ssh = crate::lifecycle::record_launch_effect(
+            journal,
+            ProviderRequest {
+                operation_id: execution
+                    .effect_id("prepare-session")
+                    .map_err(runtime_launch_effect_error)?,
+                idempotency_key: execution
+                    .effect_id("prepare-session-key")
+                    .map_err(runtime_launch_effect_error)?,
+                intent_digest: ssh_intent.clone(),
+                payload: (),
+            },
+            &mut timestamp,
+            || {
+                let ssh = self.start_runtime_ssh(
+                    resources,
+                    &process,
+                    Some((execution.request.session_public_key.as_bytes(), 1)),
+                )?;
+                let receipt = Digest::of_json(&serde_json::json!({
+                    "intent": ssh_intent, "hostKey": ssh.host_public_key,
+                }))
+                .map_err(|_| ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: true,
+                })?;
+                Ok((ssh, receipt))
+            },
+        )
+        .map_err(runtime_launch_effect_error)?;
+        let readiness = DockerEnvironmentReadinessRegistration::for_runtime(
+            &process,
+            &ssh,
+            Some(execution.request.session_public_key.as_bytes()),
+        )
+        .map_err(runtime_launch_effect_error)?;
+        let ready = checkpoint.clone().with_services(readiness);
+        ready.validate_for(execution, self.target())?;
+        Ok(ready)
+    }
+}
+
+fn runtime_launch_effect_error(error: HostControlError) -> RuntimeLaunchReason {
+    use spacesuit_core::host_control::HostControlErrorCode;
+    match error.code {
+        HostControlErrorCode::PartialState => RuntimeLaunchReason::Uncertain,
+        HostControlErrorCode::ProviderContractMismatch => RuntimeLaunchReason::OwnershipMismatch,
+        HostControlErrorCode::BackendFailure
+            if error.category == spacesuit_core::host_control::ErrorCategory::Prerequisite =>
+        {
+            RuntimeLaunchReason::HostDependent
+        }
+        _ => RuntimeLaunchReason::RuntimeUnavailable,
+    }
+}
+
+fn launch_effect_succeeded(journal: &impl OperationJournal, operation: &Id) -> bool {
+    journal
+        .records()
+        .iter()
+        .rev()
+        .find_map(|record| match &record.event {
+            JournalEvent::Intent { operation_id, .. }
+            | JournalEvent::ProviderObserved { operation_id, .. }
+            | JournalEvent::AdmissionNonceConsumed { operation_id, .. }
+                if operation_id == operation =>
+            {
+                Some(false)
+            }
+            JournalEvent::Terminal {
+                operation_id,
+                disposition,
+            } if operation_id == operation => {
+                Some(*disposition == spacesuit_core::host_control::TerminalDisposition::Succeeded)
+            }
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";
@@ -424,7 +824,9 @@ mod execution_tests {
     // executor. Once a provider call began, journal failure remains uncertain.
     #[test]
     fn i03_owner_acknowledgement_orders_effects_and_retains_uncertainty() {
-        for lost in 0..3 {
+        for (lost, private_helper) in
+            (0..3).flat_map(|lost| [false, true].map(move |helper| (lost, helper)))
+        {
             for commit_before_loss in [false, true] {
                 let file = JournalFile::new();
                 let mut journal = Journal::open(&file.0).unwrap();
@@ -436,14 +838,27 @@ mod execution_tests {
                     stall: None,
                 };
                 let executor = thread::spawn(move || {
-                    invoke_recorded_operation(
-                        &mut provider,
-                        &mut remote,
-                        request("create"),
-                        &mut clock,
-                    )
-                    .err()
-                    .unwrap()
+                    let result = if private_helper {
+                        crate::lifecycle::record_launch_effect(
+                            &mut remote,
+                            request("create"),
+                            &mut clock,
+                            || {
+                                provider.invoke(request("create")).map(|response| {
+                                    (response.payload, response.receipt_digest.unwrap())
+                                })
+                            },
+                        )
+                    } else {
+                        invoke_recorded_operation(
+                            &mut provider,
+                            &mut remote,
+                            request("create"),
+                            &mut clock,
+                        )
+                        .map(|response| response.payload)
+                    };
+                    result.err().unwrap()
                 });
                 for index in 0..=lost {
                     let checkpoint = requests.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -682,7 +1097,8 @@ pub struct DockerEnvironmentReadinessRegistration {
     pub app_server_runtime_digest: Digest,
     pub ssh_endpoint: DockerDesktopSshEndpoint,
     pub ssh_host_public_key: String,
-    pub desktop_authorized_public_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_authorized_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio_authorized_public_key: Option<String>,
 }
@@ -708,10 +1124,35 @@ impl DockerEnvironmentReadinessRegistration {
         desktop_authorized_public_key: &[u8],
         radio_authorized_public_key: Option<&[u8]>,
     ) -> Result<Self, HostControlError> {
-        let desktop_authorized_public_key =
-            normalize_ed25519_public_key(desktop_authorized_public_key).ok_or_else(|| {
-                HostControlError::invalid("desktop SSH public key is not an exact Ed25519 key")
-            })?;
+        Self::for_authorized_clients(
+            process,
+            ssh,
+            Some(desktop_authorized_public_key),
+            radio_authorized_public_key,
+        )
+    }
+
+    pub fn for_runtime(
+        process: &AppServerProcess,
+        ssh: &DockerDesktopSshReady,
+        radio_authorized_public_key: Option<&[u8]>,
+    ) -> Result<Self, HostControlError> {
+        Self::for_authorized_clients(process, ssh, None, radio_authorized_public_key)
+    }
+
+    fn for_authorized_clients(
+        process: &AppServerProcess,
+        ssh: &DockerDesktopSshReady,
+        desktop_authorized_public_key: Option<&[u8]>,
+        radio_authorized_public_key: Option<&[u8]>,
+    ) -> Result<Self, HostControlError> {
+        let desktop_authorized_public_key = desktop_authorized_public_key
+            .map(|key| {
+                normalize_ed25519_public_key(key).ok_or_else(|| {
+                    HostControlError::invalid("desktop SSH public key is not an exact Ed25519 key")
+                })
+            })
+            .transpose()?;
         let radio_authorized_public_key = radio_authorized_public_key
             .map(|key| {
                 normalize_ed25519_public_key(key).ok_or_else(|| {
@@ -746,9 +1187,12 @@ impl DockerEnvironmentReadinessRegistration {
         let exact_host_key = normalize_ed25519_public_key(self.ssh_host_public_key.as_bytes())
             .as_deref()
             == Some(self.ssh_host_public_key.as_str());
-        let exact_desktop_key =
-            normalize_ed25519_public_key(self.desktop_authorized_public_key.as_bytes()).as_deref()
-                == Some(self.desktop_authorized_public_key.as_str());
+        let exact_desktop_key = self
+            .desktop_authorized_public_key
+            .as_ref()
+            .is_none_or(|key| {
+                normalize_ed25519_public_key(key.as_bytes()).as_deref() == Some(key.as_str())
+            });
         let exact_radio_key = self.radio_authorized_public_key.as_ref().is_none_or(|key| {
             normalize_ed25519_public_key(key.as_bytes()).as_deref() == Some(key.as_str())
         });
@@ -758,9 +1202,11 @@ impl DockerEnvironmentReadinessRegistration {
             || !exact_host_key
             || !exact_desktop_key
             || !exact_radio_key
-            || self.radio_authorized_public_key.as_ref()
-                == Some(&self.desktop_authorized_public_key)
-            || self.ssh_host_public_key == self.desktop_authorized_public_key
+            || self
+                .radio_authorized_public_key
+                .as_ref()
+                .is_some_and(|key| self.desktop_authorized_public_key.as_ref() == Some(key))
+            || self.desktop_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
             || self.radio_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
         {
             return Err(HostControlError::invalid(
@@ -902,6 +1348,8 @@ pub struct DockerRuntimeLaunchCheckpoint {
     workspace: WorkspacePlan,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     resources: Option<DockerResourceSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    readiness: Option<DockerEnvironmentReadinessRegistration>,
 }
 
 impl std::fmt::Debug for DockerRuntimeLaunchCheckpoint {
@@ -928,6 +1376,7 @@ impl DockerRuntimeLaunchCheckpoint {
             image_identity,
             workspace,
             resources: None,
+            readiness: None,
         }
     }
 
@@ -946,18 +1395,34 @@ impl DockerRuntimeLaunchCheckpoint {
         self
     }
 
+    pub fn with_services(mut self, readiness: DockerEnvironmentReadinessRegistration) -> Self {
+        self.readiness = Some(readiness);
+        self
+    }
+
     fn core_checkpoint(&self) -> Result<RuntimeLaunchCheckpoint, RuntimeLaunchReason> {
         let value =
             serde_json::to_value(self).map_err(|_| RuntimeLaunchReason::OperationConflict)?;
         Ok(RuntimeLaunchCheckpoint {
-            stage: if self.resources.is_some() {
+            stage: if self.readiness.is_some() {
+                RuntimeLaunchStage::ServicesReady
+            } else if self.resources.is_some() {
                 RuntimeLaunchStage::ResourcesReady
             } else {
                 RuntimeLaunchStage::InputsReady
             },
             backend_state_digest: Digest::of_json(&value)
                 .map_err(|_| RuntimeLaunchReason::OperationConflict)?,
-            session_endpoint: None,
+            session_endpoint: self.readiness.as_ref().map(|readiness| {
+                let resources = self.resources.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?;
+                Ok(spacesuit_core::runtime_control::RuntimeSessionEndpoint {
+                    kind: spacesuit_core::runtime_control::RuntimeSessionKind::DockerPrivateSession,
+                    container_id: resources.container_ownership.resource_id.clone(),
+                    network_id: resources.network_ownership.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?.resource_id.clone(),
+                    port: resources.private_control_ingress.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?.environment_port,
+                    host_public_key: readiness.ssh_host_public_key.clone(),
+                })
+            }).transpose()?,
         })
     }
 
@@ -1007,6 +1472,13 @@ impl DockerRuntimeLaunchCheckpoint {
                 }
             }
         }
+        if let Some(readiness) = &self.readiness {
+            readiness.validate_for_resources(
+                self.resources
+                    .as_ref()
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?,
+            )?;
+        }
         Ok(())
     }
 
@@ -1023,6 +1495,11 @@ impl DockerRuntimeLaunchCheckpoint {
             || self.environment_id != execution.receipt.environment_id
             || self.environment_instance_id != execution.environment_instance_id
             || self.definition_revision != execution.receipt.definition_revision
+            || self.readiness.as_ref().is_some_and(|ready| {
+                ready.desktop_authorized_public_key.is_some()
+                    || ready.radio_authorized_public_key.as_ref()
+                        != Some(&execution.request.session_public_key)
+            })
         {
             return Err(RuntimeLaunchReason::OwnershipMismatch);
         }
@@ -1033,9 +1510,16 @@ impl DockerRuntimeLaunchCheckpoint {
         if self == prior {
             return true;
         }
-        let mut without_resources = self.clone();
-        without_resources.resources = None;
-        prior.resources.is_none() && self.resources.is_some() && &without_resources == prior
+        let mut prior_stage = self.clone();
+        if self.readiness.is_some() && prior.readiness.is_none() {
+            prior_stage.readiness = None;
+            prior.resources.is_some() && &prior_stage == prior
+        } else if self.resources.is_some() && prior.resources.is_none() {
+            prior_stage.resources = None;
+            &prior_stage == prior
+        } else {
+            false
+        }
     }
 }
 
@@ -1381,7 +1865,10 @@ impl DockerLifecycle for DockerFoundationProvider {
             self,
             resources,
             process,
-            readiness.desktop_authorized_public_key.as_bytes(),
+            readiness
+                .desktop_authorized_public_key
+                .as_deref()
+                .map(str::as_bytes),
             readiness
                 .radio_authorized_public_key
                 .as_deref()
@@ -3993,6 +4480,168 @@ mod tests {
         }
     }
 
+    // TC-INT-HOST-CONTROL-001 I03: the production resource phase cannot reach
+    // creation before InputsReady is durably accepted. Reopen resumes that
+    // exact checkpoint without repeating input/source preparation.
+    #[test]
+    fn i03_runtime_workspace_waits_for_owner_and_resumes_committed_inputs() {
+        use crate::provider::runtime_input_tests::launch_input_provider;
+        for accept_checkpoint in [false, true] {
+            let fixture = LaunchCheckpointFixture::new();
+            let mut service = fixture.open();
+            let job = fixture.admit(&mut service);
+            let operation = job.receipt.operation_id.clone();
+            let definition = job.inputs.load_definition().unwrap();
+            let (mut provider, calls) = launch_input_provider(target(), Some(&definition));
+            let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
+            let (checkpoints, received) = mpsc::sync_channel(1);
+            let (reply, acknowledged) = mpsc::sync_channel(1);
+            let worker = std::thread::spawn(move || {
+                provider.realize_runtime_workspace(
+                    &job,
+                    None,
+                    &mut journal,
+                    |checkpoint| {
+                        checkpoints.send(checkpoint).unwrap();
+                        acknowledged.recv_timeout(Duration::from_secs(2)).unwrap()
+                    },
+                    &mut || jiff::Timestamp::from_millisecond(102).unwrap(),
+                )
+            });
+            // Input availability has one intent, one observation and one
+            // terminal record, all committed by the real Controller owner.
+            for _ in 0..3 {
+                service
+                    .commit_runtime_launch_event(
+                        &operation,
+                        1,
+                        events.recv_timeout(Duration::from_secs(2)).unwrap(),
+                        102,
+                    )
+                    .unwrap();
+            }
+            let checkpoint = match received.recv_timeout(Duration::from_secs(2)) {
+                Ok(checkpoint) => checkpoint,
+                Err(error) => panic!("checkpoint {error:?}; worker {:?}", worker.join().unwrap()),
+            };
+            assert!(checkpoint.resources().is_none());
+            assert_eq!(calls.lock().unwrap().len(), 5);
+            if accept_checkpoint {
+                let receipt = service
+                    .commit_runtime_launch_checkpoint(checkpoint.clone(), 103)
+                    .unwrap();
+                assert_eq!(receipt.stage, RuntimeLaunchStage::InputsReady);
+                reply.send(Ok(())).unwrap();
+                let intent = events.recv_timeout(Duration::from_secs(2)).unwrap();
+                assert!(
+                    matches!(intent.event(), JournalEvent::Intent { operation_id, .. }
+                    if operation_id == &service.controller.runtime_launch_execution(&operation).unwrap().effect_id("ensure-workspace").unwrap())
+                );
+                intent.reject(HostControlError::backend_failure(false));
+            } else {
+                reply
+                    .send(Err(RuntimeLaunchReason::RuntimeUnavailable))
+                    .unwrap();
+            }
+            assert_eq!(
+                worker.join().unwrap().unwrap_err(),
+                RuntimeLaunchReason::RuntimeUnavailable
+            );
+            assert_eq!(calls.lock().unwrap().len(), 5);
+            assert!(matches!(
+                events.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected)
+            ));
+            drop(service);
+            let mut service = fixture.open();
+            let (job, retained) = service.runtime_launch_execution(&operation, 104).unwrap();
+            if !accept_checkpoint {
+                assert!(retained.is_none());
+                assert_eq!(job.receipt.stage, RuntimeLaunchStage::Admitted);
+                continue;
+            }
+            assert_eq!(retained.as_ref(), Some(&checkpoint));
+            let (mut provider, calls) = launch_input_provider(target(), None);
+            let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
+            let worker = std::thread::spawn(move || {
+                provider.realize_runtime_workspace(
+                    &job,
+                    retained,
+                    &mut journal,
+                    |_| panic!("retained inputs must not be resolved or committed again"),
+                    &mut || jiff::Timestamp::from_millisecond(105).unwrap(),
+                )
+            });
+            let intent = events.recv_timeout(Duration::from_secs(2)).unwrap();
+            let expected = service
+                .controller
+                .runtime_launch_execution(&operation)
+                .unwrap()
+                .effect_id("ensure-workspace")
+                .unwrap();
+            assert!(
+                matches!(intent.event(), JournalEvent::Intent { operation_id, .. } if operation_id == &expected)
+            );
+            intent.reject(HostControlError::backend_failure(false));
+            assert_eq!(
+                worker.join().unwrap().unwrap_err(),
+                RuntimeLaunchReason::RuntimeUnavailable
+            );
+            assert_eq!(
+                calls.lock().unwrap().len(),
+                2,
+                "reopen performs only discovery before the denied creation intent"
+            );
+        }
+    }
+
+    // TC-INT-HOST-CONTROL-001 I03: content/service effects use the same
+    // acknowledged journal boundary as resource creation.
+    #[test]
+    fn i03_runtime_services_do_not_start_after_rejected_intent() {
+        use crate::provider::runtime_input_tests::launch_input_provider;
+        let fixture = LaunchCheckpointFixture::new();
+        let mut service = fixture.open();
+        let job = fixture.admit(&mut service);
+        let (mut provider, calls) = launch_input_provider(target(), None);
+        let prepared = provider
+            .prepare_runtime_launch(
+                &job,
+                &launch_discovery(),
+                None,
+                jiff::Timestamp::from_millisecond(102).unwrap(),
+            )
+            .unwrap();
+        let input = DockerRuntimeLaunchCheckpoint::inputs(
+            &job,
+            prepared.plan.fingerprint().clone(),
+            prepared.request.image.digest(),
+            prepared.request.workspace.local_plan().unwrap().clone(),
+        );
+        let checkpoint = input.clone().with_resources(fixture.resources(&input));
+        let expected = job.effect_id("materialize-files").unwrap();
+        let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
+        let worker = std::thread::spawn(move || {
+            provider.realize_runtime_services(
+                &job,
+                prepared,
+                &checkpoint,
+                &mut journal,
+                &mut || jiff::Timestamp::from_millisecond(102).unwrap(),
+            )
+        });
+        let intent = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            matches!(intent.event(), JournalEvent::Intent {operation_id, ..} if operation_id == &expected)
+        );
+        intent.reject(HostControlError::backend_failure(false));
+        assert_eq!(
+            worker.join().unwrap().unwrap_err(),
+            RuntimeLaunchReason::RuntimeUnavailable
+        );
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
     // TC-SEC-HOST-CONTROL-001 S05; TC-CON-HOST-CONTROL-003 C09:
     // preparation is scoped to the admitted
     // project, target and deadline, before a provider operation is possible.
@@ -4154,6 +4803,59 @@ mod tests {
         );
         let selected = service.next_runtime_launch_execution(110).unwrap().unwrap();
         assert_eq!(selected.0.receipt, reopened.receipt);
+        let mut readiness = readiness(&resources, 1);
+        readiness.desktop_authorized_public_key = None;
+        readiness.radio_authorized_public_key = Some(job.request.session_public_key.clone());
+        let services = selected.1.unwrap().with_services(readiness);
+        let before_services = fs::read(&service.backend.store.state_path).unwrap();
+        for mutation in 0..3 {
+            let mut invalid = services.clone();
+            let readiness = invalid.readiness.as_mut().unwrap();
+            match mutation {
+                0 => readiness.radio_authorized_public_key = Some(public_key(29)),
+                1 => readiness.ssh_host_public_key = job.request.session_public_key.clone(),
+                _ => readiness.desktop_authorized_public_key = Some(public_key(31)),
+            }
+            assert!(
+                service
+                    .commit_runtime_launch_checkpoint(invalid, 111)
+                    .is_err()
+            );
+            assert_eq!(
+                fs::read(&service.backend.store.state_path).unwrap(),
+                before_services
+            );
+        }
+        fs::create_dir(&core_stage).unwrap();
+        assert_eq!(
+            service.commit_runtime_launch_checkpoint(services.clone(), 112),
+            Err(RuntimeLaunchReason::RuntimeUnavailable)
+        );
+        fs::remove_dir(&core_stage).unwrap();
+        drop(service);
+        let mut service = fixture.open();
+        let (reopened, retained) = service.runtime_launch_execution(&operation, 113).unwrap();
+        assert_eq!(retained, Some(services.clone()));
+        assert_eq!(reopened.receipt.stage, RuntimeLaunchStage::ServicesReady);
+        let endpoint = reopened.receipt.session_endpoint.as_ref().unwrap();
+        assert_eq!(
+            endpoint.container_id,
+            resources.container_ownership.resource_id
+        );
+        assert_eq!(
+            endpoint.network_id,
+            resources.network_ownership.as_ref().unwrap().resource_id
+        );
+        assert_eq!(
+            endpoint.port,
+            PrivateControlIngress::radio_hub_ssh()
+                .unwrap()
+                .environment_port
+        );
+        assert_eq!(
+            endpoint.host_public_key,
+            services.readiness.as_ref().unwrap().ssh_host_public_key
+        );
         // Missing backend identity cannot be guessed from the core stage.
         let mut missing = service.backend.state.clone();
         missing.launches.clear();
@@ -4161,7 +4863,7 @@ mod tests {
         drop(service);
         let mut service = fixture.open();
         assert!(matches!(
-            service.runtime_launch_execution(&operation, 111),
+            service.runtime_launch_execution(&operation, 114),
             Err(RuntimeLaunchReason::OwnershipMismatch)
         ));
         assert!(fixture.fake.lock().unwrap().calls.is_empty());
@@ -5193,7 +5895,7 @@ mod tests {
         let original_resources = fixture.fake.lock().unwrap().environments.clone();
         let original_processes = fixture.fake.lock().unwrap().app_servers.clone();
         let mut repaired = import.readiness.clone();
-        repaired.desktop_authorized_public_key = public_key(8);
+        repaired.desktop_authorized_public_key = Some(public_key(8));
         repaired.radio_authorized_public_key = Some(public_key(9));
         repaired.ssh_host_public_key = public_key(10);
         let result = fixture
@@ -6011,7 +6713,7 @@ mod tests {
                 runtime_user: resources.runtime_user.clone(),
             },
             ssh_host_public_key: public_key(key_seed),
-            desktop_authorized_public_key: public_key(key_seed.saturating_add(1)),
+            desktop_authorized_public_key: Some(public_key(key_seed.saturating_add(1))),
             radio_authorized_public_key: Some(public_key(key_seed.saturating_add(2))),
         }
     }
@@ -6424,6 +7126,15 @@ mod tests {
             serde_json::from_value::<DockerEnvironmentReadinessRegistration>(legacy).unwrap(),
             original
         );
+        let mut runtime_only = original.clone();
+        runtime_only.desktop_authorized_public_key = None;
+        runtime_only.validate_for_resources(&resources).unwrap();
+        let encoded = serde_json::to_value(&runtime_only).unwrap();
+        assert!(encoded.get("desktopAuthorizedPublicKey").is_none());
+        assert_eq!(
+            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(encoded).unwrap(),
+            runtime_only
+        );
         let mut remote_only = original.clone();
         remote_only.radio_authorized_public_key = None;
         assert!(remote_only.validate_for_resources(&resources).is_err());
@@ -6436,7 +7147,7 @@ mod tests {
             remote_only
         );
         for key in [
-            original.desktop_authorized_public_key,
+            original.desktop_authorized_public_key.unwrap(),
             original.ssh_host_public_key,
             "invalid".to_owned(),
         ] {
@@ -7648,7 +8359,7 @@ mod tests {
         let persisted = fs::read_to_string(root.join("docker/docker-runtime-state.json")).unwrap();
         assert!(persisted.contains("\"appServerProcessGeneration\":7"));
         assert!(persisted.contains(&readiness.ssh_host_public_key));
-        assert!(persisted.contains(&readiness.desktop_authorized_public_key));
+        assert!(persisted.contains(readiness.desktop_authorized_public_key.as_deref().unwrap()));
         assert!(persisted.contains(readiness.radio_authorized_public_key.as_deref().unwrap()));
         assert!(!persisted.contains("\"pid\""));
         assert!(!persisted.contains("socketPath"));

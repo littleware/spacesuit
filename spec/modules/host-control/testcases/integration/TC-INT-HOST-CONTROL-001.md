@@ -12,6 +12,9 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i01_mounted_discovery_preserves_the_registered_host_target
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_runtime_workspace_waits_for_owner_and_resumes_committed_inputs
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_runtime_services_do_not_start_after_rejected_intent
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i01_runtime_preparation_restores_captured_inputs_and_live_bindings
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_launch_checkpoints_reopen_exact_source_and_resources
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_backend_checkpoint_write_failure_requires_reopen
@@ -77,11 +80,16 @@ past an unsettled effect, and prevent a failed state write from releasing an
 intent. Synthetic completion requires exact running environment ownership and
 atomically transfers its input reference; deletion then collects only superseded
 inputs and frees a quota of one. Backend input/resource checkpoint tests persist
-the resolved workspace and resource records in the actual existing Docker store,
+the resolved workspace, resource records and service endpoint in the existing Docker store,
 reject changed source/resource identity, recover either side of the two-store
 commit, and prevent stale writes after failed persistence. Their provider records
-are synthetic; production preparation/execution, service checkpoints, provider
-inspection and process-kill recovery remain separate required evidence.
+are synthetic; full service execution, provider inspection and process-kill
+recovery remain separate required evidence. The production workspace function
+also runs with simulated engine answers and actual owner stores: rejection of
+InputsReady prevents creation, and a reopened accepted checkpoint skips input
+resolution. A rejected first service intent prevents all materialization and
+startup. Mounted-engine discovery preserves the registered Windows/macOS target
+and engine architecture without requiring a native process on that OS.
 
 The I16 private unregister fixtures check three input publication/removal cycles,
 immutable replay after re-registration, failure before intent persistence,

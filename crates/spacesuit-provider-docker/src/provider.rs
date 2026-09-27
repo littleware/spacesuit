@@ -1069,6 +1069,7 @@ fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
 pub struct DockerFoundationProvider {
     target: DockerTarget,
     execution_context: Id,
+    mounted_engine: bool,
     runner: Box<dyn CommandRunner>,
     nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
@@ -1549,6 +1550,7 @@ impl DockerFoundationProvider {
         Self {
             target,
             execution_context,
+            mounted_engine: false,
             runner: Box::new(NativeDockerRunner),
             nvidia_gpu_support: None,
             workspace_https_credential: None,
@@ -1566,6 +1568,7 @@ impl DockerFoundationProvider {
     pub fn new_for_mounted_engine(target: DockerTarget) -> Self {
         let mut provider = Self::new(target);
         provider.execution_context = Id::new("default").expect("default is a valid context ID");
+        provider.mounted_engine = true;
         provider
     }
 
@@ -1943,6 +1946,13 @@ impl DockerFoundationProvider {
         }
         self.workspace_checkpoint = Some(plan.clone());
         Ok(plan)
+    }
+
+    /// The Controller has already validated this private applied checkpoint.
+    /// Ensure will compare it with the requested source and observed ownership
+    /// before materializing a workspace; binding it performs no engine I/O.
+    pub(crate) fn retain_workspace_checkpoint(&mut self, plan: WorkspacePlan) {
+        self.workspace_checkpoint = Some(plan);
     }
 
     /// Bind one opaque HTTPS token to one exact workspace credential handle
@@ -3906,6 +3916,15 @@ done
         )
     }
 
+    pub(crate) fn start_runtime_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        radio_session: Option<(&[u8], u64)>,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        self.ensure_environment_ssh(recorded, process, None, radio_session, None)
+    }
+
     fn ensure_environment_ssh(
         &mut self,
         recorded: &DockerResourceSet,
@@ -4196,7 +4215,7 @@ done
         &mut self,
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
-        desktop_authorized_public_key: &[u8],
+        desktop_authorized_public_key: Option<&[u8]>,
         radio_authorized_public_key: Option<&[u8]>,
         environment_generation: u64,
         expected_host_public_key: &str,
@@ -4204,7 +4223,7 @@ done
         self.ensure_environment_ssh(
             recorded,
             process,
-            Some(desktop_authorized_public_key),
+            desktop_authorized_public_key,
             radio_authorized_public_key.map(|key| (key, environment_generation)),
             Some(expected_host_public_key),
         )
@@ -4396,6 +4415,7 @@ done
         Self {
             target,
             execution_context,
+            mounted_engine: false,
             runner,
             nvidia_gpu_support: None,
             workspace_https_credential: None,
@@ -4743,7 +4763,11 @@ done
         } else {
             DockerDaemonMode::Rootful
         };
-        let (host_os, host_architecture) = native_host_cell()?;
+        let (host_os, host_architecture) = if self.mounted_engine {
+            logical_engine_host_cell(&self.target, &info.architecture)?
+        } else {
+            native_host_cell()?
+        };
         let nvidia_gpu_support =
             gpu_runtime_is_supported(&self.target, info.runtimes.keys().map(String::as_str));
         self.nvidia_gpu_support = Some(nvidia_gpu_support);
@@ -12819,7 +12843,7 @@ fn gpu_runtime_is_supported<'a>(
     target: &DockerTarget,
     runtimes: impl IntoIterator<Item = &'a str>,
 ) -> bool {
-    cfg!(target_os = "windows")
+    target.endpoint_kind() == crate::DockerEndpointKind::WindowsNamedPipe
         && target.product() == DockerProduct::DockerDesktop
         && runtimes
             .into_iter()
@@ -15393,6 +15417,29 @@ fn same_engine_platform(
         })
 }
 
+/// The existing desktop target retains the endpoint selected by its native
+/// owner, not the Unix socket used inside the Controller. In the supported
+/// desktop matrix named-pipe targets are Windows; Unix targets are macOS.
+/// Architecture comes from the observed engine, never the Controller binary.
+fn logical_engine_host_cell(
+    target: &DockerTarget,
+    engine_architecture: &str,
+) -> Result<(DockerHostOperatingSystem, DockerHostArchitecture), ProviderFailure> {
+    let host = match (target.product(), target.endpoint_kind()) {
+        (DockerProduct::DockerDesktop, crate::DockerEndpointKind::WindowsNamedPipe) => {
+            DockerHostOperatingSystem::Windows
+        }
+        (_, crate::DockerEndpointKind::UnixSocket) => DockerHostOperatingSystem::Macos,
+        _ => return Err(provider_contract()),
+    };
+    let architecture = match engine_architecture {
+        "amd64" | "x86_64" => DockerHostArchitecture::Amd64,
+        "arm64" | "aarch64" => DockerHostArchitecture::Arm64,
+        _ => return Err(provider_contract()),
+    };
+    Ok((host, architecture))
+}
+
 fn native_host_cell() -> Result<(DockerHostOperatingSystem, DockerHostArchitecture), ProviderFailure>
 {
     let operating_system = if cfg!(target_os = "windows") {
@@ -16211,7 +16258,7 @@ where
 }
 
 #[cfg(test)]
-mod runtime_input_tests;
+pub(crate) mod runtime_input_tests;
 
 #[cfg(test)]
 mod tests {

@@ -15,8 +15,16 @@ struct Answers {
     outcomes: VecDeque<Result<CommandOutput, ()>>,
 }
 impl CommandRunner for Answers {
-    fn run(&mut self, _: &[String]) -> Result<CommandOutput, ()> {
-        panic!("runtime input checks must use supervised commands")
+    fn run(&mut self, args: &[String]) -> Result<CommandOutput, ()> {
+        assert!(
+            args.ends_with(&strings(["version", "--format", "{{json .Server}}"]))
+                || args.ends_with(&strings(["info", "--format", "{{json .}}"])),
+            "input checks must use supervised commands"
+        );
+        self.calls.lock().unwrap().push(args.to_vec());
+        self.outcomes
+            .pop_front()
+            .expect("unexpected discovery command")
     }
     fn run_with_input(&mut self, args: &[String], input: Vec<u8>) -> Result<CommandOutput, ()> {
         assert!(input.is_empty());
@@ -69,6 +77,113 @@ fn provider(outcomes: Vec<Result<CommandOutput, ()>>) -> (DockerFoundationProvid
 }
 fn operation() -> Id {
     Id::new("input-check-operation").unwrap()
+}
+
+fn discovery_answers(product: DockerProduct, architecture: &str) -> Vec<Result<CommandOutput, ()>> {
+    let name = match product {
+        DockerProduct::DockerDesktop => "Docker Desktop",
+        DockerProduct::OrbStack => "OrbStack",
+    };
+    vec![
+        output(0, serde_json::to_vec(&json!({"Platform":{"Name":name},"Version":"29.8.0","ApiVersion":"1.53","Os":"linux","Arch":architecture})).unwrap()),
+        output(0, serde_json::to_vec(&json!({"ServerVersion":"29.8.0","OperatingSystem":name,"OSType":"linux","Architecture":architecture,"Driver":"overlayfs","DriverStatus":[],"SecurityOptions":[],"Runtimes":{"nvidia":{}}})).unwrap()),
+    ]
+}
+
+pub(crate) fn launch_input_provider(
+    target: DockerTarget,
+    definition: Option<&PreparedProjectDefinition>,
+) -> (DockerFoundationProvider, Calls) {
+    let mut outcomes = discovery_answers(target.product(), "amd64");
+    if let Some(definition) = definition {
+        outcomes.extend([
+            output(0, b"\"linux\""),
+            output(0, b""),
+            output(0, serde_json::to_vec(&image(definition)).unwrap()),
+        ]);
+    }
+    let (mut provider, calls) = provider(outcomes);
+    provider.target = target;
+    provider.mounted_engine = true;
+    (provider, calls)
+}
+
+// TC-INT-HOST-CONTROL-001 I01: discovery inside the Linux Controller uses
+// its registered desktop target and engine, without a native OS dependency.
+#[test]
+fn i01_mounted_discovery_preserves_the_registered_host_target() {
+    for (product, endpoint, architecture, expected_os, expected_arch, gpu) in [
+        (
+            DockerProduct::DockerDesktop,
+            DockerEndpointKind::WindowsNamedPipe,
+            "amd64",
+            DockerHostOperatingSystem::Windows,
+            DockerHostArchitecture::Amd64,
+            true,
+        ),
+        (
+            DockerProduct::DockerDesktop,
+            DockerEndpointKind::UnixSocket,
+            "arm64",
+            DockerHostOperatingSystem::Macos,
+            DockerHostArchitecture::Arm64,
+            false,
+        ),
+        (
+            DockerProduct::DockerDesktop,
+            DockerEndpointKind::UnixSocket,
+            "amd64",
+            DockerHostOperatingSystem::Macos,
+            DockerHostArchitecture::Amd64,
+            false,
+        ),
+        (
+            DockerProduct::OrbStack,
+            DockerEndpointKind::UnixSocket,
+            "aarch64",
+            DockerHostOperatingSystem::Macos,
+            DockerHostArchitecture::Arm64,
+            false,
+        ),
+        (
+            DockerProduct::OrbStack,
+            DockerEndpointKind::UnixSocket,
+            "x86_64",
+            DockerHostOperatingSystem::Macos,
+            DockerHostArchitecture::Amd64,
+            false,
+        ),
+    ] {
+        let (mut provider, calls) = provider(discovery_answers(product, architecture));
+        provider.target =
+            DockerTarget::new_for_host_endpoint(product, "registered-host", endpoint).unwrap();
+        provider.mounted_engine = true;
+        let response = Provider::invoke(
+            &mut provider,
+            ProviderRequest {
+                operation_id: operation(),
+                idempotency_key: operation(),
+                intent_digest: Digest::of_text("discovery"),
+                payload: DockerFoundationRequest::Discover,
+            },
+        )
+        .unwrap();
+        let DockerFoundationResponse::Discovery(observed) = response.payload else {
+            panic!("discovery response");
+        };
+        assert_eq!(observed.target, provider.target);
+        assert_eq!(observed.runtime.host_os, expected_os);
+        assert_eq!(observed.runtime.host_architecture, expected_arch);
+        assert_eq!(observed.runtime.nvidia_gpu_support, gpu);
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        assert!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|call| call.starts_with(&strings(["--context", "default"])))
+        );
+    }
 }
 
 #[test]

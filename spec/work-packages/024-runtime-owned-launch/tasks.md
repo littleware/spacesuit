@@ -193,8 +193,23 @@ the reserved identity, image, requested source ref, RO/RW mounts and live/copy a
 Crossed scope, changed retained image and expired preparation are rejected.
 These checks do not perform engine effects or establish runtime readiness.
 
-Public dispatch, production execution, service checkpoints,
-retry/cancel settlement, provider launch/removal and abandoned launch-only cleanup remain.
+The resource execution function now composes discovery, input checks, source
+resolution, acknowledged input checkpoints and shared workspace creation. A
+deterministic test runs that function with actual Controller stores: rejecting
+the input checkpoint prevents creation, and reopening an accepted checkpoint
+resumes the same input identity. Mounted-engine discovery uses the registered
+host endpoint and observed engine architecture, including inside Linux.
+
+The service composition now calls shared input materialization, app-server
+startup and official project registration, then prepares the restricted Hub
+SSH route without a Desktop key. Input materialization uses the same journal
+acknowledgement boundary as resource effects. Service checkpoints retain exact
+endpoint/key metadata; the store test covers an interrupted backend/core save
+and rejects crossed keys. These are component results, not a running executor
+or proof that the full service sequence succeeds against Docker.
+
+Public dispatch, the server executor, full service execution and recovery,
+retry/cancel settlement, provider removal and abandoned launch-only cleanup remain.
 The state tests do not establish real provider readiness or runtime launch, and
 no installed rollout follows from them.
 

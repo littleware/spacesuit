@@ -2885,7 +2885,20 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     .unwrap();
     cleanup.track(&resources);
     provider
-        .materialize_launch_inputs(&resources, &[], vec![], vec![], None)
+        .materialize_launch_inputs(
+            &mut journal,
+            &resources,
+            &[],
+            spacesuit_provider_docker::DockerLaunchContent {
+                configuration_digest: Digest::of_text("fixture-configuration"),
+                source_digest: Digest::of_text("empty-fixture-inputs"),
+                files: vec![],
+                context: vec![],
+                requirements: None,
+            },
+            &mut operation_identity,
+            &mut clock,
+        )
         .unwrap();
 
     let identity_started = Instant::now();

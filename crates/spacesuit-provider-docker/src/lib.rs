@@ -58,5 +58,5 @@ pub use runtime_control::{
 };
 pub use tunnel::{
     REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests,
-    run_native_remote_client,
+    ensure_app_server_project, run_native_remote_client,
 };
