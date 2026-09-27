@@ -103,7 +103,12 @@ impl<'a> HeldDocker<'a> {
     }
 
     fn wait_entered(&self) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now()
+            + Duration::from_secs(if self.operation == "primary-start" {
+                180
+            } else {
+                5
+            });
         loop {
             if self.action("entered").process == (NativeProcessTermination::Exit { exit_code: 0 }) {
                 return;
@@ -420,6 +425,213 @@ fn assert_success(result: &SupervisedProcessOutcome) {
         NativeProcessTermination::Exit { exit_code: 0 },
         "fixture Docker command failed: {}",
         String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+// I01/I03: two synthetic SSH repositories, copied sources absent, and loss of
+// the real start response before the owner can checkpoint resource handles.
+// git.json describes the fixture-labelled bridge-only SSH server; keys are
+// disposable files git-key/known_hosts beside the descriptor. No host ports.
+#[test]
+#[ignore = "requires a disposable Controller, synthetic Git server and held-Docker helper"]
+fn live_controller_git_launch_recovers_started_compute_without_resetting_work() {
+    use spacesuit_core::{
+        environment::Platform,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+        runtime_control::{PreparedProjectPublication, RuntimeControllerQuota, RuntimeLaunchStage},
+    };
+    use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerResourceSet};
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct GitFixture {
+        container: String,
+        host: String,
+        commits: [String; 2],
+    }
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let root = std::path::Path::new(&fixture.engine_canary_source)
+        .parent()
+        .unwrap();
+    let git: GitFixture =
+        serde_json::from_slice(&std::fs::read(root.join("git.json")).unwrap()).unwrap();
+    let server = fixture.docker(
+        &[
+            "inspect",
+            "--format",
+            "{{index .Config.Labels \"io.github.littleware.spacesuit.fixture\"}}",
+            &git.container,
+        ],
+        None,
+    );
+    assert_success(&server);
+    assert_eq!(
+        String::from_utf8(server.stdout).unwrap().trim(),
+        fixture.installation_id
+    );
+    let copied = root.join("git-copy");
+    std::fs::write(&copied, b"captured-git-launch-input").unwrap();
+    let mut projects = Vec::new();
+    for (index, repo) in ["a", "b"].iter().enumerate() {
+        let project = if index == 0 {
+            fixture.installation_id.clone()
+        } else {
+            format!("{}-other", fixture.installation_id)
+        };
+        let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+            "schema_version":"1", "project":{"name":project},
+            "workspace":{"mode":"remote","repository":{"url":format!("ssh://developer@{}:2222/tmp/wp024-git/repo-{repo}",git.host),"ref":"branch:work"}},
+            "storage":{"workspace":if index == 0 {"container"} else {"volume"},"codex_home":"container"},
+            "authentication":{"hosts":{(git.host.clone()):{"private_key_file":root.join("git-key"),"known_hosts_file":root.join("known_hosts")}}},
+            "seed":{"files":[{"source":"git-copy","target":"/workspace/published"}]}
+        })).unwrap()).unwrap();
+        let prepared = prepare_projection_set(
+            compile_recorded_projection_manifest(
+                &configuration,
+                Digest::of_text("git-fixture-plan"),
+                configuration.configuration_digest(),
+            )
+            .unwrap(),
+            root,
+        )
+        .unwrap();
+        let captured = PreparedProjectPublication::capture(
+            Id::new(&fixture.installation_id).unwrap(),
+            &configuration,
+            fixture.base_image.clone(),
+            Platform::LinuxAmd64,
+            RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            },
+            &prepared,
+            None,
+        )
+        .unwrap();
+        projects.push((
+            project,
+            fixture.publish(&captured).definition_revision.unwrap(),
+        ));
+    }
+    for name in ["git-copy", "git-key", "known_hosts"] {
+        std::fs::remove_file(root.join(name)).unwrap();
+    }
+    for (index, (project, revision)) in projects.iter().enumerate() {
+        let held = HeldDocker::install(&fixture, "primary-start");
+        let DockerControllerAdminResponse::RuntimeLaunch {receipt: admitted} = fixture.admin(&json!({"kind":"launch-runtime","request":{
+            "contractVersion":"5.0.0","operation":"create-runtime-environment","runtimeId":fixture.installation_id,
+            "projectId":project,"definitionRevision":revision,"idempotencyKey":format!("git-create-{index}")
+        }})) else {panic!("expected Git launch admission")};
+        held.wait_entered();
+        let primary = fixture.docker(
+            &[
+                "ps",
+                "--no-trunc",
+                "--filter",
+                &format!("label=dev.spacesuit.owner={project}"),
+                "--filter",
+                &format!(
+                    "label=dev.spacesuit.environment={}",
+                    admitted.environment_id
+                ),
+                "--filter",
+                "label=dev.spacesuit.resource-kind=primary-container",
+                "--format",
+                "{{.ID}}",
+            ],
+            None,
+        );
+        assert_success(&primary);
+        let primary = String::from_utf8(primary.stdout).unwrap().trim().to_owned();
+        assert_eq!(primary.len(), 64);
+        let head = fixture.docker(
+            &[
+                "exec",
+                "--user",
+                "developer",
+                &primary,
+                "git",
+                "-C",
+                "/workspace",
+                "rev-parse",
+                "HEAD",
+            ],
+            None,
+        );
+        assert_success(&head);
+        assert_eq!(
+            String::from_utf8(head.stdout).unwrap().trim(),
+            git.commits[index]
+        );
+        // Kill only the disposable Controller while its Docker reply is held.
+        assert_success(&fixture.docker(&["kill", fixture.controller_id()], None));
+        assert_success(&fixture.docker(&["exec","--user","developer",&primary,"/bin/sh","-c",
+            "cd /workspace && printf 'retained-edit' > selected && printf 'untracked-work' > untracked"],None));
+        assert_success(&fixture.docker(&["start", fixture.controller_id()], None));
+        assert_success(&held.action("release"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let completed = loop {
+            let DockerControllerAdminResponse::RuntimeLaunch {receipt} = fixture.admin(&json!({"kind":"runtime-launch-status","request":{
+                "contractVersion":"5.0.0","operation":"observe-operation","runtimeId":fixture.installation_id,
+                "projectId":project,"operationId":admitted.operation_id,"idempotencyKey":format!("git-status-{index}")
+            }})) else {panic!("expected Git launch status")};
+            assert!(
+                receipt.reason.is_none(),
+                "recovered Git launch failed: {:?}",
+                receipt.reason
+            );
+            if receipt.stage == RuntimeLaunchStage::Completed {
+                break receipt;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Git recovery did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_success(&held.action("restore"));
+        assert_eq!(completed.environment_id, admitted.environment_id);
+        let resources: DockerResourceSet = serde_json::from_value(
+            fixture.backend_state()["environments"][completed.environment_id.as_str()]["resources"]
+                .clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            resources.compute_instance_id.as_ref().unwrap().as_str(),
+            primary
+        );
+        for (path, bytes) in [
+            ("selected", b"retained-edit".as_slice()),
+            ("untracked", b"untracked-work".as_slice()),
+            ("published", b"captured-git-launch-input".as_slice()),
+        ] {
+            let read = fixture.docker(
+                &["exec", &primary, "cat", &format!("/workspace/{path}")],
+                None,
+            );
+            assert_success(&read);
+            assert_eq!(read.stdout, bytes);
+        }
+        let projects = fixture.app_requests(
+            &resources,
+            &[("project/list", json!({"limit":100,"cursor":null}))],
+        );
+        assert_eq!(
+            projects[0]["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|p| p["roots"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|r| r["path"] == "/workspace")))
+                .count(),
+            1
+        );
+        delete_registered_environment(&fixture, &resources);
+    }
+    assert_eq!(
+        std::fs::read(&fixture.engine_canary_source).unwrap(),
+        fixture.installation_id.as_bytes()
     );
 }
 

@@ -466,6 +466,49 @@ impl DockerFoundationProvider {
             "definition":prepared.definition.configuration, "image":prepared.definition.image_identity,
             "workspace":checkpoint.workspace, "target":self.target().fingerprint(),
         })).map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        let start = execution
+            .effect_id("start-workspace")
+            .map_err(runtime_launch_effect_error)?;
+        let last_start = journal
+            .records()
+            .iter()
+            .rev()
+            .find_map(|record| match &record.event {
+                JournalEvent::Intent { operation_id, .. }
+                | JournalEvent::ProviderObserved { operation_id, .. }
+                | JournalEvent::Terminal { operation_id, .. }
+                    if operation_id == &start =>
+                {
+                    Some(&record.event)
+                }
+                _ => None,
+            });
+        if last_start.is_some_and(|event| !matches!(event, JournalEvent::Terminal { .. })) {
+            // Another mutation cannot be admitted while start is unsettled.
+            // Inspect original resources first, without repeating ensure.
+            let ensure = execution
+                .effect_id("ensure-workspace")
+                .map_err(runtime_launch_effect_error)?;
+            let resources = self
+                .inspect_prepared_runtime_workspace(
+                    &ProviderRequest {
+                        idempotency_key: Id::new(format!("{ensure}-key"))
+                            .map_err(runtime_launch_effect_error)?,
+                        operation_id: ensure,
+                        intent_digest: intent_digest.clone(),
+                        payload: prepared.request.clone(),
+                    },
+                    &checkpoint.workspace,
+                )
+                .map_err(|_| RuntimeLaunchReason::Uncertain)?;
+            settle_runtime_workspace_start(&start, &resources, journal, &mut timestamp)
+                .map_err(runtime_launch_effect_error)?;
+            if resources.running {
+                checkpoint = checkpoint.with_resources(resources);
+                commit(checkpoint.clone())?;
+                return Ok((prepared, checkpoint));
+            }
+        }
         let resources = crate::ensure_started_workspace(
             self,
             journal,
@@ -733,6 +776,80 @@ fn runtime_start_generation(execution: &RuntimeLaunchExecution, operation: &Id) 
 /// Settle only this launch's unfinished start after exact provider inspection.
 /// A live process is retained, and an absent process permits the next start;
 /// neither outcome recreates compute or rewrites the workspace.
+fn settle_runtime_workspace_start(
+    operation: &Id,
+    resources: &DockerResourceSet,
+    journal: &mut impl OperationJournal,
+    clock: &mut impl FnMut() -> String,
+) -> Result<(), HostControlError> {
+    use spacesuit_core::host_control::{ProviderDisposition, TerminalDisposition};
+    let mut observation = None;
+    let mut request = None;
+    for record in journal.records() {
+        match &record.event {
+            JournalEvent::Intent {
+                operation_id,
+                idempotency_key,
+                intent_digest,
+            } if operation_id == operation => {
+                request = Some(ProviderRequest {
+                    operation_id: operation.clone(),
+                    idempotency_key: idempotency_key.clone(),
+                    intent_digest: intent_digest.clone(),
+                    payload: (),
+                });
+                observation = None;
+            }
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition,
+                ..
+            } if operation_id == operation => observation = Some(*disposition),
+            _ => (),
+        }
+    }
+    let request = request.ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if resources.running && observation != Some(ProviderDisposition::Succeeded) {
+        let receipt = Digest::of_json(&serde_json::json!(resources))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        return crate::lifecycle::record_launch_effect(journal, request, clock, || {
+            Ok(((), receipt))
+        });
+    }
+    if observation.is_none() {
+        journal.append(
+            &clock(),
+            JournalEvent::ProviderObserved {
+                operation_id: operation.clone(),
+                disposition: if resources.running {
+                    ProviderDisposition::Succeeded
+                } else {
+                    ProviderDisposition::Failed
+                },
+                receipt_digest: resources
+                    .running
+                    .then(|| Digest::of_json(&serde_json::json!(resources)))
+                    .transpose()
+                    .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            },
+        )?;
+    }
+    journal.append(
+        &clock(),
+        JournalEvent::Terminal {
+            operation_id: operation.clone(),
+            disposition: if observation == Some(ProviderDisposition::Succeeded)
+                || (observation.is_none() && resources.running)
+            {
+                TerminalDisposition::Succeeded
+            } else {
+                TerminalDisposition::Failed
+            },
+        },
+    )?;
+    Ok(())
+}
+
 fn settle_runtime_app_server_start(
     execution: &RuntimeLaunchExecution,
     process: &AppServerProcess,

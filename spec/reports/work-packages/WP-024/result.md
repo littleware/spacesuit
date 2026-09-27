@@ -29,6 +29,41 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 real Git acquisition and lost-start recovery, tested against `667db48`
+plus this amendment: exact resource inspection now settles an interrupted
+primary start before a subsequent mutation. Published remote compute reuses
+its current workspace without rechecking the original clean Git tree or
+accessing retired container-local staging.
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_git_launch_recovers_started_compute_without_resetting_work -- --ignored --exact --nocapture`:
+  passes on Windows Docker (84.44 s), using Controller SHA-256
+  `7e7ccf23b1521f86bed3f725c6cbbd8538c5a501e1b85ed1069f98ded41ba5fd`.
+  Two synthetic SSH repositories select a nondefault branch. Captured key/input
+  source files are absent at launch. Actual Controller kill after successful
+  Docker start preserves compute, tracked/untracked edits, captured input and
+  the official app-server project for container-local and volume workspaces.
+- `published_remote_compute_recovery_observes_resources_without_git_or_staging`
+  passes (0.24 s), permitting only resource listing/inspection in both modes.
+- `cargo test --locked -p spacesuit-provider-docker --lib --test runtime_owned_launch --quiet`:
+  Windows provider 238 pass (7.15 s), one existing ignore; descriptor passes,
+  18 live tests remain opt-in. Linux provider/Controller 240/20 pass
+  (13.62/1.45 s), one existing provider ignore. Provider all-target/all-feature
+  Clippy passes on Windows/Linux (19.48/38.45 s). Formatting/diff and six focused
+  specification checks pass. The test-only hold helper compiles with warnings
+  denied; neither it nor the synthetic Git server is part of product images.
+- Initial fixture setup failures were corrected: key paths need a directory,
+  and the synthetic SSH server's authorized-keys file must be in a protected
+  directory. The failed Controller/workload and state volume were removed before
+  the clean passing run; no product authentication policy was weakened.
+- Fixture `wp024-test-fc00f08e58c94b98b1e1686d3bb2bb06`, both project scopes,
+  synthetic Git server, Controller/anonymous volume and exact temporary files
+  are removed. The server used 1 CPU/384 MiB, no host ports, only generated keys;
+  builds used the existing 2 CPU/4 GiB builder. No model/paid Actions call or
+  user environment/credential/registration change occurred.
+- I01 now has real Git and local-only Windows evidence; complete Hub enrollment
+  remains T005. I03 adds a real lost-start boundary; mid-clone and service-SSH
+  interruption remain unverified. No installed rollout is claimed.
+
 T004 ref-resolution recovery, tested against `94e05ac` plus this amendment:
 an interrupted temporary resolver previously blocked all subsequent attempts.
 The shared provider now observes its exact acquisition labels, immutable ID,
@@ -1805,9 +1840,9 @@ does not complete a case that also depends on runtime execution or migration.
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
-| I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
+| I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion faults, start settlement and lost file/context/policy/auth recovery pass; changed outputs remain untouched; no-Hub restart retains process/project. Remaining creation/SSH interruption boundaries remain |
+| I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kill after Docker start recovers the same compute and preserves tracked/untracked edits in container/volume workspaces. Mid-clone and service-SSH interruption boundaries remain. |
 | I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection, explicit observation, private registration and native absence checks keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |

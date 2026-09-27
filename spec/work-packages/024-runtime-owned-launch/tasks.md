@@ -401,6 +401,14 @@ The shared provider removes only that helper before repeating uncheckpointed
 lookup; committed plans remain pinned. HTTPS/SSH fault tests cover lost creation,
 failed inspection, interrupted removal and foreign-resource preservation.
 Interrupted cloning and service-SSH recovery still require qualification.
+Actual SSH acquisition now passes for two synthetic repositories after copied
+key/input sources are removed. Killing the Controller after Docker starts
+compute recovers the original start through read-only ownership inspection,
+then acknowledges it before later effects. Container-local and volume workspaces
+preserve their exact compute, tracked/untracked edits, captured input and official
+app-server project. Published remote reuse no longer inspects/reset-checks Git or
+touches retired staging. Exact environment/server/Controller cleanup passes.
+Mid-clone recovery, service SSH and the full Hub/client journey remain open.
 
 - Depends on: [T003]
 - Impacts:

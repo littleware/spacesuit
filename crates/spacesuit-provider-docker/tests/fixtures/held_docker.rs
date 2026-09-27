@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .get(3)
                     .and_then(|arg| arg.to_str())
                     .ok_or("hold command required")?;
-                if !matches!(command, "stop" | "inspect" | "ls") {
+                if !matches!(command, "stop" | "inspect" | "ls" | "primary-start") {
                     return Err("unsupported hold command".into());
                 }
                 fs::write(COMMAND, command)?;
@@ -107,7 +107,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .write_all(b"s")?;
     }
     let command = fs::read_to_string(COMMAND)?;
-    if args.iter().any(|arg| arg == command.as_str()) {
+    let mut completed_start = false;
+    if command == "primary-start" && args.windows(2).any(|pair| pair == ["container", "start"]) {
+        let kind = Command::new(REAL)
+            .args(args.iter().take(2))
+            .args([
+                "container",
+                "inspect",
+                "--format",
+                "{{index .Config.Labels \"dev.spacesuit.resource-kind\"}}",
+            ])
+            .arg(args.last().ok_or("start target missing")?)
+            .output()?;
+        if kind.status.success() && kind.stdout == b"primary-container\n" {
+            let status = Command::new(REAL).args(&args).status()?;
+            if !status.success() {
+                std::process::exit(status.code().unwrap_or(1));
+            }
+            completed_start = true;
+        }
+    }
+    if completed_start || args.iter().any(|arg| arg == command.as_str()) {
         let caller = calling_thread()?;
         let stepped = || fs::read_to_string(STEP).is_ok_and(|allowed| allowed == caller);
         if !stepped() {
@@ -120,6 +140,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
+    }
+    if completed_start {
+        return Ok(());
     }
     std::process::exit(Command::new(REAL).args(args).status()?.code().unwrap_or(1));
 }

@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_git_launch_recovers_started_compute_without_resetting_work
+  - crates/spacesuit-provider-docker/src/provider.rs::tests::published_remote_compute_recovery_observes_resources_without_git_or_staging
   - crates/spacesuit-provider-docker/src/provider.rs::tests::resolver_recovery_reclaims_only_exact_uncheckpointed_helpers
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_storage_modes_preserve_only_owned_volumes_after_external_removal
   - crates/spacesuit-provider-docker/src/provider.rs::tests::runtime_removal_recovers_each_physical_deletion_boundary
@@ -221,6 +223,19 @@ instructions and rejects incomplete or changed generated output without writing
 files or the Git index. Copied-auth recovery compares only the selected file;
 different bytes or a failed comparison preserve the pending journal. Once a copy
 has completed, reopening performs no credential comparison or publication.
+The live Git recovery case uses two synthetic SSH repositories on a labelled,
+bridge-only fixture server with no published host port. It publishes copied
+keys/input, deletes their host source files, and checks the selected branch's
+exact HEAD through actual Controller launch. For container-local and volume
+workspaces, the test holds the successful primary-start reply, kills the real
+Controller, edits a tracked file and adds an untracked file, then reopens.
+Inspection settles the original start before later effects. The same compute,
+both edits, captured input and official app-server project survive. Controller
+deletion removes each environment; both project definitions remain. A recording
+engine also proves published remote reuse performs only resource observations,
+with no Git inspection or staging access in either storage mode. Remaining
+mid-clone and service-SSH faults are still separate unverified boundaries.
+
 Ref-resolution recovery separately reopens the provider against retained HTTPS
 and SSH helper observations. Lost creation, failed inspection and both sides of
 helper removal preserve the original acquisition identity; exact helpers are

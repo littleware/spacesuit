@@ -1982,6 +1982,57 @@ impl DockerFoundationProvider {
         self.workspace_checkpoint = Some(plan);
     }
 
+    /// Recover resource handles from a launch whose start reply was lost. This
+    /// inspects the checkpoint's exact prepared intent without acquisition,
+    /// creation, restart-policy repair, or any other provider mutation.
+    pub(crate) fn inspect_prepared_runtime_workspace(
+        &mut self,
+        request: &ProviderRequest<EnsureWorkspaceRequest>,
+        workspace: &WorkspacePlan,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        let metadata = RequestMetadata {
+            operation_id: request.operation_id.clone(),
+            idempotency_key: request.idempotency_key.clone(),
+            intent_digest: request.intent_digest.clone(),
+        };
+        let workspace_id = Id::new(workspace.workspace_id()).map_err(|_| provider_contract())?;
+        let plan_digest = digest_json(workspace)?;
+        let mut expected = match workspace.creation() {
+            ResolvedWorkspaceCreation::Remote {
+                resolved_ref,
+                ref_source,
+                ..
+            } => {
+                let resolution = RemoteRefResolution::new(
+                    resolved_ref.selected().clone(),
+                    resolved_ref.commit(),
+                    *ref_source,
+                )
+                .map_err(|_| provider_contract())?;
+                ExpectedWorkspace::new_remote(
+                    &self.target,
+                    &metadata,
+                    &request.payload,
+                    workspace_id,
+                    plan_digest,
+                    resolution,
+                )?
+            }
+            ResolvedWorkspaceCreation::LocalOnly { .. } => ExpectedWorkspace::new(
+                &self.target,
+                &metadata,
+                &request.payload,
+                workspace_id,
+                plan_digest,
+            )?,
+        };
+        if self.select_environment_container_name(&mut expected, None)? != Some(true) {
+            return Err(uncertain());
+        }
+        self.observe_expected(&expected, false)
+            .map_err(observation_failure)
+    }
+
     /// Bind one opaque HTTPS token to one exact workspace credential handle
     /// and host. The derived authorization header remains out of argv, logs,
     /// labels, receipts, and the primary environment.
@@ -5648,12 +5699,9 @@ done
                     if !expected.strong_network_control() {
                         self.ensure_primary_restart_policy(&expected, &resources)?;
                     }
-                    if self.workspace_checkpoint.is_some()
-                        && let Some(remote) = &remote
-                        && !self.remote_workspace_matches(&expected, remote)?
-                    {
-                        return Err(uncertain());
-                    }
+                    // Owned primary compute is published only after acquisition.
+                    // Reuse preserves its current checkout, including later edits;
+                    // container-local staging may already have been removed.
                     resources.pending_storage_predecessor =
                         storage_retirement_source(request.prior_resources.as_deref(), &resources);
                     return Handled::success(DockerFoundationResponse::Workspace(Box::new(
@@ -20068,6 +20116,96 @@ mod tests {
                 assert_eq!(state.resolutions, 1);
                 assert_eq!(state.removals.len(), if ssh { 2 } else { 1 });
             }
+        }
+    }
+
+    #[test]
+    fn published_remote_compute_recovery_observes_resources_without_git_or_staging() {
+        use spacesuit_core::configuration::{StorageConfiguration, StorageMode};
+        for mode in [StorageMode::Container, StorageMode::Volume] {
+            let plan = remote_plan();
+            let intent = RemoteWorkspaceIntent::new(
+                "workspace-1",
+                GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git")
+                    .unwrap(),
+                None,
+                None,
+                false,
+                false,
+            )
+            .unwrap();
+            let request = ensure_request(PreparedWorkspace::Remote(intent)).with_storage(
+                StorageConfiguration {
+                    workspace: mode,
+                    codex_home: mode,
+                },
+            );
+            let metadata = metadata();
+            let expected = ExpectedWorkspace::new_remote(
+                &target(),
+                &metadata,
+                &request,
+                Id::new("workspace-1").unwrap(),
+                super::digest_json(&plan).unwrap(),
+                parse_default_remote_resolution(
+                    b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n",
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let (_, volume, codex, container, network) = recorded_resources();
+            let mut volume: serde_json::Value = serde_json::from_slice(&volume).unwrap();
+            let mut codex: serde_json::Value = serde_json::from_slice(&codex).unwrap();
+            let mut container: serde_json::Value = serde_json::from_slice(&container).unwrap();
+            let mut network: serde_json::Value = serde_json::from_slice(&network).unwrap();
+            volume["Labels"] = json!(expected.volume_labels);
+            codex["Labels"] = json!(expected.codex_session_volume_labels);
+            container["Config"]["Labels"] = json!(expected.container_labels);
+            container["HostConfig"]["RestartPolicy"]["Name"] = json!("unless-stopped");
+            network["Labels"] = json!(expected.network.as_ref().unwrap().labels);
+            if mode == StorageMode::Container {
+                container["Mounts"] = json!([]);
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(CleanupRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output: serde_json::to_vec(&volume).unwrap(),
+                    codex_session_volume_output: serde_json::to_vec(&codex).unwrap(),
+                    container_output: serde_json::to_vec(&container).unwrap(),
+                    network_output: serde_json::to_vec(&network).unwrap(),
+                    volume_present: mode == StorageMode::Volume,
+                    container_present: true,
+                    network_present: true,
+                }),
+            );
+            let inspected = provider
+                .inspect_prepared_runtime_workspace(
+                    &ProviderRequest {
+                        operation_id: metadata.operation_id.clone(),
+                        idempotency_key: metadata.idempotency_key.clone(),
+                        intent_digest: metadata.intent_digest.clone(),
+                        payload: request.clone(),
+                    },
+                    &plan,
+                )
+                .unwrap();
+            assert!(inspected.running);
+            provider.retain_workspace_checkpoint(plan);
+            let reused = provider.ensure_workspace(&metadata, request).unwrap();
+            assert_eq!(reused.status, ProviderStatus::Succeeded);
+            let DockerFoundationResponse::Workspace(reused) = reused.payload else {
+                panic!("workspace required")
+            };
+            assert_eq!(*reused, inspected);
+            assert!(calls.lock().unwrap().iter().all(|call| matches!(
+                call.get(2).map(String::as_str),
+                Some("container" | "volume" | "network")
+            ) && matches!(
+                call.get(3).map(String::as_str),
+                Some("ls" | "inspect")
+            )));
         }
     }
 
