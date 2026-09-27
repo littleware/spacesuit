@@ -2987,7 +2987,7 @@ fn activate_for_project_with_configuration(
                 .expect("the project activation always binds Dev Containers attach identity")
         ))?,
     }))?;
-    let (mut resources, network_services, network_admission) =
+    let (compute, network_services, network_admission) =
         if let Some((plans, services)) = network_setup {
             let observed_at = NetworkTimestamp::new(Timestamp::now().to_string())?;
             let admission_nonce_digest = Digest::of_json(&json!({
@@ -3099,17 +3099,22 @@ fn activate_for_project_with_configuration(
                 checkpoint_failure(&networked.resources)?;
                 return Err(HostControlError::partial_state().into());
             }
-            (networked.resources, Some(services), Some(admission))
+            (
+                spacesuit_provider_docker::DockerLaunchCompute::AdmittedStrong(Box::new(
+                    networked.resources,
+                )),
+                Some(services),
+                Some(admission),
+            )
         } else {
-            let resources = spacesuit_provider_docker::ensure_started_workspace(
-                &mut provider,
-                &mut journal,
-                ensure,
-                ensure_intent,
-                &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
-                &mut current_timestamp,
-            )?;
-            (resources, None, None)
+            (
+                spacesuit_provider_docker::DockerLaunchCompute::Unrestricted {
+                    request: Box::new(ensure),
+                    intent_digest: ensure_intent,
+                },
+                None,
+                None,
+            )
         };
     let launch_history = prior_operation_record.as_ref().map(|prior| {
         spacesuit_provider_docker::DockerLaunchHistory {
@@ -3119,10 +3124,13 @@ fn activate_for_project_with_configuration(
             files: prior.projection_files.clone(),
         }
     });
-    let projection_files = spacesuit_provider_docker::reconcile_launch_content(
+    let spacesuit_provider_docker::DockerLaunchWorkspace {
+        mut resources,
+        files: projection_files,
+    } = spacesuit_provider_docker::realize_launch_workspace(
         &mut provider,
         &mut journal,
-        &resources,
+        compute,
         launch_history.as_ref(),
         spacesuit_provider_docker::DockerLaunchContent {
             configuration_digest: configuration.configuration_digest().clone(),
@@ -3131,7 +3139,7 @@ fn activate_for_project_with_configuration(
             context: context_injection,
             requirements: managed_codex_requirements,
         },
-        |runtime, process| -> Result<(), CommandError> {
+        |resources, runtime, process| -> Result<(), CommandError> {
             let prior = prior_operation_record
                 .as_mut()
                 .ok_or_else(HostControlError::provider_contract_mismatch)?;

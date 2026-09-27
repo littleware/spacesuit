@@ -46,6 +46,74 @@ pub struct DockerLaunchHistory {
     pub files: Vec<DockerProjectionFileRecord>,
 }
 
+/// Network enforcement is selected before the common content phase. Strong
+/// admission and its heartbeat remain owned by the native caller.
+pub enum DockerLaunchCompute {
+    Unrestricted {
+        request: Box<EnsureWorkspaceRequest>,
+        intent_digest: Digest,
+    },
+    AdmittedStrong(Box<DockerResourceSet>),
+}
+
+pub struct DockerLaunchWorkspace {
+    pub resources: DockerResourceSet,
+    pub files: Vec<DockerProjectionFileRecord>,
+}
+
+/// Realize prepared workspace inputs without consulting a client filesystem or
+/// store. Both callers use this sequence; their owner commits the returned state.
+/// The strong adapter must keep its admission authority alive throughout this call.
+#[allow(clippy::too_many_arguments)]
+pub fn realize_launch_workspace<E: From<HostControlError>>(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    compute: DockerLaunchCompute,
+    prior: Option<&DockerLaunchHistory>,
+    content: DockerLaunchContent,
+    mut commit_service: impl FnMut(
+        &DockerResourceSet,
+        &CodexRuntimeIdentity,
+        &AppServerProcess,
+    ) -> Result<(), E>,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<DockerLaunchWorkspace, E> {
+    let resources = match compute {
+        DockerLaunchCompute::Unrestricted {
+            request,
+            intent_digest,
+        } => ensure_started_workspace(
+            provider,
+            journal,
+            *request,
+            intent_digest,
+            operation_identity,
+            clock,
+        )?,
+        DockerLaunchCompute::AdmittedStrong(resources) => {
+            if !resources.running
+                || resources.network_access != DockerNetworkAccess::Isolated
+                || resources.target_fingerprint != *provider.target().fingerprint()
+            {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            *resources
+        }
+    };
+    let files = reconcile_launch_content(
+        provider,
+        journal,
+        &resources,
+        prior,
+        content,
+        |runtime, process| commit_service(&resources, runtime, process),
+        operation_identity,
+        clock,
+    )?;
+    Ok(DockerLaunchWorkspace { resources, files })
+}
+
 /// Preserve a running service unless its captured inputs changed on the same
 /// compute. The caller must durably accept a discovered service before it stops;
 /// a failed state commit prevents both stop and input publication.

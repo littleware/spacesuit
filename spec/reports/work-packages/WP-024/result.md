@@ -1,6 +1,6 @@
 # WP-024 implementation and verification result
 
-Status: in progress. T001 passed; T002 is underway. No runtime launch case is
+Status: in progress. T001 and T002 passed; T003 is next. No runtime launch case is
 claimed complete. No installed runtime, user environment, real credential or
 registration has been changed by this implementation work.
 
@@ -143,6 +143,25 @@ registration has been changed by this implementation work.
   Exact owner `wp006-smoke-1790470193690` had no remaining containers, volumes,
   networks or temporary directory. No real credentials or registration were used.
   Controller placement and the full WP-024 cases remain pending.
+
+- T002 prepared-workspace composition, tested as amendments to `6a1a18c`:
+  `realize_launch_workspace` now owns creation/start followed by captured-input
+  reconciliation. Native strong admission stays in its existing adapter with
+  its heartbeat lifetime preserved; state commits stay with the caller.
+  Provider library: 194 passed/1 ignored; full CLI: 159 passed/4 ignored, plus
+  8 setup tests; core network: 19 passed. Provider/CLI all-target/all-feature
+  Clippy with warnings denied, formatting and diff checks passed.
+  The WP-005 live command/image recorded above passed (43.67 s). Its added canary
+  used public `seed.files` configuration, removed the source before realization,
+  then verified the in-container file bytes, digest and permissions record.
+  Existing real stop/restart, process-control and exact cleanup assertions passed.
+  Two fixture mistakes (internal configuration format and an output count that
+  omitted generated Codex config) were corrected; neither changed production
+  behavior. Exact owners `wp005-smoke-1790471293603`, `wp005-smoke-1790471401458`
+  and successful `wp005-smoke-1790471495905` have no remaining Docker resources
+  or temporary directories. No real account or Hub/Desktop entry was used.
+  T002's existing-placement extraction is complete; full I02 equivalence still
+  requires the Controller consumer in T004/T005.
 
 ## Required case ledger
 

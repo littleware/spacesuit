@@ -14,8 +14,8 @@ plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
 The owner authorized full implementation and testing of PR #165 on 2026-09-26.
 T001 is complete: acceptance and contract activation are recorded, and the
 trusted full bootstrap passed on `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`
-(exit 0, 345355 ms). Production implementation is eligible. T002 is in
-progress; T003-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
+(exit 0, 345355 ms). T002's native extraction and regression checks are complete;
+T003-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
 reviewable commit with its relevant tests. Design evidence does not check off
 implemented behavior.
 
@@ -71,8 +71,13 @@ Changed-input service reconciliation, Docker state construction and compute/sess
 reuse decisions now also live in the shared provider. The live service regression
 proves that failed state persistence prevents stop and publication, while unchanged
 inputs preserve the running process. Provider, CLI and network regressions pass.
-Complete launch composition and local/Controller equivalence remain pending;
-this is not T002 completion.
+The shared prepared-workspace entry point now composes creation/start and input
+materialization, accepting native-admitted strong resources through the existing
+network adapter. A real Docker test captures a canary, removes its host source,
+and verifies the published bytes plus existing stop/restart/cleanup behavior.
+This completes T002's native extraction and effect regression checks. Controller
+placement and the full two-caller I02 comparison remain T004/T005 evidence;
+they cannot run before those consumers exist and are not claimed passed here.
 
 - Depends on: [T001]
 - Impacts:

@@ -681,6 +681,15 @@ fn native_storage_replacement_requires_fresh_network_admission() {
 #[test]
 #[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_foundation_preserves_the_local_workspace() {
+    use spacesuit_core::{
+        configuration::ConfigurationDocument,
+        host_control::HostControlError,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+    };
+    use spacesuit_provider_docker::{
+        DockerLaunchCompute, DockerLaunchContent, realize_launch_workspace,
+    };
+
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
     let image = ContainerImage::new(
@@ -721,28 +730,79 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         }
         _ => panic!("provider did not return Docker discovery"),
     }
-    // TC-INT-HOST-CONTROL-001 I02: exercise the same prepared resource phase
-    // that native launch and the runtime-owned executor share.
-    let started = spacesuit_provider_docker::ensure_started_workspace(
+    // TC-INT-HOST-CONTROL-001 I02: native launch and the runtime executor consume
+    // the same captured content even after its host source is unavailable.
+    let source = journal_directory.join("launch-input.txt");
+    fs::write(&source, b"prepared-launch-canary\n").unwrap();
+    let configuration = json!({
+        "schema_version": "1",
+        "project": {"name": owner.as_str()},
+        "workspace": {"mode": "local-only"},
+        "seed": {"files": [{
+            "source": "launch-input.txt",
+            "target": "/workspace/wp024-prepared.txt",
+            "permissions": "0644"
+        }]}
+    });
+    let configuration =
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&configuration).unwrap())
+            .unwrap();
+    let manifest = compile_recorded_projection_manifest(
+        &configuration,
+        Digest::of_text("fixture-plan"),
+        configuration.configuration_digest(),
+    )
+    .unwrap();
+    let prepared = prepare_projection_set(manifest, &journal_directory).unwrap();
+    fs::remove_file(&source).unwrap();
+    let launched = realize_launch_workspace::<HostControlError>(
         &mut provider,
         &mut journal,
-        EnsureWorkspaceRequest::new(
-            owner.clone(),
-            environment.clone(),
-            nonce.clone(),
-            image.clone(),
-            "developer",
-            PreparedWorkspace::Local(plan.clone()),
-        )
-        .unwrap()
-        .with_unrestricted_network(),
-        Digest::of_text("ensure-workspace"),
+        DockerLaunchCompute::Unrestricted {
+            request: Box::new(
+                EnsureWorkspaceRequest::new(
+                    owner.clone(),
+                    environment.clone(),
+                    nonce.clone(),
+                    image.clone(),
+                    "developer",
+                    PreparedWorkspace::Local(plan.clone()),
+                )
+                .unwrap()
+                .with_unrestricted_network(),
+            ),
+            intent_digest: Digest::of_text("ensure-workspace"),
+        },
+        None,
+        DockerLaunchContent {
+            configuration_digest: configuration.configuration_digest().clone(),
+            source_digest: Digest::of_text("prepared-launch-canary"),
+            files: prepared.files,
+            context: prepared.context_injection,
+            requirements: prepared.managed_codex_requirements,
+        },
+        |_, _, _| panic!("a fresh workspace has no prior service to commit"),
         &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
         &mut || TIMESTAMP.to_owned(),
     )
     .unwrap();
+    assert!(launched.files.iter().any(|file| {
+        file.target_path == "/workspace/wp024-prepared.txt"
+            && file.integrity_digest == Digest::of_bytes(b"prepared-launch-canary\n")
+            && file.permissions == 0o644
+    }));
+    let started = launched.resources;
     cleanup.track(&started);
     assert!(started.running);
+    let projected = exec(
+        &mut provider,
+        &mut journal,
+        "exec-prepared-input",
+        started.clone(),
+        ["cat", "/workspace/wp024-prepared.txt"],
+    );
+    assert_eq!(projected.exit_code, Some(0));
+    assert_eq!(projected.stdout, b"prepared-launch-canary\n");
 
     let branch = exec(
         &mut provider,
