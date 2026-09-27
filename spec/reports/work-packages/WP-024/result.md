@@ -1,6 +1,6 @@
 # WP-024 implementation and verification result
 
-Status: in progress. T001 and T002 passed; T003 is next. No runtime launch case is
+Status: in progress. T001 and T002 passed; T003 is underway. No runtime launch case is
 claimed complete. No installed runtime, user environment, real credential or
 registration has been changed by this implementation work.
 
@@ -162,6 +162,17 @@ registration has been changed by this implementation work.
   or temporary directories. No real account or Hub/Desktop entry was used.
   T002's existing-placement extraction is complete; full I02 equivalence still
   requires the Controller consumer in T004/T005.
+
+- T003 registration preference, tested as amendments to `c2aaea9`: public parsing
+  now preserves `project.registration.autoUpdate` in the internal normalized
+  document and exposes a typed accessor. Absence/empty registration defaults true;
+  explicit false remains false, without enabling Radio or authentication.
+  `cargo test --locked -p spacesuit-core --test runtime_launch_contract`: 2 passed.
+  `cargo test --locked -p spacesuit-core --lib`: 269 passed.
+  `cargo clippy --locked -p spacesuit-core --all-targets --all-features -- -D warnings`,
+  formatting and focused schema/trace/code-linkage/task/front-door checks passed.
+  These are C01 registration assertions only; auth modes/adoption, publication and
+  Controller execution remain unverified. No runtime resources were used.
 
 ## Required case ledger
 

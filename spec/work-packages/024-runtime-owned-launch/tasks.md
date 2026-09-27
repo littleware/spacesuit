@@ -15,7 +15,7 @@ The owner authorized full implementation and testing of PR #165 on 2026-09-26.
 T001 is complete: acceptance and contract activation are recorded, and the
 trusted full bootstrap passed on `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`
 (exit 0, 345355 ms). T002's native extraction and regression checks are complete;
-T003-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
+T003 is in progress; T004-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
 reviewable commit with its relevant tests. Design evidence does not check off
 implemented behavior.
 
@@ -97,6 +97,12 @@ they cannot run before those consumers exist and are not claimed passed here.
 Coverage: R04,R05,R07,R08,R11; SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH; IFC-BACKEND-DOCKER-PROVIDER-001; cases I02,I07,I08,C11,C12.
 
 ### T003 - Publish runtime-owned project inputs
+
+Progress: the default-on registration preference now survives public parsing and
+internal normalization, with a typed consumer accessor. The first two C01 tests
+in `runtime_launch_contract` check defaults, explicit false, invalid types and
+unchanged Radio/auth enablement. Publication, commands and live/copy delivery
+remain pending; parsing alone does not establish remote launch capability.
 
 - Depends on: [T002]
 - Impacts:

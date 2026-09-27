@@ -2385,7 +2385,14 @@
           "additionalProperties": false,
           "required": ["id"],
           "properties": {
-            "id": { "$ref": "#/$defs/NonEmpty" }
+            "id": { "$ref": "#/$defs/NonEmpty" },
+            "registration": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "autoUpdate": { "type": "boolean", "default": true }
+              }
+            }
           }
         },
         "backend": { "$ref": "#/$defs/BackendConfiguration" },

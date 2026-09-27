@@ -353,6 +353,16 @@ impl ConfigurationDocument {
             .expect("validated configuration has a project name")
     }
 
+    /// Whether a managed native launch replaces the published project definition.
+    /// This preference does not enable runtime management or credential export.
+    #[must_use]
+    pub fn project_registration_auto_update(&self) -> bool {
+        self.resolved_value
+            .pointer("/project/registration/autoUpdate")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
     /// Exact upstream `config.toml`-shaped settings selected for Codex.
     #[must_use]
     pub fn codex_configuration(&self) -> Option<&serde_json::Map<String, Value>> {

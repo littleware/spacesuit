@@ -48,7 +48,12 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
     }
     let mut expanded = json!({
         "schemaVersion": "1",
-        "project": {"id": project_id},
+        "project": {
+            "id": project_id,
+            "registration": {
+                "autoUpdate": optional_bool(value, "/project/registration/autoUpdate").unwrap_or(true)
+            }
+        },
         "backend": {
             "kind": "docker",
             "target": {"kind": "host-selected"}

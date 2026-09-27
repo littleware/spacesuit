@@ -12,15 +12,19 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_registration_defaults_true_without_enabling_runtime_or_authentication
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_registration_rejects_wrong_types_and_undeclared_authority
 - crates/spacesuit-core/src/backend/facade.rs::tests::recorded_operation_preserves_durable_provider_outcomes
 - crates/spacesuit-core/src/backend/facade.rs::tests::recorded_operation_retains_uncertainty_without_repeating_effects
 ---
 
 # Contract tests
 
-Planned complete target: `crates/spacesuit-core/tests/runtime_launch_contract.rs`.
-The linked core facade tests cover only C08's shared journal boundary during
-T002 extraction; C08 as a whole and the remaining cases remain unverified.
+The target `crates/spacesuit-core/tests/runtime_launch_contract.rs` currently
+covers C01's registration preference parsing, defaults and authority boundary.
+Its auth-mode/adoption assertions and the other contract cases remain pending.
+The linked core facade tests cover C08's shared journal boundary during T002
+extraction; C01/C08 as a whole and the remaining cases remain unverified.
 Add further `automated_by` paths only when the actual tests exist and name this ID.
 Use deterministic IDs/clock, an isolated temporary store, two projects, a
 recording backend and synthetic credential canaries. No Docker/account access.
