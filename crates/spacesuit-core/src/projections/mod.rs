@@ -6,6 +6,8 @@ mod kubeconfig;
 mod prepare;
 mod source;
 
+pub(crate) use compile::runtime_projection_contract;
+
 pub use compile::{
     compile_projection_manifest, compile_recorded_projection_manifest,
     configured_authentication_intent, projection_target_claims,

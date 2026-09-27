@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    RuntimeController,
+    PreparedProjectDefinition, RuntimeController,
     store::{DurableControllerState, ensure_directory, is_link_or_reparse, sync_directory},
 };
 
@@ -220,11 +220,60 @@ pub struct AbortPublicationRequest {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum CommitPublicationOperation {
+    #[serde(rename = "commit-project-publication")]
+    Commit,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PublicationMode {
+    PublishLatest,
+    LaunchOnly,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitPublicationRequest {
+    pub contract_version: String,
+    pub operation: CommitPublicationOperation,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub publication_id: Id,
+    pub idempotency_key: Id,
+    #[serde(deserialize_with = "required_revision")]
+    pub expected_revision: Option<u64>,
+    pub mode: PublicationMode,
+    pub definition_object_id: Id,
+}
+
+impl CommitPublicationRequest {
+    fn validate(&self) -> Result<(), HostControlError> {
+        validate_scope(&self.contract_version, &self.runtime_id, &self.project_id)?;
+        for id in [
+            &self.publication_id,
+            &self.idempotency_key,
+            &self.definition_object_id,
+        ] {
+            validate_id(id)?;
+        }
+        if self
+            .expected_revision
+            .is_some_and(|revision| !(1..=MAX_REVISION).contains(&revision))
+        {
+            return Err(invalid("publication revision is invalid"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PublicationOutcome {
     Staged,
     Written,
     Aborted,
+    Committed,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -243,6 +292,8 @@ pub struct PublicationReceipt {
     pub publication_id: Id,
     pub idempotency_key: Id,
     pub outcome: PublicationOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_revision: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -251,6 +302,21 @@ enum UploadState {
     Staged,
     Aborting,
     Aborted,
+    Committed,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredCommit {
+    request: CommitPublicationRequest,
+    revision: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct StoredProjectDefinition {
+    publication_id: Id,
+    revision: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -260,6 +326,8 @@ pub(super) struct StoredPublication {
     state: UploadState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     abort_key: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<StoredCommit>,
 }
 
 pub(super) fn validate_publications(
@@ -273,7 +341,11 @@ pub(super) fn validate_publications(
         publication.request.validate()?;
         if publication.request.runtime_id != state.runtime_id
             || !keys.insert(&publication.request.idempotency_key)
-            || (publication.state == UploadState::Staged) == publication.abort_key.is_some()
+            || matches!(
+                publication.state,
+                UploadState::Aborting | UploadState::Aborted
+            ) != publication.abort_key.is_some()
+            || (publication.state == UploadState::Committed) != publication.commit.is_some()
         {
             return Err(invalid(
                 "publication ownership or operation identity differs",
@@ -283,6 +355,22 @@ pub(super) fn validate_publications(
             validate_id(key)?;
             if !keys.insert(key) {
                 return Err(invalid("publication operation key is reused"));
+            }
+        }
+        if let Some(commit) = &publication.commit {
+            commit.request.validate()?;
+            if !keys.insert(&commit.request.idempotency_key)
+                || &commit.request.publication_id != id
+                || commit.request.runtime_id != state.runtime_id
+                || commit.request.project_id != publication.request.project_id
+                || commit.request.expected_revision != publication.request.expected_revision
+                || !(1..=MAX_REVISION).contains(&commit.revision)
+                || !publication.request.objects.iter().any(|object| {
+                    object.object_id == commit.request.definition_object_id
+                        && object.kind == PublicationObjectKind::Definition
+                })
+            {
+                return Err(invalid("publication commit identity is invalid"));
             }
         }
         if publication.state != UploadState::Aborted {
@@ -298,6 +386,24 @@ pub(super) fn validate_publications(
             bytes = bytes
                 .checked_add(publication.request.declared_bytes)
                 .ok_or_else(|| invalid("publication quota overflow"))?;
+        }
+    }
+    if state.projects.len() > 64 {
+        return Err(invalid("registered project quota exceeded"));
+    }
+    for (project, definition) in &state.projects {
+        validate_id(project)?;
+        let publication = state
+            .publications
+            .get(&definition.publication_id)
+            .ok_or_else(|| invalid("registered definition is missing"))?;
+        if &publication.request.project_id != project
+            || publication
+                .commit
+                .as_ref()
+                .is_none_or(|commit| commit.revision != definition.revision)
+        {
+            return Err(invalid("registered definition scope differs"));
         }
     }
     if keys.iter().any(|key| {
@@ -317,6 +423,195 @@ pub(super) fn validate_publications(
 }
 
 impl RuntimeController {
+    /// Commit only after every declared object is durable and the typed input
+    /// closure is valid. The existing state replacement publishes the pointer
+    /// and its idempotent receipt together; no running environment is edited.
+    pub fn commit_project_publication(
+        &mut self,
+        request: &CommitPublicationRequest,
+    ) -> Result<PublicationReceipt, HostControlError> {
+        request.validate()?;
+        let publication = self.publication(
+            &request.runtime_id,
+            &request.project_id,
+            &request.publication_id,
+        )?;
+        if let Some(commit) = &publication.commit {
+            if &commit.request != request {
+                return Err(invalid(
+                    "publication commit conflicts with its retained operation",
+                ));
+            }
+            return Ok(publication.receipt(
+                request.publication_id.clone(),
+                PublicationOutcome::Committed,
+                request.idempotency_key.clone(),
+            ));
+        }
+        if publication.state != UploadState::Staged
+            || request.expected_revision != publication.request.expected_revision
+        {
+            return Err(invalid(
+                "publication commit does not match its staged operation",
+            ));
+        }
+        if let Some(error) = self
+            .publication_recovery_failures
+            .get(&request.publication_id)
+        {
+            return Err(error.clone());
+        }
+        let definition =
+            self.read_prepared_definition(&request.publication_id, &request.definition_object_id)?;
+        let current = self.state.projects.get(&request.project_id);
+        let current_revision = current.map(|current| current.revision);
+        let identical = if let Some(current) = current {
+            let old = &self.state.publications[&current.publication_id];
+            let old_commit = old.commit.as_ref().expect("validated committed definition");
+            // An unavailable prior input prevents claiming an identical retry,
+            // but must not prevent an explicit CAS replacement from repairing
+            // the registration with a complete new publication.
+            self.read_prepared_definition(
+                &current.publication_id,
+                &old_commit.request.definition_object_id,
+            )
+            .and_then(|old_definition| {
+                Ok(equivalent_definition(&definition, &old_definition)?
+                    && equivalent_objects(
+                        self.store.root(),
+                        &request.publication_id,
+                        publication,
+                        &current.publication_id,
+                        old,
+                    )?)
+            })
+            .unwrap_or(false)
+        } else {
+            false
+        };
+        if !identical && current_revision != request.expected_revision {
+            return Err(invalid(
+                "project definition conflict: published revision changed",
+            ));
+        }
+        let revision = if identical {
+            current_revision.expect("identical published definition")
+        } else {
+            self.state
+                .publications
+                .values()
+                .filter(|publication| publication.request.project_id == request.project_id)
+                .filter_map(|publication| publication.commit.as_ref().map(|commit| commit.revision))
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .filter(|revision| *revision <= MAX_REVISION)
+                .ok_or_else(|| invalid("project definition revision exhausted"))?
+        };
+        let mut next = self.state.clone();
+        let committed = next
+            .publications
+            .get_mut(&request.publication_id)
+            .expect("publication checked");
+        committed.state = UploadState::Committed;
+        committed.commit = Some(StoredCommit {
+            request: request.clone(),
+            revision,
+        });
+        let receipt = committed.receipt(
+            request.publication_id.clone(),
+            PublicationOutcome::Committed,
+            request.idempotency_key.clone(),
+        );
+        if current.is_none() || (!identical && request.mode == PublicationMode::PublishLatest) {
+            next.projects.insert(
+                request.project_id.clone(),
+                StoredProjectDefinition {
+                    publication_id: request.publication_id.clone(),
+                    revision,
+                },
+            );
+        }
+        self.store.save(&next)?;
+        self.state = next;
+        Ok(receipt)
+    }
+
+    #[must_use]
+    pub fn published_project_revision(&self, project: &Id) -> Option<u64> {
+        self.state
+            .projects
+            .get(project)
+            .map(|definition| definition.revision)
+    }
+
+    /// Private owner/backend access, never a public project status payload.
+    pub fn load_published_project_definition(
+        &self,
+        runtime: &Id,
+        project: &Id,
+    ) -> Result<PreparedProjectDefinition, HostControlError> {
+        validate_id(runtime)?;
+        validate_id(project)?;
+        if runtime != &self.state.runtime_id {
+            return Err(invalid("project definition runtime differs"));
+        }
+        let stored = self
+            .state
+            .projects
+            .get(project)
+            .ok_or_else(|| invalid("project is not registered"))?;
+        let publication = self.publication(runtime, project, &stored.publication_id)?;
+        let commit = publication
+            .commit
+            .as_ref()
+            .expect("validated committed definition");
+        self.read_prepared_definition(&stored.publication_id, &commit.request.definition_object_id)
+    }
+
+    fn read_prepared_definition(
+        &self,
+        id: &Id,
+        definition_id: &Id,
+    ) -> Result<PreparedProjectDefinition, HostControlError> {
+        let publication = &self.state.publications[id];
+        let directory = publication_directory(self.store.root(), id, false)?
+            .ok_or_else(|| invalid("prepared publication objects are unavailable"))?;
+        let mut definition = None;
+        for object in &publication.request.objects {
+            let mut file = completed_object(&directory, object)?;
+            verify_object(&mut file, object)?;
+            if &object.object_id == definition_id {
+                if object.kind != PublicationObjectKind::Definition
+                    || object.consumer.as_str() != "controller"
+                {
+                    return Err(invalid("prepared definition object scope differs"));
+                }
+                file.rewind()
+                    .map_err(|error| io("definition seek", &error))?;
+                let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
+                file.read_exact(&mut bytes)
+                    .map_err(|error| io("definition read", &error))?;
+                definition = Some(
+                    serde_json::from_slice::<PreparedProjectDefinition>(&bytes)
+                        .map_err(|_| invalid("prepared definition is invalid"))?,
+                );
+            }
+            // Re-establish durability if the uploader lost an acknowledgement.
+            file.sync_all()
+                .map_err(|error| io("prepared object sync", &error))?;
+        }
+        sync_directory(&directory)?;
+        let definition =
+            definition.ok_or_else(|| invalid("prepared definition object is missing"))?;
+        definition.validate(
+            &publication.request.runtime_id,
+            &publication.request.project_id,
+            &publication.request.objects,
+        )?;
+        Ok(definition)
+    }
+
     /// Called only by the authenticated private administration transport.
     /// Admission reserves declared storage before accepting any object bytes.
     pub fn begin_project_publication(
@@ -332,7 +627,12 @@ impl RuntimeController {
             .sort_by(|left, right| left.object_id.cmp(&right.object_id));
         for (id, publication) in &self.state.publications {
             if publication.request.idempotency_key == request.idempotency_key {
-                if publication.request != request || publication.state != UploadState::Staged {
+                if publication.request != request
+                    || !matches!(
+                        publication.state,
+                        UploadState::Staged | UploadState::Committed
+                    )
+                {
                     return Err(invalid(
                         "publication key conflicts with its retained operation",
                     ));
@@ -361,6 +661,7 @@ impl RuntimeController {
             request,
             state: UploadState::Staged,
             abort_key: None,
+            commit: None,
         };
         let receipt = publication.receipt(
             id.clone(),
@@ -482,6 +783,9 @@ impl RuntimeController {
             &request.project_id,
             &request.publication_id,
         )?;
+        if publication.state == UploadState::Committed {
+            return Err(invalid("committed publication cannot be aborted"));
+        }
         if publication
             .abort_key
             .as_ref()
@@ -569,7 +873,7 @@ impl RuntimeController {
     fn recover_publication(&mut self, id: &Id) -> Result<(), HostControlError> {
         let publication = &self.state.publications[id];
         match publication.state {
-            UploadState::Aborted => {}
+            UploadState::Aborted | UploadState::Committed => {}
             UploadState::Aborting => self.finish_publication_abort(id)?,
             UploadState::Staged => {
                 if let Some(directory) = publication_directory(self.store.root(), id, false)? {
@@ -602,6 +906,11 @@ impl StoredPublication {
             publication_id,
             idempotency_key,
             outcome,
+            definition_revision: if outcome == PublicationOutcome::Committed {
+                self.commit.as_ref().map(|commit| commit.revision)
+            } else {
+                None
+            },
         }
     }
 }
@@ -666,9 +975,16 @@ fn file_length(path: &Path) -> Result<Option<u64>, HostControlError> {
 }
 
 fn open_object(path: &Path) -> Result<File, HostControlError> {
+    open_object_with_creation(path, true)
+}
+
+fn open_object_with_creation(path: &Path, allow_creation: bool) -> Result<File, HostControlError> {
     let exists = file_length(path)?.is_some();
     let mut options = OpenOptions::new();
-    options.read(true).write(true).create_new(!exists);
+    options
+        .read(true)
+        .write(true)
+        .create_new(!exists && allow_creation);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -715,6 +1031,110 @@ fn verify_object(file: &mut File, object: &PublicationObject) -> Result<(), Host
         }
     }
     Ok(())
+}
+
+fn completed_object(
+    directory: &Path,
+    object: &PublicationObject,
+) -> Result<File, HostControlError> {
+    let (_, path) = object_paths(directory, &object.object_id);
+    if file_length(&path)? != Some(object.byte_length) {
+        return Err(invalid("prepared object is incomplete or unavailable"));
+    }
+    let file = open_object_with_creation(&path, false)?;
+    if file
+        .metadata()
+        .map_err(|error| io("prepared object length", &error))?
+        .len()
+        != object.byte_length
+    {
+        return Err(invalid("prepared object length changed"));
+    }
+    Ok(file)
+}
+
+fn equivalent_definition(
+    left: &PreparedProjectDefinition,
+    right: &PreparedProjectDefinition,
+) -> Result<bool, HostControlError> {
+    fn canonical(
+        definition: &PreparedProjectDefinition,
+    ) -> Result<serde_json::Value, HostControlError> {
+        let mut value = serde_json::to_value(definition)
+            .map_err(|_| invalid("prepared definition cannot serialize"))?;
+        if let Some(projections) = value["projections"].as_array_mut() {
+            for projection in projections.iter_mut() {
+                if let Some(outputs) = projection["outputs"].as_array_mut() {
+                    for output in outputs.iter_mut() {
+                        // Capture epochs do not change the selected file bytes.
+                        output
+                            .as_object_mut()
+                            .expect("typed delivery")
+                            .remove("sourceVersion");
+                    }
+                    outputs.sort_by_cached_key(serde_json::Value::to_string);
+                }
+            }
+            projections.sort_by_cached_key(serde_json::Value::to_string);
+        }
+        if let Some(bindings) = value["liveBindings"].as_array_mut() {
+            bindings.sort_by_cached_key(serde_json::Value::to_string);
+        }
+        Ok(value)
+    }
+    Ok(canonical(left)? == canonical(right)?)
+}
+
+fn equivalent_objects(
+    root: &Path,
+    left_id: &Id,
+    left: &StoredPublication,
+    right_id: &Id,
+    right: &StoredPublication,
+) -> Result<bool, HostControlError> {
+    let inputs = |publication: &StoredPublication| {
+        publication
+            .request
+            .objects
+            .iter()
+            .filter(|object| object.kind != PublicationObjectKind::Definition)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let left_inputs = inputs(left);
+    if left_inputs != inputs(right) {
+        return Ok(false);
+    }
+    let left_directory = publication_directory(root, left_id, false)?
+        .ok_or_else(|| invalid("prepared inputs unavailable"))?;
+    let right_directory = publication_directory(root, right_id, false)?
+        .ok_or_else(|| invalid("prepared inputs unavailable"))?;
+    // No persistent credential digest. Exact private byte comparison prevents
+    // changed credentials with identical length/metadata becoming a no-op.
+    for object in left_inputs
+        .iter()
+        .filter(|object| object.kind == PublicationObjectKind::Credential)
+    {
+        let mut left_file = completed_object(&left_directory, object)?;
+        let mut right_file = completed_object(&right_directory, object)?;
+        let mut left_bytes = Zeroizing::new(vec![0; MAX_CHUNK_BYTES]);
+        let mut right_bytes = Zeroizing::new(vec![0; MAX_CHUNK_BYTES]);
+        let mut remaining = object.byte_length;
+        while remaining > 0 {
+            let count = remaining.min(MAX_CHUNK_BYTES as u64) as usize;
+            left_file
+                .read_exact(&mut left_bytes[..count])
+                .map_err(|error| io("credential comparison", &error))?;
+            right_file
+                .read_exact(&mut right_bytes[..count])
+                .map_err(|error| io("credential comparison", &error))?;
+            if left_bytes[..count] != right_bytes[..count] {
+                return Ok(false);
+            }
+            remaining -= count as u64;
+        }
+    }
+    Ok(true)
 }
 
 fn remove_object(path: &Path) -> Result<(), HostControlError> {

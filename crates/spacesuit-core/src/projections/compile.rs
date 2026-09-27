@@ -44,6 +44,15 @@ pub fn projection_target_claims(
     Ok(derive(configuration)?.target_claims)
 }
 
+/// Private publication validation needs declarations and claims, without
+/// resolving authentication against the Controller's home or reading sources.
+pub(crate) fn runtime_projection_contract(
+    configuration: &ConfigurationDocument,
+) -> Result<(Vec<ProjectionDescriptor>, Vec<TargetClaim>), ProjectionError> {
+    let derived = derive(configuration)?;
+    Ok((derived.descriptors, derived.target_claims))
+}
+
 /// Compile enabled projection intent only when the plan binds the exact
 /// configuration and contains every globally accepted projection claim.
 pub fn compile_projection_manifest(

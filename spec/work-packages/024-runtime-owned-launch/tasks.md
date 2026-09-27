@@ -110,8 +110,17 @@ Controller work. A private normalized-configuration value now reuses the current
 schema/semantic checks without host-file reads or resolved secret export. Typed
 runtime input/live-binding references enforce scope and exact declared target
 access while preserving the selected engine's source representation.
-Complete definition closure/atomic commit, commands and live/copy
-delivery remain pending; staged inputs do not establish remote launch capability.
+Core commit now validates typed definition/delivery metadata and every declared
+completed object before atomically storing the latest pointer and commit receipt.
+It checks projection-owned targets, object/consumer scope and live-binding access;
+changed concurrent publication conflicts, identical publication retains its
+revision, and launch-only publication preserves an existing latest pointer.
+Restart, failed-write, credential-change and missing-prior-input repair checks
+pass. An uncertain state replacement prevents further store mutations until
+reopening, preserving the possibly committed receipt.
+Publisher capture (including optional/empty inputs), input collection/unregister,
+private administration transport, commands and live/copy delivery remain pending.
+These core APIs do not yet establish remote launch capability.
 
 - Depends on: [T002]
 - Impacts:

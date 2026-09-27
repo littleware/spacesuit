@@ -227,18 +227,53 @@ commit are still pending; this is not a committed-project or live-mount verdict.
 
 ## Required case ledger
 
+T003 atomic publication, tested as amendments to `c69d564`: a private typed
+prepared definition retains the existing normalized configuration, exact image,
+platform/quota and projection delivery metadata. Its input closure uses existing
+projection claims, scoped object references and private live bindings. Context
+injection keeps its existing deferred collision-safe target selection. The
+Controller checks every completed object's length/integrity before one existing
+state replacement publishes the latest pointer and commit receipt. Repeated
+identical definitions retain their revision; changed concurrent publishers
+conflict, and launch-only commits leave an existing latest definition unchanged.
+Credentials are compared privately without persisting credential digests.
+
+The new contract checks cover commit/restart idempotency, two staged concurrent
+publishers, first registration and launch-only semantics, failed state writes,
+crossed scopes, missing/corrupt objects, unexpected targets, credential rotation,
+private-schema agreement, exact RO live binding retention, and explicit repair
+when a prior publication's input is missing. A store regression additionally
+injects failure after replacement and proves stale memory cannot overwrite the
+possibly committed state before reopening. These tests use synthetic temporary
+Controller roots only, with no engine, account, model or installation changes.
+
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract --quiet`:
+  25 passed (1.99 s).
+- `cargo test --locked -p spacesuit-core --lib --quiet`: 270 passed (2.40 s).
+- `cargo clippy --locked -p spacesuit-core --all-targets --all-features -- -D warnings`:
+  passed. Formatting, diff and focused schema/traces/code-linkage/tasks/front-door
+  checks passed. No publication fixture directories remain.
+- `cargo check --locked -p spacesuit-provider-docker -p spacesuit-cli
+  --all-targets --all-features`: passed (38.61 s), including Radio compilation.
+
+The native publisher, optional/empty input representation, remaining delivery
+validation, private transport/commands, input collection/unregister and actual
+live/copy auth realization remain pending. Prepared image identity and a complete
+core commit do not prove provider availability or remote launch eligibility.
+All full-case verdicts below remain unverified pending their remaining assertions.
+
 The four owning testcase artifacts define the exact assertions. All cases
 remain unverified until their required automated and live evidence is present.
 
 | Case | Result | Evidence still required |
 |---|---|---|
 | C01 | unverified | Configuration parsing and retained-mode behavior |
-| C02 | unverified | Zero-environment publication and identical retry |
-| C03 | unverified | Latest versus applied definition |
-| C04 | unverified | Auto-update false and explicit registration |
-| C05 | unverified | Commit/CAS race and remaining durable-write faults; staging admission/reopen passed |
+| C02 | unverified | Core commit/identical retry/reopen passed; native publisher and private transport pending |
+| C03 | unverified | Latest pointer preservation passed; applied environment selection pending |
+| C04 | unverified | Core launch-only/initial registration passed; CLI preference and explicit commands pending |
+| C05 | unverified | Core CAS/failed-write/reopen and uncertain-store guard passed; remaining durable-boundary faults pending |
 | C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
-| C07 | unverified | Published reference availability and live bindings; upload scope and exact abort passed |
+| C07 | unverified | Core object closure/live binding scope and exact abort passed; provider availability/delivery pending |
 | C08 | unverified | Creation identity, retries, cancellation and bounds |
 | C09 | unverified | Complete v5 types and authenticated transport boundary; private staging types and public-union rejection passed |
 | C10 | unverified | Typed ref selection without policy import |

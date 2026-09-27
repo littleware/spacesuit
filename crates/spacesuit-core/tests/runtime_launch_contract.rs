@@ -10,9 +10,10 @@ use spacesuit_core::{
     },
     runtime_control::{
         AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,
-        BeginPublicationRequest, PublicationChunk, PublicationObject, PublicationObjectKind,
-        PublicationOutcome, PublicationReceipt, RuntimeController, RuntimeControllerQuota,
-        RuntimeControllerRemoteRequest, WritePublicationOperation,
+        BeginPublicationRequest, CommitPublicationOperation, CommitPublicationRequest,
+        PreparedProjectDefinition, PublicationChunk, PublicationMode, PublicationObject,
+        PublicationObjectKind, PublicationOutcome, PublicationReceipt, RuntimeController,
+        RuntimeControllerQuota, RuntimeControllerRemoteRequest, WritePublicationOperation,
     },
 };
 use std::{fs, path::PathBuf};
@@ -27,6 +28,525 @@ fn project_document(registration: Option<Value>) -> Value {
         value["project"]["registration"] = registration;
     }
     value
+}
+
+fn prepared_definition(project: &str) -> PreparedProjectDefinition {
+    let mut public = project_document(None);
+    public["project"]["name"] = json!(project);
+    let document =
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&public).unwrap()).unwrap();
+    let claim = projection_target_claims(&document).unwrap().remove(0);
+    serde_json::from_value(json!({
+        "runtimeId": "runtime", "projectId": project,
+        "configuration": document.runtime_configuration().unwrap(),
+        "imageIdentity": Digest::of_text("fixture-image"), "platform": "linux/amd64",
+        "projectQuota": {"maxEnvironments": 4, "maxRunningEnvironments": 4},
+        "liveBindings": [],
+        "projections": [{"projectionId": "codex-configuration", "mechanism": "context",
+            "outputs": [{"delivery": "file", "target": claim.normalized_target,
+                "permissions": 384, "sourceVersion": "auth-source-00000000000000000000000000000000",
+                "reference": {"runtimeId": "runtime", "projectId": project, "objectId": "input",
+                    "consumer": "workspace", "targetClaimId": claim.claim_id, "kind": "copied"}}]}]
+    }))
+    .unwrap()
+}
+
+fn stage_definition(
+    controller: &mut RuntimeController,
+    definition: &PreparedProjectDefinition,
+    key: &str,
+    expected: Option<u64>,
+    content: &[u8],
+) -> (PublicationReceipt, CommitPublicationRequest) {
+    stage_definition_object(
+        controller,
+        definition,
+        key,
+        expected,
+        content,
+        PublicationObjectKind::Input,
+    )
+}
+
+fn stage_definition_object(
+    controller: &mut RuntimeController,
+    definition: &PreparedProjectDefinition,
+    key: &str,
+    expected: Option<u64>,
+    content: &[u8],
+    kind: PublicationObjectKind,
+) -> (PublicationReceipt, CommitPublicationRequest) {
+    let bytes = serde_json::to_vec(definition).unwrap();
+    let mut request = begin(definition.project_id.as_str(), key, content);
+    request.expected_revision = expected;
+    request.objects[1].kind = kind;
+    if kind == PublicationObjectKind::Credential {
+        request.objects[1].digest = None;
+    }
+    request.objects[0].byte_length = bytes.len() as u64;
+    request.objects[0].digest = Some(Digest::of_bytes(&bytes));
+    request.declared_bytes = bytes.len() as u64 + content.len() as u64;
+    let receipt = controller.begin_project_publication(request).unwrap();
+    for (object, bytes) in [("definition", bytes.as_slice()), ("input", content)] {
+        for (index, part) in bytes.chunks(65536).enumerate() {
+            controller
+                .write_project_publication(&chunk(&receipt, object, (index * 65536) as u64, part))
+                .unwrap();
+        }
+    }
+    let commit = CommitPublicationRequest {
+        contract_version: "5.0.0".into(),
+        operation: CommitPublicationOperation::Commit,
+        runtime_id: id("runtime"),
+        project_id: definition.project_id.clone(),
+        publication_id: receipt.publication_id.clone(),
+        idempotency_key: id(&format!("commit-{key}")),
+        expected_revision: expected,
+        mode: PublicationMode::PublishLatest,
+        definition_object_id: id("definition"),
+    };
+    (receipt, commit)
+}
+
+#[test]
+fn c02_complete_publication_is_atomic_idempotent_and_survives_controller_restart() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (staged, request) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    assert_eq!(controller.published_project_revision(&id("project")), None);
+    let receipt = controller.commit_project_publication(&request).unwrap();
+    assert_eq!(receipt.definition_revision, Some(1));
+    assert_eq!(receipt.outcome, PublicationOutcome::Committed);
+    let state = fixture.state();
+    assert_eq!(
+        controller.commit_project_publication(&request).unwrap(),
+        receipt
+    );
+    assert_eq!(fixture.state(), state);
+    assert!(
+        controller
+            .abort_project_publication(&abort(&staged, "abort-committed"))
+            .is_err()
+    );
+    let decoded = controller
+        .load_published_project_definition(&id("runtime"), &id("project"))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(decoded).unwrap(),
+        serde_json::to_value(&definition).unwrap()
+    );
+    assert!(
+        controller
+            .load_published_project_definition(&id("other-runtime"), &id("project"))
+            .is_err()
+    );
+    drop(controller);
+    let mut controller = fixture.open();
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    assert_eq!(
+        controller.commit_project_publication(&request).unwrap(),
+        receipt
+    );
+    let (_, repeated) = stage_definition(&mut controller, &definition, "identical", None, b"first");
+    assert_eq!(
+        controller
+            .commit_project_publication(&repeated)
+            .unwrap()
+            .definition_revision,
+        Some(1)
+    );
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    let mut conflict = request;
+    conflict.mode = PublicationMode::LaunchOnly;
+    assert!(controller.commit_project_publication(&conflict).is_err());
+}
+
+#[test]
+fn c03_c05_concurrent_changed_publication_conflicts_and_preserves_previous_inputs() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (first, initial) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&initial).unwrap();
+    let (_, left) = stage_definition(&mut controller, &definition, "left", Some(1), b"left");
+    let (_, right) = stage_definition(&mut controller, &definition, "right", Some(1), b"right");
+    assert_eq!(
+        controller
+            .commit_project_publication(&left)
+            .unwrap()
+            .definition_revision,
+        Some(2)
+    );
+    let state = fixture.state();
+    assert!(controller.commit_project_publication(&right).is_err());
+    assert_eq!(fixture.state(), state);
+    assert_eq!(
+        fs::read(fixture.object(&first, "input", "object")).unwrap(),
+        b"first"
+    );
+    drop(controller);
+    let mut controller = fixture.open();
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(2)
+    );
+    assert!(controller.commit_project_publication(&right).is_err());
+    assert_eq!(
+        controller
+            .commit_project_publication(&initial)
+            .unwrap()
+            .definition_revision,
+        Some(1)
+    );
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(2)
+    );
+}
+
+#[test]
+fn c04_launch_only_preserves_latest_and_initial_registration_still_occurs() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (_, mut first) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    first.mode = PublicationMode::LaunchOnly;
+    controller.commit_project_publication(&first).unwrap();
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    let (_, mut local) = stage_definition(&mut controller, &definition, "local", Some(1), b"local");
+    local.mode = PublicationMode::LaunchOnly;
+    assert_eq!(
+        controller
+            .commit_project_publication(&local)
+            .unwrap()
+            .definition_revision,
+        Some(2)
+    );
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    let (_, explicit) = stage_definition(
+        &mut controller,
+        &definition,
+        "explicit",
+        Some(1),
+        b"explicit",
+    );
+    assert_eq!(
+        controller
+            .commit_project_publication(&explicit)
+            .unwrap()
+            .definition_revision,
+        Some(3)
+    );
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(3)
+    );
+}
+
+#[test]
+fn c05_failed_commit_write_keeps_previous_definition_and_can_retry_after_reopen() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (_, first) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&first).unwrap();
+    let (_, next) = stage_definition(&mut controller, &definition, "next", Some(1), b"next");
+    let prior = fixture.state();
+    let fault = fixture.0.join("controller-state.json.new");
+    fs::create_dir(&fault).unwrap();
+    assert!(controller.commit_project_publication(&next).is_err());
+    assert_eq!(fixture.state(), prior);
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    fs::remove_dir(fault).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    assert_eq!(
+        controller
+            .commit_project_publication(&next)
+            .unwrap()
+            .definition_revision,
+        Some(2)
+    );
+}
+
+#[test]
+fn c05_explicit_republication_repairs_missing_old_inputs_without_using_stale_revision() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (old, first) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&first).unwrap();
+    fs::remove_file(fixture.object(&old, "input", "object")).unwrap();
+    assert!(
+        controller
+            .load_published_project_definition(&id("runtime"), &id("project"))
+            .is_err()
+    );
+    let (_, stale) = stage_definition(&mut controller, &definition, "stale", None, b"first");
+    assert!(controller.commit_project_publication(&stale).is_err());
+    let (_, repair) = stage_definition(&mut controller, &definition, "repair", Some(1), b"first");
+    assert_eq!(
+        controller
+            .commit_project_publication(&repair)
+            .unwrap()
+            .definition_revision,
+        Some(2)
+    );
+    controller
+        .load_published_project_definition(&id("runtime"), &id("project"))
+        .unwrap();
+    assert!(!fixture.object(&old, "input", "object").exists());
+}
+
+#[test]
+fn c06_c07_definition_rejects_missing_corrupted_crossed_and_unclaimed_inputs_before_commit() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (_, first) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&first).unwrap();
+    for (index, mutation) in [
+        "project",
+        "consumer",
+        "claim",
+        "target",
+        "traversal",
+        "duplicate",
+        "missing",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut value = serde_json::to_value(&definition).unwrap();
+        let output = &mut value["projections"][0]["outputs"][0];
+        match *mutation {
+            "project" => output["reference"]["projectId"] = json!("other"),
+            "consumer" => output["reference"]["consumer"] = json!("hub"),
+            "claim" => output["reference"]["targetClaimId"] = json!("undeclared"),
+            "target" => output["target"] = json!("/outside"),
+            "traversal" => {
+                output["target"] = json!("/home/developer/.codex/config.toml/../outside")
+            }
+            "duplicate" => {
+                let copy = output.clone();
+                value["projections"][0]["outputs"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(copy);
+            }
+            "missing" => value["projections"] = json!([]),
+            _ => unreachable!(),
+        }
+        let bad: PreparedProjectDefinition = serde_json::from_value(value).unwrap();
+        let (_, request) = stage_definition(
+            &mut controller,
+            &bad,
+            &format!("bad-{index}"),
+            Some(1),
+            b"new",
+        );
+        let state = fixture.state();
+        assert!(
+            controller.commit_project_publication(&request).is_err(),
+            "{mutation}"
+        );
+        assert_eq!(fixture.state(), state);
+        assert_eq!(
+            controller.published_project_revision(&id("project")),
+            Some(1)
+        );
+    }
+    let (staged, request) = stage_definition(
+        &mut controller,
+        &definition,
+        "missing-object",
+        Some(1),
+        b"new",
+    );
+    let path = fixture.object(&staged, "input", "object");
+    fs::rename(&path, fixture.object(&staged, "input", "part")).unwrap();
+    assert!(controller.commit_project_publication(&request).is_err());
+    fs::rename(fixture.object(&staged, "input", "part"), &path).unwrap();
+    fs::write(&path, b"bad").unwrap();
+    assert!(controller.commit_project_publication(&request).is_err());
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+}
+
+#[test]
+fn c09_commit_messages_and_receipts_match_private_schema_and_redact_definition() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    assert_eq!(
+        format!("{definition:?}"),
+        "PreparedProjectDefinition([PRIVATE])"
+    );
+    let (_, request) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let request_value = serde_json::to_value(&request).unwrap();
+    assert!(validator.is_valid(&request_value));
+    assert!(
+        serde_json::from_value::<RuntimeControllerRemoteRequest>(request_value.clone()).is_err()
+    );
+    let receipt = controller.commit_project_publication(&request).unwrap();
+    assert!(validator.is_valid(&serde_json::to_value(receipt).unwrap()));
+    let mut missing = request_value;
+    missing.as_object_mut().unwrap().remove("expectedRevision");
+    assert!(serde_json::from_value::<CommitPublicationRequest>(missing).is_err());
+}
+
+#[test]
+fn c02_credential_rotation_compares_private_bytes_without_persisting_a_digest() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let mut value = serde_json::to_value(prepared_definition("project")).unwrap();
+    value["projections"][0]["outputs"][0]["reference"]["kind"] = json!("credential");
+    let definition: PreparedProjectDefinition = serde_json::from_value(value).unwrap();
+    let secret = b"synthetic-credential-one";
+    let (_, first) = stage_definition_object(
+        &mut controller,
+        &definition,
+        "first",
+        None,
+        secret,
+        PublicationObjectKind::Credential,
+    );
+    assert_eq!(
+        controller
+            .commit_project_publication(&first)
+            .unwrap()
+            .definition_revision,
+        Some(1)
+    );
+    let (_, identical) = stage_definition_object(
+        &mut controller,
+        &definition,
+        "same",
+        None,
+        secret,
+        PublicationObjectKind::Credential,
+    );
+    assert_eq!(
+        controller
+            .commit_project_publication(&identical)
+            .unwrap()
+            .definition_revision,
+        Some(1)
+    );
+    let (_, changed) = stage_definition_object(
+        &mut controller,
+        &definition,
+        "changed",
+        Some(1),
+        b"synthetic-credential-two",
+        PublicationObjectKind::Credential,
+    );
+    assert_eq!(
+        controller
+            .commit_project_publication(&changed)
+            .unwrap()
+            .definition_revision,
+        Some(2)
+    );
+    let state = String::from_utf8(fixture.state()).unwrap();
+    assert!(!state.contains("synthetic-credential"));
+    assert!(!state.contains(Digest::of_bytes(secret).as_str()));
+}
+
+#[test]
+fn c07_committed_live_bindings_preserve_engine_paths_and_cannot_widen_access() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let mut public = project_document(None);
+    public["project"]["name"] = json!("project");
+    public["mounts"] = json!({"read_only": [{"source": "C:/synthetic-engine/input", "target": "/workspace/shared"}]});
+    let document =
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&public).unwrap()).unwrap();
+    let claim = projection_target_claims(&document)
+        .unwrap()
+        .into_iter()
+        .find(|claim| claim.access == TargetAccess::ReadOnly)
+        .unwrap();
+    let mut definition = serde_json::to_value(prepared_definition("project")).unwrap();
+    definition["configuration"] =
+        serde_json::to_value(document.runtime_configuration().unwrap()).unwrap();
+    // Use the exact compiler-owned descriptor ID, rather than guessing a
+    // target or granting a new mount based on the submitted binding alone.
+    let projection_id = claim
+        .claim_id
+        .strip_prefix("projection:live-read-only:")
+        .unwrap();
+    definition["projections"].as_array_mut().unwrap().push(json!({
+        "projectionId": projection_id, "mechanism": "live-read-only", "outputs": [{
+            "delivery": "live", "reference": {"runtimeId": "runtime", "projectId": "project",
+                "objectId": "binding", "consumer": "workspace", "targetClaimId": claim.claim_id, "kind": "live-binding"}}]
+    }));
+    definition["liveBindings"] = json!([{"runtimeId": "runtime", "projectId": "project", "bindingId": "binding",
+        "source": "C:/synthetic-engine/input", "target": "/workspace/shared", "access": "read-only"}]);
+    let prepared: PreparedProjectDefinition = serde_json::from_value(definition.clone()).unwrap();
+    let (_, commit) = stage_definition(&mut controller, &prepared, "first", None, b"config");
+    controller.commit_project_publication(&commit).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    let loaded = controller
+        .load_published_project_definition(&id("runtime"), &id("project"))
+        .unwrap();
+    assert_eq!(
+        loaded.live_bindings[0].source(),
+        "C:/synthetic-engine/input"
+    );
+    assert_eq!(loaded.live_bindings[0].access(), TargetAccess::ReadOnly);
+    for (index, (field, bad)) in [
+        ("access", json!("read-write")),
+        ("projectId", json!("other")),
+        ("target", json!("/workspace")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut changed = definition.clone();
+        changed["liveBindings"][0][field] = bad;
+        let changed = serde_json::from_value(changed).unwrap();
+        let (_, commit) = stage_definition(
+            &mut controller,
+            &changed,
+            &format!("bad-{index}"),
+            Some(1),
+            b"config",
+        );
+        assert!(controller.commit_project_publication(&commit).is_err());
+        assert_eq!(
+            controller.published_project_revision(&id("project")),
+            Some(1)
+        );
+    }
 }
 
 #[test]

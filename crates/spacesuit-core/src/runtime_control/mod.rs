@@ -1,5 +1,6 @@
 mod contract;
 mod controller;
+mod definition;
 mod publication;
 mod store;
 mod wire;
@@ -19,9 +20,11 @@ pub use contract::{
     RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
 };
 pub use controller::{FreshWaitLease, RuntimeController};
+pub use definition::{PreparedProjectDefinition, PreparedRuntimeOutput, PreparedRuntimeProjection};
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,
-    BeginPublicationRequest, PublicationChunk, PublicationObject, PublicationObjectKind,
+    BeginPublicationRequest, CommitPublicationOperation, CommitPublicationRequest,
+    PublicationChunk, PublicationMode, PublicationObject, PublicationObjectKind,
     PublicationOutcome, PublicationReceipt, PublicationReceiptKind, WritePublicationOperation,
 };
 pub use wire::{

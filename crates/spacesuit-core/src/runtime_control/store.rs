@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -116,6 +117,8 @@ pub(crate) struct DurableControllerState {
     pub fresh_pending: Option<Id>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub publications: BTreeMap<Id, super::publication::StoredPublication>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<Id, super::publication::StoredProjectDefinition>,
 }
 
 impl DurableControllerState {
@@ -135,6 +138,7 @@ impl DurableControllerState {
             fresh_receipts: BTreeMap::new(),
             fresh_pending: None,
             publications: BTreeMap::new(),
+            projects: BTreeMap::new(),
         }
     }
 
@@ -448,6 +452,7 @@ pub(crate) struct RuntimeControllerStore {
     state_path: PathBuf,
     journal: Journal,
     _lock: File,
+    requires_reopen: Cell<bool>,
 }
 
 impl RuntimeControllerStore {
@@ -513,6 +518,7 @@ impl RuntimeControllerStore {
             state_path,
             journal,
             _lock: lock,
+            requires_reopen: Cell::new(false),
         };
         store.reconcile_journal(&state)?;
         Ok((store, state))
@@ -527,6 +533,7 @@ impl RuntimeControllerStore {
         state: &DurableControllerState,
         sync: impl FnOnce(&Path) -> Result<(), HostControlError>,
     ) -> Result<(), HostControlError> {
+        self.ensure_writable()?;
         state.validate()?;
         let bytes = serde_json::to_vec(state)
             .map_err(|_| HostControlError::invalid("runtime-controller state cannot serialize"))?;
@@ -539,6 +546,10 @@ impl RuntimeControllerStore {
         let stage = self.state_path.with_extension("json.new");
         let backup = self.state_path.with_extension("json.previous");
         write_new(&stage, &bytes)?;
+        // Once replacement starts, an I/O error can leave either complete
+        // snapshot on disk. Do not let a caller with the old in-memory state
+        // overwrite a possibly committed receipt; reopening resolves it.
+        self.requires_reopen.set(true);
         if self.state_path.exists() {
             if backup.exists() {
                 fs::remove_file(&backup).map_err(|error| {
@@ -564,10 +575,22 @@ impl RuntimeControllerStore {
                 HostControlError::io("runtime-controller backup cleanup", &error)
             })?;
         }
+        self.requires_reopen.set(false);
         Ok(())
     }
 
+    fn ensure_writable(&self) -> Result<(), HostControlError> {
+        if self.requires_reopen.get() {
+            Err(HostControlError::invalid(
+                "runtime-controller state replacement is uncertain; reopen before another mutation",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn append(&mut self, event: JournalEvent) -> Result<(), HostControlError> {
+        self.ensure_writable()?;
         self.ensure_append_capacity(1)?;
         self.journal
             .append(jiff::Timestamp::now().to_string(), event)?;
@@ -1100,6 +1123,44 @@ mod tests {
         let (reopened, recovered) = RuntimeControllerStore::open(&root, runtime_id, quota).unwrap();
         assert_eq!(recovered, state);
         drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unacknowledged_replacement_cannot_be_overwritten_by_stale_memory() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-controller-state-uncertain-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let runtime = Id::new("runtime").unwrap();
+        let quota = RuntimeControllerQuota {
+            max_environments: 2,
+            max_running_environments: 2,
+        };
+        let (store, old) = RuntimeControllerStore::open(&root, runtime.clone(), quota).unwrap();
+        store.save(&old).unwrap();
+        let mut next = old.clone();
+        next.retired_profile_generation = 7;
+        assert!(
+            store
+                .save_with_directory_sync(&next, |_| Err(HostControlError::backend_failure(false)))
+                .is_err()
+        );
+        let committed_bytes = fs::read(root.join("controller-state.json")).unwrap();
+        assert!(store.save(&old).is_err());
+        assert_eq!(
+            fs::read(root.join("controller-state.json")).unwrap(),
+            committed_bytes
+        );
+        drop(store);
+        let (store, recovered) = RuntimeControllerStore::open(&root, runtime, quota).unwrap();
+        assert_eq!(recovered, next);
+        store.save(&recovered).unwrap();
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 }
