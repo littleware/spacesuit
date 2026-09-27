@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_runtime_wire_binds_requests_receipts_and_rejects_private_fields
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_runtime_receipt_cannot_be_imported_into_native_fresh_history
+- crates/spacesuit-core/src/runtime_control/wire.rs::tests::public_request_limits_reject_before_payload_and_bound_local_json
+- crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_public_create_observe_and_replay_preserve_exact_identity
 - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_launch_completion_reopens_without_engine_calls_or_duplicate_registration
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_failure_preserves_effect_uncertainty_and_releases_only_absence
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_git_context_rebuilds_its_plan_and_files_without_the_host_checkout

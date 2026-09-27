@@ -4,14 +4,24 @@ use serde::{Serialize, de::DeserializeOwned};
 use zeroize::Zeroizing;
 
 pub const MAX_RUNTIME_CONTROLLER_FRAME_BYTES: usize = 1024 * 1024;
+pub const MAX_RUNTIME_CONTROLLER_REQUEST_BYTES: usize = 16 * 1024;
 
 /// Reads one bounded, length-prefixed JSON value from the private controller
 /// channel. The four-byte length is encoded in network byte order.
-pub fn read_runtime_controller_frame<T: DeserializeOwned>(mut reader: impl Read) -> io::Result<T> {
+pub fn read_runtime_controller_frame<T: DeserializeOwned>(reader: impl Read) -> io::Result<T> {
+    read_runtime_controller_frame_with_limit(reader, MAX_RUNTIME_CONTROLLER_FRAME_BYTES)
+}
+
+/// The public control channel has a smaller bound than private input uploads.
+/// Reject its declared length before allocating or waiting for a payload.
+pub fn read_runtime_controller_frame_with_limit<T: DeserializeOwned>(
+    mut reader: impl Read,
+    limit: usize,
+) -> io::Result<T> {
     let mut length = [0_u8; 4];
     reader.read_exact(&mut length)?;
     let length = u32::from_be_bytes(length) as usize;
-    if length == 0 || length > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+    if length == 0 || length > limit.min(MAX_RUNTIME_CONTROLLER_FRAME_BYTES) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "runtime controller frame is outside its bound",
@@ -56,14 +66,22 @@ pub fn write_runtime_controller_frame(
 /// Reads one unframed JSON value from a bounded local input stream. This is
 /// used only by the controller's local command-line adapter.
 pub fn read_bounded_runtime_controller_json<T: DeserializeOwned>(
-    mut reader: impl Read,
+    reader: impl Read,
 ) -> io::Result<T> {
+    read_runtime_controller_json_with_limit(reader, MAX_RUNTIME_CONTROLLER_FRAME_BYTES)
+}
+
+pub fn read_runtime_controller_json_with_limit<T: DeserializeOwned>(
+    mut reader: impl Read,
+    limit: usize,
+) -> io::Result<T> {
+    let limit = limit.min(MAX_RUNTIME_CONTROLLER_FRAME_BYTES);
     let mut bytes = Zeroizing::new(Vec::new());
     reader
         .by_ref()
-        .take((MAX_RUNTIME_CONTROLLER_FRAME_BYTES + 1) as u64)
+        .take((limit + 1) as u64)
         .read_to_end(&mut bytes)?;
-    if bytes.is_empty() || bytes.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+    if bytes.is_empty() || bytes.len() > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "runtime controller input is outside its bound",
@@ -92,6 +110,58 @@ mod tests {
         let request: RuntimeControllerControlRequest =
             read_runtime_controller_frame(Cursor::new(bytes)).unwrap();
         assert_eq!(request, RuntimeControllerControlRequest::Health);
+    }
+
+    // TC-CON-HOST-CONTROL-003 C09: public bytes, including whitespace, obey
+    // their smaller limit without reducing private administrative capacity.
+    #[test]
+    fn public_request_limits_reject_before_payload_and_bound_local_json() {
+        let limit = MAX_RUNTIME_CONTROLLER_REQUEST_BYTES;
+        let payload = br#"{"kind":"health"}"#;
+        let mut exact = payload.to_vec();
+        exact.resize(limit, b' ');
+        let mut frame = (limit as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&exact);
+        assert_eq!(
+            read_runtime_controller_frame_with_limit::<RuntimeControllerControlRequest>(
+                frame.as_slice(),
+                limit
+            )
+            .unwrap(),
+            RuntimeControllerControlRequest::Health
+        );
+        assert!(
+            read_runtime_controller_json_with_limit::<RuntimeControllerControlRequest>(
+                exact.as_slice(),
+                limit
+            )
+            .is_ok()
+        );
+        exact.push(b' ');
+        assert!(
+            read_runtime_controller_json_with_limit::<RuntimeControllerControlRequest>(
+                exact.as_slice(),
+                limit
+            )
+            .is_err()
+        );
+        assert!(
+            read_bounded_runtime_controller_json::<RuntimeControllerControlRequest>(
+                exact.as_slice()
+            )
+            .is_ok()
+        );
+        let mut header = Cursor::new(((limit + 1) as u32).to_be_bytes());
+        assert_eq!(
+            read_runtime_controller_frame_with_limit::<RuntimeControllerControlRequest>(
+                &mut header,
+                limit
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(header.position(), 4);
     }
 
     #[test]

@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_public_create_observe_and_replay_preserve_exact_identity
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_worker_failure_is_durable_and_health_stays_responsive
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_launch_completion_reopens_without_engine_calls_or_duplicate_registration

@@ -30,7 +30,8 @@ pub use definition::{
 pub use launch::{
     CreateRuntimeOperation, CreateRuntimeRequest, RuntimeLaunchCheckpoint,
     RuntimeLaunchDisposition, RuntimeLaunchExecution, RuntimeLaunchOperation, RuntimeLaunchReason,
-    RuntimeLaunchReceipt, RuntimeLaunchStage, RuntimeSessionEndpoint, RuntimeSessionKind,
+    RuntimeLaunchReceipt, RuntimeLaunchStage, RuntimeOperationKind, RuntimeOperationRequest,
+    RuntimeSessionEndpoint, RuntimeSessionKind,
 };
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, AppliedDefinitionOwner,
@@ -45,6 +46,8 @@ pub use publication::{
 };
 pub use publisher::PreparedProjectPublication;
 pub use wire::{
-    MAX_RUNTIME_CONTROLLER_FRAME_BYTES, read_bounded_runtime_controller_json,
-    read_runtime_controller_frame, write_runtime_controller_frame,
+    MAX_RUNTIME_CONTROLLER_FRAME_BYTES, MAX_RUNTIME_CONTROLLER_REQUEST_BYTES,
+    read_bounded_runtime_controller_json, read_runtime_controller_frame,
+    read_runtime_controller_frame_with_limit, read_runtime_controller_json_with_limit,
+    write_runtime_controller_frame,
 };

@@ -288,7 +288,10 @@ impl Owner {
     fn handle(&mut self, work: Work) -> io::Result<()> {
         if self.launch.is_some() {
             match &work {
-                Work::Control(RuntimeControllerControlRequest::Runtime { .. }, reply) => {
+                Work::Control(RuntimeControllerControlRequest::Runtime { request }, reply)
+                    if !matches!(request.as_ref(),
+                        spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::CreateRuntime(_)
+                            | spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::RuntimeOperation(_)) => {
                     let _ = reply.send(RuntimeControllerControlResponse::Failed {
                         failure: RuntimeControllerControlFailure::Unavailable,
                     });
@@ -547,25 +550,29 @@ impl Connections {
     }
 
     fn control(&self, stream: &mut UnixStream) -> io::Result<()> {
-        let response = match read_runtime_controller_frame(&mut *stream) {
-            Ok(RuntimeControllerControlRequest::Health) => match self.published.read() {
-                Ok(published) => published.health(),
-                Err(_) => RuntimeControllerControlResponse::Failed {
-                    failure: RuntimeControllerControlFailure::Unavailable,
+        let response =
+            match spacesuit_core::runtime_control::read_runtime_controller_frame_with_limit(
+                &mut *stream,
+                spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_REQUEST_BYTES,
+            ) {
+                Ok(RuntimeControllerControlRequest::Health) => match self.published.read() {
+                    Ok(published) => published.health(),
+                    Err(_) => RuntimeControllerControlResponse::Failed {
+                        failure: RuntimeControllerControlFailure::Unavailable,
+                    },
                 },
-            },
-            Ok(request) => self
-                .submit(|reply| Work::Control(request, reply))
-                .and_then(|reply| {
-                    reply
-                        .recv()
-                        .map_err(|_| RuntimeControllerControlFailure::Unavailable)
-                })
-                .unwrap_or_else(|failure| RuntimeControllerControlResponse::Failed { failure }),
-            Err(_) => RuntimeControllerControlResponse::Failed {
-                failure: RuntimeControllerControlFailure::Invalid,
-            },
-        };
+                Ok(request) => self
+                    .submit(|reply| Work::Control(request, reply))
+                    .and_then(|reply| {
+                        reply
+                            .recv()
+                            .map_err(|_| RuntimeControllerControlFailure::Unavailable)
+                    })
+                    .unwrap_or_else(|failure| RuntimeControllerControlResponse::Failed { failure }),
+                Err(_) => RuntimeControllerControlResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Invalid,
+                },
+            };
         write_runtime_controller_frame(stream, &response)
     }
 

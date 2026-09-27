@@ -77,6 +77,167 @@ fn launch_effect(job: &RuntimeLaunchExecution, step: &str) -> JournalEvent {
     }
 }
 
+// C09: public framing and response validation bind the returned launch to its
+// exact request without exposing or accepting private preparation authority.
+#[test]
+fn c09_runtime_wire_binds_requests_receipts_and_rejects_private_fields() {
+    use spacesuit_core::runtime_control::{
+        RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+        RuntimeControllerRemoteReceipt, RuntimeOperationKind, RuntimeOperationRequest,
+        read_runtime_controller_frame, write_runtime_controller_frame,
+    };
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (_, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "initial",
+        None,
+        b"input",
+    );
+    controller.commit_project_publication(&commit).unwrap();
+    let create = runtime_create("create", 1);
+    let admitted = controller
+        .admit_runtime_launch(create.clone(), 100)
+        .unwrap();
+    let observe = RuntimeOperationRequest {
+        contract_version: "5.0.0".into(),
+        operation: RuntimeOperationKind::ObserveOperation,
+        runtime_id: id("runtime"),
+        project_id: id("project"),
+        operation_id: admitted.operation_id.clone(),
+        idempotency_key: id("observe"),
+    };
+    let observed = controller
+        .runtime_launch_status(
+            &observe.runtime_id,
+            &observe.project_id,
+            &observe.operation_id,
+            observe.idempotency_key.clone(),
+        )
+        .unwrap();
+    for (request, receipt) in [
+        (
+            RuntimeControllerRemoteRequest::CreateRuntime(create),
+            admitted,
+        ),
+        (
+            RuntimeControllerRemoteRequest::RuntimeOperation(observe),
+            observed,
+        ),
+    ] {
+        let original = RuntimeControllerRemoteReceipt::Launch(receipt.clone());
+        original.validate_for_request(&request).unwrap();
+        let envelope = RuntimeControllerControlRequest::Runtime {
+            request: Box::new(request.clone()),
+        };
+        assert!(validator.is_valid(&serde_json::to_value(&envelope).unwrap()));
+        let mut bytes = Vec::new();
+        write_runtime_controller_frame(&mut bytes, &envelope).unwrap();
+        let decoded: RuntimeControllerControlRequest =
+            read_runtime_controller_frame(bytes.as_slice()).unwrap();
+        assert_eq!(decoded, envelope);
+        let response = RuntimeControllerControlResponse::Runtime {
+            receipt: Box::new(original.clone()),
+        };
+        assert!(validator.is_valid(&serde_json::to_value(&response).unwrap()));
+        let mut bytes = Vec::new();
+        write_runtime_controller_frame(&mut bytes, &response).unwrap();
+        let decoded: RuntimeControllerControlResponse =
+            read_runtime_controller_frame(bytes.as_slice()).unwrap();
+        assert_eq!(decoded, response);
+        for field in [
+            "runtimeId",
+            "projectId",
+            "idempotencyKey",
+            "operation",
+            "definitionRevision",
+            "attempt",
+            "disposition",
+            "reason",
+        ] {
+            let mut changed = serde_json::to_value(&receipt).unwrap();
+            changed[field] = match field {
+                "operation" => json!("cancel-runtime-environment"),
+                "definitionRevision" | "attempt" => json!(0),
+                "disposition" => json!("absent"),
+                "reason" => json!("uncertain"),
+                _ => json!("crossed"),
+            };
+            let wrong: RuntimeControllerRemoteReceipt = serde_json::from_value(changed).unwrap();
+            assert!(wrong.validate_for_request(&request).is_err(), "{field}");
+        }
+        for field in [
+            "configuration",
+            "image",
+            "command",
+            "sourcePath",
+            "sessionPrivateKey",
+            "prompt",
+        ] {
+            let mut changed = serde_json::to_value(&envelope).unwrap();
+            changed["request"][field] = json!("untrusted");
+            assert!(!validator.is_valid(&changed));
+            assert!(serde_json::from_value::<RuntimeControllerControlRequest>(changed).is_err());
+        }
+        let mut changed = serde_json::to_value(&envelope).unwrap();
+        changed["request"]["contractVersion"] = json!("4.0.0");
+        let RuntimeControllerControlRequest::Runtime { request } =
+            serde_json::from_value(changed).unwrap()
+        else {
+            unreachable!()
+        };
+        assert!(request.validate().is_err());
+    }
+}
+
+// C09: broadening the wire receipt union does not broaden another lifecycle's
+// private receipt registry or let it replay a runtime-owned creation.
+#[test]
+fn c09_runtime_receipt_cannot_be_imported_into_native_fresh_history() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (_, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "initial",
+        None,
+        b"input",
+    );
+    controller.commit_project_publication(&commit).unwrap();
+    let request = runtime_create("create", 1);
+    let mut receipt = controller
+        .admit_runtime_launch(request.clone(), 100)
+        .unwrap();
+    receipt.idempotency_key = id("crossed-entry");
+    let mut crossed: Value = serde_json::from_slice(&fixture.state()).unwrap();
+    crossed["freshReceipts"] = json!({"crossed-entry":{
+        "requestDigest":Digest::of_json(&serde_json::to_value(request).unwrap()).unwrap(), "receipt":receipt
+    }});
+    drop(controller);
+    fs::write(
+        fixture.0.join("controller-state.json"),
+        serde_json::to_vec(&crossed).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        RuntimeController::open(
+            &fixture.0,
+            id("runtime"),
+            RuntimeControllerQuota {
+                max_environments: 4,
+                max_running_environments: 4
+            }
+        )
+        .is_err()
+    );
+}
+
 // C08 / I03 / I16: executor failures persist without automatic redispatch;
 // only proven absence releases reservation and applied inputs.
 #[test]

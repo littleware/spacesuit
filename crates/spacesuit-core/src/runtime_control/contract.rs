@@ -44,6 +44,8 @@ pub(crate) const MAX_RUNTIME_CONTROLLER_ENVIRONMENTS: usize = 4_096;
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RuntimeControllerRemoteRequest {
+    CreateRuntime(super::CreateRuntimeRequest),
+    RuntimeOperation(super::RuntimeOperationRequest),
     Retained(RuntimeControllerRequest),
     CreateFresh(CreateFreshRequest),
     RetryFresh(RetryFreshRequest),
@@ -54,6 +56,8 @@ impl RuntimeControllerRemoteRequest {
     #[must_use]
     pub fn contract_version(&self) -> &str {
         match self {
+            Self::CreateRuntime(value) => &value.contract_version,
+            Self::RuntimeOperation(value) => &value.contract_version,
             Self::Retained(value) => &value.contract_version,
             Self::CreateFresh(value) => &value.contract_version,
             Self::RetryFresh(value) => &value.contract_version,
@@ -65,6 +69,7 @@ impl RuntimeControllerRemoteRequest {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RuntimeControllerRemoteReceipt {
+    Launch(super::RuntimeLaunchReceipt),
     Retained(RuntimeControllerReceipt),
     Fresh(FreshReceipt),
     FreshCancel(FreshCancelReceipt),
@@ -454,6 +459,8 @@ impl FreshReceipt {
 impl RuntimeControllerRemoteRequest {
     pub fn idempotency_key(&self) -> &Id {
         match self {
+            Self::CreateRuntime(v) => &v.idempotency_key,
+            Self::RuntimeOperation(v) => &v.idempotency_key,
             Self::Retained(v) => &v.idempotency_key,
             Self::CreateFresh(v) => &v.idempotency_key,
             Self::RetryFresh(v) => &v.idempotency_key,
@@ -462,6 +469,8 @@ impl RuntimeControllerRemoteRequest {
     }
     pub fn runtime_id(&self) -> &Id {
         match self {
+            Self::CreateRuntime(v) => &v.runtime_id,
+            Self::RuntimeOperation(v) => &v.runtime_id,
             Self::Retained(v) => &v.runtime_id,
             Self::CreateFresh(v) => &v.runtime_id,
             Self::RetryFresh(v) => &v.runtime_id,
@@ -470,6 +479,16 @@ impl RuntimeControllerRemoteRequest {
     }
     pub fn validate(&self) -> Result<(), HostControlError> {
         let version = match self {
+            Self::CreateRuntime(request) => {
+                return request
+                    .validate()
+                    .map_err(|_| HostControlError::invalid("runtime creation request is invalid"));
+            }
+            Self::RuntimeOperation(request) => {
+                return request.validate().map_err(|_| {
+                    HostControlError::invalid("runtime operation request is invalid")
+                });
+            }
             Self::Retained(request) => {
                 return request
                     .validate()
@@ -512,6 +531,7 @@ impl RuntimeControllerRemoteRequest {
 impl RuntimeControllerRemoteReceipt {
     pub fn idempotency_key(&self) -> &Id {
         match self {
+            Self::Launch(v) => &v.idempotency_key,
             Self::Retained(v) => &v.idempotency_key,
             Self::Fresh(v) => &v.idempotency_key,
             Self::FreshCancel(v) => &v.idempotency_key,
@@ -519,6 +539,7 @@ impl RuntimeControllerRemoteReceipt {
     }
     pub fn runtime_id(&self) -> &Id {
         match self {
+            Self::Launch(v) => &v.runtime_id,
             Self::Retained(v) => &v.runtime_id,
             Self::Fresh(v) => &v.runtime_id,
             Self::FreshCancel(v) => &v.runtime_id,
@@ -526,6 +547,7 @@ impl RuntimeControllerRemoteReceipt {
     }
     pub fn validate(&self) -> Result<(), HostControlError> {
         match self {
+            Self::Launch(v) => v.validate(),
             Self::Retained(v) => v.validate(),
             Self::Fresh(v) => v.validate(),
             Self::FreshCancel(v) => {
@@ -559,6 +581,21 @@ impl RuntimeControllerRemoteReceipt {
         request.validate()?;
         self.validate()?;
         let matches = match (self, request) {
+            (Self::Launch(receipt), RuntimeControllerRemoteRequest::CreateRuntime(request)) => {
+                receipt.operation == super::RuntimeLaunchOperation::CreateRuntimeEnvironment
+                    && receipt.project_id == request.project_id
+                    && receipt.definition_revision == request.definition_revision
+            }
+            (Self::Launch(receipt), RuntimeControllerRemoteRequest::RuntimeOperation(request)) => {
+                let operation = match request.operation {
+                    super::RuntimeOperationKind::ObserveOperation => {
+                        super::RuntimeLaunchOperation::ObserveOperation
+                    }
+                };
+                receipt.operation == operation
+                    && receipt.project_id == request.project_id
+                    && receipt.operation_id == request.operation_id
+            }
             (Self::Retained(receipt), RuntimeControllerRemoteRequest::Retained(request)) => {
                 return receipt.validate_for_request(request);
             }

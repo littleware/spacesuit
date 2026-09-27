@@ -295,7 +295,11 @@ impl DurableControllerState {
         }
         for (key, stored) in &self.fresh_receipts {
             stored.receipt.validate()?;
-            if key != stored.receipt.idempotency_key()
+            if !matches!(
+                stored.receipt,
+                RuntimeControllerRemoteReceipt::Fresh(_)
+                    | RuntimeControllerRemoteReceipt::FreshCancel(_)
+            ) || key != stored.receipt.idempotency_key()
                 || stored.receipt.runtime_id() != &self.runtime_id
                 || self.receipts.contains_key(key)
             {

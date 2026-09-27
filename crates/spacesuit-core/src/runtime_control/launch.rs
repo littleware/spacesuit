@@ -45,6 +45,40 @@ pub struct CreateRuntimeRequest {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum RuntimeOperationKind {
+    ObserveOperation,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeOperationRequest {
+    pub contract_version: String,
+    pub operation: RuntimeOperationKind,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub operation_id: Id,
+    pub idempotency_key: Id,
+}
+
+impl RuntimeOperationRequest {
+    pub fn validate(&self) -> Result<(), RuntimeLaunchReason> {
+        if self.contract_version != VERSION {
+            return Err(RuntimeLaunchReason::UnsupportedVersion);
+        }
+        for id in [
+            &self.runtime_id,
+            &self.project_id,
+            &self.operation_id,
+            &self.idempotency_key,
+        ] {
+            Id::new(id.as_str()).map_err(|_| RuntimeLaunchReason::OperationConflict)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RuntimeLaunchOperation {
     CreateRuntimeEnvironment,
     ObserveOperation,
@@ -136,6 +170,53 @@ fn required_reason<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<RuntimeLaunchReason>, D::Error> {
     Option::deserialize(deserializer)
+}
+
+impl RuntimeLaunchReceipt {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        use RuntimeLaunchStage::*;
+        let invalid = || HostControlError::invalid("runtime launch receipt is invalid");
+        for id in [
+            &self.runtime_id,
+            &self.project_id,
+            &self.idempotency_key,
+            &self.operation_id,
+            &self.environment_id,
+        ] {
+            Id::new(id.as_str()).map_err(|_| invalid())?;
+        }
+        let failed = matches!(self.stage, FailedNoEffect | FailedRetained | Uncertain);
+        let disposition = match self.stage {
+            Admitted | InputsReady => RuntimeLaunchDisposition::Reserved,
+            ResourcesReady | ServicesReady | Completed | FailedRetained => {
+                RuntimeLaunchDisposition::Retained
+            }
+            FailedNoEffect => RuntimeLaunchDisposition::Absent,
+            Uncertain => RuntimeLaunchDisposition::Uncertain,
+        };
+        if self.contract_version != VERSION
+            || !(1..=9_007_199_254_740_991).contains(&self.definition_revision)
+            || !(1..=3).contains(&self.attempt)
+            || self.disposition != disposition
+            || self.reason.is_some() != failed
+            || (self.retryable && (!failed || self.attempt == 3 || self.cancellation_requested))
+            || (matches!(self.stage, ServicesReady | Completed) && self.session_endpoint.is_none())
+            || (matches!(
+                self.stage,
+                Admitted | InputsReady | ResourcesReady | FailedNoEffect
+            ) && self.session_endpoint.is_some())
+            || self.session_endpoint.as_ref().is_some_and(|endpoint| {
+                endpoint.port == 0
+                    || !valid_key(&endpoint.host_public_key)
+                    || Id::new(endpoint.container_id.as_str()).is_err()
+                    || Id::new(endpoint.network_id.as_str()).is_err()
+            })
+            || serde_json::to_vec(self).map_or(true, |bytes| bytes.len() > 64 * 1024)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
 }
 
 impl CreateRuntimeRequest {

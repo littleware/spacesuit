@@ -411,7 +411,8 @@ impl HubCreationJob {
                         }
                         original.cancel_confirmed = false;
                     }
-                    RuntimeControllerRemoteReceipt::Retained(_) => return false,
+                    RuntimeControllerRemoteReceipt::Retained(_)
+                    | RuntimeControllerRemoteReceipt::Launch(_) => return false,
                 }
                 original
                     .controller_request()
@@ -3527,10 +3528,11 @@ impl HubState {
                     FreshCancelOutcome::Failed => HubCreationProgress::Failed,
                 };
             }
-            RuntimeControllerRemoteReceipt::Retained(_) => {
+            RuntimeControllerRemoteReceipt::Retained(_)
+            | RuntimeControllerRemoteReceipt::Launch(_) => {
                 return Err(error(
                     RadioErrorCode::Conflict,
-                    "creation received a retained lifecycle result",
+                    "creation received a result for another lifecycle",
                 ));
             }
         }

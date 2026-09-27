@@ -135,7 +135,7 @@ fn health(connections: &Connections) -> RuntimeControllerCapabilitySnapshot {
     *capability
 }
 
-fn admit_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::CreateRuntimeRequest {
+fn publish_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::CreateRuntimeRequest {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::json;
     use spacesuit_core::configuration::ConfigurationDocument;
@@ -180,11 +180,120 @@ fn admit_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::CreateRu
         "contractVersion":"5.0.0", "operation":"create-runtime-environment", "runtimeId":"runtime-1", "projectId":"project-1",
         "definitionRevision":1,"idempotencyKey":"create", "sessionPublicKey":format!("ssh-ed25519 {}", STANDARD.encode(key))
     })).unwrap();
+    request
+}
+
+fn admit_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::CreateRuntimeRequest {
+    let request = publish_runtime(owner);
     owner
         .service
         .admit_runtime_launch(request.clone(), 100)
         .unwrap();
     request
+}
+
+fn runtime_exchange(
+    owner: &mut Owner,
+    connections: &Connections,
+    requests: &Receiver<Work>,
+    request: RuntimeControllerRemoteRequest,
+) -> RuntimeControllerControlResponse {
+    let mut client = connection(connections, false, &Arc::new(AtomicUsize::new(0)));
+    write_runtime_controller_frame(
+        &mut client,
+        &RuntimeControllerControlRequest::Runtime {
+            request: Box::new(request.clone()),
+        },
+    )
+    .unwrap();
+    owner
+        .handle(requests.recv_timeout(Duration::from_secs(2)).unwrap())
+        .unwrap();
+    let response = read_runtime_controller_frame(&mut client).unwrap();
+    if let RuntimeControllerControlResponse::Runtime { receipt } = &response {
+        receipt.validate_for_request(&request).unwrap();
+    }
+    response
+}
+
+fn observe_runtime(
+    receipt: &spacesuit_core::runtime_control::RuntimeLaunchReceipt,
+) -> RuntimeControllerRemoteRequest {
+    serde_json::from_value(serde_json::json!({
+        "contractVersion":"5.0.0", "operation":"observe-operation", "runtimeId":receipt.runtime_id,
+        "projectId":receipt.project_id, "operationId":receipt.operation_id,"idempotencyKey":"observe"
+    })).unwrap()
+}
+
+// TC-CON-HOST-CONTROL-003 C08/C09: the existing public frame admits a creation
+// durably before engine work, then observes/replays it without changing state.
+#[test]
+fn runtime_public_create_observe_and_replay_preserve_exact_identity() {
+    use spacesuit_core::runtime_control::{RuntimeControllerRemoteReceipt, RuntimeLaunchStage};
+    let directory = Directory::new();
+    let (mut owner, connections, requests) = fixture(&directory);
+    let request = RuntimeControllerRemoteRequest::CreateRuntime(publish_runtime(&mut owner));
+    let RuntimeControllerControlResponse::Runtime { receipt } =
+        runtime_exchange(&mut owner, &connections, &requests, request.clone())
+    else {
+        panic!("expected admitted creation")
+    };
+    let RuntimeControllerRemoteReceipt::Launch(admitted) = *receipt else {
+        panic!("expected runtime receipt")
+    };
+    assert_eq!(admitted.stage, RuntimeLaunchStage::Admitted);
+    assert!(owner.launch.is_none());
+    let state_path = directory.0.join("controller/controller-state.json");
+    let before = std::fs::read(&state_path).unwrap();
+    assert!(
+        matches!(runtime_exchange(&mut owner, &connections, &requests, request.clone()), RuntimeControllerControlResponse::Runtime { receipt } if *receipt == RuntimeControllerRemoteReceipt::Launch(admitted.clone()))
+    );
+    let observe = observe_runtime(&admitted);
+    assert!(matches!(
+        runtime_exchange(&mut owner, &connections, &requests, observe.clone()),
+        RuntimeControllerControlResponse::Runtime { .. }
+    ));
+    assert_eq!(std::fs::read(&state_path).unwrap(), before);
+    for field in ["runtimeId", "projectId", "operationId"] {
+        let mut wrong = serde_json::to_value(&observe).unwrap();
+        wrong[field] = serde_json::json!("other");
+        assert!(matches!(
+            runtime_exchange(
+                &mut owner,
+                &connections,
+                &requests,
+                serde_json::from_value(wrong).unwrap()
+            ),
+            RuntimeControllerControlResponse::Failed {
+                failure: RuntimeControllerControlFailure::Invalid
+            }
+        ));
+        assert_eq!(std::fs::read(&state_path).unwrap(), before);
+    }
+    let mut changed = serde_json::to_value(&request).unwrap();
+    changed["definitionRevision"] = serde_json::json!(2);
+    assert!(matches!(
+        runtime_exchange(
+            &mut owner,
+            &connections,
+            &requests,
+            serde_json::from_value(changed).unwrap()
+        ),
+        RuntimeControllerControlResponse::Failed {
+            failure: RuntimeControllerControlFailure::Invalid
+        }
+    ));
+    assert_eq!(std::fs::read(&state_path).unwrap(), before);
+    drop(owner);
+    let (mut owner, connections, requests) = fixture(&directory);
+    assert!(
+        matches!(runtime_exchange(&mut owner, &connections, &requests, request), RuntimeControllerControlResponse::Runtime { receipt } if *receipt == RuntimeControllerRemoteReceipt::Launch(admitted))
+    );
+    assert!(matches!(
+        runtime_exchange(&mut owner, &connections, &requests, observe),
+        RuntimeControllerControlResponse::Runtime { .. }
+    ));
+    assert_eq!(std::fs::read(&state_path).unwrap(), before);
 }
 
 // TC-INT-HOST-CONTROL-001 I03/I04: exercise actual server selection and worker
@@ -194,7 +303,7 @@ fn admit_runtime(owner: &mut Owner) -> spacesuit_core::runtime_control::CreateRu
 fn runtime_worker_failure_is_durable_and_health_stays_responsive() {
     use spacesuit_core::runtime_control::{RuntimeLaunchDisposition, RuntimeLaunchStage};
     let directory = Directory::new();
-    let (mut owner, connections, _) = fixture(&directory);
+    let (mut owner, connections, requests) = fixture(&directory);
     let request = admit_runtime(&mut owner);
     owner.advance_launch(101).unwrap();
     assert!(owner.launch.is_some());
@@ -215,6 +324,9 @@ fn runtime_worker_failure_is_durable_and_health_stays_responsive() {
     assert_eq!(failed.stage, RuntimeLaunchStage::FailedNoEffect);
     assert_eq!(failed.disposition, RuntimeLaunchDisposition::Absent);
     assert_eq!(failed.reason, Some(RuntimeLaunchReason::RuntimeUnavailable));
+    assert!(
+        matches!(runtime_exchange(&mut owner, &connections, &requests, RuntimeControllerRemoteRequest::CreateRuntime(request.clone())), RuntimeControllerControlResponse::Runtime { receipt } if *receipt == spacesuit_core::runtime_control::RuntimeControllerRemoteReceipt::Launch(failed.clone()))
+    );
     owner.advance_launch(104).unwrap();
     assert!(owner.launch.is_none());
     drop(owner);
@@ -238,7 +350,7 @@ fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
         runtime_control::{RuntimeLaunchDisposition, RuntimeLaunchStage},
     };
     let directory = Directory::new();
-    let (mut owner, connections, _) = fixture(&directory);
+    let (mut owner, connections, requests) = fixture(&directory);
     let request = admit_runtime(&mut owner);
     let (job, _) = owner
         .service
@@ -255,7 +367,7 @@ fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
         intent_digest: Digest::of_text("stalled-workspace"),
     };
     owner.launch = Some(ActiveLaunch {
-        operation: job.receipt.operation_id,
+        operation: job.receipt.operation_id.clone(),
         attempt: job.receipt.attempt,
         journal: events,
         checkpoints: received,
@@ -277,6 +389,17 @@ fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
     }
     for _ in 0..3 {
         assert!(health(&connections).environments.is_empty());
+        let started = Instant::now();
+        assert!(matches!(
+            runtime_exchange(
+                &mut owner,
+                &connections,
+                &requests,
+                observe_runtime(&job.receipt)
+            ),
+            RuntimeControllerControlResponse::Runtime { .. }
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
         assert_eq!(
             owner
                 .service
@@ -307,6 +430,15 @@ fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
         .unwrap();
     assert_eq!(receipt.stage, RuntimeLaunchStage::Uncertain);
     assert_eq!(receipt.disposition, RuntimeLaunchDisposition::Uncertain);
+    assert!(matches!(
+        runtime_exchange(
+            &mut owner,
+            &connections,
+            &requests,
+            observe_runtime(&receipt)
+        ),
+        RuntimeControllerControlResponse::Runtime { .. }
+    ));
     drop(owner);
     let (mut owner, _, _) = fixture(&directory);
     assert_eq!(
@@ -391,6 +523,17 @@ fn bounded_connection_capacity_is_released_and_invalid_frames_are_isolated() {
     invalid.write_all(&0_u32.to_be_bytes()).unwrap();
     assert!(matches!(
         read_runtime_controller_frame(&mut invalid).unwrap(),
+        RuntimeControllerControlResponse::Failed {
+            failure: RuntimeControllerControlFailure::Invalid
+        }
+    ));
+    let mut oversized = connection(&connections, false, &active);
+    let size = spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_REQUEST_BYTES as u32 + 1;
+    // No payload follows: rejection must happen from the header rather than
+    // waiting for the five-second socket timeout.
+    oversized.write_all(&size.to_be_bytes()).unwrap();
+    assert!(matches!(
+        read_runtime_controller_frame(&mut oversized).unwrap(),
         RuntimeControllerControlResponse::Failed {
             failure: RuntimeControllerControlFailure::Invalid
         }

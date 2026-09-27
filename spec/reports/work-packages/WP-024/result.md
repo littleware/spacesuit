@@ -29,6 +29,41 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 public create/status dispatch, tested as amendments to `25a70ad`: typed
+creation and observe-operation requests now traverse the existing bounded
+public frame and owner handler. Admission responds before engine work; status
+and identical create replay do not rewrite state. Clients validate response
+scope, request identity, stage/disposition and endpoint shape. Unknown private
+fields and incompatible request versions fail before effects. Runtime receipts
+cannot enter the native Fresh receipt store or satisfy a native Fresh job.
+
+The actual server socket tests admit, observe and reopen/replay one creation,
+reject crossed runtime/project/operation or changed-content requests without
+changing state, and observe a held executor intent within two seconds. Public
+frames reject an oversized length immediately; public local JSON includes
+whitespace in the 16 KiB limit, while private uploads retain their existing bound.
+
+- Windows `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  290 library/45 contract tests passed (4.12/3.27 s). After adding the byte-bound
+  check, `cargo test --locked -p spacesuit-core --lib runtime_control::wire --quiet`
+  passed all six wire tests (0.01 s).
+- Windows provider library: 218 passed/one ignored (5.45 s). Radio library
+  `runtime_controller`/`fresh` filters passed 4/16 tests (0.00/0.62 s).
+- Local Linux `cargo test --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet`:
+  14 passed (0.88 s). Core `--test runtime_launch_contract c09_runtime_ --quiet`:
+  four passed (0.58 s). The six wire tests also passed on Linux (0.09 s).
+  Radio/CLI all-target/all-feature compilation passed; final Controller-binary
+  Clippy passed after the public frame-boundary changes.
+- All-target/all-feature Clippy with warnings denied passed for core/provider/
+  Radio/CLI on Windows and provider on Linux. Formatting, diff and focused
+  specification checks passed. No installed runtime, user environment, real
+  credential, model call, paid Actions job or Desktop/Hub registration changed.
+
+This establishes public admission/status, not full launch acceptance. Retry,
+cancellation, full effect recovery/removal, detailed pre-admission reason
+propagation and coordinated capability/peer v5 cutover remain. T004 and the
+dependent full-case verdicts remain incomplete.
+
 T004 server execution and settlement, tested as amendments to `b0a7000`:
 the existing server dispatches one lifecycle worker using the shared resource
 and service functions. The owner services bounded journal/checkpoint messages
@@ -1013,14 +1048,14 @@ does not complete a case that also depends on runtime execution or migration.
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
 | C08 | unverified | Durable admission/checkpoints, terminal failure, exact absence-only release and interrupted completion pass; full production execution, retries and cancellation remain |
-| C09 | unverified | Publication stdin/framing/dispatch, live private-socket/non-root denial and public-command rejection passed; complete v5 lifecycle boundary checks pending |
+| C09 | unverified | Public create/status framing, scoped receipt validation, 16 KiB public limit and private publication isolation pass; retry/cancel and complete v5 capability/client boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Actual runtime request preparation after deleting native copied source passes; Controller launch without a native process remains |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion write faults and stalled server execution preserve identity, retained resources and uncertainty without duplicate registration; live creation/service interruption and reconciliation remain |
-| I04 | unverified | Actual server health and project status remain responsive during a held executor intent; public operation-status/cancel and live provider stall remain |
+| I04 | unverified | Actual server health, project status and public operation status remain responsive during a held executor intent; cancel and live provider stall remain |
 | I05 | unverified | Retry and cancellation with retained identity |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | unverified | Exact retained stop/start |

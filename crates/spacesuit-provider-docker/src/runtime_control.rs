@@ -3501,9 +3501,33 @@ impl DockerRuntimeControllerService {
     pub fn handle_remote(
         &mut self,
         request: RuntimeControllerRemoteRequest,
+        now_ms: u64,
     ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
         reject_service_recovery_key(request.idempotency_key())?;
-        self.controller.handle_remote(request, &mut self.backend)
+        request.validate()?;
+        use spacesuit_core::runtime_control::RuntimeOperationKind;
+        let result = match request {
+            RuntimeControllerRemoteRequest::CreateRuntime(request) => {
+                self.admit_runtime_launch(request, now_ms)
+            }
+            RuntimeControllerRemoteRequest::RuntimeOperation(request) => match request.operation {
+                RuntimeOperationKind::ObserveOperation => self.controller.runtime_launch_status(
+                    &request.runtime_id,
+                    &request.project_id,
+                    &request.operation_id,
+                    request.idempotency_key,
+                ),
+            },
+            request => return self.controller.handle_remote(request, &mut self.backend),
+        };
+        result
+            .map(RuntimeControllerRemoteReceipt::Launch)
+            .map_err(|reason| match reason {
+                RuntimeLaunchReason::RuntimeUnavailable | RuntimeLaunchReason::Uncertain => {
+                    HostControlError::backend_failure(true)
+                }
+                _ => HostControlError::invalid("runtime launch request rejected"),
+            })
     }
 
     /// Reconcile at most one registered environment per service tick. The
@@ -5829,8 +5853,8 @@ mod tests {
                 .unwrap();
             let wait = service.begin_fresh_wait(&runtime, &host, 1).unwrap();
             service
-                .handle_remote(RuntimeControllerRemoteRequest::CreateFresh(
-                    CreateFreshRequest {
+                .handle_remote(
+                    RuntimeControllerRemoteRequest::CreateFresh(CreateFreshRequest {
                         contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                         operation: CreateFreshOperation::CreateFreshEnvironment,
                         runtime_id: runtime.clone(),
@@ -5841,8 +5865,9 @@ mod tests {
                         template_revision: Digest::of_text("fresh-template"),
                         idempotency_key: Id::new("fresh-create").unwrap(),
                         source_ref: None,
-                    },
-                ))
+                    }),
+                    100,
+                )
                 .unwrap();
             let claim = service
                 .claim_fresh_launch(&runtime, &host, 1)
@@ -7436,7 +7461,10 @@ mod tests {
         assert!(service.handle(recovery.clone()).is_err());
         assert!(
             service
-                .handle_remote(RuntimeControllerRemoteRequest::Retained(recovery.clone()))
+                .handle_remote(
+                    RuntimeControllerRemoteRequest::Retained(recovery.clone()),
+                    100
+                )
                 .is_err()
         );
         assert!(fake.lock().unwrap().calls.is_empty());

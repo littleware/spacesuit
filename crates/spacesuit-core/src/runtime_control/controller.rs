@@ -835,6 +835,15 @@ impl RuntimeController {
         backend: &mut B,
     ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
         request.validate()?;
+        if matches!(
+            request,
+            RuntimeControllerRemoteRequest::CreateRuntime(_)
+                | RuntimeControllerRemoteRequest::RuntimeOperation(_)
+        ) {
+            return Err(HostControlError::invalid(
+                "runtime launch requires owner dispatch with an explicit clock",
+            ));
+        }
         if let RuntimeControllerRemoteRequest::Retained(request) = request {
             return self
                 .handle(request, backend)

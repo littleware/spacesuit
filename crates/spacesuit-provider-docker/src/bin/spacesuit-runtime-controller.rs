@@ -212,7 +212,15 @@ fn control_response(
             },
         },
         RuntimeControllerControlRequest::Runtime { request } => {
-            match service.handle_remote(*request) {
+            let now_ms = match u64::try_from(jiff::Timestamp::now().as_millisecond()) {
+                Ok(now) => now,
+                Err(_) => {
+                    return RuntimeControllerControlResponse::Failed {
+                        failure: RuntimeControllerControlFailure::Unavailable,
+                    };
+                }
+            };
+            match service.handle_remote(*request, now_ms) {
                 Ok(receipt) => RuntimeControllerControlResponse::Runtime {
                     receipt: Box::new(receipt),
                 },
@@ -428,7 +436,10 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
 #[cfg(unix)]
 fn request_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
     let request: RuntimeControllerControlRequest =
-        read_bounded_runtime_controller_json(io::stdin().lock())?;
+        spacesuit_core::runtime_control::read_runtime_controller_json_with_limit(
+            io::stdin().lock(),
+            spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_REQUEST_BYTES,
+        )?;
     let response = control_response(&mut open_service(configuration)?, request);
     write_one_shot_response(
         &response,
@@ -504,7 +515,10 @@ fn control_request(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     use std::{net::Shutdown, os::unix::net::UnixStream};
 
     let request: RuntimeControllerControlRequest =
-        read_bounded_runtime_controller_json(io::stdin().lock())?;
+        spacesuit_core::runtime_control::read_runtime_controller_json_with_limit(
+            io::stdin().lock(),
+            spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_REQUEST_BYTES,
+        )?;
     let mut stream = UnixStream::connect(socket)?;
     write_runtime_controller_frame(&mut stream, &request)?;
     stream.shutdown(Shutdown::Write)?;

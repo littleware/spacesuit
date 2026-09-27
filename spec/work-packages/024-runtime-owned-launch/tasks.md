@@ -219,8 +219,19 @@ final write resumes metadata only, with expired completion retained as failure.
 The server tests exercise expired execution and a stalled acknowledged intent,
 not a successful real-engine launch or the public operation-status/cancel path.
 
-Public dispatch, full service execution and recovery, retry/cancel settlement,
-provider removal and abandoned launch-only cleanup remain.
+Public create and observe-operation requests now use the existing control frame
+and owner dispatch. Creation acknowledges durable admission before execution;
+status/replay preserves exact scope and identity without state writes. Receipt
+validation checks request identity, stage/disposition and endpoint shape before
+a client can consume it. The public frame/local JSON path enforces 16 KiB before
+reading an oversized payload; private administration retains its upload bound.
+Actual server socket tests cover restart replay, crossed requests, early size
+rejection and public operation status during a held execution intent.
+
+Full service execution/recovery, retry/cancel settlement, provider removal and
+abandoned launch-only cleanup remain. Capability/peer v5 cutover and client
+adoption remain part of T005/T006; accepting these two requests is not a complete
+v5 deployment or successful runtime-launch qualification.
 The state tests do not establish real provider readiness or runtime launch, and
 no installed rollout follows from them.
 
