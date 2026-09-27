@@ -5580,6 +5580,18 @@ done
                 Err(ObservationIssue::Failure(failure)) => return Err(failure),
             }
         }
+        if !container_exists
+            && remote.is_some()
+            && self.workspace_checkpoint.is_some()
+            && networked.is_none()
+            && request.prior_resources.is_none()
+            && request.prior_replaceable_compute_ownership.is_none()
+        {
+            // Runtime ensure is reached only before a resources checkpoint.
+            // Its acknowledged effect owns this unpublished acquisition; later
+            // recovery inspects retained resources without entering ensure.
+            self.recover_unpublished_remote_acquisition(&expected)?;
+        }
         if self.recover_initial_storage_staging(&expected, request.prior_resources.as_deref())? {
             container_exists = false;
         }
@@ -7768,6 +7780,60 @@ done
         self.remove_owned_container(&expected.container_name, recorded)
             .map_err(|failure| cleanup_failure(failure, stopped_here))?;
         Ok(true)
+    }
+
+    fn recover_unpublished_remote_acquisition(
+        &mut self,
+        expected: &ExpectedWorkspace,
+    ) -> Result<(), ProviderFailure> {
+        let volume = self
+            .observe_volume(&expected.volume_name)
+            .map_err(observation_failure)?;
+        let helper = self
+            .observe_container(&expected.helper_name)
+            .map_err(observation_failure)?;
+        if volume
+            .as_ref()
+            .is_some_and(|volume| !expected.volume_matches(volume, true))
+        {
+            return Err(provider_contract());
+        }
+        if let Some(helper) = &helper {
+            let mut persistent = helper.mounts.iter().filter(|mount| mount.kind != "tmpfs");
+            if volume.is_none()
+                || !valid_lower_hex(&helper.id, 64)
+                || helper.name != format!("/{}", expected.helper_name)
+                || helper.config.image != expected.image.as_str()
+                || helper.config.user != expected.runtime_user.as_str()
+                || !labels_match(&helper.config.labels, &expected.helper_labels, true)
+                || !persistent.next().is_some_and(|mount| {
+                    mount.kind == "volume"
+                        && mount.name == expected.volume_name
+                        && mount.destination == WORKSPACE_PATH
+                        && mount.read_write
+                })
+                || persistent.next().is_some()
+            {
+                return Err(provider_contract());
+            }
+            // Stop the old Git writer before replacing its incomplete staging.
+            // Immutable ID prevents removing a same-name replacement helper.
+            self.successful_docker(strings(["container", "rm", "--force", &helper.id]), true)?;
+            if self
+                .container_exists(&expected.helper_name)
+                .map_err(cleanup_uncertain)?
+            {
+                return Err(uncertain());
+            }
+        }
+        if let Some(volume) = volume {
+            self.remove_owned_volume(
+                &expected.volume_name,
+                &ownership_proof(&expected.provider_id, &expected.volume_name, &volume.labels),
+            )
+            .map_err(|failure| cleanup_failure(failure, helper.is_some()))?;
+        }
+        Ok(())
     }
 
     fn recover_initial_storage_staging(
@@ -20115,6 +20181,221 @@ mod tests {
                 assert_eq!(state.removals[0], "b".repeat(64));
                 assert_eq!(state.resolutions, 1);
                 assert_eq!(state.removals.len(), if ssh { 2 } else { 1 });
+            }
+        }
+    }
+
+    #[test]
+    fn unpublished_acquisition_recovery_requires_exact_staging_ownership() {
+        use spacesuit_core::configuration::{StorageConfiguration, StorageMode};
+        struct Engine {
+            volume: Option<serde_json::Value>,
+            helper: Option<serde_json::Value>,
+            fault: Option<&'static str>,
+            removed: Vec<String>,
+        }
+        struct Recovery(Arc<Mutex<Engine>>);
+        impl CommandRunner for Recovery {
+            fn run(&mut self, args: &[String]) -> Result<CommandOutput, ()> {
+                let mut state = self.0.lock().unwrap();
+                let command = args.get(2..4).ok_or(())?;
+                let mut stdout = Vec::new();
+                if command == ["volume", "ls"] {
+                    if let Some(volume) = &state.volume {
+                        stdout = serde_json::to_vec(&volume["Name"]).unwrap();
+                    }
+                } else if command == ["container", "ls"] {
+                    if let Some(helper) = &state.helper {
+                        stdout = serde_json::to_vec(
+                            helper["Name"].as_str().unwrap().trim_start_matches('/'),
+                        )
+                        .unwrap();
+                    }
+                } else if command == ["volume", "inspect"] || command == ["container", "inspect"] {
+                    if (command[0] == "volume"
+                        && state.fault == Some("volume-reinspect")
+                        && !state.removed.is_empty())
+                        || state.fault
+                            == Some(if command[0] == "volume" {
+                                "volume-inspect"
+                            } else {
+                                "helper-inspect"
+                            })
+                    {
+                        state.fault = None;
+                        return Err(());
+                    }
+                    stdout = serde_json::to_vec(
+                        if command[0] == "volume" {
+                            state.volume.as_ref()
+                        } else {
+                            state.helper.as_ref()
+                        }
+                        .ok_or(())?,
+                    )
+                    .unwrap();
+                } else if command == ["container", "rm"] || command == ["volume", "rm"] {
+                    let kind = command[0].as_str();
+                    if state.fault
+                        == Some(if kind == "container" {
+                            "helper-remove-before"
+                        } else {
+                            "volume-remove-before"
+                        })
+                    {
+                        state.fault = None;
+                        return Err(());
+                    }
+                    let selected = args.last().unwrap();
+                    if kind == "container" {
+                        assert_eq!(
+                            selected,
+                            state.helper.as_ref().unwrap()["Id"].as_str().unwrap()
+                        );
+                        state.helper = None;
+                    } else {
+                        assert!(
+                            state.helper.is_none(),
+                            "old writer must be gone before storage removal"
+                        );
+                        assert_eq!(
+                            selected,
+                            state.volume.as_ref().unwrap()["Name"].as_str().unwrap()
+                        );
+                        state.volume = None;
+                    }
+                    state.removed.push(selected.clone());
+                    if state.fault
+                        == Some(if kind == "container" {
+                            "helper-remove-after"
+                        } else {
+                            "volume-remove-after"
+                        })
+                    {
+                        state.fault = None;
+                        return Err(());
+                    }
+                } else {
+                    panic!("unexpected recovery command: {command:?}");
+                }
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        for mode in [StorageMode::Container, StorageMode::Volume] {
+            let request = ensure_request(PreparedWorkspace::Remote(
+                RemoteWorkspaceIntent::new(
+                    "workspace-1",
+                    GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git")
+                        .unwrap(),
+                    None,
+                    None,
+                    false,
+                    false,
+                )
+                .unwrap(),
+            ))
+            .with_storage(StorageConfiguration {
+                workspace: mode,
+                codex_home: mode,
+            });
+            let expected = ExpectedWorkspace::new_remote(
+                &target(),
+                &metadata(),
+                &request,
+                Id::new("workspace-1").unwrap(),
+                super::digest_json(&remote_plan()).unwrap(),
+                parse_default_remote_resolution(
+                    b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n",
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            for case in [
+                "running",
+                "stopped",
+                "no-helper",
+                "volume-inspect",
+                "volume-reinspect",
+                "helper-inspect",
+                "helper-remove-before",
+                "helper-remove-after",
+                "volume-remove-before",
+                "volume-remove-after",
+                "foreign-volume-operation",
+                "foreign-volume-nonce",
+                "foreign-volume-driver",
+                "foreign-helper-owner",
+                "foreign-helper-operation",
+                "foreign-helper-image",
+                "foreign-helper-user",
+                "foreign-helper-id",
+                "foreign-helper-mount",
+                "foreign-extra-mount",
+            ] {
+                let mut volume = json!({"Name":expected.volume_name,"Driver":"local","Labels":expected.volume_labels});
+                let mut helper = json!({
+                    "Id":"b".repeat(64),"Name":format!("/{}",expected.helper_name),
+                    "Config":{"Image":expected.image.as_str(),"User":expected.runtime_user.as_str(),"Labels":expected.helper_labels},
+                    "HostConfig":{"NetworkMode":"bridge"},"State":{"Running":case != "stopped"},
+                    "Mounts":[{"Type":"volume","Name":expected.volume_name,"Destination":"/workspace","RW":true},
+                        {"Type":"tmpfs","Destination":"/tmp","RW":true}],"NetworkSettings":{"Networks":{}}
+                });
+                match case {
+                    "foreign-volume-operation" => volume["Labels"][super::LABEL_OPERATION] = json!("other-operation"),
+                    "foreign-volume-nonce" => volume["Labels"][super::LABEL_NONCE] = json!("other-nonce"),
+                    "foreign-volume-driver" => volume["Driver"] = json!("other"),
+                    "foreign-helper-owner" => helper["Config"]["Labels"][super::LABEL_OWNER] = json!("other-owner"),
+                    "foreign-helper-operation" => helper["Config"]["Labels"][super::LABEL_OPERATION] = json!("other-operation"),
+                    "foreign-helper-image" => helper["Config"]["Image"] = json!("other-image"),
+                    "foreign-helper-user" => helper["Config"]["User"] = json!("root"),
+                    "foreign-helper-id" => helper["Id"] = json!("not-an-id"),
+                    "foreign-helper-mount" => helper["Mounts"][0]["Name"] = json!("other-volume"),
+                    "foreign-extra-mount" => helper["Mounts"].as_array_mut().unwrap().push(json!({"Type":"bind","Source":"/private","Destination":"/private","RW":true})),
+                    _ => {}
+                }
+                let engine = Arc::new(Mutex::new(Engine {
+                    volume: Some(volume),
+                    helper: (case != "no-helper").then_some(helper),
+                    fault: Some(case),
+                    removed: Vec::new(),
+                }));
+                let recover = || {
+                    DockerFoundationProvider::with_runner(
+                        target(),
+                        Box::new(Recovery(Arc::clone(&engine))),
+                    )
+                    .recover_unpublished_remote_acquisition(&expected)
+                };
+                let first = recover();
+                if case.starts_with("foreign-") {
+                    assert!(first.is_err(), "{case}");
+                    assert!(engine.lock().unwrap().removed.is_empty(), "{case}");
+                    continue;
+                }
+                if case.ends_with("inspect") || case.contains("-remove-") {
+                    let failure = first.unwrap_err();
+                    if !engine.lock().unwrap().removed.is_empty() {
+                        assert!(failure.may_have_mutated, "{case}");
+                    }
+                    recover().unwrap();
+                } else {
+                    first.unwrap();
+                }
+                recover().unwrap();
+                let state = engine.lock().unwrap();
+                assert!(state.volume.is_none() && state.helper.is_none());
+                assert_eq!(
+                    state.removed,
+                    if case == "no-helper" {
+                        vec![expected.volume_name.clone()]
+                    } else {
+                        vec!["b".repeat(64), expected.volume_name.clone()]
+                    }
+                );
             }
         }
     }

@@ -642,6 +642,224 @@ fn live_controller_git_launch_recovers_started_compute_without_resetting_work() 
     );
 }
 
+// I03: a real clone has initialized .git but cannot finish while the synthetic
+// SSH server holds upload-pack. Kill the Controller at that observed boundary.
+#[test]
+#[ignore = "requires a disposable Controller, synthetic Git server and held-Docker helper"]
+fn live_controller_interrupted_clone_recovers_only_unpublished_staging() {
+    use spacesuit_core::runtime_control::RuntimeLaunchStage;
+    use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerResourceSet};
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let (git, projects) = publish_git_projects(&fixture);
+    // The server is already checked against this fixture's exact label. Its
+    // only admitted commands name these two disposable repositories.
+    assert_success(
+        &fixture.docker(
+            &["exec", "-i", "--user", "0", &git.container, "/bin/sh"],
+            Some(
+                br#"set -eu
+cat > /tmp/wp024-git/pause-upload <<'SCRIPT'
+set -eu
+case "$SSH_ORIGINAL_COMMAND" in
+  "git-upload-pack '/tmp/wp024-git/repo-a'"|"git-upload-pack '/tmp/wp024-git/repo-b'") ;;
+  *) exit 1 ;;
+esac
+count=0
+while [ -e /tmp/wp024-git/hold-upload ]; do
+  touch /tmp/wp024-git/upload-waiting
+  count=$((count + 1))
+  [ "$count" -lt 200 ] || exit 1
+  sleep 0.1
+done
+exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
+SCRIPT
+printf '\nForceCommand /bin/sh /tmp/wp024-git/pause-upload\n' >> /tmp/wp024-git/sshd_config
+kill -HUP "$(cat /tmp/wp024-git/sshd.pid)"
+"#
+                .to_vec(),
+            ),
+        ),
+    );
+    for (index, (project, revision)) in projects.iter().enumerate() {
+        let held = HeldDocker::install(&fixture, "clone");
+        let DockerControllerAdminResponse::RuntimeLaunch { receipt: admitted } = fixture.admin(&json!({"kind":"launch-runtime","request":{
+            "contractVersion":"5.0.0", "operation":"create-runtime-environment", "runtimeId":fixture.installation_id,
+            "projectId":project, "definitionRevision":revision, "idempotencyKey":format!("interrupted-clone-{index}")
+        }})) else {panic!("expected interrupted clone admission")};
+        held.wait_entered();
+        let helper = fixture.docker(
+            &[
+                "ps",
+                "--no-trunc",
+                "--filter",
+                &format!("label=dev.spacesuit.owner={project}"),
+                "--filter",
+                &format!(
+                    "label=dev.spacesuit.environment={}",
+                    admitted.environment_id
+                ),
+                "--filter",
+                "label=dev.spacesuit.resource-kind=workspace-initializer",
+                "--format",
+                "{{.ID}}",
+            ],
+            None,
+        );
+        assert_success(&helper);
+        let helper = String::from_utf8(helper.stdout).unwrap().trim().to_owned();
+        assert_eq!(helper.len(), 64);
+        assert_success(&fixture.docker(
+            &[
+                "exec",
+                &git.container,
+                "touch",
+                "/tmp/wp024-git/hold-upload",
+            ],
+            None,
+        ));
+        assert_success(&held.action("release"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let waiting = fixture.docker(
+                &[
+                    "exec",
+                    &git.container,
+                    "test",
+                    "-f",
+                    "/tmp/wp024-git/upload-waiting",
+                ],
+                None,
+            );
+            if waiting.process == (NativeProcessTermination::Exit { exit_code: 0 }) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "clone did not reach the held Git server"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_success(&fixture.docker(&["exec", &helper, "test", "-d", "/workspace/.git"], None));
+        let incomplete = fixture.docker(
+            &[
+                "exec",
+                "--user",
+                "developer",
+                &helper,
+                "git",
+                "-C",
+                "/workspace",
+                "rev-parse",
+                "--verify",
+                "HEAD",
+            ],
+            None,
+        );
+        assert_eq!(
+            incomplete.process,
+            NativeProcessTermination::Exit { exit_code: 128 }
+        );
+        let primary = fixture.docker(
+            &[
+                "ps",
+                "--all",
+                "--filter",
+                &format!("label=dev.spacesuit.owner={project}"),
+                "--filter",
+                "label=dev.spacesuit.resource-kind=primary-container",
+                "--format",
+                "{{.ID}}",
+            ],
+            None,
+        );
+        assert_success(&primary);
+        assert!(
+            primary.stdout.is_empty(),
+            "incomplete acquisition must not publish compute"
+        );
+        assert_success(&fixture.docker(&["kill", fixture.controller_id()], None));
+        assert_success(&fixture.docker(
+            &[
+                "exec",
+                &git.container,
+                "rm",
+                "/tmp/wp024-git/hold-upload",
+                "/tmp/wp024-git/upload-waiting",
+            ],
+            None,
+        ));
+        assert_success(&fixture.docker(&["start", fixture.controller_id()], None));
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let completed = loop {
+            let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&json!({"kind":"runtime-launch-status","request":{
+                "contractVersion":"5.0.0", "operation":"observe-operation", "runtimeId":fixture.installation_id,
+                "projectId":project, "operationId":admitted.operation_id, "idempotencyKey":format!("clone-recovery-status-{index}")
+            }})) else {panic!("expected clone recovery status")};
+            assert!(
+                receipt.reason.is_none(),
+                "clone recovery failed: {:?}",
+                receipt.reason
+            );
+            if receipt.stage == RuntimeLaunchStage::Completed {
+                break receipt;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "clone recovery did not complete"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_success(&held.action("restore"));
+        assert_eq!(completed.environment_id, admitted.environment_id);
+        assert_eq!(completed.operation_id, admitted.operation_id);
+        assert_eq!(completed.attempt, 1);
+        let resources: DockerResourceSet = serde_json::from_value(
+            fixture.backend_state()["environments"][completed.environment_id.as_str()]["resources"]
+                .clone(),
+        )
+        .unwrap();
+        let primary = resources.compute_instance_id.as_ref().unwrap().as_str();
+        let head = fixture.docker(
+            &[
+                "exec",
+                "--user",
+                "developer",
+                primary,
+                "git",
+                "-C",
+                "/workspace",
+                "rev-parse",
+                "HEAD",
+            ],
+            None,
+        );
+        assert_success(&head);
+        assert_eq!(
+            String::from_utf8(head.stdout).unwrap().trim(),
+            git.commits[index]
+        );
+        let saved = fixture.docker(&["exec", primary, "cat", "/workspace/published"], None);
+        assert_success(&saved);
+        assert_eq!(saved.stdout, b"captured-git-launch-input");
+        let projects = fixture.app_requests(
+            &resources,
+            &[("project/list", json!({"limit":100,"cursor":null}))],
+        );
+        assert!(projects[0]["data"].as_array().unwrap().iter().any(|p| {
+            p["roots"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|r| r["path"] == "/workspace"))
+        }));
+        let removed = fixture.docker(&["inspect", &helper], None);
+        assert_eq!(
+            removed.process,
+            NativeProcessTermination::Exit { exit_code: 1 }
+        );
+        delete_registered_environment(&fixture, &resources);
+    }
+}
+
 // I04/I05: hold the acquisition command after workspace allocation. Cancellation
 // fences the next provider effect; the current call may finish with stopped
 // compute. Another real app-server remains usable throughout, without a model turn.
@@ -2888,78 +3106,169 @@ fn live_engine_inputs_preserve_sources_and_report_missing_inputs() {
     );
 }
 
-// TC-CON-HOST-CONTROL-003 C07: native capture uses the same selected-engine
-// resolver as project registration, without changing the native live sources.
+// TC-CON-HOST-CONTROL-003 C07 / TC-INT-HOST-CONTROL-001 I15:
+// registered live files propagate both ways; copied auth remains independent.
 #[cfg(windows)]
 #[test]
-#[ignore = "requires SPACESUIT_WP024_FIXTURE and the selected local Windows engine"]
-fn live_native_publication_resolves_bindings_without_changing_sources() {
+#[ignore = "requires a fresh task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_preserves_live_and_copied_auth_files() {
     use spacesuit_core::{
         environment::Platform,
-        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+        projections::{
+            AuthenticationCapture, capture_authentication, compile_recorded_projection_manifest,
+            prepare_projection_set,
+        },
         runtime_control::{PreparedProjectPublication, RuntimeControllerQuota},
     };
     let fixture = Fixture::load();
+    fixture.check_controller();
     let source = std::path::Path::new(&fixture.engine_canary_source);
-    let original = std::fs::read(source).unwrap();
     assert_eq!(
-        original,
-        fixture.installation_id.as_bytes(),
-        "only a synthetic canary may be used"
+        std::fs::read(source).unwrap(),
+        fixture.installation_id.as_bytes()
     );
-    let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
-        "schema_version":"1", "project":{"name":fixture.installation_id}, "workspace":{"mode":"local-only"},
-        "authentication":{"codex":{"file":fixture.engine_canary_source}},
-        "mounts":{"read_only":[{"source":fixture.engine_canary_source,"target":"/workspace/readonly"}]}
-    })).unwrap()).unwrap();
-    let manifest = compile_recorded_projection_manifest(
-        &configuration,
-        Digest::of_text("fixture-plan"),
-        configuration.configuration_digest(),
-    )
-    .unwrap();
-    let prepared = prepare_projection_set(manifest, source.parent().unwrap()).unwrap();
-    let original_bindings = prepared.mounts.clone();
-    let mut captured = PreparedProjectPublication::capture(
-        Id::new(&fixture.installation_id).unwrap(),
-        &configuration,
-        fixture.base_image.clone(),
-        Platform::LinuxAmd64,
-        RuntimeControllerQuota {
-            max_environments: 2,
-            max_running_environments: 2,
-        },
-        &prepared,
-        None,
-    )
-    .unwrap();
+    let auth_source = source.parent().unwrap().join("auth-canary");
+    assert!(
+        !auth_source.exists(),
+        "fixture must own a fresh auth canary"
+    );
+    let initial = br#"{"OPENAI_API_KEY":"synthetic-initial-canary"}"#;
+    let host_update = br#"{"OPENAI_API_KEY":"synthetic-host-canary"}"#;
+    let container_update = br#"{"OPENAI_API_KEY":"synthetic-container-canary"}"#;
     let mut provider = DockerFoundationProvider::new(
         DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap(),
     );
-    provider
-        .resolve_runtime_live_sources(&mut captured)
+    for copy in [false, true] {
+        std::fs::write(&auth_source, initial).unwrap();
+        let project = if copy {
+            format!("{}-copy", fixture.installation_id)
+        } else {
+            fixture.installation_id.clone()
+        };
+        let mut auth = json!({"file":auth_source});
+        if copy {
+            auth["mode"] = json!("copy");
+        }
+        let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+            "schema_version":"1", "project":{"name":project}, "workspace":{"mode":"local-only"},
+            "container":{"engine":{"host":"deny"}}, "authentication":{"codex":auth},
+            "mounts":{"read_only":[{"source":fixture.engine_canary_source,"target":"/workspace/readonly"}]}
+        })).unwrap()).unwrap();
+        let manifest = compile_recorded_projection_manifest(
+            &configuration,
+            Digest::of_text("fixture-plan"),
+            configuration.configuration_digest(),
+        )
         .unwrap();
-    assert_eq!(captured.definition().live_bindings.len(), 2);
-    for binding in &captured.definition().live_bindings {
-        assert!(binding.source().starts_with("/run/desktop/mnt/host/"));
+        let prepared = prepare_projection_set(manifest, source.parent().unwrap()).unwrap();
+        let original_bindings = prepared.mounts.clone();
+        let intent = prepared.authentication.as_ref().unwrap();
+        let auth_target = intent.target_path().to_owned();
+        let snapshot = if copy {
+            let AuthenticationCapture::Available(snapshot) =
+                capture_authentication(intent.clone(), None)
+            else {
+                panic!("synthetic auth capture unavailable");
+            };
+            Some(snapshot)
+        } else {
+            None
+        };
+        let mut captured = PreparedProjectPublication::capture(
+            Id::new(&fixture.installation_id).unwrap(),
+            &configuration,
+            fixture.base_image.clone(),
+            Platform::LinuxAmd64,
+            RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            },
+            &prepared,
+            snapshot.as_ref(),
+        )
+        .unwrap();
+        provider
+            .resolve_runtime_live_sources(&mut captured)
+            .unwrap();
+        assert_eq!(prepared.mounts, original_bindings);
+        let publication = fixture.publish(&captured);
+        drop(captured);
+        drop(prepared);
+        drop(snapshot);
+        if copy {
+            std::fs::remove_file(&auth_source).unwrap();
+        }
+        let resources = fixture.launch_ready(
+            &project,
+            publication.definition_revision.unwrap(),
+            &format!("auth-create-{project}"),
+        );
+        let container = resources.container_ownership.resource_id.as_str();
+        let read_auth = || {
+            let read = fixture.docker(&["exec", container, "cat", &auth_target], None);
+            assert_success(&read);
+            read.stdout
+        };
+        assert_eq!(read_auth(), initial);
+        std::fs::write(&auth_source, host_update).unwrap();
         assert_eq!(
-            binding.access(),
-            if binding.target().ends_with("/auth.json") {
-                TargetAccess::ReadWrite
+            read_auth(),
+            if copy {
+                initial.as_slice()
             } else {
-                TargetAccess::ReadOnly
+                host_update.as_slice()
+            }
+        );
+        assert_success(&fixture.docker(
+            &[
+                "exec",
+                "-i",
+                "--user",
+                resources.runtime_user.as_str(),
+                container,
+                "tee",
+                &auth_target,
+            ],
+            Some(container_update.to_vec()),
+        ));
+        assert_eq!(read_auth(), container_update);
+        assert_eq!(
+            std::fs::read(&auth_source).unwrap(),
+            if copy {
+                host_update.as_slice()
+            } else {
+                container_update.as_slice()
+            }
+        );
+        let readonly = fixture.docker(
+            &[
+                "exec",
+                "-i",
+                "--user",
+                resources.runtime_user.as_str(),
+                container,
+                "tee",
+                "/workspace/readonly",
+            ],
+            Some(b"must-not-write".to_vec()),
+        );
+        assert_ne!(
+            readonly.process,
+            NativeProcessTermination::Exit { exit_code: 0 }
+        );
+        fixture.restart_controller();
+        assert_eq!(read_auth(), container_update);
+        delete_registered_environment(&fixture, &resources);
+        assert_eq!(
+            std::fs::read(&auth_source).unwrap(),
+            if copy {
+                host_update.as_slice()
+            } else {
+                container_update.as_slice()
             }
         );
     }
-    assert_eq!(
-        provider.check_runtime_project_inputs(
-            captured.definition(),
-            &Id::new("native-capture-check").unwrap()
-        ),
-        Ok(())
-    );
-    assert_eq!(prepared.mounts, original_bindings);
-    assert_eq!(std::fs::read(source).unwrap(), original);
+    std::fs::remove_file(auth_source).unwrap();
 }
 
 // TC-SEC-HOST-CONTROL-001 S07: live qualification cannot target default/user state.

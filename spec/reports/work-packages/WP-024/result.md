@@ -27,7 +27,86 @@ registration has been changed by this implementation work.
   baseline 2 passed on Windows. This is not runtime launch qualification.
 - `git diff --check`: passed.
 
+## Consolidation audit
+
+Owner review at `aa59bfb` plus the uncommitted interrupted-clone fix found
+42,076 additions and 5,297 removals against the accepted base: net 36,779
+tracked lines. Approximate classification is 13,124 production Rust, 17,634
+Rust tests/fixtures, 5,980 specification/schema/evidence and 41 other lines.
+These include comments and whitespace. An earlier count of 8,800 production
+lines was wrong: it classified production after an inline test module as tests.
+The corrected count bounds each test item separately.
+
+The branch touches 50 Rust files and adds six non-test modules, exceeding the
+plan's estimate of 8-15 existing files and two modules. Shared Docker effects
+exist, but native activation and Controller orchestration remain separate.
+`commands/fresh.rs` is unchanged; `commands/runtime.rs` is net 944 lines smaller.
+Deleting delegation alone cannot justify the remaining production growth.
+
+Consolidation targets within the existing task order:
+
+| Existing surface | Required final disposition |
+|---|---|
+| Provider lifecycle and Controller execution | One orchestration over existing shared effects; preserve bounded execution and owner-committed recovery |
+| CLI activation | Host capture/build and client attachment around that lifecycle; local-only operation uses the same implementation |
+| CLI Fresh worker and native lifecycle records | Remove default-allow delegation and duplicate authority after migration; retain necessary native strong/host-dependent ownership |
+| Hub/Controller routing | Coordinated v5 cutover with existing session enrollment; no permanent parallel default-allow authority |
+| Tests and evidence | Verify consolidated behavior, retain all accepted acceptance requirements and concise evidence |
+
+The owner chose to keep the current task order and continue with strict
+simplicity and test discipline. T004 precedes T005/T006/T007; consolidate within
+eligible work. Tests assert lasting supported behavior and failure boundaries,
+not implementation changes or removal history. All accepted verification
+remains required before merge; user runtimes remain untouched.
+
 ## Implementation verification
+
+The existing publication fixture now verifies actual Controller auth-file
+delivery rather than only mount metadata. Its two synthetic modes cover default
+live host/container writes, explicit copy with its original source absent at
+launch, read-only denial, restart preservation and host-source preservation
+after deletion. This adds no production code or online authentication test.
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_preserves_live_and_copied_auth_files -- --ignored --exact --nocapture`:
+  passes on Windows Docker (49.35 s), rebuilt Controller SHA-256
+  `1978527d7ce55d88b679bb8927df9bf109d69adb2e65ff50f5d2f71d7956065f`.
+- Fixture `wp024-test-5bf9aa611d2c4896be14a0b78a922d20`, its `-copy` project,
+  both exact resource graphs, Controller/anonymous state volume and temporary
+  files are removed. Windows live-target compilation, provider Clippy and six
+  focused specification checks pass. The corrected staging-ownership regression
+  also passes on Linux (0.25 s), followed by the successful Controller build.
+- T004 remains incomplete. I15 adds runtime delivery evidence; applied-mode
+  adoption and the complete republish journey remain T005/T006 work. Task order
+  is unchanged. Repeated implementation history was removed from tasks and
+  integration-test intent; this ledger retains the execution evidence.
+
+T004 interrupted-clone recovery, tested against `aa59bfb` plus this amendment:
+before resource publication, verify the original operation's helper/volume,
+remove that helper by immutable ID, and replace only its incomplete staging.
+Published/retained work bypasses this path. Failed inspection after helper
+removal must retain uncertainty.
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_interrupted_clone_recovers_only_unpublished_staging -- --ignored --exact --nocapture`:
+  passes on Windows Docker (98.24 s), Controller SHA-256
+  `dc70ffaf4a94ce5bcad990ed6bcddbee9ebf22f19eb8fdb040f8efc8a68fa8ef`.
+  Both storage modes stop during real SSH upload, with `.git` present but no
+  HEAD or primary compute. Restart completes the original operation, selected
+  commit, captured file and official app-server project. No model call.
+- The staging-ownership regression covers both modes, failed inspection/removal
+  and foreign identities. Review added failed volume reinspection after helper
+  removal: its assertion failed, then passed after preserving
+  `may_have_mutated` (0.08 s). The live run above predates that error correction.
+- Before that correction, Windows provider tests passed (239, one ignore),
+  Linux provider/Controller tests passed (241/20, one provider ignore), and
+  provider all-target/all-feature Clippy passed on both platforms.
+- After correction, Windows provider tests pass (239, one ignore, 7.55 s),
+  the live-target descriptor passes (20 opt-in scenarios), Clippy passes with
+  all targets/features and warnings denied (21.30 s), and all six focused
+  specification checks plus formatting/diff checks pass.
+- Fixture `wp024-test-d80a16e9dcfc49639963f1eaed94d072`, both project graphs,
+  synthetic Git server, Controller/state volume and exact temporary files were
+  removed. Build caches remain. Service-SSH interruption, post-service
+  cancellation and full client cutover remain unverified; T004 is incomplete.
 
 T004 Git-acquisition cancellation/retry, tested against `59433da` plus this
 amendment: two live failures identified permanent retry rejection after settled
@@ -1879,7 +1958,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kill after Docker start recovers the same compute and preserves tracked/untracked edits in container/volume workspaces. Mid-clone and service-SSH interruption boundaries remain. |
+| I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kills during SSH clone and after Docker start recover the original operation in container/volume workspaces; existing tracked/untracked edits survive. Service-SSH interruption boundaries remain. |
 | I04 | passed | Windows: held clone/engine calls keep health/status/cancel under two seconds; an unrelated real app-server thread remains usable. Launch queued during background inspection proceeds without another client wakeup. Core admission rejects operation 17 without mutation. |
 | I05 | partial | Pre-effect cancellation and worker fencing pass. Real cancellation during Git acquisition retains stopped compute; retry after Controller restart preserves identity and saved work. Post-service cancellation remains. |
 | I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |
@@ -1891,7 +1970,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I12 | unverified | In-place adoption with live work |
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
-| I15 | unverified | Windows live/copy canaries and runtime preparation preserve the chosen delivery; real runtime delivery and applied-mode adoption pending |
+| I15 | partial | Windows Controller launch proves default live propagation/write-back, explicit copy with its source absent, read-only denial, restart and deletion source preservation. Provider file-replacement behavior is recorded separately. Republish and applied-mode adoption remain. |
 | I16 | unverified | Publication/restart/unregister, exact reference handoff and cleanup faults pass; normal Controller worker collects cancelled inputs while status remains responsive. Complete retained-lifecycle/removal integration remains |
 | S01 | unverified | Live non-root private administration denied; full Hub/workload engine/state denial and authorized runtime launch remain |
 | S02 | unverified | Hostile branch cannot change approved policy |

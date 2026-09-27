@@ -44,7 +44,7 @@ automated_by:
 - crates/spacesuit-core/src/projections/source.rs::tests::concurrent_change_is_unstable_and_returns_no_partial_value
 - crates/spacesuit-core/src/configuration/targets.rs::tests::ancestor_and_case_collisions_fail
 - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_private_publication_survives_restart_and_unregisters_exact_inputs
-- crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_native_publication_resolves_bindings_without_changing_sources
+- crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_preserves_live_and_copied_auth_files
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_engine_source_resolution_is_atomic_and_survives_publication
 - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_i11_input_check_requires_the_exact_compatible_cached_image
 - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_i11_input_check_reports_engine_loss_and_invalid_scope
