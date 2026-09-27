@@ -15,14 +15,15 @@ use spacesuit_core::runtime_control::{
     RuntimeControllerControlRequest, read_runtime_controller_frame, write_runtime_controller_frame,
 };
 
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 use spacesuit_core::host_control::HostControlErrorCode;
 #[cfg(unix)]
+use spacesuit_core::runtime_control::RuntimeControllerControlResponse;
+#[cfg(any(unix, test))]
 use spacesuit_core::runtime_control::{
-    RuntimeControllerControlFailure, RuntimeControllerControlResponse,
-    read_bounded_runtime_controller_json,
+    RuntimeControllerControlFailure, read_bounded_runtime_controller_json,
 };
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 use spacesuit_provider_docker::{
     DockerControllerAdminRequest, DockerControllerAdminResponse, DockerRuntimeControllerService,
     DockerTarget,
@@ -223,12 +224,24 @@ fn control_response(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 fn admin_response(
     service: &mut DockerRuntimeControllerService,
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::BeginProjectPublication(request) => {
+            publication_response(service.begin_project_publication(request))
+        }
+        DockerControllerAdminRequest::WriteProjectPublication(request) => {
+            publication_response(service.write_project_publication(&request))
+        }
+        DockerControllerAdminRequest::CommitProjectPublication(request) => {
+            publication_response(service.commit_project_publication(&request))
+        }
+        DockerControllerAdminRequest::AbortProjectPublication(request) => {
+            publication_response(service.abort_project_publication(&request))
+        }
         DockerControllerAdminRequest::RegisterFreshHost { registration } => {
             let runtime_id = registration.runtime_id.clone();
             let host_id = registration.host_id.clone();
@@ -280,7 +293,7 @@ fn admin_response(
                 failure: RuntimeControllerControlFailure::Invalid,
             }
         }
-        DockerControllerAdminRequest::QueryInstallationQuota => {
+        DockerControllerAdminRequest::QueryInstallationQuota {} => {
             DockerControllerAdminResponse::InstallationQuota {
                 quota: service.installation_quota(),
             }
@@ -526,7 +539,7 @@ fn admin(_socket: PathBuf) -> Result<(), Box<dyn Error>> {
     Err("the runtime controller client requires Unix sockets".into())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 fn classify_error(error: &HostControlError) -> RuntimeControllerControlFailure {
     if error.code == HostControlErrorCode::InvalidRequest {
         RuntimeControllerControlFailure::Invalid
@@ -535,11 +548,236 @@ fn classify_error(error: &HostControlError) -> RuntimeControllerControlFailure {
     }
 }
 
+#[cfg(any(unix, test))]
+fn publication_response(
+    result: Result<spacesuit_core::runtime_control::PublicationReceipt, HostControlError>,
+) -> DockerControllerAdminResponse {
+    match result {
+        Ok(receipt) => DockerControllerAdminResponse::ProjectPublication(receipt),
+        Err(error) => DockerControllerAdminResponse::Failed {
+            failure: classify_error(&error),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    // TC-CON-HOST-CONTROL-003/C09 and TC-SEC-HOST-CONTROL-001/S01-S05.
+    // Exercise the same framed private decoder and dispatch used by the Unix
+    // server, on a disposable state root. No engine or user installation.
+    fn publication_exchange(
+        service: &mut DockerRuntimeControllerService,
+        value: &serde_json::Value,
+    ) -> serde_json::Value {
+        let json = serde_json::to_vec(value).unwrap();
+        let request: DockerControllerAdminRequest =
+            read_bounded_runtime_controller_json(Cursor::new(json)).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), *value);
+        let mut frame = Vec::new();
+        write_runtime_controller_frame(&mut frame, &request).unwrap();
+        assert!(
+            read_runtime_controller_frame::<RuntimeControllerControlRequest>(Cursor::new(&frame))
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<spacesuit_core::runtime_control::RuntimeControllerRemoteRequest>(
+                value.clone()
+            ).is_err()
+        );
+        let request = read_runtime_controller_frame(Cursor::new(frame)).unwrap();
+        let response = admin_response(service, request);
+        let mut frame = Vec::new();
+        write_runtime_controller_frame(&mut frame, &response).unwrap();
+        let response: DockerControllerAdminResponse =
+            read_runtime_controller_frame(Cursor::new(frame)).unwrap();
+        serde_json::to_value(response).unwrap()
+    }
+
+    struct PublicationFixture(PathBuf);
+
+    impl PublicationFixture {
+        fn new() -> Self {
+            let mut random = [0; 16];
+            getrandom::getrandom(&mut random).unwrap();
+            let digest = spacesuit_core::configuration::Digest::of_bytes(&random);
+            let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "spacesuit-publication-admin-{}",
+                &digest.as_str()[7..]
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn open(&self) -> DockerRuntimeControllerService {
+            DockerRuntimeControllerService::open_mounted_engine(
+                &self.0,
+                Id::new("runtime").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 4,
+                    max_running_environments: 4,
+                },
+                DockerTarget::new_for_host_endpoint(
+                    DockerProduct::DockerDesktop,
+                    "default",
+                    DockerEndpointKind::UnixSocket,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        }
+    }
+
+    impl Drop for PublicationFixture {
+        fn drop(&mut self) {
+            assert_eq!(
+                self.0.parent().unwrap(),
+                std::env::temp_dir().canonicalize().unwrap()
+            );
+            assert!(
+                self.0
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("spacesuit-publication-admin-")
+            );
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn publication_private_transport_commits_and_replays_without_engine_effects() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use serde_json::json;
+        use spacesuit_core::{
+            configuration::{ConfigurationDocument, Digest},
+            projections::projection_target_claims,
+        };
+
+        let fixture = PublicationFixture::new();
+        let mut service = fixture.open();
+        let document = ConfigurationDocument::from_yaml_bytes(br#"{"schema_version":"1","project":{"name":"project"},"workspace":{"mode":"local-only"}}"#).unwrap();
+        let claim = projection_target_claims(&document).unwrap().remove(0);
+        let input = b"approval_policy = 'never'\n";
+        let definition = serde_json::to_vec(&json!({
+            "runtimeId":"runtime", "projectId":"project", "configuration":document.runtime_configuration().unwrap(),
+            "imageIdentity":Digest::of_text("synthetic-image"), "platform":"linux/amd64",
+            "projectQuota":{"maxEnvironments":2,"maxRunningEnvironments":2},"liveBindings":[],
+            "projections":[{"projectionId":"codex-configuration","mechanism":"context","outputs":[{
+                "delivery":"file","target":claim.normalized_target,"permissions":384,"sourceVersion":"auth-source-00000000000000000000000000000000",
+                "reference":{"runtimeId":"runtime","projectId":"project","objectId":"config","consumer":"workspace","targetClaimId":claim.claim_id,"kind":"copied"}
+            }]}]
+        })).unwrap();
+        let begin = json!({"contractVersion":"5.0.0","operation":"begin-project-publication",
+            "runtimeId":"runtime","projectId":"project","idempotencyKey":"begin","expectedRevision":null,
+            "declaredBytes":definition.len()+input.len(), "objects":[
+                {"objectId":"definition","kind":"definition","byteLength":definition.len(),"consumer":"controller","digest":Digest::of_bytes(&definition)},
+                {"objectId":"config","kind":"input","byteLength":input.len(),"consumer":"workspace","digest":Digest::of_bytes(input)}]});
+        let staged = publication_exchange(&mut service, &begin);
+        assert_eq!(staged["outcome"], "staged");
+        for (object, bytes) in [
+            ("definition", definition.as_slice()),
+            ("config", input.as_slice()),
+        ] {
+            let write = json!({"contractVersion":"5.0.0","operation":"write-project-publication",
+                "runtimeId":"runtime","projectId":"project","publicationId":staged["publicationId"],"objectId":object,"offset":0,"bytes":STANDARD.encode(bytes)});
+            assert_eq!(
+                publication_exchange(&mut service, &write)["outcome"],
+                "written"
+            );
+        }
+        let commit = json!({"contractVersion":"5.0.0","operation":"commit-project-publication",
+            "runtimeId":"runtime","projectId":"project","publicationId":staged["publicationId"],"idempotencyKey":"commit",
+            "expectedRevision":null,"mode":"publish-latest","definitionObjectId":"definition"});
+        let committed = publication_exchange(&mut service, &commit);
+        assert_eq!(committed["outcome"], "committed");
+        assert_eq!(committed["definitionRevision"], 1);
+        drop(service);
+        let mut service = fixture.open();
+        assert_eq!(publication_exchange(&mut service, &commit), committed);
+        assert!(
+            service
+                .capability_snapshot()
+                .unwrap()
+                .environments
+                .is_empty()
+        );
+        assert!(service.capability_snapshot().unwrap().fresh_host.is_none());
+        let mut second = begin;
+        second["idempotencyKey"] = json!("abortable");
+        second["expectedRevision"] = json!(1);
+        let staged = publication_exchange(&mut service, &second);
+        let abort = json!({"contractVersion":"5.0.0","operation":"abort-project-publication",
+            "runtimeId":"runtime","projectId":"project","publicationId":staged["publicationId"],"idempotencyKey":"abort"});
+        assert_eq!(
+            publication_exchange(&mut service, &abort)["outcome"],
+            "aborted"
+        );
+        let state: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(fixture.0.join("controller/controller-state.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(state["projects"]["project"]["revision"], 1);
+    }
+
+    #[test]
+    fn publication_private_transport_rejects_widened_frames_and_redacts_uploads() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use serde_json::json;
+        use spacesuit_core::configuration::Digest;
+
+        let fixture = PublicationFixture::new();
+        let mut service = fixture.open();
+        let secret = b"synthetic-secret-no-logging";
+        let begin = json!({"contractVersion":"5.0.0","operation":"begin-project-publication",
+            "runtimeId":"runtime","projectId":"project","idempotencyKey":"begin","expectedRevision":null,
+            "declaredBytes":secret.len()+2,"objects":[
+                {"objectId":"definition","kind":"definition","byteLength":2,"consumer":"controller","digest":Digest::of_bytes(b"{}")},
+                {"objectId":"secret","kind":"credential","byteLength":secret.len(),"consumer":"workspace"}]});
+        let staged = publication_exchange(&mut service, &begin);
+        let write = json!({"contractVersion":"5.0.0","operation":"write-project-publication",
+            "runtimeId":"runtime","projectId":"project","publicationId":staged["publicationId"],
+            "objectId":"secret","offset":0,"bytes":STANDARD.encode(secret)});
+        let typed: DockerControllerAdminRequest = serde_json::from_value(write.clone()).unwrap();
+        assert!(!format!("{typed:?}").contains(&STANDARD.encode(secret)));
+        for (field, value) in [
+            ("kind", json!("query-installation-quota")),
+            ("sourcePath", json!("/private/secret")),
+            ("command", json!("anything")),
+        ] {
+            let mut widened = write.clone();
+            widened[field] = value;
+            assert!(serde_json::from_value::<DockerControllerAdminRequest>(widened).is_err());
+        }
+        let mut oversized = write.clone();
+        oversized["bytes"] = json!(STANDARD.encode(vec![0; 65537]));
+        assert!(serde_json::from_value::<DockerControllerAdminRequest>(oversized).is_err());
+        let mut crossed = write.clone();
+        crossed["projectId"] = json!("other");
+        assert_eq!(
+            publication_exchange(&mut service, &crossed),
+            json!({"kind":"failed","failure":"invalid"})
+        );
+        let response = publication_exchange(&mut service, &write);
+        assert_eq!(response["outcome"], "written");
+        assert!(!response.to_string().contains("synthetic-secret"));
+        let abort = json!({"contractVersion":"5.0.0","operation":"abort-project-publication",
+            "runtimeId":"runtime","projectId":"project","publicationId":staged["publicationId"],"idempotencyKey":"abort"});
+        assert_eq!(
+            publication_exchange(&mut service, &abort)["outcome"],
+            "aborted"
+        );
+        assert_eq!(
+            std::fs::read_dir(fixture.0.join("controller/publication-inputs"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
 
     #[test]
     fn framing_is_bounded_and_round_trips_a_closed_health_request() {

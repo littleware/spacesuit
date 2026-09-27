@@ -12,8 +12,9 @@ use spacesuit_core::{
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
     runtime_control::{
-        DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence,
-        FreshHostRegistration, FreshReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        AbortPublicationRequest, BeginPublicationRequest, CommitPublicationRequest, DeleteClaim,
+        DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence, FreshHostRegistration,
+        FreshReceipt, PublicationChunk, PublicationReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION,
         RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
         RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
         RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
@@ -1505,6 +1506,34 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    pub fn begin_project_publication(
+        &mut self,
+        request: BeginPublicationRequest,
+    ) -> Result<PublicationReceipt, HostControlError> {
+        self.controller.begin_project_publication(request)
+    }
+
+    pub fn write_project_publication(
+        &mut self,
+        request: &PublicationChunk,
+    ) -> Result<PublicationReceipt, HostControlError> {
+        self.controller.write_project_publication(request)
+    }
+
+    pub fn commit_project_publication(
+        &mut self,
+        request: &CommitPublicationRequest,
+    ) -> Result<PublicationReceipt, HostControlError> {
+        self.controller.commit_project_publication(request)
+    }
+
+    pub fn abort_project_publication(
+        &mut self,
+        request: &AbortPublicationRequest,
+    ) -> Result<PublicationReceipt, HostControlError> {
+        self.controller.abort_project_publication(request)
+    }
+
     pub fn open_mounted_engine(
         root: impl Into<PathBuf>,
         runtime_id: Id,
@@ -2284,7 +2313,7 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
     Ok(code)
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
@@ -2323,7 +2352,7 @@ pub enum DockerControllerAdminRequest {
         fence: FreshClaimFence,
         result: DockerFreshHostResult,
     },
-    QueryInstallationQuota,
+    QueryInstallationQuota {},
     ReconcileEnvironment {
         plan_fingerprint: Digest,
         project_quota: RuntimeControllerQuota,
@@ -2351,6 +2380,16 @@ pub enum DockerControllerAdminRequest {
         environment_id: Id,
         fences: DockerControllerUnregistrationFences,
     },
+    // These private v5 requests retain their canonical flat operation shape.
+    // They are not alternatives in either public control request union.
+    #[serde(untagged)]
+    BeginProjectPublication(BeginPublicationRequest),
+    #[serde(untagged)]
+    WriteProjectPublication(PublicationChunk),
+    #[serde(untagged)]
+    CommitProjectPublication(CommitPublicationRequest),
+    #[serde(untagged)]
+    AbortProjectPublication(AbortPublicationRequest),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2471,6 +2510,8 @@ pub enum DockerControllerAdminResponse {
     Failed {
         failure: RuntimeControllerControlFailure,
     },
+    #[serde(untagged)]
+    ProjectPublication(PublicationReceipt),
 }
 
 fn observation(
@@ -2778,7 +2819,7 @@ mod tests {
     #[test]
     fn controller_admin_quota_query_has_a_closed_typed_wire_contract() {
         assert_eq!(
-            serde_json::to_value(DockerControllerAdminRequest::QueryInstallationQuota).unwrap(),
+            serde_json::to_value(DockerControllerAdminRequest::QueryInstallationQuota {}).unwrap(),
             serde_json::json!({"kind": "query-installation-quota"})
         );
         let quota = RuntimeControllerQuota {

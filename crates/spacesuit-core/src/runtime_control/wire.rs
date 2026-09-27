@@ -1,6 +1,7 @@
 use std::io::{self, Read, Write};
 
 use serde::{Serialize, de::DeserializeOwned};
+use zeroize::Zeroizing;
 
 pub const MAX_RUNTIME_CONTROLLER_FRAME_BYTES: usize = 1024 * 1024;
 
@@ -16,7 +17,7 @@ pub fn read_runtime_controller_frame<T: DeserializeOwned>(mut reader: impl Read)
             "runtime controller frame is outside its bound",
         ));
     }
-    let mut bytes = vec![0_u8; length];
+    let mut bytes = Zeroizing::new(vec![0_u8; length]);
     reader.read_exact(&mut bytes)?;
     serde_json::from_slice(&bytes).map_err(|_| {
         io::Error::new(
@@ -32,12 +33,12 @@ pub fn write_runtime_controller_frame(
     mut writer: impl Write,
     value: &impl Serialize,
 ) -> io::Result<()> {
-    let bytes = serde_json::to_vec(value).map_err(|_| {
+    let bytes = Zeroizing::new(serde_json::to_vec(value).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "runtime controller response cannot serialize",
         )
-    })?;
+    })?);
     let length = u32::try_from(bytes.len())
         .ok()
         .filter(|length| *length > 0 && *length as usize <= MAX_RUNTIME_CONTROLLER_FRAME_BYTES)
@@ -57,7 +58,7 @@ pub fn write_runtime_controller_frame(
 pub fn read_bounded_runtime_controller_json<T: DeserializeOwned>(
     mut reader: impl Read,
 ) -> io::Result<T> {
-    let mut bytes = Vec::new();
+    let mut bytes = Zeroizing::new(Vec::new());
     reader
         .by_ref()
         .take((MAX_RUNTIME_CONTROLLER_FRAME_BYTES + 1) as u64)

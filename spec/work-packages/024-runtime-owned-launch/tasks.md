@@ -118,9 +118,14 @@ revision, and launch-only publication preserves an existing latest pointer.
 Restart, failed-write, credential-change and missing-prior-input repair checks
 pass. An uncertain state replacement prevents further store mutations until
 reopening, preserving the possibly committed receipt.
+The four publication operations now use the existing private admin transport
+and Docker service dispatch, preserving their canonical flat wire shape and
+excluding them from both public request unions. Framed dispatch/reopen checks
+pass with synthetic inputs; request buffers are zeroed on drop. Extra fields on
+the no-argument quota query now fail closed without changing its valid wire form.
 Publisher capture (including optional/empty inputs), input collection/unregister,
-private administration transport, commands and live/copy delivery remain pending.
-These core APIs do not yet establish remote launch capability.
+project commands and live/copy delivery remain pending. Private publication
+transport alone does not establish remote launch capability.
 
 - Depends on: [T002]
 - Impacts:

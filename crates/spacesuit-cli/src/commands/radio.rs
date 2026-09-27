@@ -1847,10 +1847,10 @@ fn runtime_controller_project_quota(
 ) -> Result<RuntimeControllerQuota, HostControlError> {
     validated_runtime_controller_project_quota(match transport {
         ReconciliationTransport::Socket => {
-            system.controller_admin(&DockerControllerAdminRequest::QueryInstallationQuota)
+            system.controller_admin(&DockerControllerAdminRequest::QueryInstallationQuota {})
         }
         ReconciliationTransport::OneShot => {
-            system.controller_admin_once(&DockerControllerAdminRequest::QueryInstallationQuota)
+            system.controller_admin_once(&DockerControllerAdminRequest::QueryInstallationQuota {})
         }
     }?)
 }

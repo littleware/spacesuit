@@ -673,7 +673,8 @@ fn decode_controller_admin_response(
         | DockerControllerAdminResponse::FreshEmpty
         | DockerControllerAdminResponse::FreshCompleted { .. }
         | DockerControllerAdminResponse::Registered { .. }
-        | DockerControllerAdminResponse::Unregistered { .. } => true,
+        | DockerControllerAdminResponse::Unregistered { .. }
+        | DockerControllerAdminResponse::ProjectPublication(_) => true,
         DockerControllerAdminResponse::Failed { .. } => false,
     };
     if response_succeeded == success(&outcome) {
@@ -715,12 +716,13 @@ fn natural_bounded_output(
 }
 
 fn bounded_controller_admin_body(body: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, HostControlError> {
+    let body = Zeroizing::new(body);
     if body.is_empty() || body.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
         Err(HostControlError::invalid(
             "Runtime Controller admin request exceeds its bounded transport",
         ))
     } else {
-        Ok(Zeroizing::new(body))
+        Ok(body)
     }
 }
 

@@ -227,6 +227,36 @@ commit are still pending; this is not a committed-project or live-mount verdict.
 
 ## Required case ledger
 
+T003 private transport wiring, tested as amendments to `7448e3a`: begin/write/
+commit/abort publication now dispatch through the existing Docker Controller
+admin handler and service, retaining canonical flat requests and receipts.
+Neither public request union accepts them. Existing admin socket placement and
+permissions remain unchanged; no listener, process, dependency or store added.
+Frame buffers and rejected oversized native admin input zero their storage on
+drop. A mixed-field negative exposed serde's permissive no-argument quota
+variant; the equivalent empty-struct variant now rejects the added fields.
+
+The executable's platform-independent tests traverse bounded stdin JSON, frame
+encode/decode and the production admin handler, commit a valid synthetic
+definition, reopen the real temporary Controller store, replay the receipt,
+and abort a separate publication without changing the committed revision.
+Negatives verify both public unions reject publication, overlarge chunks fail,
+cross-project writes fail, debug/reply values exclude the credential canary,
+and abort removes only its input directory. This is local dispatch evidence,
+not a live Unix-socket permissions or Docker-engine qualification claim.
+
+- `cargo test --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet`:
+  5 passed, including both private-publication dispatch cases. The first run
+  exposed the mixed quota/publication request above; it passes after the parser fix.
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`:
+  194 passed, 1 existing live test ignored (5.45 s).
+- `cargo test --locked -p spacesuit-core --lib runtime_control::wire --quiet`:
+  5 passed (0.01 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (47.90 s).
+  Formatting, diff and focused schema/traces/code-linkage/tasks/front-door checks
+  passed. No user workload, real credentials or installed runtime changed.
+
 T003 atomic publication, tested as amendments to `c69d564`: a private typed
 prepared definition retains the existing normalized configuration, exact image,
 platform/quota and projection delivery metadata. Its input closure uses existing
@@ -275,7 +305,7 @@ remain unverified until their required automated and live evidence is present.
 | C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
 | C07 | unverified | Core object closure/live binding scope and exact abort passed; provider availability/delivery pending |
 | C08 | unverified | Creation identity, retries, cancellation and bounds |
-| C09 | unverified | Complete v5 types and authenticated transport boundary; private staging types and public-union rejection passed |
+| C09 | unverified | Publication stdin/framing/dispatch/public-union rejection passed; complete v5 lifecycle and live boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |

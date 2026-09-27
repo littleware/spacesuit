@@ -410,7 +410,7 @@ impl Connections {
     fn admin(&self, stream: &mut UnixStream) -> io::Result<()> {
         let response =
             match read_runtime_controller_frame::<DockerControllerAdminRequest>(&mut *stream) {
-                Ok(DockerControllerAdminRequest::QueryInstallationQuota) => {
+                Ok(DockerControllerAdminRequest::QueryInstallationQuota {}) => {
                     DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
                 }
                 Ok(request) => {

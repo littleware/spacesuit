@@ -151,7 +151,7 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
         let mut quota = connection(&connections, true, &active);
         write_runtime_controller_frame(
             &mut quota,
-            &DockerControllerAdminRequest::QueryInstallationQuota,
+            &DockerControllerAdminRequest::QueryInstallationQuota {},
         )
         .unwrap();
         assert!(
