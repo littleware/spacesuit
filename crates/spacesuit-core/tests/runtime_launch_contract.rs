@@ -1576,11 +1576,18 @@ fn i16_executor_collects_released_inputs_and_recovers_failed_acknowledgement() {
 #[test]
 fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
     for has_session in [true, false] {
-        verify_launch_checkpoint_recovery(has_session);
+        verify_launch_checkpoint_recovery(has_session, false);
     }
 }
 
-fn verify_launch_checkpoint_recovery(has_session: bool) {
+#[test]
+fn i08_runtime_deletion_admission_recovery_and_input_release_are_atomic() {
+    for has_session in [false, true] {
+        verify_launch_checkpoint_recovery(has_session, true);
+    }
+}
+
+fn verify_launch_checkpoint_recovery(has_session: bool, runtime_delete: bool) {
     let launch_checkpoint = |stage| {
         let mut checkpoint = launch_checkpoint(stage);
         if !has_session {
@@ -1795,16 +1802,26 @@ fn verify_launch_checkpoint_recovery(has_session: bool) {
             )
             .is_err()
     );
-    controller
-        .unregister_imported_environment(
-            &id("runtime"),
-            &id("project"),
+    if runtime_delete {
+        controller = verify_runtime_deletion(
+            &fixture,
+            controller,
             &admitted.environment_id,
-            &id("launch-profile"),
-            1,
-            1,
-        )
-        .unwrap();
+            quota,
+            has_session,
+        );
+    } else {
+        controller
+            .unregister_imported_environment(
+                &id("runtime"),
+                &id("project"),
+                &admitted.environment_id,
+                &id("launch-profile"),
+                1,
+                1,
+            )
+            .unwrap();
+    }
     assert!(!fixture.directory(&publication).exists());
     drop(controller);
     let mut controller = open();
@@ -1823,6 +1840,317 @@ fn verify_launch_checkpoint_recovery(has_session: bool) {
     let mut next = runtime_create("again", 2);
     next.definition_revision = 2;
     assert!(controller.admit_runtime_launch(next, 4_000).is_ok());
+}
+
+fn verify_runtime_deletion(
+    fixture: &Fixture,
+    mut controller: RuntimeController,
+    environment: &Id,
+    quota: RuntimeControllerQuota,
+    expire_while_deferred: bool,
+) -> RuntimeController {
+    use spacesuit_core::runtime_control::{
+        RuntimeBackend, RuntimeBackendFailure, RuntimeControllerOperation,
+        RuntimeControllerOutcome, RuntimeControllerRequest, RuntimeEnvironmentObservation,
+    };
+    struct MetadataBackend;
+    impl RuntimeBackend for MetadataBackend {
+        fn registered_resource_set_fingerprint(
+            &self,
+            _: &RegisteredEnvironmentProfile,
+            _: &RuntimeEnvironmentRecord,
+        ) -> Result<Digest, RuntimeBackendFailure> {
+            Ok(Digest::of_text("exact-resources"))
+        }
+        fn observe(
+            &mut self,
+            _: &RegisteredEnvironmentProfile,
+            _: &Id,
+            _: Option<&RuntimeEnvironmentRecord>,
+        ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+            panic!("owner cannot inspect Docker")
+        }
+        fn stop_retained(
+            &mut self,
+            _: &RegisteredEnvironmentProfile,
+            _: &RuntimeEnvironmentRecord,
+            _: &RuntimeControllerRequest,
+        ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+            panic!("owner cannot stop Docker")
+        }
+        fn restart(
+            &mut self,
+            _: &RegisteredEnvironmentProfile,
+            _: &RuntimeEnvironmentRecord,
+            _: &RuntimeControllerRequest,
+        ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+            panic!("owner cannot restart Docker")
+        }
+    }
+    let open = || RuntimeController::open(&fixture.0, id("runtime"), quota).unwrap();
+    let mut backend = MetadataBackend;
+    let mut request = RuntimeControllerRequest {
+        contract_version: "3.0.0".into(),
+        operation: RuntimeControllerOperation::DeleteEnvironment,
+        runtime_id: id("runtime"),
+        project_id: Some(id("project")),
+        environment_id: environment.clone(),
+        profile_generation: Some(1),
+        expected_environment_generation: Some(1),
+        idempotency_key: id("delete-runtime"),
+        retain_state: Some(false),
+    };
+    for field in ["runtime", "project", "generation"] {
+        let mut crossed = request.clone();
+        match field {
+            "runtime" => crossed.runtime_id = id("foreign"),
+            "project" => crossed.project_id = Some(id("foreign")),
+            _ => crossed.expected_environment_generation = Some(2),
+        }
+        let before = fixture.state();
+        assert_eq!(
+            controller.handle(crossed, &mut backend).unwrap().outcome,
+            RuntimeControllerOutcome::Failed
+        );
+        assert_eq!(fixture.state(), before);
+    }
+    let fault = fixture.0.join("controller-state.json.new");
+    let before = fixture.state();
+    fs::create_dir(&fault).unwrap();
+    assert!(controller.handle(request.clone(), &mut backend).is_err());
+    assert_eq!(fixture.state(), before);
+    fs::remove_dir(&fault).unwrap();
+    drop(controller);
+    controller = open();
+    let admitted = controller.handle(request.clone(), &mut backend).unwrap();
+    assert_eq!(admitted.outcome, RuntimeControllerOutcome::Pending);
+    let before = fixture.state();
+    assert_eq!(
+        controller.handle(request.clone(), &mut backend).unwrap(),
+        admitted
+    );
+    assert_eq!(fixture.state(), before);
+    let job = controller.next_runtime_delete_execution().unwrap().unwrap();
+    assert_eq!(&job.environment.environment_id, environment);
+    assert_eq!(
+        job.resource_set_fingerprint,
+        Digest::of_text("exact-resources")
+    );
+    assert!(
+        controller
+            .complete_runtime_delete(&job, &Digest::of_text("removed"))
+            .is_err()
+    );
+    let intent = |step: &str| JournalEvent::Intent {
+        operation_id: id(&format!("{}-{step}", job.operation_id)),
+        idempotency_key: id(&format!("{}-{step}-key", job.operation_id)),
+        intent_digest: Digest::of_text("removal-intent"),
+    };
+    assert!(
+        controller
+            .append_runtime_delete_event(&job.operation_id, intent("foreign"), 0)
+            .is_err()
+    );
+    assert!(
+        controller
+            .append_runtime_delete_event(&job.operation_id, intent("stop"), job.deadline_ms)
+            .is_err()
+    );
+    controller
+        .append_runtime_delete_event(&job.operation_id, intent("stop"), job.deadline_ms - 1)
+        .unwrap();
+    assert!(
+        controller
+            .append_runtime_delete_event(&job.operation_id, intent("remove"), job.deadline_ms - 1)
+            .is_err()
+    );
+    drop(controller);
+    controller = open();
+    for event in [
+        JournalEvent::ProviderObserved {
+            operation_id: id(&format!("{}-stop", job.operation_id)),
+            disposition: ProviderDisposition::Succeeded,
+            receipt_digest: Some(Digest::of_text("stopped")),
+        },
+        JournalEvent::Terminal {
+            operation_id: id(&format!("{}-stop", job.operation_id)),
+            disposition: TerminalDisposition::Succeeded,
+        },
+    ] {
+        controller
+            .append_runtime_delete_event(&job.operation_id, event, job.deadline_ms + 1)
+            .unwrap();
+    }
+    controller
+        .defer_runtime_delete(&job.operation_id, job.deadline_ms - 1)
+        .unwrap();
+    assert!(
+        controller
+            .next_runtime_delete_execution()
+            .unwrap()
+            .is_none()
+    );
+    drop(controller);
+    controller = open();
+    assert!(
+        controller
+            .next_runtime_delete_execution()
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        controller
+            .handle(request.clone(), &mut backend)
+            .unwrap()
+            .outcome,
+        RuntimeControllerOutcome::Uncertain
+    );
+    assert_eq!(
+        controller
+            .next_runtime_delete_execution()
+            .unwrap()
+            .unwrap()
+            .operation_id,
+        job.operation_id
+    );
+    // Expiry closes only this request, never releases the environment or its
+    // inputs. A separately confirmed deletion can settle remaining resources.
+    if expire_while_deferred {
+        controller
+            .defer_runtime_delete(&job.operation_id, job.deadline_ms - 1)
+            .unwrap();
+        drop(controller);
+        let path = fixture.0.join("controller-state.json");
+        let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved["pending"]["runtimeDelete"]["deadlineMs"] = json!(1);
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        controller = open();
+        // The next command settles a deferred attempt that expired offline.
+        assert_eq!(
+            controller
+                .handle(request.clone(), &mut backend)
+                .unwrap()
+                .outcome,
+            RuntimeControllerOutcome::Uncertain
+        );
+    } else {
+        controller
+            .defer_runtime_delete(&job.operation_id, job.deadline_ms)
+            .unwrap();
+    }
+    assert!(
+        controller
+            .next_runtime_delete_execution()
+            .unwrap()
+            .is_none()
+    );
+    assert!(controller.environment(environment).is_some());
+    assert!(controller.completed_runtime_deletion(environment).is_none());
+    let expired = controller.handle(request.clone(), &mut backend).unwrap();
+    assert_eq!(expired.outcome, RuntimeControllerOutcome::Uncertain);
+    drop(controller);
+    controller = open();
+    assert_eq!(
+        controller.handle(request.clone(), &mut backend).unwrap(),
+        expired
+    );
+    request.idempotency_key = id("confirmed-delete-after-expiry");
+    assert_eq!(
+        controller
+            .handle(request.clone(), &mut backend)
+            .unwrap()
+            .outcome,
+        RuntimeControllerOutcome::Pending
+    );
+    let replacement = controller.next_runtime_delete_execution().unwrap().unwrap();
+    assert_ne!(replacement.operation_id, job.operation_id);
+    assert_eq!(replacement.environment, job.environment);
+    let job = replacement;
+    let remove = id(&format!("{}-remove", job.operation_id));
+    controller
+        .append_runtime_delete_event(
+            &job.operation_id,
+            JournalEvent::Intent {
+                operation_id: remove.clone(),
+                idempotency_key: id(&format!("{remove}-key")),
+                intent_digest: Digest::of_text("confirmed-removal"),
+            },
+            job.deadline_ms - 1,
+        )
+        .unwrap();
+    drop(controller);
+    controller = open();
+    let removed = Digest::of_text("removed");
+    for event in [
+        JournalEvent::ProviderObserved {
+            operation_id: id(&format!("{}-remove", job.operation_id)),
+            disposition: ProviderDisposition::Succeeded,
+            receipt_digest: Some(removed.clone()),
+        },
+        JournalEvent::Terminal {
+            operation_id: id(&format!("{}-remove", job.operation_id)),
+            disposition: TerminalDisposition::Succeeded,
+        },
+    ] {
+        controller
+            .append_runtime_delete_event(&job.operation_id, event, job.deadline_ms + 1)
+            .unwrap();
+    }
+    let before = fixture.state();
+    fs::create_dir(&fault).unwrap();
+    assert!(controller.complete_runtime_delete(&job, &removed).is_err());
+    assert_eq!(fixture.state(), before);
+    fs::remove_dir(&fault).unwrap();
+    drop(controller);
+    controller = open();
+    let deleted = controller.complete_runtime_delete(&job, &removed).unwrap();
+    assert_eq!(deleted.outcome, RuntimeControllerOutcome::Deleted);
+    assert!(
+        controller
+            .capability_snapshot()
+            .unwrap()
+            .environments
+            .is_empty()
+    );
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(2)
+    );
+    assert!(
+        controller
+            .next_runtime_delete_execution()
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        controller
+            .completed_runtime_deletion(environment)
+            .unwrap()
+            .1,
+        &Digest::of_text("exact-resources")
+    );
+    assert!(controller.next_project_input_cleanup().unwrap().is_some());
+    drop(controller);
+    // Simulate the final state replacement succeeding before the terminal append.
+    let journal = fixture.0.join("controller-journal.jsonl");
+    let contents = fs::read_to_string(&journal).unwrap();
+    let mut lines = contents.lines().collect::<Vec<_>>();
+    let last: spacesuit_core::host_control::JournalRecord =
+        serde_json::from_str(lines.pop().unwrap()).unwrap();
+    assert_eq!(
+        last.event,
+        JournalEvent::Terminal {
+            operation_id: job.operation_id,
+            disposition: TerminalDisposition::Succeeded,
+        }
+    );
+    fs::write(&journal, format!("{}\n", lines.join("\n"))).unwrap();
+    controller = open();
+    assert!(controller.next_project_input_cleanup().unwrap().is_none());
+    let before = fixture.state();
+    assert_eq!(controller.handle(request, &mut backend).unwrap(), deleted);
+    assert_eq!(fixture.state(), before);
+    controller
 }
 
 // C08/I03/I04: stale/crossed executor events, pending effects and deadlines do

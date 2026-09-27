@@ -13,6 +13,11 @@ verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_runtime_removal_deletes_exact_compute_and_volumes
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_deletes_running_environment
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_deletes_stopped_environment
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_deletes_absent_compute_and_retained_volumes
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i08_runtime_deletion_reconciles_metadata_and_rejects_foreign_receipts
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::i08_runtime_deletion_admission_recovery_and_input_release_are_atomic
   - crates/spacesuit-provider-docker/src/provider.rs::tests::runtime_removal_preserves_scope_and_recovers_lost_acknowledgements
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_stop_restart_preserves_workspace_and_codex_home
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_executor_collects_released_inputs_and_recovers_failed_acknowledgement
@@ -72,6 +77,18 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+Controller deletion now admits a frozen resource fingerprint and dispatches
+the existing runtime removal function on its single lifecycle worker. The
+core regression checks exact request replay, failed intent/completion writes,
+interrupted effect journaling, deferred retry, final-receipt recovery and
+release of applied inputs without removing the latest project definition.
+The backend regression rejects crossed/partial/duplicate removal proofs and
+finishes metadata-only cleanup after either store's completion write fails.
+The three explicit live Controller deletion cases cover running, stopped and
+already-absent compute with retained volumes, immutable replay after restart,
+project preservation and host-source preservation. Their execution results
+belong in WP-024's case ledger; none establish the pending Hub/client journey.
 
 Deferred copied-input collection now uses the same single lifecycle worker.
 Selection reads a durable cleanup intent; file removal runs without a Controller

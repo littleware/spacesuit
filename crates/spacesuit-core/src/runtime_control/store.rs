@@ -41,6 +41,18 @@ pub(crate) struct StoredReceipt {
     pub receipt: RuntimeControllerReceipt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_fence: Option<DeleteClaimFence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_delete_fingerprint: Option<Digest>,
+}
+
+/// Frozen backend authority for deletion on the existing lifecycle worker.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RuntimeDeleteIntent {
+    pub resource_set_fingerprint: Digest,
+    pub deadline_ms: u64,
+    pub deferred: bool,
+    pub completed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -61,6 +73,8 @@ pub(crate) struct PendingMutation {
     pub request: RuntimeControllerRequest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete: Option<PendingDelete>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_delete: Option<RuntimeDeleteIntent>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -366,9 +380,22 @@ impl DurableControllerState {
                         "Delete receipt fence is inconsistent",
                     ));
                 }
-            } else if stored.receipt.outcome == RuntimeControllerOutcome::Deleted {
+            } else if stored.receipt.outcome == RuntimeControllerOutcome::Deleted
+                && stored.runtime_delete_fingerprint.is_none()
+            {
                 return Err(HostControlError::invalid(
                     "Delete receipt omitted its original fence",
+                ));
+            }
+            if stored.runtime_delete_fingerprint.is_some()
+                && (stored.delete_fence.is_some()
+                    || !matches!(
+                        stored.receipt.outcome,
+                        RuntimeControllerOutcome::Deleted | RuntimeControllerOutcome::Uncertain
+                    ))
+            {
+                return Err(HostControlError::invalid(
+                    "runtime Delete receipt is inconsistent",
                 ));
             }
             if idempotency_key != &stored.receipt.idempotency_key
@@ -383,7 +410,29 @@ impl DurableControllerState {
             pending.request.validate().map_err(|_| {
                 HostControlError::invalid("runtime-controller pending intent is invalid")
             })?;
-            if let Some(delete) = &pending.delete {
+            if let Some(delete) = &pending.runtime_delete {
+                let environment = self.environments.get(&pending.request.environment_id);
+                if pending.delete.is_some()
+                    || pending.request.operation
+                        != super::RuntimeControllerOperation::DeleteEnvironment
+                    || delete.deadline_ms == 0
+                    || (delete.deferred && delete.completed)
+                    || !environment.is_some_and(|environment| {
+                        super::controller::runtime_owns_environment(
+                            self,
+                            &environment.environment_id,
+                        ) && Some(&environment.project_id) == pending.request.project_id.as_ref()
+                            && Some(environment.environment_generation)
+                                == pending.request.expected_environment_generation
+                            && Some(environment.profile_generation)
+                                == pending.request.profile_generation
+                    })
+                {
+                    return Err(HostControlError::invalid(
+                        "runtime Delete intent is inconsistent",
+                    ));
+                }
+            } else if let Some(delete) = &pending.delete {
                 delete.claim.validate()?;
                 fresh_bound(delete, 4096)?;
                 let environment = self.environments.get(&pending.request.environment_id);
@@ -681,10 +730,11 @@ impl RuntimeControllerStore {
         &self,
         pending: &PendingMutation,
     ) -> Result<MutationJournalProgress, HostControlError> {
-        self.operation_progress(
+        self.operation_progress_with_effects(
             &pending.operation_id,
             &pending.request.idempotency_key,
             &pending.request_digest,
+            pending.runtime_delete.is_some(),
         )
     }
 
@@ -693,6 +743,16 @@ impl RuntimeControllerStore {
         operation_id: &Id,
         key: &Id,
         digest: &Digest,
+    ) -> Result<MutationJournalProgress, HostControlError> {
+        self.operation_progress_with_effects(operation_id, key, digest, false)
+    }
+
+    fn operation_progress_with_effects(
+        &self,
+        operation_id: &Id,
+        key: &Id,
+        digest: &Digest,
+        removal_effects: bool,
     ) -> Result<MutationJournalProgress, HostControlError> {
         let mut progress = MutationJournalProgress::Absent;
         let mut last_matching_index = None;
@@ -704,6 +764,17 @@ impl RuntimeControllerStore {
                 | JournalEvent::Terminal { operation_id, .. } => operation_id,
             };
             if event_operation_id != operation_id {
+                if removal_effects
+                    && progress == MutationJournalProgress::Intent
+                    && [
+                        format!("{operation_id}-stop"),
+                        format!("{operation_id}-remove"),
+                    ]
+                    .iter()
+                    .any(|effect| effect == event_operation_id.as_str())
+                {
+                    last_matching_index = Some(index);
+                }
                 continue;
             }
             last_matching_index = Some(index);
@@ -875,9 +946,7 @@ impl RuntimeControllerStore {
         let provider_record = operation_records
             .next()
             .ok_or_else(journal_state_mismatch)?;
-        if operation_records.next().is_some()
-            || provider_record.sequence != intent_record.sequence.saturating_add(1)
-        {
+        if operation_records.next().is_some() {
             return Err(journal_state_mismatch());
         }
         let (idempotency_key, intent_digest) = match &intent_record.event {
@@ -888,6 +957,33 @@ impl RuntimeControllerStore {
             } => (idempotency_key.clone(), intent_digest.clone()),
             _ => return Err(journal_state_mismatch()),
         };
+        if provider_record.sequence != intent_record.sequence.saturating_add(1) {
+            let runtime_delete = state
+                .receipts
+                .get(&idempotency_key)
+                .is_some_and(|stored| stored.runtime_delete_fingerprint.is_some());
+            let effects = [
+                format!("{operation_id}-stop"),
+                format!("{operation_id}-remove"),
+            ];
+            if !runtime_delete
+                || self
+                    .journal
+                    .records()
+                    .iter()
+                    .filter(|record| {
+                        record.sequence > intent_record.sequence
+                            && record.sequence < provider_record.sequence
+                    })
+                    .any(|record| {
+                        !effects.iter().any(|effect| {
+                            effect == super::launch::event_operation(&record.event).as_str()
+                        })
+                    })
+            {
+                return Err(journal_state_mismatch());
+            }
+        }
         match &provider_record.event {
             JournalEvent::ProviderObserved {
                 disposition: recorded_disposition,
@@ -988,6 +1084,9 @@ fn terminal_disposition(
             RuntimeControllerOutcome::Failed,
             ProviderDisposition::Failed | ProviderDisposition::ContractMismatch,
         ) => Ok(TerminalDisposition::Failed),
+        (RuntimeControllerOutcome::Uncertain, ProviderDisposition::Partial) => {
+            Ok(TerminalDisposition::Partial)
+        }
         _ => Err(journal_state_mismatch()),
     }
 }

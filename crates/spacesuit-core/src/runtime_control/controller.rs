@@ -10,8 +10,8 @@ use std::{
 use crate::{
     configuration::Digest,
     host_control::{
-        HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition,
-        require_exact_ownership, require_same_ownership_lineage,
+        HostControlError, Id, JournalEvent, JournalRecord, ProviderDisposition,
+        TerminalDisposition, require_exact_ownership, require_same_ownership_lineage,
     },
 };
 
@@ -28,7 +28,8 @@ use super::{
     contract::RUNTIME_CONTROLLER_CONTRACT_VERSION,
     store::{
         DurableControllerState, FreshCreation, MutationJournalProgress, PendingDelete,
-        PendingMutation, RuntimeControllerStore, StoredFreshReceipt, StoredReceipt,
+        PendingMutation, RuntimeControllerStore, RuntimeDeleteIntent, StoredFreshReceipt,
+        StoredReceipt,
     },
 };
 
@@ -39,6 +40,18 @@ pub struct RuntimeController {
     fresh_wait: Option<(Id, u64, Arc<AtomicBool>, bool)>,
     #[cfg(test)]
     fault_point: Option<RuntimeControllerFaultPoint>,
+}
+
+/// Immutable deletion work. The executor has no writable Controller store.
+#[derive(Clone, Debug)]
+pub struct RuntimeDeleteExecution {
+    pub operation_id: Id,
+    pub request: RuntimeControllerRequest,
+    pub profile: RegisteredEnvironmentProfile,
+    pub environment: RuntimeEnvironmentRecord,
+    pub resource_set_fingerprint: Digest,
+    pub deadline_ms: u64,
+    pub journal: Vec<JournalRecord>,
 }
 
 /// One live local waiter. Expiry and disconnect release only this waiter's
@@ -78,6 +91,7 @@ impl RuntimeController {
             fault_point: None,
         };
         controller.recover_publications();
+        controller.finish_saved_runtime_delete()?;
         Ok(controller)
     }
 
@@ -334,7 +348,9 @@ impl RuntimeController {
             && next.profiles.remove(profile_id).is_some();
         let receipt_count = next.receipts.len();
         next.receipts.retain(|_, stored| {
-            stored.receipt.environment_id != *environment_id || stored.delete_fence.is_some()
+            stored.receipt.environment_id != *environment_id
+                || stored.delete_fence.is_some()
+                || stored.runtime_delete_fingerprint.is_some()
         });
         if let Some(delete) = next
             .pending
@@ -566,6 +582,282 @@ impl RuntimeController {
                             && *generation == host.host_generation
                             && live.load(Ordering::Acquire)
                     })
+        })
+    }
+
+    /// Select pending runtime deletion without inspecting Docker or payloads.
+    pub fn runtime_deletion_pending(&self, environment: &Id) -> bool {
+        self.state.pending.as_ref().is_some_and(|pending| {
+            &pending.request.environment_id == environment && pending.runtime_delete.is_some()
+        })
+    }
+
+    /// Select pending runtime deletion without inspecting Docker or payloads.
+    pub fn next_runtime_delete_execution(
+        &self,
+    ) -> Result<Option<RuntimeDeleteExecution>, HostControlError> {
+        let Some(pending) = &self.state.pending else {
+            return Ok(None);
+        };
+        let Some(delete) = &pending.runtime_delete else {
+            return Ok(None);
+        };
+        if delete.deferred || delete.completed {
+            return Ok(None);
+        }
+        self.runtime_delete_snapshot().map(Some)
+    }
+
+    fn runtime_delete_snapshot(&self) -> Result<RuntimeDeleteExecution, HostControlError> {
+        let pending = self
+            .state
+            .pending
+            .as_ref()
+            .ok_or_else(HostControlError::partial_state)?;
+        let delete = pending
+            .runtime_delete
+            .as_ref()
+            .ok_or_else(HostControlError::partial_state)?;
+        let environment = self
+            .state
+            .environments
+            .get(&pending.request.environment_id)
+            .ok_or_else(HostControlError::partial_state)?
+            .clone();
+        let profile = self
+            .state
+            .profiles
+            .get(&environment.profile_id)
+            .ok_or_else(HostControlError::partial_state)?
+            .clone();
+        let stop = format!("{}-stop", pending.operation_id);
+        let remove = format!("{}-remove", pending.operation_id);
+        Ok(RuntimeDeleteExecution {
+            operation_id: pending.operation_id.clone(),
+            request: pending.request.clone(),
+            environment,
+            profile,
+            resource_set_fingerprint: delete.resource_set_fingerprint.clone(),
+            deadline_ms: delete.deadline_ms,
+            journal: self
+                .store
+                .journal_records()
+                .iter()
+                .filter(|record| {
+                    let operation = super::launch::event_operation(&record.event).as_str();
+                    operation == stop || operation == remove
+                })
+                .cloned()
+                .collect(),
+        })
+    }
+
+    /// Only the state owner acknowledges effects on this exact deletion.
+    pub fn append_runtime_delete_event(
+        &mut self,
+        operation: &Id,
+        event: JournalEvent,
+        now_ms: u64,
+    ) -> Result<JournalRecord, HostControlError> {
+        let job = self
+            .next_runtime_delete_execution()?
+            .ok_or_else(HostControlError::partial_state)?;
+        let effect = super::launch::event_operation(&event);
+        let effect_ids = [format!("{operation}-stop"), format!("{operation}-remove")];
+        if &job.operation_id != operation
+            || !effect_ids.iter().any(|id| id == effect.as_str())
+            || matches!(event, JournalEvent::AdmissionNonceConsumed { .. })
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let prior = job
+            .journal
+            .iter()
+            .rev()
+            .find(|record| super::launch::event_operation(&record.event) == effect);
+        if let JournalEvent::Intent {
+            idempotency_key,
+            intent_digest,
+            ..
+        } = &event
+        {
+            if now_ms >= job.deadline_ms
+                || idempotency_key.as_str() != format!("{effect}-key")
+                || job.journal.iter().any(|record| {
+                    matches!(&record.event, JournalEvent::Intent {
+                    operation_id, idempotency_key: key, intent_digest: digest,
+                } if operation_id == effect && (key != idempotency_key || digest != intent_digest))
+                })
+            {
+                return Err(HostControlError::invalid(
+                    "runtime deletion intent is expired or changed",
+                ));
+            }
+            for other in effect_ids.iter().filter(|id| *id != effect.as_str()) {
+                if job
+                    .journal
+                    .iter()
+                    .rev()
+                    .find(|record| super::launch::event_operation(&record.event).as_str() == other)
+                    .is_some_and(|record| {
+                        !matches!(
+                            record.event,
+                            JournalEvent::Terminal {
+                                disposition: TerminalDisposition::Succeeded
+                                    | TerminalDisposition::Failed,
+                                ..
+                            }
+                        )
+                    })
+                {
+                    return Err(HostControlError::partial_state());
+                }
+            }
+        } else {
+            if let Some(prior) = prior.filter(|record| record.event == event) {
+                return Ok(prior.clone());
+            }
+            if !matches!(
+                (&event, prior.map(|record| &record.event)),
+                (
+                    JournalEvent::ProviderObserved { .. },
+                    Some(JournalEvent::Intent { .. })
+                ) | (
+                    JournalEvent::Terminal { .. },
+                    Some(JournalEvent::Intent { .. } | JournalEvent::ProviderObserved { .. })
+                )
+            ) {
+                return Err(HostControlError::partial_state());
+            }
+        }
+        self.store.append_record(event)
+    }
+
+    pub fn defer_runtime_delete(
+        &mut self,
+        operation: &Id,
+        now_ms: u64,
+    ) -> Result<(), HostControlError> {
+        let mut next = self.state.clone();
+        let pending = next
+            .pending
+            .as_mut()
+            .filter(|pending| &pending.operation_id == operation)
+            .ok_or_else(HostControlError::partial_state)?;
+        let delete = pending
+            .runtime_delete
+            .as_mut()
+            .filter(|delete| !delete.completed)
+            .ok_or_else(HostControlError::partial_state)?;
+        if now_ms >= delete.deadline_ms {
+            // Close this bounded attempt with an immutable uncertain receipt.
+            // Keep the registered resource ledger and occupied quota, allowing
+            // a newly confirmed request to inspect and remove what remains.
+            let receipt = RuntimeControllerReceipt::failed(
+                &pending.request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
+            );
+            return self
+                .finalize(
+                    receipt,
+                    None,
+                    ProviderDisposition::Partial,
+                    TerminalDisposition::Partial,
+                )
+                .map(|_| ());
+        }
+        delete.deferred = true;
+        self.store.save(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
+    /// Persist the observed complete removal before changing logical ownership.
+    pub fn complete_runtime_delete(
+        &mut self,
+        job: &RuntimeDeleteExecution,
+        provider_receipt: &Digest,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        let current = self.runtime_delete_snapshot()?;
+        if current.operation_id != job.operation_id
+            || current.request != job.request
+            || current.profile != job.profile
+            || current.environment != job.environment
+            || current.resource_set_fingerprint != job.resource_set_fingerprint
+            || current.deadline_ms != job.deadline_ms
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let effect = format!("{}-remove", job.operation_id);
+        let mut events = current
+            .journal
+            .iter()
+            .rev()
+            .filter(|record| super::launch::event_operation(&record.event).as_str() == effect);
+        if !matches!(
+            events.next().map(|record| &record.event),
+            Some(JournalEvent::Terminal {
+                disposition: TerminalDisposition::Succeeded,
+                ..
+            })
+        ) || !matches!(events.next().map(|record| &record.event), Some(JournalEvent::ProviderObserved { disposition: ProviderDisposition::Succeeded, receipt_digest: Some(digest), .. }) if digest == provider_receipt)
+        {
+            return Err(HostControlError::partial_state());
+        }
+        let mut next = self.state.clone();
+        let delete = next
+            .pending
+            .as_mut()
+            .and_then(|pending| pending.runtime_delete.as_mut())
+            .ok_or_else(HostControlError::partial_state)?;
+        delete.completed = true;
+        delete.deferred = false;
+        self.store.save(&next)?;
+        self.state = next;
+        #[cfg(test)]
+        self.trip_fault(RuntimeControllerFaultPoint::DeleteCompletionSavedBeforeJournal)?;
+        self.finish_saved_runtime_delete()?
+            .ok_or_else(HostControlError::partial_state)
+    }
+
+    fn finish_saved_runtime_delete(
+        &mut self,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        let Some(pending) = self.state.pending.as_ref().filter(|pending| {
+            pending
+                .runtime_delete
+                .as_ref()
+                .is_some_and(|delete| delete.completed)
+        }) else {
+            return Ok(None);
+        };
+        let mut receipt = delete_pending_receipt(pending)?;
+        receipt.outcome = RuntimeControllerOutcome::Deleted;
+        receipt.running = Some(false);
+        receipt.retained_workspace = Some(false);
+        receipt.retained_codex_home = Some(false);
+        self.finalize(
+            receipt,
+            None,
+            ProviderDisposition::Succeeded,
+            TerminalDisposition::Succeeded,
+        )
+        .map(Some)
+    }
+
+    /// Allows the backend owner to finish a metadata-only removal after a crash.
+    pub fn completed_runtime_deletion(
+        &self,
+        environment: &Id,
+    ) -> Option<(&RuntimeControllerReceipt, &Digest)> {
+        self.state.receipts.values().find_map(|stored| {
+            (&stored.receipt.environment_id == environment
+                && stored.receipt.outcome == RuntimeControllerOutcome::Deleted)
+                .then_some(())?;
+            stored
+                .runtime_delete_fingerprint
+                .as_ref()
+                .map(|fingerprint| (&stored.receipt, fingerprint))
         })
     }
 
@@ -1561,6 +1853,28 @@ impl RuntimeController {
                 };
             }
             if let Some(pending) = &self.state.pending {
+                if pending.runtime_delete.is_some() && pending.request_digest == request_digest {
+                    let receipt = delete_pending_receipt(pending)?;
+                    if pending
+                        .runtime_delete
+                        .as_ref()
+                        .is_some_and(|delete| delete.deferred)
+                    {
+                        // An explicit repeat retries the original frozen intent;
+                        // report its uncertainty before the worker observes again.
+                        let mut next = self.state.clone();
+                        next.pending
+                            .as_mut()
+                            .expect("selected deletion")
+                            .runtime_delete
+                            .as_mut()
+                            .expect("runtime deletion")
+                            .deferred = false;
+                        self.store.save(&next)?;
+                        self.state = next;
+                    }
+                    return Ok(receipt);
+                }
                 if pending.delete.is_some() && pending.request_digest == request_digest {
                     return delete_pending_receipt(pending);
                 }
@@ -1595,7 +1909,36 @@ impl RuntimeController {
         };
         self.store.ensure_append_capacity(3)?;
         let operation_id = operation_id(&request_digest)?;
-        let delete = if request.operation == RuntimeControllerOperation::DeleteEnvironment {
+        let runtime_delete = if request.operation == RuntimeControllerOperation::DeleteEnvironment
+            && runtime_owns_environment(&self.state, &request.environment_id)
+        {
+            let resource_set_fingerprint = match backend.registered_resource_set_fingerprint(
+                &profile,
+                recorded.as_ref().expect("admitted target"),
+            ) {
+                Ok(fingerprint) => fingerprint,
+                Err(_) => {
+                    return validated_failure(
+                        &request,
+                        RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false),
+                    );
+                }
+            };
+            Some(RuntimeDeleteIntent {
+                resource_set_fingerprint,
+                deadline_ms: u64::try_from(jiff::Timestamp::now().as_millisecond())
+                    .ok()
+                    .and_then(|now| now.checked_add(30 * 60 * 1000))
+                    .ok_or_else(HostControlError::partial_state)?,
+                deferred: false,
+                completed: false,
+            })
+        } else {
+            None
+        };
+        let delete = if request.operation == RuntimeControllerOperation::DeleteEnvironment
+            && runtime_delete.is_none()
+        {
             let host = self
                 .delete_host_for(&profile.project_id)
                 .expect("admitted Delete host");
@@ -1634,6 +1977,7 @@ impl RuntimeController {
             request_digest: request_digest.clone(),
             request: request.clone(),
             delete,
+            runtime_delete,
         };
         let mut intended = self.state.clone();
         intended.pending = Some(pending);
@@ -1914,6 +2258,7 @@ impl RuntimeController {
                 }
                 if request.operation == RuntimeControllerOperation::DeleteEnvironment
                     && self.delete_host_for(project_id).is_none()
+                    && !runtime_owns_environment(&self.state, &request.environment_id)
                 {
                     return Err(RuntimeControllerError::new(
                         RuntimeControllerErrorCode::Forbidden,
@@ -1958,6 +2303,23 @@ impl RuntimeController {
         let Some(pending) = self.state.pending.clone() else {
             return Ok(None);
         };
+        if pending.runtime_delete.is_some() {
+            let now_ms = u64::try_from(jiff::Timestamp::now().as_millisecond())
+                .map_err(|_| HostControlError::partial_state())?;
+            if pending
+                .runtime_delete
+                .as_ref()
+                .is_some_and(|delete| delete.deferred && now_ms >= delete.deadline_ms)
+            {
+                self.defer_runtime_delete(&pending.operation_id, now_ms)?;
+                return Ok(self
+                    .state
+                    .receipts
+                    .get(&pending.request.idempotency_key)
+                    .map(|stored| stored.receipt.clone()));
+            }
+            return self.finish_saved_runtime_delete();
+        }
         if pending.delete.is_some() {
             return self.finish_saved_delete();
         }
@@ -2089,6 +2451,28 @@ impl RuntimeController {
             }
         }
         let mut next = self.state.clone();
+        if receipt.outcome == RuntimeControllerOutcome::Deleted && pending.runtime_delete.is_some()
+        {
+            let removed = next
+                .environments
+                .remove(&pending.request.environment_id)
+                .ok_or_else(HostControlError::partial_state)?;
+            next.retired_profile_generation = next
+                .retired_profile_generation
+                .max(removed.profile_generation);
+            if !next
+                .environments
+                .values()
+                .any(|environment| environment.profile_id == removed.profile_id)
+            {
+                next.profiles.remove(&removed.profile_id);
+            }
+            super::publication::release_environment_inputs(
+                &mut next,
+                &removed.project_id,
+                &removed.environment_id,
+            );
+        }
         if let Some(environment) = environment {
             environment.validate()?;
             next.environments
@@ -2100,6 +2484,10 @@ impl RuntimeController {
                 request_digest: pending.request_digest.clone(),
                 receipt: receipt.clone(),
                 delete_fence: pending.delete.as_ref().map(|delete| delete.claim.fence()),
+                runtime_delete_fingerprint: pending
+                    .runtime_delete
+                    .as_ref()
+                    .map(|delete| delete.resource_set_fingerprint.clone()),
             },
         );
         next.pending = None;
@@ -2329,21 +2717,38 @@ pub(crate) fn operation_id(request_digest: &Digest) -> Result<Id, HostControlErr
 fn delete_pending_receipt(
     pending: &PendingMutation,
 ) -> Result<RuntimeControllerReceipt, HostControlError> {
-    let delete = pending
-        .delete
-        .as_ref()
-        .ok_or_else(|| HostControlError::invalid("Delete intent is missing"))?;
+    let uncertain = if let Some(delete) = &pending.runtime_delete {
+        delete.deferred
+    } else {
+        pending
+            .delete
+            .as_ref()
+            .ok_or_else(|| HostControlError::invalid("Delete intent is missing"))?
+            .completion
+            == Some(DeleteHostResult::Uncertain)
+    };
     let mut receipt = RuntimeControllerReceipt::failed(
         &pending.request,
         RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
     );
-    if delete.completion != Some(DeleteHostResult::Uncertain) {
+    if !uncertain {
         receipt.outcome = RuntimeControllerOutcome::Pending;
         receipt.error_code = None;
         receipt.retryable = None;
     }
     receipt.validate_for_request(&pending.request)?;
     Ok(receipt)
+}
+
+pub(super) fn runtime_owns_environment(state: &DurableControllerState, environment: &Id) -> bool {
+    state.environments.get(environment).is_some_and(|record| {
+        state.runtime_launches.values().any(|launch| {
+            launch.receipt.stage == super::RuntimeLaunchStage::Completed
+                && &launch.receipt.environment_id == environment
+                && launch.request.project_id == record.project_id
+                && launch.receipt.operation_id == record.ownership.creation_nonce
+        })
+    })
 }
 
 fn validated_failure(
@@ -3433,6 +3838,7 @@ mod tests {
                     request_digest: Digest::of_text(key.as_str()),
                     receipt,
                     delete_fence: None,
+                    runtime_delete_fingerprint: None,
                 },
             );
         }
@@ -3930,6 +4336,7 @@ mod tests {
             request_digest: request.digest().unwrap(),
             request,
             delete: None,
+            runtime_delete: None,
         });
         assert!(
             controller

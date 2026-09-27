@@ -29,6 +29,60 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 Controller-owned deletion, tested as amendments to `5c39dab`: the public
+retained Delete request now persists exact ownership before dispatching the
+shared removal path on the existing lifecycle worker. No native worker or
+host configuration participates. The owner acknowledges effect records,
+persists completion, releases environment input references and then prunes
+backend metadata. Reopen repairs an interrupted final journal record or
+backend prune without another removal. Project registration remains usable.
+
+- Windows core: 291 library and 53 runtime contract tests pass. The new I08
+  case checks failed intent/completion saves, exact replay, scoped effects,
+  deferred retry, terminal recovery and release of superseded inputs. The
+  initial test expected cleanup after reopen, which already performs recovery;
+  corrected assertions check the durable cleanup intent before reopen and
+  completed cleanup afterward.
+- Windows provider library: 225 passed, one existing live case ignored
+  (6.76 s). The new backend I08 case rejects crossed, partial and duplicated
+  removal proofs and checks both metadata write boundaries, without Docker
+  calls. It also passes in the Linux cached builder (1.36 s).
+- Linux Controller: 19 existing socket/owner-loop tests pass (1.39 s).
+- Explicit Windows Docker commands, each using a fresh disposable Controller:
+  `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch
+  <test> -- --ignored --exact --nocapture`, where `<test>` was
+  `live_controller_deletes_running_environment` (31.06 s),
+  `live_controller_deletes_stopped_environment` (30.73 s), and
+  `live_controller_deletes_absent_compute_and_retained_volumes` (29.77 s).
+  All passed through the public request socket. Each removed exact compute,
+  network and both volumes, preserved its project and host-source canary, and
+  returned the same Deleted receipt after Controller restart.
+- Live Controller binary SHA-256:
+  `a6e13461438e6f9ece55e9ddebdc5721a82c933165a4110d767a1ce511ec05ac`.
+  Controller image `sha256:0fe74c224d063907351a1122f7aa55a2316b008efb128971bf75cf52c86b55d3`;
+  development image `sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`.
+  The later timeout amendment has deterministic evidence separately; the live
+  tests above exercise successful deletion, not that failure path.
+- All three fixture Controllers, anonymous state volumes and source/descriptor
+  files were removed by exact ownership-checked paths/IDs. Final workload
+  container queries included stopped containers; container/network/volume
+  queries were empty for each fixture. No live user services were modified.
+- Final timeout amendment: an expired deletion closes with an immutable
+  uncertain receipt while retaining its environment, input references and
+  quota. A new confirmed request can inspect/remove the remaining resources;
+  the previous deadline is never renewed. The I08 contract case covers both
+  worker expiry and deferred expiry while offline. Final Windows core library
+  and contract suites pass again (291/53, 3.93/7.99 s); Windows/Linux backend
+  I08 passes (1.33 s each), and Linux Controller tests pass (19, 1.38 s).
+- Final Windows core/provider/Radio/CLI all-target/all-feature Clippy passes
+  (42.24 s), as does Linux provider Clippy (40.90 s). Formatting, diff and the
+  six focused schema/traces/interfaces/code-linkage/tasks/front-door checks
+  pass. No paid build, model call or installed rollout was performed.
+
+This advances I08, but interruption at each individual physical removal,
+independent-environment scope and Hub/client teardown remain unverified.
+The complete WP-024 acceptance and installed migration remain unfinished.
+
 T004 removal effects, tested as amendments to `32cf923`: native cleanup and
 the runtime worker's provider entry point share one recorded removal effect
 and exact receipt/ownership verification. Runtime removal observes the frozen
@@ -1468,7 +1522,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
-| I08 | partial | Shared removal effect and runtime provider entry point pass exact-scope/absence/acknowledgement faults and real Docker removal of compute/network/both volumes. Controller Delete admission/dispatch/finalization and full user journey remain. |
+| I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Each individual removal interruption, independent-environment scope and Hub/client teardown remain. |
 | I09 | unverified | Hub/session enrollment and recovery |
 | I10 | unverified | External removal without resurrection |
 | I11 | unverified | Exact image/input absence and recovery passed through Windows/Linux clients; deterministic helper ownership/engine-loss cases pass; full lifecycle faults pending |

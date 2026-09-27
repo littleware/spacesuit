@@ -316,9 +316,23 @@ cover running/stopped/absent compute, foreign ownership and lost journal
 acknowledgements. A real Docker component test launches through the Controller,
 then invokes this worker removal path: exact container, network and both volumes
 are removed, replay accepts absence and the host source file survives.
-Controller deletion admission, worker dispatch and metadata/
-input-reference finalization still need wiring and real-engine qualification;
-this component evidence does not establish Controller-owned Delete.
+That component evidence did not establish Controller-owned Delete.
+
+Controller deletion now uses that worker path. Admission saves the exact
+request and resource fingerprint before effects; only the owner acknowledges
+worker journal events. Completion releases the exact environment and applied
+inputs, retaining the reusable project definition. Backend pruning follows the
+durable core receipt and recovers without Docker effects after a failed write.
+Core and backend regressions cover admission/completion faults, deferred retry,
+immutable replay, crossed removal proofs and final journal recovery. Real
+public-endpoint deletion now passes for running/stopped/already-absent compute
+and retained volumes, preserving the project and host source. An expired
+attempt retains resources and an immutable uncertain receipt; a separately
+confirmed request can reconcile remaining resources without resetting the
+old deadline. Deferred expiry while offline is covered too. Qualification
+commands and cleanup are recorded in the WP-024 result.
+Hub route removal, the full client journey and remaining lifecycle interruption
+cases still prevent completion of T004/T005.
 
 - Depends on: [T003]
 - Impacts:

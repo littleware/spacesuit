@@ -31,18 +31,19 @@ use spacesuit_core::{
         RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
         RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
         RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
-        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
-        RuntimeLaunchCheckpoint, RuntimeLaunchDisposition, RuntimeLaunchExecution,
-        RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest, RuntimeLaunchStage,
-        RuntimeOperationRequest, UnregisterProjectRequest,
+        RuntimeControllerRequest, RuntimeDeleteExecution, RuntimeEnvironmentObservation,
+        RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchDisposition,
+        RuntimeLaunchExecution, RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest,
+        RuntimeLaunchStage, RuntimeOperationRequest, UnregisterProjectRequest,
     },
     workspace::WorkspacePlan,
 };
 
 use crate::{
-    AppServerProcess, AppServerRequest, DockerDesktopSshEndpoint, DockerDesktopSshReady,
-    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerResourceSet,
-    DockerTarget, provider::normalize_ed25519_public_key,
+    AppServerProcess, AppServerRequest, DockerCleanupReceipt, DockerCleanupScope,
+    DockerDesktopSshEndpoint, DockerDesktopSshReady, DockerFoundationProvider,
+    DockerFoundationRequest, DockerFoundationResponse, DockerResourceSet, DockerTarget,
+    RemoveWorkspaceRequest, provider::normalize_ed25519_public_key,
 };
 
 /// Restored launch input, ready for the shared workspace/service lifecycle.
@@ -959,6 +960,17 @@ impl RuntimeJournalAppend {
 
     pub fn reject(self, error: HostControlError) {
         let _ = self.reply.send(Err(error));
+    }
+
+    pub fn commit_runtime_delete(
+        self,
+        controller: &mut RuntimeController,
+        operation: &Id,
+        now_ms: u64,
+    ) -> Result<(), HostControlError> {
+        let result = controller.append_runtime_delete_event(operation, self.event, now_ms);
+        let _ = self.reply.send(result.clone());
+        result.map(|_| ())
     }
 }
 
@@ -3009,6 +3021,126 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    pub fn next_runtime_delete_execution(
+        &mut self,
+    ) -> Result<Option<(RuntimeDeleteExecution, DockerResourceSet)>, HostControlError> {
+        self.prune_completed_runtime_deletions()?;
+        let Some(job) = self.controller.next_runtime_delete_execution()? else {
+            return Ok(None);
+        };
+        let fingerprint = self
+            .backend
+            .registered_resource_set_fingerprint(&job.profile, &job.environment)
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if fingerprint != job.resource_set_fingerprint {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let resources = self.backend.state.environments[&job.environment.environment_id]
+            .resources
+            .clone();
+        Ok(Some((job, resources)))
+    }
+
+    pub fn commit_runtime_delete_event(
+        &mut self,
+        operation: &Id,
+        append: RuntimeJournalAppend,
+        now_ms: u64,
+    ) -> Result<(), HostControlError> {
+        append.commit_runtime_delete(&mut self.controller, operation, now_ms)
+    }
+
+    pub fn defer_runtime_delete(
+        &mut self,
+        operation: &Id,
+        now_ms: u64,
+    ) -> Result<(), HostControlError> {
+        self.controller.defer_runtime_delete(operation, now_ms)
+    }
+
+    pub fn complete_runtime_delete(
+        &mut self,
+        job: &RuntimeDeleteExecution,
+        receipt: &DockerCleanupReceipt,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        let environment = self
+            .backend
+            .state
+            .environments
+            .get(&job.environment.environment_id)
+            .ok_or_else(HostControlError::partial_state)?;
+        let fingerprint = self
+            .backend
+            .registered_resource_set_fingerprint(&job.profile, &job.environment)
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if fingerprint != job.resource_set_fingerprint {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let expected = RemoveWorkspaceRequest::new(
+            environment.resources.clone(),
+            job.request.idempotency_key.clone(),
+            [
+                DockerCleanupScope::Compute,
+                DockerCleanupScope::Workspace,
+                DockerCleanupScope::CodexSession,
+            ],
+        )?;
+        crate::lifecycle::validate_cleanup_receipt(&expected, receipt)?;
+        let digest = Digest::of_json(
+            &serde_json::to_value(receipt)
+                .map_err(|_| HostControlError::provider_contract_mismatch())?,
+        )
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let completed = self.controller.complete_runtime_delete(job, &digest)?;
+        self.prune_completed_runtime_deletions()?;
+        Ok(completed)
+    }
+
+    /// Physical deletion is already durable in core. Finish only exact backend
+    /// metadata after an interrupted commit; never re-run Docker removal here.
+    fn prune_completed_runtime_deletions(&mut self) -> Result<(), HostControlError> {
+        let mut next = self.backend.state.clone();
+        for (id, environment) in &self.backend.state.environments {
+            let Some((receipt, fingerprint)) = self.controller.completed_runtime_deletion(id)
+            else {
+                continue;
+            };
+            let realization = self
+                .backend
+                .state
+                .realizations
+                .get(&environment.realization_digest)
+                .ok_or_else(HostControlError::partial_state)?;
+            if self.controller.environment(id).is_some()
+                || receipt.runtime_id != realization.runtime_id
+                || receipt.project_id.as_ref() != Some(&realization.project_id)
+                || receipt.environment_generation != Some(environment.environment_generation)
+                || fingerprint
+                    != &DockerRuntimeRealization::fingerprint_imported_resources(
+                        &environment.resources,
+                    )?
+                || self.backend.state.pending.is_some()
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            next.environments.remove(id);
+            next.launches
+                .retain(|_, launch| &launch.environment_id != id);
+            if !next
+                .environments
+                .values()
+                .any(|other| other.realization_digest == environment.realization_digest)
+            {
+                next.realizations.remove(&environment.realization_digest);
+            }
+        }
+        if next.environments.len() != self.backend.state.environments.len() {
+            self.backend.store.save(&next)?;
+            self.backend.state = next;
+        }
+        Ok(())
+    }
+
     pub fn next_project_input_cleanup(
         &self,
     ) -> Result<Option<PreparedProjectInputCleanup>, HostControlError> {
@@ -3473,10 +3605,12 @@ impl DockerRuntimeControllerService {
     ) -> Result<Self, HostControlError> {
         let root = root.into();
         ensure_private_directory(&root)?;
-        Ok(Self {
+        let mut service = Self {
             controller: RuntimeController::open(root.join("controller"), runtime_id, quota)?,
             backend: DockerRuntimeBackend::open_mounted_engine(root.join("docker"), target)?,
-        })
+        };
+        service.prune_completed_runtime_deletions()?;
+        Ok(service)
     }
 
     /// Reconcile locally owned runtime facts. Only this state owner allocates
@@ -3963,7 +4097,11 @@ impl DockerRuntimeControllerService {
             return Ok(None);
         };
         *after = Some(capability.environment_id.clone());
-        if !capability.restart_supported {
+        if !capability.restart_supported
+            || self
+                .controller
+                .runtime_deletion_pending(&capability.environment_id)
+        {
             return Ok(None);
         }
         let profile = self
@@ -5694,6 +5832,163 @@ mod tests {
                 .unwrap_err(),
             RuntimeLaunchReason::OwnershipMismatch
         );
+    }
+
+    // I08: worker facts, core completion and backend pruning survive either
+    // store failing without another Docker call or loss of the project.
+    #[test]
+    fn i08_runtime_deletion_reconciles_metadata_and_rejects_foreign_receipts() {
+        use spacesuit_core::host_control::{
+            JournalEvent, ProviderDisposition, TerminalDisposition,
+        };
+        for boundary in 0..3 {
+            let fixture = LaunchCheckpointFixture::new();
+            let mut service = fixture.open();
+            let launch = fixture.services_with_session(&mut service, false);
+            service
+                .complete_runtime_launch(&launch.receipt.operation_id, 1, 110)
+                .unwrap();
+            let environment = service
+                .controller
+                .environment(&launch.receipt.environment_id)
+                .unwrap();
+            let request = RuntimeControllerRequest {
+                contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.into(),
+                operation: RuntimeControllerOperation::DeleteEnvironment,
+                runtime_id: launch.request.runtime_id.clone(),
+                project_id: Some(launch.request.project_id.clone()),
+                environment_id: environment.environment_id.clone(),
+                profile_generation: Some(environment.profile_generation),
+                expected_environment_generation: Some(environment.environment_generation),
+                idempotency_key: Id::new("remove-runtime").unwrap(),
+                retain_state: Some(false),
+            };
+            assert_eq!(
+                service.handle(request.clone()).unwrap().outcome,
+                RuntimeControllerOutcome::Pending
+            );
+            assert!(
+                service
+                    .recover_next_environment(&mut None)
+                    .unwrap()
+                    .is_none()
+            );
+            let (job, resources) = service.next_runtime_delete_execution().unwrap().unwrap();
+            let receipt = DockerCleanupReceipt {
+                destructive_authorization_id: request.idempotency_key.clone(),
+                authorized_scopes: [
+                    DockerCleanupScope::Compute,
+                    DockerCleanupScope::Workspace,
+                    DockerCleanupScope::CodexSession,
+                ]
+                .into_iter()
+                .collect(),
+                target_fingerprint: resources.target_fingerprint.clone(),
+                owner_id: resources.owner_id.clone(),
+                environment_id: resources.environment_id.clone(),
+                workspace_id: resources.workspace_id.clone(),
+                creation_nonce: resources.creation_nonce.clone(),
+                removed_resources: crate::resource_observations(&resources)
+                    .unwrap()
+                    .into_iter()
+                    .map(|resource| resource.recorded_ownership)
+                    .collect(),
+            };
+            let before = fs::read(fixture.root.join("controller/controller-state.json")).unwrap();
+            for mutation in 0..4 {
+                let mut foreign = receipt.clone();
+                match mutation {
+                    0 => foreign.destructive_authorization_id = Id::new("other-request").unwrap(),
+                    1 => foreign.creation_nonce = Id::new("other-creation").unwrap(),
+                    2 => {
+                        foreign.removed_resources.pop();
+                    }
+                    _ => foreign
+                        .removed_resources
+                        .push(foreign.removed_resources[0].clone()),
+                }
+                assert!(service.complete_runtime_delete(&job, &foreign).is_err());
+                assert_eq!(
+                    fs::read(fixture.root.join("controller/controller-state.json")).unwrap(),
+                    before
+                );
+            }
+            let digest = Digest::of_json(&serde_json::to_value(&receipt).unwrap()).unwrap();
+            let effect = Id::new(format!("{}-remove", job.operation_id)).unwrap();
+            for event in [
+                JournalEvent::Intent {
+                    operation_id: effect.clone(),
+                    idempotency_key: Id::new(format!("{effect}-key")).unwrap(),
+                    intent_digest: Digest::of_text("exact-removal"),
+                },
+                JournalEvent::ProviderObserved {
+                    operation_id: effect.clone(),
+                    disposition: ProviderDisposition::Succeeded,
+                    receipt_digest: Some(digest),
+                },
+                JournalEvent::Terminal {
+                    operation_id: effect,
+                    disposition: TerminalDisposition::Succeeded,
+                },
+            ] {
+                service
+                    .controller
+                    .append_runtime_delete_event(&job.operation_id, event, 111)
+                    .unwrap();
+            }
+            let fault = match boundary {
+                1 => Some(fixture.root.join("controller/controller-state.json.new")),
+                2 => Some(service.backend.store.state_path.with_extension("json.new")),
+                _ => None,
+            };
+            if let Some(path) = &fault {
+                fs::create_dir(path).unwrap();
+                assert!(service.complete_runtime_delete(&job, &receipt).is_err());
+                assert_eq!(service.backend.state.environments.len(), 1);
+                assert_eq!(
+                    service
+                        .controller
+                        .environment(&request.environment_id)
+                        .is_some(),
+                    boundary == 1
+                );
+                fs::remove_dir(path).unwrap();
+                drop(service);
+                service = fixture.open();
+            }
+            if boundary != 2 {
+                assert_eq!(
+                    service
+                        .complete_runtime_delete(&job, &receipt)
+                        .unwrap()
+                        .outcome,
+                    RuntimeControllerOutcome::Deleted
+                );
+            }
+            assert!(service.backend.state.environments.is_empty());
+            assert!(service.backend.state.realizations.is_empty());
+            assert!(service.backend.state.launches.is_empty());
+            assert!(
+                service
+                    .capability_snapshot()
+                    .unwrap()
+                    .environments
+                    .is_empty()
+            );
+            assert!(
+                service
+                    .controller
+                    .published_project_revision(&launch.request.project_id)
+                    .is_some()
+            );
+            let deleted = service.handle(request.clone()).unwrap();
+            assert_eq!(deleted.outcome, RuntimeControllerOutcome::Deleted);
+            drop(service);
+            let mut reopened = fixture.open();
+            assert_eq!(reopened.handle(request).unwrap(), deleted);
+            assert!(reopened.next_runtime_delete_execution().unwrap().is_none());
+            assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        }
     }
 
     // TC-INT-HOST-CONTROL-001 I03; TC-CON-HOST-CONTROL-003 C08:
@@ -7895,7 +8190,7 @@ mod tests {
         root: &Path,
         fake: &Arc<Mutex<FakeDockerState>>,
     ) -> DockerRuntimeControllerService {
-        DockerRuntimeControllerService {
+        let mut service = DockerRuntimeControllerService {
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -7913,7 +8208,9 @@ mod tests {
                 }),
             )
             .unwrap(),
-        }
+        };
+        service.prune_completed_runtime_deletions().unwrap();
+        service
     }
 
     fn recovery_fixture(

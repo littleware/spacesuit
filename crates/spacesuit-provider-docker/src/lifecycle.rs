@@ -1066,6 +1066,14 @@ fn execute_workspace_removal(
     else {
         return Err(HostControlError::provider_contract_mismatch());
     };
+    validate_cleanup_receipt(&expected, &receipt)?;
+    Ok(receipt)
+}
+
+pub(crate) fn validate_cleanup_receipt(
+    expected: &RemoveWorkspaceRequest,
+    receipt: &DockerCleanupReceipt,
+) -> Result<(), HostControlError> {
     if receipt.destructive_authorization_id != expected.destructive_authorization_id
         || receipt.authorized_scopes != expected.authorized_scopes
         || receipt.target_fingerprint != expected.resources.target_fingerprint
@@ -1102,7 +1110,7 @@ fn execute_workspace_removal(
     {
         return Err(HostControlError::provider_contract_mismatch());
     }
-    Ok(receipt)
+    Ok(())
 }
 
 impl DockerFoundationProvider {

@@ -1363,7 +1363,7 @@ fn effect_prefix(operation: &Id, attempt: u8) -> String {
     format!("{operation}-{attempt}-")
 }
 
-fn event_operation(event: &JournalEvent) -> &Id {
+pub(super) fn event_operation(event: &JournalEvent) -> &Id {
     match event {
         JournalEvent::Intent { operation_id, .. }
         | JournalEvent::ProviderObserved { operation_id, .. }

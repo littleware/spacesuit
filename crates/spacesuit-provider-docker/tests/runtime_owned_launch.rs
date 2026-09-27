@@ -281,6 +281,26 @@ fn live_runtime_removal_deletes_exact_compute_and_volumes() {
     verify_controller_native_launch(LiveLaunch::RuntimeRemoval);
 }
 
+// I08: real public Controller deletion, including independently stopped or
+// removed compute. No native cleanup worker participates.
+#[test]
+#[ignore = "requires a fresh task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_deletes_running_environment() {
+    verify_controller_native_launch(LiveLaunch::ControllerRemoval(RemovalState::Running));
+}
+
+#[test]
+#[ignore = "requires a fresh task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_deletes_stopped_environment() {
+    verify_controller_native_launch(LiveLaunch::ControllerRemoval(RemovalState::Stopped));
+}
+
+#[test]
+#[ignore = "requires a fresh task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_deletes_absent_compute_and_retained_volumes() {
+    verify_controller_native_launch(LiveLaunch::ControllerRemoval(RemovalState::Absent));
+}
+
 // TC-INT-HOST-CONTROL-001 I05/I11: use a disposable base_image with the
 // packaged Codex binary's executable permission removed. Workspace setup must
 // succeed before service inspection fails; cancellation retains those files.
@@ -303,8 +323,16 @@ enum LiveLaunch {
     Ready,
     RetainedLifecycle,
     RuntimeRemoval,
+    ControllerRemoval(RemovalState),
     CancelFailed,
     RetryFailed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RemovalState {
+    Running,
+    Stopped,
+    Absent,
 }
 
 fn verify_controller_native_launch(scenario: LiveLaunch) {
@@ -341,7 +369,10 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         "workspace":{"mode":"local-only"},
         "seed":{"files":[{"source":"launch-copy","target":"/workspace/canary"}]}
     });
-    if scenario == LiveLaunch::RuntimeRemoval {
+    if matches!(
+        scenario,
+        LiveLaunch::RuntimeRemoval | LiveLaunch::ControllerRemoval(_)
+    ) {
         config["storage"] = json!({"workspace":"volume", "codex_home":"volume"});
     }
     let configuration =
@@ -680,6 +711,9 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
     if scenario == LiveLaunch::RetainedLifecycle {
         verify_retained_lifecycle(&fixture, &resources, &completed.environment_id, &projects);
     }
+    if let LiveLaunch::ControllerRemoval(state) = scenario {
+        verify_controller_deletion(&fixture, &resources, state);
+    }
     if scenario == LiveLaunch::RuntimeRemoval {
         assert!(resources.volume_name.is_some());
         assert!(resources.codex_session_volume_name.is_some());
@@ -728,6 +762,122 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
     }
     eprintln!(
         "Controller-owned launch and restart preserve file edits, process and official project; no Hub or Desktop enrollment"
+    );
+}
+
+fn verify_controller_deletion(
+    fixture: &Fixture,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+    state: RemovalState,
+) {
+    use spacesuit_core::runtime_control::*;
+    let RuntimeControllerControlResponse::Healthy { capability } =
+        fixture.controller_request("request", &RuntimeControllerControlRequest::Health)
+    else {
+        panic!("expected healthy Controller");
+    };
+    let environment = capability
+        .environments
+        .into_iter()
+        .find(|entry| entry.environment_id == resources.environment_id)
+        .unwrap();
+    let container = resources.container_ownership.resource_id.as_str();
+    match state {
+        RemovalState::Running => {}
+        RemovalState::Stopped => {
+            assert_success(&fixture.docker(&["stop", "--time", "1", container], None))
+        }
+        RemovalState::Absent => {
+            assert_success(&fixture.docker(&["rm", "--force", container], None))
+        }
+    }
+    let request = RuntimeControllerRemoteRequest::Retained(RuntimeControllerRequest {
+        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.into(),
+        operation: RuntimeControllerOperation::DeleteEnvironment,
+        runtime_id: environment.runtime_id,
+        project_id: Some(environment.project_id.clone()),
+        environment_id: environment.environment_id,
+        profile_generation: Some(environment.profile_generation),
+        expected_environment_generation: Some(environment.environment_generation),
+        idempotency_key: Id::new("fixture-controller-delete").unwrap(),
+        retain_state: Some(false),
+    });
+    let invoke = || {
+        let RuntimeControllerControlResponse::Runtime { receipt } = fixture.controller_request(
+            "request",
+            &RuntimeControllerControlRequest::Runtime {
+                request: Box::new(request.clone()),
+            },
+        ) else {
+            panic!("expected deletion response");
+        };
+        receipt.validate_for_request(&request).unwrap();
+        let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+            panic!("expected retained receipt");
+        };
+        receipt
+    };
+    assert_eq!(invoke().outcome, RuntimeControllerOutcome::Pending);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deleted = loop {
+        let receipt = invoke();
+        if receipt.outcome == RuntimeControllerOutcome::Deleted {
+            break receipt;
+        }
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Pending);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Controller did not finish deletion"
+        );
+        let response: RuntimeControllerControlResponse =
+            fixture.controller_request("request", &RuntimeControllerControlRequest::Health);
+        assert!(matches!(
+            response,
+            RuntimeControllerControlResponse::Healthy { .. }
+        ));
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    fixture.restart_controller();
+    assert_eq!(invoke(), deleted);
+    let backend = fixture.backend_state();
+    for field in ["environments", "realizations", "launches"] {
+        assert!(
+            backend
+                .get(field)
+                .is_none_or(|map| map.as_object().unwrap().is_empty()),
+            "backend {field} remains"
+        );
+    }
+    let status: ProjectStatus = fixture.admin(&ProjectStatusRequest {
+        contract_version: "5.0.0".into(),
+        operation: ProjectStatusOperation::Status,
+        runtime_id: Id::new(&fixture.installation_id).unwrap(),
+        project_id: environment.project_id,
+        idempotency_key: Id::new("fixture-deleted-project-status").unwrap(),
+    });
+    assert!(
+        status.capability.is_some(),
+        "project registration must survive deletion"
+    );
+    for kind in ["container", "network", "volume"] {
+        let filter = format!("label=dev.spacesuit.owner={}", fixture.installation_id);
+        let mut args = vec![kind, "ls", "-q", "--filter", &filter];
+        if kind == "container" {
+            args.push("--all");
+        }
+        let remaining = fixture.docker(&args, None);
+        assert_success(&remaining);
+        assert!(
+            remaining.stdout.is_empty(),
+            "owned {kind} remains after deletion"
+        );
+    }
+    assert_eq!(
+        std::fs::read(&fixture.engine_canary_source).unwrap(),
+        fixture.installation_id.as_bytes()
+    );
+    eprintln!(
+        "Controller deleted {state:?} environment and volumes; replay, project registration and host canary preserved"
     );
 }
 

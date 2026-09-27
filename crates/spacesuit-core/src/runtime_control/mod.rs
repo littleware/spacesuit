@@ -22,7 +22,7 @@ pub use contract::{
     RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
     RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
 };
-pub use controller::{FreshWaitLease, RuntimeController};
+pub use controller::{FreshWaitLease, RuntimeController, RuntimeDeleteExecution};
 pub use definition::{
     PreparedEmptyInput, PreparedProjectDefinition, PreparedProjectInputs, PreparedRuntimeOutput,
     PreparedRuntimeProjection,

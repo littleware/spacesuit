@@ -14,11 +14,12 @@ use std::{
 
 use spacesuit_core::runtime_control::{
     FreshWaitLease, PreparedProjectInputCleanup, RuntimeControllerCapabilitySnapshot,
-    RuntimeControllerOutcome, RuntimeLaunchDisposition, RuntimeLaunchReason,
+    RuntimeControllerOutcome, RuntimeDeleteExecution, RuntimeLaunchDisposition,
+    RuntimeLaunchReason,
 };
 use spacesuit_provider_docker::{
-    DockerFoundationProvider, DockerRuntimeLaunchCheckpoint, RuntimeExecutionJournal,
-    RuntimeJournalAppend,
+    DockerCleanupReceipt, DockerFoundationProvider, DockerRuntimeLaunchCheckpoint,
+    RuntimeExecutionJournal, RuntimeJournalAppend,
 };
 
 use super::*;
@@ -100,6 +101,13 @@ struct Owner {
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    Delete {
+        job: Box<RuntimeDeleteExecution>,
+        journal: Receiver<RuntimeJournalAppend>,
+        worker: thread::JoinHandle<
+            Result<DockerCleanupReceipt, spacesuit_core::host_control::HostControlError>,
+        >,
+    },
     InputCleanup {
         cleanup: PreparedProjectInputCleanup,
         worker: thread::JoinHandle<Result<(), spacesuit_core::host_control::HostControlError>>,
@@ -129,6 +137,48 @@ impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::Delete {
+            job,
+            journal,
+            worker,
+        }) = &self.lifecycle
+        {
+            if let Ok(append) = journal.try_recv() {
+                let _ = self
+                    .service
+                    .commit_runtime_delete_event(&job.operation_id, append, now_ms);
+            }
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::Delete { job, worker, .. }) = self.lifecycle.take() else {
+                unreachable!("selected deletion")
+            };
+            match worker.join().unwrap_or_else(|_| {
+                Err(spacesuit_core::host_control::HostControlError::partial_state())
+            }) {
+                Ok(receipt) => {
+                    // A failed metadata commit requires reopen. Do not repeat
+                    // physical removal after core has durably accepted it.
+                    self.service
+                        .complete_runtime_delete(&job, &receipt)
+                        .map_err(|_| {
+                            io::Error::other("runtime deletion completion could not be persisted")
+                        })?;
+                }
+                Err(_) => {
+                    self.service
+                        .defer_runtime_delete(&job.operation_id, now_ms)
+                        .map_err(|_| {
+                            io::Error::other("runtime deletion failure could not be persisted")
+                        })?;
+                    eprintln!(
+                        "Runtime deletion is incomplete. Resolve the runtime error and confirm deletion again if the attempt expired."
+                    );
+                }
+            }
+            return self.publish();
+        }
         if let Some(ActiveLifecycle::InputCleanup { worker, .. }) = &self.lifecycle {
             if !worker.is_finished() {
                 return Ok(());
@@ -220,6 +270,34 @@ impl Owner {
             // performs read-only inspection; its result cannot become Ready.
             self.publish()?;
             return Ok(());
+        }
+        if let Some((job, resources)) = self
+            .service
+            .next_runtime_delete_execution()
+            .map_err(|_| io::Error::other("runtime deletion recovery could not be loaded"))?
+        {
+            let target = self.service.runtime_target().clone();
+            let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
+            let operation = job.operation_id.clone();
+            let authorization = job.request.idempotency_key.clone();
+            let worker = thread::Builder::new()
+                .name("controller-lifecycle".into())
+                .spawn(move || {
+                    DockerFoundationProvider::new_for_mounted_engine(target)
+                        .remove_runtime_environment(
+                            &resources,
+                            &authorization,
+                            &operation,
+                            &mut journal,
+                            &mut || jiff::Timestamp::now().to_string(),
+                        )
+                })?;
+            self.lifecycle = Some(ActiveLifecycle::Delete {
+                job: Box::new(job),
+                journal: events,
+                worker,
+            });
+            return self.publish();
         }
         let next = self
             .service
@@ -369,10 +447,14 @@ impl Owner {
     }
 
     fn handle(&mut self, work: Work) -> io::Result<()> {
+        let deletion_replay = matches!((&self.lifecycle, &work),
+            (Some(ActiveLifecycle::Delete { job, .. }), Work::Control(RuntimeControllerControlRequest::Runtime { request }, _))
+            if matches!(request.as_ref(), spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::Retained(request)
+                if request == &job.request));
         if self.lifecycle.is_some() {
             match &work {
                 Work::Control(RuntimeControllerControlRequest::Runtime { request }, reply)
-                    if !matches!(request.as_ref(),
+                    if !deletion_replay && !matches!(request.as_ref(),
                         spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::CreateRuntime(_)
                             | spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::RuntimeOperation(_)) => {
                     let _ = reply.send(RuntimeControllerControlResponse::Failed {
