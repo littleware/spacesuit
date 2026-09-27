@@ -2600,6 +2600,12 @@ fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
 #[test]
 #[ignore = "requires SPACESUIT_WP006_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
+    use spacesuit_core::host_control::HostControlError;
+    use spacesuit_provider_docker::{
+        ensure_started_workspace, inspect_app_server_for_launch, inspect_codex_for_launch,
+        reuse_or_start_app_server, start_app_server_for_launch,
+    };
+
     let smoke_started = Instant::now();
     let context = std::env::var("SPACESUIT_WP006_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP006_DOCKER_CONTEXT is required");
@@ -2615,6 +2621,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     let owner = Id::new(format!("wp006-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
+    eprintln!("Local Docker service fixture owner={owner}; creationNonce={nonce}");
     let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
     let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp006-smoke-{serial}"));
@@ -2622,45 +2629,40 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
     let mut provider = DockerFoundationProvider::new(target.clone());
 
-    let resources = workspace_response(invoke_operation(
+    let mut operation_identity = |kind: &str, sequence| Id::new(format!("{kind}-{sequence}"));
+    let mut clock = || TIMESTAMP.to_owned();
+    let resources = ensure_started_workspace(
         &mut provider,
         &mut journal,
-        "ensure-wp006",
-        "ensure-wp006-workspace",
-        DockerFoundationRequest::EnsureWorkspace(
-            EnsureWorkspaceRequest::new(
-                owner,
-                environment,
-                nonce,
-                image,
-                "developer",
-                PreparedWorkspace::Local(local_plan()),
-            )
-            .unwrap()
-            .with_unrestricted_network(),
-        ),
-    ));
+        EnsureWorkspaceRequest::new(
+            owner,
+            environment,
+            nonce,
+            image,
+            "developer",
+            PreparedWorkspace::Local(local_plan()),
+        )
+        .unwrap()
+        .with_unrestricted_network(),
+        Digest::of_text("ensure-wp006-workspace"),
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap();
     cleanup.track(&resources);
-    let resources = workspace_response(invoke_operation(
-        &mut provider,
-        &mut journal,
-        "start-wp006",
-        "start-wp006-workspace",
-        DockerFoundationRequest::Start(resources),
-    ));
+    provider
+        .materialize_launch_inputs(&resources, &[], vec![], vec![], None)
+        .unwrap();
 
     let identity_started = Instant::now();
-    let inspected_runtime = invoke_operation(
+    let runtime = inspect_codex_for_launch(
         &mut provider,
         &mut journal,
-        "inspect-image-codex",
-        "inspect-verified-image-codex",
-        DockerFoundationRequest::InspectCodex(resources.clone()),
-    );
-    let runtime = match inspected_runtime.payload {
-        DockerFoundationResponse::CodexRuntime(runtime) => runtime,
-        _ => panic!("provider did not return the image Codex identity"),
-    };
+        &resources,
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap();
     let identity_elapsed = identity_started.elapsed();
     let runtime_digest = runtime.runtime_digest.clone();
     let headless_help = supervise_child(
@@ -2683,21 +2685,42 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     );
     assert!(String::from_utf8_lossy(&headless_help.stdout).contains("codex exec"));
 
-    let app_request = AppServerRequest::new(
-        resources.clone(),
-        Id::new("app-server-1").unwrap(),
-        1,
-        runtime_digest,
-    )
-    .unwrap();
     let app_server_started = Instant::now();
-    let process = app_server_response(invoke_operation(
+    let (missing, known_generation) = inspect_app_server_for_launch(
         &mut provider,
         &mut journal,
-        "start-app-server",
-        "start-one-app-server",
-        DockerFoundationRequest::StartAppServer(app_request.clone()),
-    ));
+        &resources,
+        &runtime_digest,
+        None,
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap();
+    assert!(!missing.running);
+    assert_eq!(known_generation, None);
+    let prepared = std::cell::Cell::new(false);
+    let process = reuse_or_start_app_server::<_, HostControlError>(
+        &mut (&mut provider, &mut journal),
+        missing,
+        known_generation,
+        |_| {
+            prepared.set(true);
+            Ok(())
+        },
+        |(provider, journal), generation| {
+            assert!(prepared.get(), "lifecycle preparation precedes start");
+            start_app_server_for_launch(
+                *provider,
+                journal,
+                &resources,
+                &runtime_digest,
+                generation,
+                &mut operation_identity,
+                &mut clock,
+            )
+        },
+    )
+    .unwrap();
     let app_server_elapsed = app_server_started.elapsed();
     assert!(process.running);
     assert!(process.pid.is_some());
@@ -2719,15 +2742,37 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     tunnel.check_health().unwrap();
     drop(tunnel);
 
-    let inspected = app_server_response(invoke_operation(
+    drop(journal);
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let (inspected, known_generation) = inspect_app_server_for_launch(
         &mut provider,
         &mut journal,
-        "inspect-app-server",
-        "inspect-one-app-server",
-        DockerFoundationRequest::InspectAppServer(app_request.clone()),
-    ));
+        &resources,
+        &runtime_digest,
+        None,
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap();
+    assert_eq!(known_generation, Some(process.process_generation));
     assert_eq!(inspected.pid, process.pid);
     assert!(inspected.running);
+    let reused = reuse_or_start_app_server::<_, HostControlError>(
+        &mut (),
+        inspected,
+        known_generation,
+        |_| panic!("a running process must not retire lifecycle authority"),
+        |_, _| panic!("a running process must not be started again"),
+    )
+    .unwrap();
+    assert_eq!(reused, process);
+    let app_request = AppServerRequest::new(
+        resources.clone(),
+        process.app_server_instance_id.clone(),
+        process.process_generation,
+        runtime_digest.clone(),
+    )
+    .unwrap();
     let stopped = app_server_response(invoke_operation(
         &mut provider,
         &mut journal,

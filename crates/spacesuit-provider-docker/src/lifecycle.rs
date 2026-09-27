@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use spacesuit_core::{
     backend::{
-        Provider, ProviderRequest, ProviderResponse, ProviderStatus, invoke_recorded_operation,
+        Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus,
+        invoke_recorded_operation,
     },
     configuration::Digest,
     host_control::{
@@ -15,13 +16,84 @@ use spacesuit_core::{
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
         EnvironmentStateRecord, ResourceActivity, ResourceObservation,
     },
+    projections::{ContextInjectionFile, PreparedManagedCodexRequirements, ProjectionFile},
 };
 
 use crate::{
-    AppServerProcess, AppServerRequest, DockerCleanupReceipt, DockerCleanupScope,
-    DockerEngineDurability, DockerFoundationRequest, DockerFoundationResponse, DockerNetworkAccess,
-    DockerResourceSet, EnsureWorkspaceRequest, FoundationRejectionCode, RemoveWorkspaceRequest,
+    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, DockerCleanupReceipt,
+    DockerCleanupScope, DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
+    DockerFoundationResponse, DockerNetworkAccess, DockerProjectionFileRecord, DockerResourceSet,
+    EnsureWorkspaceRequest, FoundationRejectionCode, RemoveWorkspaceRequest,
 };
+
+impl DockerFoundationProvider {
+    /// Apply already prepared content in the same order for native and runtime launch.
+    /// Source capture and persistence of the returned records belong to the caller.
+    pub fn materialize_launch_inputs(
+        &mut self,
+        resources: &DockerResourceSet,
+        prior: &[DockerProjectionFileRecord],
+        files: Vec<ProjectionFile>,
+        context: Vec<ContextInjectionFile>,
+        requirements: Option<PreparedManagedCodexRequirements>,
+    ) -> Result<Vec<DockerProjectionFileRecord>, ProviderFailure> {
+        let records = self.reconcile_projection_files(resources, prior, files)?;
+        self.publish_context_injection(resources, context)?;
+        self.reconcile_codex_managed_requirements(resources, requirements)?;
+        Ok(records)
+    }
+}
+
+pub fn inspect_codex_for_launch(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<CodexRuntimeIdentity, HostControlError> {
+    let intent_digest = Digest::of_json(&json!({
+        "kind": "inspect-image-codex", "resources": resources,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    let operation_id = operation_identity("inspect-image-codex", journal.records().len())?;
+    let response = accept_foundation_response(invoke_recorded_operation(
+        provider,
+        journal,
+        ProviderRequest {
+            idempotency_key: Id::new(format!("{operation_id}-key"))?,
+            operation_id,
+            intent_digest,
+            payload: DockerFoundationRequest::InspectCodex(resources.clone()),
+        },
+        clock,
+    )?)?;
+    match response.payload {
+        DockerFoundationResponse::CodexRuntime(runtime) => Ok(runtime),
+        _ => Err(HostControlError::provider_contract_mismatch()),
+    }
+}
+
+/// Reuse a live exact process. Only an absent process needs the caller's
+/// lifecycle fence before starting its successor; attachment has no such gate.
+pub fn reuse_or_start_app_server<T, E: From<HostControlError>>(
+    context: &mut T,
+    inspected: AppServerProcess,
+    known_generation: Option<u64>,
+    before_start: impl FnOnce(&mut T) -> Result<(), E>,
+    start: impl FnOnce(&mut T, u64) -> Result<AppServerProcess, E>,
+) -> Result<AppServerProcess, E> {
+    if inspected.running {
+        return Ok(inspected);
+    }
+    let generation = match known_generation {
+        Some(generation) => generation.checked_add(1).ok_or_else(|| {
+            HostControlError::invalid("app-server process generation is exhausted")
+        })?,
+        None => 1,
+    };
+    before_start(context)?;
+    start(context, generation)
+}
 
 pub fn inspect_app_server_for_launch(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,

@@ -1831,22 +1831,13 @@ impl ActiveDockerEnvironment {
     }
 
     pub(crate) fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
-        let intent = Digest::of_json(&json!({
-            "kind": "inspect-image-codex",
-            "resources": &self.resources,
-        }))?;
-        let response = invoke_foundation(
+        Ok(spacesuit_provider_docker::inspect_codex_for_launch(
             &mut self.provider,
             &mut self.journal,
-            "inspect-image-codex",
-            intent,
-            DockerFoundationRequest::InspectCodex(self.resources.clone()),
-        )?;
-        let runtime = match response.payload {
-            DockerFoundationResponse::CodexRuntime(runtime) => runtime,
-            _ => return Err(HostControlError::provider_contract_mismatch().into()),
-        };
-        Ok(runtime)
+            &self.resources,
+            &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
+            &mut current_timestamp,
+        )?)
     }
 
     fn update_codex_runtime(
@@ -2250,17 +2241,13 @@ fn reuse_or_start_app_server<T>(
     before_start: impl FnOnce(&mut T) -> Result<(), CommandError>,
     start: impl FnOnce(&mut T, u64) -> Result<AppServerProcess, CommandError>,
 ) -> Result<AppServerProcess, CommandError> {
-    if inspected.running {
-        return Ok(inspected);
-    }
-    let generation = match known_generation {
-        Some(generation) => generation.checked_add(1).ok_or_else(|| {
-            HostControlError::invalid("app-server process generation is exhausted")
-        })?,
-        None => 1,
-    };
-    before_start(context)?;
-    start(context, generation)
+    spacesuit_provider_docker::reuse_or_start_app_server(
+        context,
+        inspected,
+        known_generation,
+        before_start,
+        start,
+    )
 }
 
 pub(crate) fn activate_persistent_for_project_instance_with_configuration(
@@ -3116,13 +3103,13 @@ fn activate_for_project_with_configuration(
         .map(|record| record.projection_files.as_slice())
         .unwrap_or_default();
     let projection_files = provider
-        .reconcile_projection_files(&resources, prior_projection_files, projection_files)
-        .map_err(provider_failure)?;
-    provider
-        .publish_context_injection(&resources, context_injection)
-        .map_err(provider_failure)?;
-    provider
-        .reconcile_codex_managed_requirements(&resources, managed_codex_requirements)
+        .materialize_launch_inputs(
+            &resources,
+            prior_projection_files,
+            projection_files,
+            context_injection,
+            managed_codex_requirements,
+        )
         .map_err(provider_failure)?;
 
     let prior_authentication_source_version = prior_operation_record

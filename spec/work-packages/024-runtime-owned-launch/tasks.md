@@ -58,8 +58,11 @@ pass. Native activation no longer changes process cwd; image resolution takes
 an explicit directory and activation selects the store held by its existing
 environment-set lock. Native default-allow creation now calls shared workspace
 ensure/start effects; app-server inspection/start and generation recovery also
-use shared provider functions. The local Docker workspace regression passes
+use shared provider functions, including Codex inspection, live-process reuse
+and ordered projection/context/managed-policy materialization. The local Docker workspace regression passes
 through shared creation and exact removal, including stop/restart persistence.
+The app-server Docker regression also passes shared service startup and reuse
+after journal reopening, preserving the same PID across authenticated connects.
 Complete launch composition and local/Controller equivalence remain pending;
 this is not T002 completion.
 

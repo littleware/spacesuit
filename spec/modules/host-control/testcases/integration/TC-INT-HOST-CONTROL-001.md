@@ -20,6 +20,7 @@ automated_by:
   - crates/spacesuit-provider-docker/src/provider.rs::tests::shared_cleanup_preserves_provider_effects_and_recovery
   - crates/spacesuit-provider-docker/src/provider.rs::tests::shared_workspace_launch_preserves_reuse_and_failure_boundaries
   - crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::native_docker_foundation_preserves_the_local_workspace
+  - crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::native_docker_runs_one_verified_app_server_through_authenticated_loopback
 ---
 
 # Integration and recovery tests
@@ -27,7 +28,9 @@ automated_by:
 The linked tests cover explicit preparation inputs, extracted creation/cleanup,
 deterministic provider failure boundaries and command equivalence portions of
 I02/I03/I08. The existing local Docker workspace regression exercises shared
-creation/removal and real stop/restart persistence. They do not establish live
+creation/removal and real stop/restart persistence; the app-server regression
+checks shared startup, two authenticated connections and the same live process
+after journal reopening. They do not establish live
 Controller launch, process interruption or complete integration acceptance;
 this artifact stays draft.
 

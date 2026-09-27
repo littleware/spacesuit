@@ -93,6 +93,28 @@ registration has been changed by this implementation work.
   or networks; its temporary journal directory was absent. No image pull/build,
   real auth, Hub/Desktop registration or model call occurred. This is local
   Docker extraction evidence, not the pending Controller-equivalence verdict.
+- T002 service composition, tested as amendments to
+  `5f1be1aa4965ac8d51638fcac02e0073d0160f80`: native launch delegates Codex
+  inspection, the preserve-running/start-absent decision, and ordered prepared
+  projection/context/managed-policy publication to the existing provider module.
+  The caller still owns lifecycle fencing and state commits; no new process,
+  store, crate or dependency. CLI runtime tests remain 40 passed/3 ignored.
+  Provider/CLI all-target/all-feature Clippy with warnings denied and formatting
+  pass. The live test initially failed compilation on a misnamed process field;
+  corrected to `app_server_instance_id` before the successful run below.
+- With `SPACESUIT_WP006_DOCKER_CONTEXT=desktop-linux` and
+  `SPACESUIT_WP006_DOCKER_IMAGE` selecting the same immutable cached image above,
+  ran `cargo test --locked -p spacesuit-provider-docker --test
+  docker_foundation_smoke
+  native_docker_runs_one_verified_app_server_through_authenticated_loopback
+  -- --ignored --exact --test-threads=1 --nocapture`: 1 passed (32.72 s).
+  Shared service startup, unauthenticated rejection, two authenticated
+  initialization connections and the original PID after journal reopening all
+  passed. The live reuse path invokes neither lifecycle fencing nor another
+  start. Exact owner `wp006-smoke-1790469117187` had no remaining container,
+  volumes or network; the temporary directory was absent. No login/model call
+  or Hub/Desktop registration occurred. This does not prove a real Slack task,
+  Controller placement or complete input-materialization coverage.
 
 ## Required case ledger
 
