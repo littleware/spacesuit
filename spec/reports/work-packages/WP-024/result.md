@@ -1,7 +1,8 @@
 # WP-024 implementation and verification result
 
-Status: in progress. T001-T003 are complete; T004 is underway; T005-T008 remain. Publication
-qualification is complete, but runtime launch is not. No installed runtime,
+Status: in progress. T001-T004 are complete; T005 is next and T006-T008 remain.
+Controller component qualification is complete; full CLI/Hub/client launch
+qualification is not. No installed runtime,
 user environment, real credential or
 registration has been changed by this implementation work.
 
@@ -60,6 +61,79 @@ not implementation changes or removal history. All accepted verification
 remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
+
+T004 closes with the Controller/backend component and Windows Docker evidence
+below. Service-start interruption/cancellation, shared SSH recovery,
+task-independent stop, three complete cleanup cycles and input-failure
+integration now pass. Existing fault tests cover store/owner acknowledgement,
+engine loss, exact ownership and partial physical cleanup. The focused input
+provider suite passes: `cargo test --locked -p spacesuit-provider-docker --lib provider::runtime_input_tests --quiet`
+(9 tests, 0.26 s). No production code was added in this qualification amendment.
+
+T005 remains the next task, in the owner's unchanged order: consolidate the
+managed/local CLI lifecycle call, then integrate Hub capability/session
+enrollment and the real Slack/Remote journey. Hub-specific interruption and
+actual active/approval-waiting client work remain there; migration/rollback
+remain T006. Full-case verdicts below preserve those dependencies. One blocked
+temporary journal-folder cleanup is recorded below and remains a manual step.
+
+T004 input-failure integration replaces the metadata-only live fixture with
+real Controller publication/admission. A missing exact image and a live file
+removed after publication produce the correct typed reason, preserved across
+Controller restart. Explicit cancellation inspects absence and releases the
+reservation; no host source, container, network or volume is created.
+`cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_preserves_failure_reason_for_unavailable_inputs -- --ignored --exact --nocapture`
+passed (11.38 s), using the unchanged Controller hash below. Initial fixture
+assertions incorrectly expected automatic absence settlement and compared
+different operation envelopes; corrected to the accepted cancellation/status
+contract. No production behavior was changed.
+
+`cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_service_recovery_preserves_compute_and_remains_responsive -- --ignored --exact --nocapture`
+also passed (51.78 s) with the stronger stop check. The successful input and
+service fixtures, plus all three failed input fixtures, have been removed
+with exact owner checks. A Windows link attempt overlapped the running test
+binary and failed; it passed after that test finished. Final descriptor/test
+compilation and both modified test targets' Clippy pass (1.61 s).
+
+T004 complete cleanup cycles extend the existing publication fixture with
+actual Controller launch, captured-file verification and public Delete before
+unregistering. The existing restart helper replaces duplicated polling.
+`cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_launch_cycles_release_inputs_and_resources -- --ignored --exact --nocapture`
+passed (76.72 s): three cycles release exact environment graphs and copied
+input directories, preserve the host file and recover immutable receipts
+across process restart. Controller SHA-256 is unchanged from the run below.
+Fixture `wp024-test-177c7739ccab42e9a152aa6dac0102ec`, its Controller/state
+volume and exact temporary files were removed. No user registration was made.
+
+T004 shared SSH recovery and task-independent stop, tested at `4dbb694` plus
+test-only amendments to two existing live fixtures:
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_stop_restart_preserves_workspace_and_codex_home -- --ignored --exact --nocapture`:
+  passed (38.01 s). The app-server is suspended before Stop; Controller health
+  remains responsive, the container stays stopped across Controller restart,
+  and explicit restart preserves compute, files and the official project.
+  Controller SHA-256 remains `1978527d7ce55d88b679bb8927df9bf109d69adb2e65ff50f5d2f71d7956065f`.
+- `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_docker_runs_one_verified_app_server_through_authenticated_loopback -- --ignored --exact --nocapture`:
+  passed (99.13 s). A new provider instance reuses SSH with the same PID and
+  host key; daemon loss and missing public metadata recover the same private
+  host identity. Authenticated SSH reads the captured workspace file after
+  each recovery. Existing lost-write/service-result and connection checks pass.
+  Component image `sha256:9284f5d752fdf0d39f134cef28da5a4e42580ab40478edb01c01fd933411ccbf`
+  adds only the current context helper, SHA-256
+  `b158f3f39464155fc1f36e4826b2c253b8ca806944e518247d0663d58d963cc8`,
+  to the cached development image. It is not a final release image.
+- The first stop-fixture extension could not archive its empty thread; that
+  extension was removed. Actual active/archived/approval-waiting work remains
+  part of T005 client acceptance, not a claim from process suspension. The first
+  SSH run selected the old base helper and stopped before SSH; using this
+  branch's helper corrected the fixture without a production change.
+- Both stop fixtures, smoke environment graphs and the derived image were
+  removed. The successful smoke root is absent. Automatic approval review
+  blocked deleting the failed smoke root `spacesuit-wp006-smoke-1790546929195`
+  under the Windows temporary directory; it contains only `operations.jsonl`.
+- Both modified test targets compile. Provider all-target/all-feature Clippy
+  passes (19.02 s); a final test-target check passes (1.53 s). T004 remains
+  incomplete; Hub-specific session recovery is T005 integration.
 
 T004 service-start recovery/cancellation, tested at `ac7c9f4` plus test-only
 amendments: the existing Docker barrier holds a successful detached service
@@ -1980,20 +2054,20 @@ does not complete a case that also depends on runtime execution or migration.
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kills during clone, after compute start and after service start preserve original identity, files and saved threads. SSH interruption remains. |
+| I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kills during clone, compute and service start preserve identity and saved work. Shared SSH recovery preserves host identity and authenticated access; full Hub session interruption remains T005. |
 | I04 | passed | Windows: held clone/engine calls keep health/status/cancel under two seconds; an unrelated real app-server thread remains usable. Launch queued during background inspection proceeds without another client wakeup. Core admission rejects operation 17 without mutation. |
 | I05 | passed | Windows cancellation before allocation, during Git acquisition and after service start retains observed resources or proves absence. Explicit retry after Controller restart preserves the original environment, saved files and service thread. |
 | I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |
-| I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
+| I07 | partial | Live Controller stop/restart works with a suspended app-server and preserves compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Actual active/archived/approval-waiting client tasks remain T005. |
 | I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Three-environment/two-project deletion preserves unrelated backend records, files and threads. Before/after every individual physical removal, journal reopen finishes the exact remaining graph once. Hub/client teardown remains. |
 | I09 | unverified | Hub/session enrollment and recovery |
 | I10 | passed | Windows: all four workspace/Codex-home container/volume pairs preserve only exact owned volume bytes after external removal. Controller restart/observation never recreates compute; explicit Fresh uses independent storage; selected cleanup preserves the new environment and project. |
-| I11 | unverified | Exact image/input absence and recovery passed through Windows/Linux clients; deterministic helper ownership/engine-loss cases pass; full lifecycle faults pending |
+| I11 | passed | Windows Controller admission preserves typed missing-image/input reasons across restart, cancellation proves absence and source paths stay absent. Existing exact-image, engine-loss and foreign-resource provider tests verify read-only rejection and scoped cleanup. |
 | I12 | unverified | In-place adoption with live work |
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
 | I15 | partial | Windows Controller launch proves default live propagation/write-back, explicit copy with its source absent, read-only denial, restart and deletion source preservation. Provider file-replacement behavior is recorded separately. Republish and applied-mode adoption remain. |
-| I16 | unverified | Publication/restart/unregister, exact reference handoff and cleanup faults pass; normal Controller worker collects cancelled inputs while status remains responsive. Complete retained-lifecycle/removal integration remains |
+| I16 | passed | Quota, interrupted publication, durable input cleanup and exact reference-release checks pass. Windows completes three publish/restart/launch/Delete/unregister cycles with exact resource/input removal and host-source preservation. |
 | S01 | unverified | Live non-root private administration denied; full Hub/workload engine/state denial and authorized runtime launch remain |
 | S02 | unverified | Hostile branch cannot change approved policy |
 | S03 | unverified | Unsafe upload and target rejection |

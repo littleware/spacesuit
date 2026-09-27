@@ -15,7 +15,8 @@ The owner authorized full implementation and testing of PR #165 on 2026-09-26.
 T001 is complete: acceptance and contract activation are recorded, and the
 trusted full bootstrap passed on `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`
 (exit 0, 345355 ms). T002's native extraction and regression checks are complete;
-T003 publication/input qualification is complete; T004 is in progress and T005-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
+T003 publication/input and T004 Controller execution checks are complete;
+T005 is next and T006-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
 reviewable commit with its relevant tests. Design evidence does not check off
 implemented behavior.
 
@@ -149,8 +150,9 @@ Coverage: R01-R03,R09,R12,R13; configuration/projection/runtime interfaces; C01-
 
 ### T004 - Execute launch and removal in the Controller
 
-Progress: Controller admission, retained inputs, creation, service preparation,
-exact deletion and restart recovery are implemented, but T004 is incomplete.
+Progress: complete for Controller admission, retained inputs, creation, service
+preparation, exact deletion and restart recovery, with the component/Windows
+checks recorded in the result ledger.
 The existing owner commits state; one bounded executor handles slow provider
 work, including retained lifecycle, service inspection, native import and
 absence checks. Shared provider effects cover native and runtime creation,
@@ -167,8 +169,11 @@ are removed; no installed runtime, real credential or Desktop entry was changed.
 The small runtime auth-file fixture passes for default live and explicit copy,
 including host/container writes, read-only denial and preservation on deletion.
 Service-start interruption and cancellation now preserve the original process,
-saved thread and workspace through recovery/retry. Remaining T004 evidence
-includes SSH interruption and task-independent teardown. The full two-caller
+saved thread and workspace through recovery/retry. Three complete lifecycle
+cleanup cycles and typed input-failure/restart/cancellation checks pass. The
+shared SSH provider preserves its host key and daemon across caller recovery;
+stop/restart works with an unresponsive app-server. Runtime Hub/session recovery
+and active/approval-waiting client work still require T005. The full two-caller
 comparison and CLI/Slack/Remote journey require
 T005; adoption/rollback require T006. Component evidence is not full acceptance.
 The owner-requested footprint review found material growth beyond the plan;

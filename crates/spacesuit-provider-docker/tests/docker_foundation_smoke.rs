@@ -3196,6 +3196,136 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     assert!(process.running);
     assert!(process.pid.is_some());
 
+    // A caller can lose the SSH start result. Reopening must preserve its host
+    // key and running service, and recover missing public-key metadata safely.
+    let mut ssh_journal = Journal::open(temporary.join("ssh-client.jsonl")).unwrap();
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut ssh_journal,
+            "make-client-key",
+            resources.clone(),
+            [
+                "ssh-keygen",
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-f",
+                "/tmp/fixture-client-key"
+            ],
+        )
+        .exit_code,
+        Some(0)
+    );
+    let client_key = trim_exec(exec(
+        &mut provider,
+        &mut ssh_journal,
+        "read-client-key",
+        resources.clone(),
+        ["cat", "/tmp/fixture-client-key.pub"],
+    ));
+    let ssh = provider
+        .start_desktop_ssh(&resources, &process, &client_key)
+        .unwrap();
+    let ssh_pid = trim_exec(exec(
+        &mut provider,
+        &mut ssh_journal,
+        "read-ssh-pid",
+        resources.clone(),
+        ["cat", "/home/developer/.codex/spacesuit-ssh/sshd.pid"],
+    ));
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut ssh_journal,
+            "prepare-known-host",
+            resources.clone(),
+            [
+                "sh",
+                "-c",
+                "printf '[127.0.0.1]:2222 %s\\n' \"$1\" > /tmp/fixture-known-hosts",
+                "fixture",
+                ssh.host_public_key.as_str()
+            ],
+        )
+        .exit_code,
+        Some(0)
+    );
+    for running in [true, false] {
+        if !running {
+            assert_eq!(
+                exec(
+                    &mut provider,
+                    &mut ssh_journal,
+                    "stop-ssh",
+                    resources.clone(),
+                    ["kill", "-KILL", std::str::from_utf8(&ssh_pid).unwrap()],
+                )
+                .exit_code,
+                Some(0)
+            );
+            assert_eq!(
+                exec(
+                    &mut provider,
+                    &mut ssh_journal,
+                    "remove-public-key",
+                    resources.clone(),
+                    ["rm", "/home/developer/.codex/spacesuit-ssh/host_key.pub"],
+                )
+                .exit_code,
+                Some(0)
+            );
+        }
+        drop(provider);
+        provider = DockerFoundationProvider::new(target.clone());
+        let recovered = provider
+            .start_desktop_ssh(&resources, &process, &client_key)
+            .unwrap();
+        assert_eq!(recovered, ssh);
+        if running {
+            assert_eq!(
+                trim_exec(exec(
+                    &mut provider,
+                    &mut ssh_journal,
+                    "read-recovered-ssh-pid",
+                    resources.clone(),
+                    ["cat", "/home/developer/.codex/spacesuit-ssh/sshd.pid"]
+                )),
+                ssh_pid
+            );
+        }
+        let read = exec(
+            &mut provider,
+            &mut ssh_journal,
+            if running {
+                "read-live-ssh"
+            } else {
+                "read-restarted-ssh"
+            },
+            resources.clone(),
+            [
+                "ssh",
+                "-F",
+                "/dev/null",
+                "-p",
+                "2222",
+                "-i",
+                "/tmp/fixture-client-key",
+                "-oBatchMode=yes",
+                "-oStrictHostKeyChecking=yes",
+                "-oUserKnownHostsFile=/tmp/fixture-known-hosts",
+                "developer@127.0.0.1",
+                "cat",
+                "/workspace/launch-canary.txt",
+            ],
+        );
+        assert_eq!(read.exit_code, Some(0));
+        assert_eq!(read.stdout, b"initial-launch-input");
+    }
+    drop(ssh_journal);
+
     let tunnel = RemoteTunnel::start(
         DockerFoundationProvider::new(target),
         resources.clone(),

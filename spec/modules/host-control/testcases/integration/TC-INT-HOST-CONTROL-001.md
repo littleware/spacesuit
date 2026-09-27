@@ -85,8 +85,10 @@ automated_by:
   - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i03_missing_owner_acknowledgement_is_bounded_and_stops_execution
   - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i04_owner_can_cancel_the_next_effect_while_provider_is_stalled
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_executor_reads_exact_applied_inputs_without_holding_the_owner
-  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_private_publication_survives_restart_and_unregisters_exact_inputs
-  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_engine_inputs_preserve_sources_and_report_missing_inputs
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_launch_cycles_release_inputs_and_resources
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_preserves_failure_reason_for_unavailable_inputs
+  - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_i11_input_check_requires_the_exact_compatible_cached_image
+  - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_i11_input_check_reports_engine_loss_and_invalid_scope
   - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i11_failed_input_probe_cleans_its_exact_id_and_preserves_foreign_resources
   - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i11_input_check_recovers_its_prior_helper_before_inspecting_inputs
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_applied_inputs_survive_until_the_exact_last_owner_releases_them
