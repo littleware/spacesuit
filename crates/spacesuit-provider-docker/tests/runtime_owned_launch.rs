@@ -20,6 +20,10 @@
 //! that disposable Controller and matching host context/endpoint arguments.
 //! Its runner must remove exact owner+creation-nonce workload resources and the
 //! Controller/state volume even on failure; no Hub network is involved.
+//! Retained lifecycle also requires SPACESUIT_WP024_HOLD_DOCKER pointing to the
+//! Linux executable built from tests/fixtures/held_docker.rs using rustc. It
+//! holds the fixture's Docker stop command to test responsive socket handling;
+//! the helper is never installed in a product image or a user runtime.
 use std::{io::Read as _, time::Duration};
 
 use serde::Deserialize;
@@ -958,7 +962,80 @@ fn verify_retained_lifecycle(
     assert!(capability().running);
     assert!(capability().restart_supported);
     let stop = request(RuntimeControllerOperation::StopEnvironment, "fixture-stop");
-    let stopped = invoke(&stop);
+    // Hold only this disposable Controller's Docker stop command. Exercise the
+    // actual sockets while its worker is blocked, without any product test hook.
+    fixture.check_controller();
+    let helper = std::env::var("SPACESUIT_WP024_HOLD_DOCKER")
+        .expect("SPACESUIT_WP024_HOLD_DOCKER must name the compiled Linux test helper");
+    assert!(std::path::Path::new(&helper).is_absolute());
+    let helper_path = "/tmp/wp024-held-docker";
+    assert_success(&fixture.docker(
+        &[
+            "cp",
+            &helper,
+            &format!("{}:{helper_path}", fixture.controller_id()),
+        ],
+        None,
+    ));
+    let helper = |operation: &str| {
+        fixture.docker(
+            &[
+                "exec",
+                "--user",
+                "0",
+                fixture.controller_id(),
+                helper_path,
+                "--fixture",
+                &fixture.installation_id,
+                operation,
+            ],
+            None,
+        )
+    };
+    assert_success(&helper("install"));
+    let stopped = std::thread::scope(|scope| {
+        let first = scope.spawn(|| invoke(&stop));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let entered = helper("entered");
+            if entered.process == (NativeProcessTermination::Exit { exit_code: 0 }) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "stop worker did not enter Docker"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let replay = scope.spawn(|| invoke(&stop));
+        let started = std::time::Instant::now();
+        assert!(
+            capability().running,
+            "health reports the last committed state"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let RuntimeControllerRemoteRequest::Retained(request) = &stop else {
+            unreachable!()
+        };
+        let started = std::time::Instant::now();
+        let _: spacesuit_core::runtime_control::ProjectStatus = fixture.admin(&json!({
+            "contractVersion":"5.0.0", "operation":"project-status", "runtimeId":request.runtime_id,
+            "projectId":request.project_id, "idempotencyKey":"status-during-stop"
+        }));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(
+            !first.is_finished() && !replay.is_finished(),
+            "both callers await the final retained result"
+        );
+        assert_success(&helper("release"));
+        let result = first.join().unwrap();
+        assert_eq!(replay.join().unwrap(), result);
+        result
+    });
+    let calls = helper("calls");
+    assert_success(&calls);
+    assert_eq!(calls.stdout, b"s", "concurrent replay shares the same stop");
+    assert_success(&helper("restore"));
     assert_eq!(stopped.outcome, RuntimeControllerOutcome::StoppedRetained);
     assert_eq!(stopped.running, Some(false));
     assert_eq!(stopped.retained_workspace, Some(true));

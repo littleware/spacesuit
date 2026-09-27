@@ -54,6 +54,15 @@ pub struct RuntimeDeleteExecution {
     pub journal: Vec<JournalRecord>,
 }
 
+/// Immutable retained lifecycle work; no provider or writable store crosses
+/// from the Controller owner to its executor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeRetainedExecution {
+    pub request: RuntimeControllerRequest,
+    pub profile: RegisteredEnvironmentProfile,
+    pub environment: RuntimeEnvironmentRecord,
+}
+
 /// One live local waiter. Expiry and disconnect release only this waiter's
 /// token, independently of the Controller mutex or any later waiter.
 #[must_use = "hold the lease until the local wait finishes"]
@@ -1799,11 +1808,139 @@ impl RuntimeController {
         request: RuntimeControllerRequest,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if let Some(receipt) = self.admit_request(request, backend, true)? {
+            return Ok(receipt);
+        }
+        let job = self
+            .pending_retained_execution()?
+            .ok_or_else(HostControlError::partial_state)?;
+        let result = match job.request.operation {
+            RuntimeControllerOperation::StopEnvironment => {
+                backend.stop_retained(&job.profile, &job.environment, &job.request)
+            }
+            RuntimeControllerOperation::RestartEnvironment => {
+                backend.restart(&job.profile, &job.environment, &job.request)
+            }
+            _ => unreachable!("only retained operations have inline effects"),
+        };
+        if result
+            .as_ref()
+            .is_err_and(|failure| failure.may_have_mutated)
+            && let Some(receipt) = self.reconcile_pending(backend)?
+        {
+            return Ok(receipt);
+        }
+        self.complete_retained_execution(&job, result)
+    }
+
+    /// Admit the same retained request without executing or reconciling provider
+    /// calls. None means its durable intent awaits the existing lifecycle worker.
+    pub fn admit_retained_execution<B: RuntimeBackend>(
+        &mut self,
+        request: RuntimeControllerRequest,
+        backend: &mut B,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if !matches!(
+            request.operation,
+            RuntimeControllerOperation::StopEnvironment
+                | RuntimeControllerOperation::RestartEnvironment
+        ) {
+            return Err(HostControlError::invalid(
+                "only retained stop/restart can be deferred",
+            ));
+        }
+        self.admit_request(request, backend, false)
+    }
+
+    pub fn pending_retained_execution(
+        &self,
+    ) -> Result<Option<RuntimeRetainedExecution>, HostControlError> {
+        self.store.ensure_writable()?;
+        let Some(pending) = self.state.pending.as_ref().filter(|pending| {
+            matches!(
+                pending.request.operation,
+                RuntimeControllerOperation::StopEnvironment
+                    | RuntimeControllerOperation::RestartEnvironment
+            )
+        }) else {
+            return Ok(None);
+        };
+        let environment = self
+            .state
+            .environments
+            .get(&pending.request.environment_id)
+            .ok_or_else(HostControlError::partial_state)?
+            .clone();
+        let profile = self
+            .state
+            .profiles
+            .get(&environment.profile_id)
+            .ok_or_else(HostControlError::partial_state)?
+            .clone();
+        Ok(Some(RuntimeRetainedExecution {
+            request: pending.request.clone(),
+            profile,
+            environment,
+        }))
+    }
+
+    /// Commit executor-observed facts using the same evaluation and journal as
+    /// inline execution. An uncertain effect keeps its original pending intent.
+    pub fn complete_retained_execution(
+        &mut self,
+        job: &RuntimeRetainedExecution,
+        result: Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if self.pending_retained_execution()?.as_ref() != Some(job) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        match result {
+            Ok(observation) => match evaluate_mutation(
+                &job.request,
+                &job.profile,
+                Some(&job.environment),
+                observation,
+            ) {
+                Ok((receipt, environment)) => self.finalize(
+                    receipt,
+                    Some(environment),
+                    ProviderDisposition::Succeeded,
+                    TerminalDisposition::Succeeded,
+                ),
+                Err(error) => self.finalize(
+                    RuntimeControllerReceipt::failed(&job.request, error),
+                    None,
+                    ProviderDisposition::ContractMismatch,
+                    TerminalDisposition::Failed,
+                ),
+            },
+            Err(failure) if failure.may_have_mutated => validated_failure(
+                &job.request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
+            ),
+            Err(RuntimeBackendFailure { retryable, .. }) => self.finalize(
+                RuntimeControllerReceipt::failed(
+                    &job.request,
+                    RuntimeControllerError::new(RuntimeControllerErrorCode::Runtime, retryable),
+                ),
+                None,
+                ProviderDisposition::Failed,
+                TerminalDisposition::Failed,
+            ),
+        }
+    }
+
+    fn admit_request<B: RuntimeBackend>(
+        &mut self,
+        request: RuntimeControllerRequest,
+        backend: &mut B,
+        reconcile: bool,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
         if let Err(error) = request.validate() {
-            return validated_failure(&request, error);
+            return admission_failure(&request, error);
         }
         if request.runtime_id != self.state.runtime_id {
-            return validated_failure(
+            return admission_failure(
                 &request,
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Auth, false),
             );
@@ -1812,15 +1949,15 @@ impl RuntimeController {
             if self.state.pending.is_some() {
                 let _ = self.reconcile_pending(backend)?;
             }
-            return self.observe(&request, backend);
+            return self.observe(&request, backend).map(Some);
         }
 
         let request_digest = request.digest()?;
         if let Some(stored) = self.state.receipts.get(&request.idempotency_key) {
             return if stored.request_digest == request_digest {
-                Ok(stored.receipt.clone())
+                Ok(Some(stored.receipt.clone()))
             } else {
-                validated_failure(
+                admission_failure(
                     &request,
                     RuntimeControllerError::new(RuntimeControllerErrorCode::Conflict, false),
                 )
@@ -1834,25 +1971,37 @@ impl RuntimeController {
                 .fresh_receipts
                 .contains_key(&request.idempotency_key)
         {
-            return validated_failure(
+            return admission_failure(
                 &request,
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Conflict, false),
             );
         }
 
         if self.state.pending.is_some() {
-            let _ = self.reconcile_pending(backend)?;
+            if reconcile {
+                let _ = self.reconcile_pending(backend)?;
+            }
             if let Some(stored) = self.state.receipts.get(&request.idempotency_key) {
                 return if stored.request_digest == request_digest {
-                    Ok(stored.receipt.clone())
+                    Ok(Some(stored.receipt.clone()))
                 } else {
-                    validated_failure(
+                    admission_failure(
                         &request,
                         RuntimeControllerError::new(RuntimeControllerErrorCode::Conflict, false),
                     )
                 };
             }
             if let Some(pending) = &self.state.pending {
+                if !reconcile
+                    && pending.request_digest == request_digest
+                    && matches!(
+                        request.operation,
+                        RuntimeControllerOperation::StopEnvironment
+                            | RuntimeControllerOperation::RestartEnvironment
+                    )
+                {
+                    return Ok(None);
+                }
                 if pending.runtime_delete.is_some() && pending.request_digest == request_digest {
                     let receipt = delete_pending_receipt(pending)?;
                     if pending
@@ -1873,12 +2022,12 @@ impl RuntimeController {
                         self.store.save(&next)?;
                         self.state = next;
                     }
-                    return Ok(receipt);
+                    return Ok(Some(receipt));
                 }
                 if pending.delete.is_some() && pending.request_digest == request_digest {
-                    return delete_pending_receipt(pending);
+                    return delete_pending_receipt(pending).map(Some);
                 }
-                return validated_failure(
+                return admission_failure(
                     &request,
                     RuntimeControllerError::new(
                         if pending.request.idempotency_key == request.idempotency_key
@@ -1898,14 +2047,14 @@ impl RuntimeController {
             .state
             .has_capacity_for_receipt(&request.idempotency_key)
         {
-            return validated_failure(
+            return admission_failure(
                 &request,
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Quota, true),
             );
         }
         let (profile, recorded) = match self.admit_mutation(&request) {
             Ok(value) => value,
-            Err(error) => return validated_failure(&request, error),
+            Err(error) => return admission_failure(&request, error),
         };
         self.store.ensure_append_capacity(3)?;
         let operation_id = operation_id(&request_digest)?;
@@ -1918,7 +2067,7 @@ impl RuntimeController {
             ) {
                 Ok(fingerprint) => fingerprint,
                 Err(_) => {
-                    return validated_failure(
+                    return admission_failure(
                         &request,
                         RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false),
                     );
@@ -1948,7 +2097,7 @@ impl RuntimeController {
             ) {
                 Ok(value) => value,
                 Err(_) => {
-                    return validated_failure(
+                    return admission_failure(
                         &request,
                         RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false),
                     );
@@ -1994,74 +2143,11 @@ impl RuntimeController {
         if request.operation == RuntimeControllerOperation::DeleteEnvironment {
             return delete_pending_receipt(
                 self.state.pending.as_ref().expect("admitted Delete intent"),
-            );
+            )
+            .map(Some);
         }
 
-        let result = match request.operation {
-            RuntimeControllerOperation::StopEnvironment => backend.stop_retained(
-                &profile,
-                recorded
-                    .as_ref()
-                    .expect("admission requires a recorded stop target"),
-                &request,
-            ),
-            RuntimeControllerOperation::RestartEnvironment => backend.restart(
-                &profile,
-                recorded
-                    .as_ref()
-                    .expect("admission requires a recorded restart target"),
-                &request,
-            ),
-            RuntimeControllerOperation::ObserveEnvironment
-            | RuntimeControllerOperation::DeleteEnvironment => {
-                unreachable!("observations return before mutation admission")
-            }
-        };
-        match result {
-            Ok(observation) => {
-                let evaluated =
-                    evaluate_mutation(&request, &profile, recorded.as_ref(), observation);
-                match evaluated {
-                    Ok((receipt, environment)) => self.finalize(
-                        receipt,
-                        Some(environment),
-                        ProviderDisposition::Succeeded,
-                        TerminalDisposition::Succeeded,
-                    ),
-                    Err(error) => {
-                        let receipt = RuntimeControllerReceipt::failed(&request, error);
-                        self.finalize(
-                            receipt,
-                            None,
-                            ProviderDisposition::ContractMismatch,
-                            TerminalDisposition::Failed,
-                        )
-                    }
-                }
-            }
-            Err(failure) if failure.may_have_mutated => {
-                if let Some(receipt) = self.reconcile_pending(backend)? {
-                    Ok(receipt)
-                } else {
-                    validated_failure(
-                        &request,
-                        RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
-                    )
-                }
-            }
-            Err(RuntimeBackendFailure { retryable, .. }) => {
-                let receipt = RuntimeControllerReceipt::failed(
-                    &request,
-                    RuntimeControllerError::new(RuntimeControllerErrorCode::Runtime, retryable),
-                );
-                self.finalize(
-                    receipt,
-                    None,
-                    ProviderDisposition::Failed,
-                    TerminalDisposition::Failed,
-                )
-            }
-        }
+        Ok(None)
     }
 
     fn observe<B: RuntimeBackend>(
@@ -2749,6 +2835,13 @@ pub(super) fn runtime_owns_environment(state: &DurableControllerState, environme
                 && launch.receipt.operation_id == record.ownership.creation_nonce
         })
     })
+}
+
+fn admission_failure(
+    request: &RuntimeControllerRequest,
+    error: RuntimeControllerError,
+) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+    validated_failure(request, error).map(Some)
 }
 
 fn validated_failure(
@@ -4660,6 +4753,143 @@ mod tests {
             RuntimeControllerOutcome::Restarted
         );
         assert_eq!(backend.restarts, 2);
+    }
+
+    #[test]
+    fn deferred_retained_admission_and_completion_preserve_replay_without_provider_calls() {
+        for stop in [false, true] {
+            let directory = TestDirectory::new();
+            let mut controller = controller(&directory);
+            let mut backend = FakeBackend::default();
+            let mut request = restart("deferred-retained");
+            if stop {
+                request.operation = RuntimeControllerOperation::StopEnvironment;
+                request.retain_state = Some(true);
+            }
+            for _ in 0..2 {
+                assert!(
+                    controller
+                        .admit_retained_execution(request.clone(), &mut backend)
+                        .unwrap()
+                        .is_none()
+                );
+                assert_eq!(
+                    (backend.observes, backend.stops, backend.restarts),
+                    (0, 0, 0)
+                );
+            }
+            let job = controller.pending_retained_execution().unwrap().unwrap();
+            let mut crossed = job.clone();
+            crossed.environment.ownership.creation_nonce = id("other-nonce");
+            assert!(
+                controller
+                    .complete_retained_execution(
+                        &crossed,
+                        Err(RuntimeBackendFailure {
+                            retryable: false,
+                            may_have_mutated: false,
+                        })
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                controller.pending_retained_execution().unwrap(),
+                Some(job.clone())
+            );
+            drop(controller);
+            let mut controller = RuntimeController::open(
+                directory.path().join("controller"),
+                id("runtime-1"),
+                quota(),
+            )
+            .unwrap();
+            assert_eq!(
+                controller.pending_retained_execution().unwrap(),
+                Some(job.clone())
+            );
+            let observation = if stop {
+                backend.stop_retained(&job.profile, &job.environment, &job.request)
+            } else {
+                backend.restart(&job.profile, &job.environment, &job.request)
+            };
+            let receipt = controller
+                .complete_retained_execution(&job, observation)
+                .unwrap();
+            assert_eq!(
+                receipt.outcome,
+                if stop {
+                    RuntimeControllerOutcome::StoppedRetained
+                } else {
+                    RuntimeControllerOutcome::Restarted
+                }
+            );
+            assert!(controller.pending_retained_execution().unwrap().is_none());
+            assert_eq!(
+                controller
+                    .admit_retained_execution(request, &mut backend)
+                    .unwrap(),
+                Some(receipt)
+            );
+            assert_eq!(backend.observes, 0);
+            assert_eq!(backend.stops + backend.restarts, 1);
+        }
+    }
+
+    #[test]
+    fn deferred_retained_uncertainty_preserves_the_original_intent() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        let mut backend = FakeBackend::default();
+        let request = restart("deferred-uncertain");
+        assert!(
+            controller
+                .admit_retained_execution(request.clone(), &mut backend)
+                .unwrap()
+                .is_none()
+        );
+        let job = controller.pending_retained_execution().unwrap().unwrap();
+        let receipt = controller
+            .complete_retained_execution(
+                &job,
+                Err(RuntimeBackendFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                }),
+            )
+            .unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Uncertain);
+        assert_eq!(
+            controller.pending_retained_execution().unwrap(),
+            Some(job.clone())
+        );
+        let mut crossed = request.clone();
+        crossed.environment_id = id("different-environment");
+        assert_eq!(
+            controller
+                .admit_retained_execution(crossed, &mut backend)
+                .unwrap()
+                .unwrap()
+                .error_code,
+            Some(RuntimeControllerErrorCode::Conflict)
+        );
+        assert!(
+            controller
+                .admit_retained_execution(request, &mut backend)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            (backend.observes, backend.stops, backend.restarts),
+            (0, 0, 0)
+        );
+        let result = backend.restart(&job.profile, &job.environment, &job.request);
+        assert_eq!(
+            controller
+                .complete_retained_execution(&job, result)
+                .unwrap()
+                .outcome,
+            RuntimeControllerOutcome::Restarted
+        );
     }
 
     #[test]

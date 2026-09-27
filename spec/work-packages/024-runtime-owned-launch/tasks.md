@@ -339,8 +339,18 @@ existing provider module. The synchronous caller uses the same extracted
 sequence with owner-committed checkpoints. Rejected or lost checkpoint
 acknowledgements after stop/start prevent subsequent effects, and the next
 executor observes retained compute without repeating the stop/start. This is
-the shared execution prerequisite; stop/restart dispatch still runs on the
-request owner and must move to the lifecycle worker before T004 completes.
+the shared execution prerequisite.
+
+Retained stop/restart now dispatch on that existing worker. Admission and
+completion stay with the owner; bounded checkpoint acknowledgements precede
+further effects. Duplicate callers await the same final receipt, and uncertain
+execution waits for explicit replay or reopen instead of spinning. Real-store
+tests cover all restart checkpoint acknowledgements and metadata-only completion.
+A real Docker stop held by a disposable test helper leaves health/project status
+responsive within two seconds and concurrent replay performs one stop. Existing
+compute, saved workspace/Codex-home files and the official project survive restart.
+Background service recovery still uses synchronous provider calls; that dispatch,
+remaining interruption boundaries and full Hub/client acceptance remain T004/T005.
 
 - Depends on: [T003]
 - Impacts:

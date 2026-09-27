@@ -1,0 +1,75 @@
+//! Disposable Linux test helper, never included in a product image.
+//! Build with rustc and select via SPACESUIT_WP024_HOLD_DOCKER for the live test.
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const CLI: &str = "/usr/local/bin/docker";
+const REAL: &str = "/usr/local/bin/docker.wp024-real";
+const ENTERED: &str = "/tmp/wp024-stop-entered";
+const RELEASE: &str = "/tmp/wp024-stop-release";
+const CALLS: &str = "/tmp/wp024-stop-calls";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--fixture") {
+        let id = args
+            .get(1)
+            .and_then(|id| id.to_str())
+            .ok_or("fixture ID required")?;
+        let suffix = id.strip_prefix("wp024-test-").ok_or("not a fixture")?;
+        if suffix.len() != 32
+            || !suffix.bytes().all(|b| b.is_ascii_hexdigit())
+            || !fs::read("/proc/1/cmdline")?
+                .split(|b| *b == 0)
+                .any(|arg| arg == id.as_bytes())
+        {
+            return Err("not the selected fixture Controller".into());
+        }
+        match args.get(2).and_then(|arg| arg.to_str()) {
+            Some("install") => {
+                if Path::new(REAL).exists() {
+                    return Err("helper already installed".into());
+                }
+                fs::rename(CLI, REAL)?;
+                fs::copy(std::env::current_exe()?, CLI)?;
+            }
+            Some("entered") => {
+                if !Path::new(ENTERED).exists() {
+                    std::process::exit(1);
+                }
+            }
+            Some("release") => fs::write(RELEASE, b"")?,
+            Some("calls") => std::io::stdout().write_all(&fs::read(CALLS)?)?,
+            Some("restore") => {
+                fs::rename(REAL, CLI)?;
+                for path in [ENTERED, RELEASE, CALLS] {
+                    fs::remove_file(path)?;
+                }
+                fs::remove_file(std::env::current_exe()?)?;
+            }
+            _ => return Err("unknown fixture operation".into()),
+        }
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "stop") {
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(CALLS)?
+            .write_all(b"s")?;
+        fs::write(ENTERED, b"")?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !Path::new(RELEASE).exists() {
+            if Instant::now() >= deadline {
+                return Err("fixture hold expired".into());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    std::process::exit(Command::new(REAL).args(args).status()?.code().unwrap_or(1));
+}

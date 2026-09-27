@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-core/src/runtime_control/controller.rs::tests::deferred_retained_admission_and_completion_preserve_replay_without_provider_calls
+  - crates/spacesuit-core/src/runtime_control/controller.rs::tests::deferred_retained_uncertainty_preserves_the_original_intent
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::retained_executor_resumes_owner_checkpoints_and_metadata_only_completion
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::retained_executor_stop_preserves_files_and_rejects_foreign_completion
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_runtime_removal_deletes_exact_compute_and_volumes
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_deletes_running_environment
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_deletes_stopped_environment
@@ -78,6 +82,17 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+Retained stop/restart admission and completion now exercise the same lifecycle
+worker. Core tests prove admission/replay performs no provider calls, preserves
+the durable request across reopen and rejects crossed completions. Provider
+tests lose acknowledgement after each restart checkpoint, reopen both stores
+and recover without duplicate effects; saved backend completion needs no Docker
+work. The live retained test uses `tests/fixtures/held_docker.rs` solely in its
+disposable Controller to hold Docker stop. Health and project status respond
+within two seconds; duplicate callers receive the same final receipt from one
+stop. This adds I03/I04/I07 evidence, not full background recovery, clone/cancel
+latency, independent-client or active-task qualification.
 
 Controller deletion now admits a frozen resource fingerprint and dispatches
 the existing runtime removal function on its single lifecycle worker. The

@@ -29,6 +29,49 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 retained worker dispatch, tested as amendments to `a7de00c`: stop/restart
+now use the existing lifecycle worker, with metadata admission/completion on
+the owner and bounded acknowledged backend checkpoints. Concurrent exact
+requests share their final result. Uncertain execution retains its intent and
+does not busy-retry; explicit replay or reopen resumes it. No new service,
+store, dependency or second restart sequence was added.
+
+- Windows `cargo test --locked -p spacesuit-core --lib --quiet`: 293 pass
+  (4.03 s); `--test runtime_launch_contract --quiet`: 53 pass (8.13 s).
+- Windows provider `--lib --test runtime_owned_launch --quiet`: 228 library
+  tests pass (6.90 s), one existing ignore; descriptor test passes, live cases
+  remain explicitly ignored. Linux provider/Controller: 230/19 pass
+  (12.61/1.47 s), one existing provider ignore. New store tests cover each
+  restart acknowledgement, reopen, preserved stop storage ownership, foreign
+  completion and backend-complete/core-incomplete recovery without Docker calls.
+- Windows core/provider/CLI and Linux provider all-target/all-feature Clippy
+  pass (39.77/42.88 s). The first pass identified an oversized checkpoint enum;
+  its payloads now use bounded heap allocations rather than lint suppression.
+- Rebuilt Controller SHA-256
+  `564cb72fca211b963909a940e21f1f79bf83356d48e85a46c23c1c00699836be`.
+  The existing ignored `live_controller_stop_restart_preserves_workspace_and_codex_home`
+  passes (38.40 s), including a held real Docker command, health/project status
+  under two seconds, two concurrent callers receiving the same stop receipt,
+  one Docker stop, retained file/project identity, restart and replay.
+- The fixture helper is built locally with
+  `rustc --edition 2024 -D warnings crates/spacesuit-provider-docker/tests/fixtures/held_docker.rs -o /build/held-docker`
+  in the existing cached Linux builder. Set `SPACESUIT_WP024_HOLD_DOCKER` to its
+  absolute host path alongside `SPACESUIT_WP024_FIXTURE`, then run the existing
+  live command with `--ignored --exact --nocapture`. An initial shell-based
+  fixture failed because the minimal Controller has no shell; the Rust helper
+  corrects only the test harness and is never included in a product image.
+- Both attempted fixtures were removed: exact workload containers/networks,
+  Controller containers/anonymous volumes, canaries/descriptors and empty
+  directories. Owner-filtered queries were empty. Only build caches remain;
+  no user runtime, credentials, Desktop or Hub registration changed.
+- Formatting, diff and all six focused specification checks pass. The corrected
+  live test/helper compile with warnings denied; the helper also passes its
+  standalone formatting check.
+
+Background service recovery still calls the provider synchronously. Remaining
+effect interruptions, independent-environment scope and the complete Hub/client
+journey remain open; this does not complete T004 or final acceptance.
+
 T004 retained-executor extraction, tested as amendments to `5664fe6`: existing
 Docker inspect/stop/start/service-restoration effects now execute without a
 mutable backend store handle. The synchronous backend uses that same sequence
@@ -1551,7 +1594,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults, start settlement and lost file/context/policy/auth recovery pass; changed outputs remain untouched; no-Hub restart retains process/project. Remaining creation/SSH interruption boundaries remain |
-| I04 | unverified | Actual server health/status and public cancellation remain responsive during a held executor intent; live engine-stall verification remains |
+| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop keeps health/project status under two seconds and concurrent replay performs one stop. Clone/cancel latency, unrelated-client scope and background recovery remain. |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |

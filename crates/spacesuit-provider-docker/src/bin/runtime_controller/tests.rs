@@ -63,6 +63,7 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         lease: Weak::new(),
         waiting: None,
         lifecycle: None,
+        retained_failed: None,
     };
     (owner, connections, requests)
 }

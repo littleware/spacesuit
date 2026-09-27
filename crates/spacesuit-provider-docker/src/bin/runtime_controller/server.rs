@@ -13,13 +13,16 @@ use std::{
 };
 
 use spacesuit_core::runtime_control::{
-    FreshWaitLease, PreparedProjectInputCleanup, RuntimeControllerCapabilitySnapshot,
-    RuntimeControllerOutcome, RuntimeDeleteExecution, RuntimeLaunchDisposition,
+    FreshWaitLease, PreparedProjectInputCleanup, RuntimeBackendFailure,
+    RuntimeControllerCapabilitySnapshot, RuntimeControllerOperation, RuntimeControllerOutcome,
+    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+    RuntimeDeleteExecution, RuntimeEnvironmentObservation, RuntimeLaunchDisposition,
     RuntimeLaunchReason,
 };
 use spacesuit_provider_docker::{
-    DockerCleanupReceipt, DockerFoundationProvider, DockerRuntimeLaunchCheckpoint,
-    RuntimeExecutionJournal, RuntimeJournalAppend,
+    DockerCleanupReceipt, DockerFoundationProvider, DockerRetainedCheckpoint,
+    DockerRetainedExecution, DockerRuntimeLaunchCheckpoint, RuntimeExecutionJournal,
+    RuntimeJournalAppend,
 };
 
 use super::*;
@@ -97,10 +100,17 @@ struct Owner {
     lease: Weak<FreshWaitLease>,
     waiting: Option<Waiting>,
     lifecycle: Option<ActiveLifecycle>,
+    retained_failed: Option<Id>,
 }
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    Retained {
+        job: Box<DockerRetainedExecution>,
+        checkpoints: Receiver<RetainedCheckpointCommit>,
+        replies: Vec<SyncSender<RuntimeControllerControlResponse>>,
+        worker: thread::JoinHandle<Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>>,
+    },
     Delete {
         job: Box<RuntimeDeleteExecution>,
         journal: Receiver<RuntimeJournalAppend>,
@@ -119,6 +129,31 @@ struct LaunchCheckpointCommit {
     reply: SyncSender<Result<(), RuntimeLaunchReason>>,
 }
 
+struct RetainedCheckpointCommit {
+    checkpoint: DockerRetainedCheckpoint,
+    reply: SyncSender<Result<(), RuntimeBackendFailure>>,
+}
+
+fn retained_uncertain() -> RuntimeBackendFailure {
+    RuntimeBackendFailure {
+        retryable: true,
+        may_have_mutated: true,
+    }
+}
+
+fn retained_response(
+    result: Result<RuntimeControllerReceipt, spacesuit_core::host_control::HostControlError>,
+) -> RuntimeControllerControlResponse {
+    match result {
+        Ok(receipt) => RuntimeControllerControlResponse::Runtime {
+            receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(receipt)),
+        },
+        Err(error) => RuntimeControllerControlResponse::Failed {
+            failure: classify_error(&error),
+        },
+    }
+}
+
 struct ActiveLaunch {
     operation: Id,
     attempt: u8,
@@ -134,9 +169,91 @@ enum LaunchOutcome {
 }
 
 impl Owner {
+    fn start_retained(
+        &mut self,
+        job: DockerRetainedExecution,
+        replies: Vec<SyncSender<RuntimeControllerControlResponse>>,
+    ) -> io::Result<()> {
+        let target = self.service.runtime_target().clone();
+        let execution = job.clone();
+        let (checkpoints, received) = mpsc::sync_channel::<RetainedCheckpointCommit>(1);
+        let worker =
+            thread::Builder::new()
+                .name("controller-lifecycle".into())
+                .spawn(move || {
+                    DockerFoundationProvider::new_for_mounted_engine(target)
+                        .execute_retained_runtime(&execution, |checkpoint| {
+                            let (reply, acknowledgement) = mpsc::sync_channel(1);
+                            checkpoints
+                                .try_send(RetainedCheckpointCommit { checkpoint, reply })
+                                .map_err(|_| retained_uncertain())?;
+                            acknowledgement
+                                .recv_timeout(Duration::from_secs(30))
+                                .map_err(|_| retained_uncertain())?
+                        })
+                })?;
+        self.retained_failed = None;
+        self.lifecycle = Some(ActiveLifecycle::Retained {
+            job: Box::new(job),
+            checkpoints: received,
+            replies,
+            worker,
+        });
+        self.publish()
+    }
+
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::Retained {
+            job,
+            checkpoints,
+            worker,
+            ..
+        }) = &self.lifecycle
+        {
+            if let Ok(commit) = checkpoints.try_recv() {
+                let result = self
+                    .service
+                    .commit_retained_checkpoint(job, commit.checkpoint)
+                    .map_err(|_| retained_uncertain());
+                let _ = commit.reply.send(result);
+            }
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::Retained {
+                job,
+                replies,
+                worker,
+                ..
+            }) = self.lifecycle.take()
+            else {
+                unreachable!("selected retained operation")
+            };
+            let result = worker.join().unwrap_or_else(|_| Err(retained_uncertain()));
+            let receipt = self.service.complete_retained_execution(&job, result);
+            if receipt
+                .as_ref()
+                .is_ok_and(|receipt| receipt.outcome == RuntimeControllerOutcome::Uncertain)
+            {
+                // Do not spin on uncertain Docker failures. An explicit replay
+                // or Controller reopen resumes the same durable operation.
+                self.retained_failed = Some(job.core.request.idempotency_key.clone());
+            }
+            let failed_commit = receipt.is_err();
+            let response = retained_response(receipt);
+            for reply in replies {
+                let _ = reply.send(response.clone());
+            }
+            self.publish()?;
+            if failed_commit {
+                return Err(io::Error::other(
+                    "retained operation completion could not be persisted",
+                ));
+            }
+            return Ok(());
+        }
         if let Some(ActiveLifecycle::Delete {
             job,
             journal,
@@ -270,6 +387,14 @@ impl Owner {
             // performs read-only inspection; its result cannot become Ready.
             self.publish()?;
             return Ok(());
+        }
+        if let Some(job) = self
+            .service
+            .pending_retained_execution()
+            .map_err(|_| io::Error::other("retained operation recovery could not be loaded"))?
+            && self.retained_failed.as_ref() != Some(&job.core.request.idempotency_key)
+        {
+            return self.start_retained(job, Vec::new());
         }
         if let Some((job, resources)) = self
             .service
@@ -447,6 +572,21 @@ impl Owner {
     }
 
     fn handle(&mut self, work: Work) -> io::Result<()> {
+        if let (
+            Some(ActiveLifecycle::Retained { job, replies, .. }),
+            Work::Control(RuntimeControllerControlRequest::Runtime { request }, reply),
+        ) = (&mut self.lifecycle, &work)
+            && matches!(request.as_ref(), RuntimeControllerRemoteRequest::Retained(request) if request == &job.core.request)
+        {
+            if replies.len() < CONNECTION_LIMIT {
+                replies.push(reply.clone());
+            } else {
+                let _ = reply.send(RuntimeControllerControlResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Unavailable,
+                });
+            }
+            return Ok(());
+        }
         let deletion_replay = matches!((&self.lifecycle, &work),
             (Some(ActiveLifecycle::Delete { job, .. }), Work::Control(RuntimeControllerControlRequest::Runtime { request }, _))
             if matches!(request.as_ref(), spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::Retained(request)
@@ -486,6 +626,39 @@ impl Owner {
         match work {
             Work::ListenerFailed(error) => return Err(error),
             Work::Control(request, reply) => {
+                if let RuntimeControllerControlRequest::Runtime { request } = &request
+                    && let RuntimeControllerRemoteRequest::Retained(request) = request.as_ref()
+                    && matches!(
+                        request.operation,
+                        RuntimeControllerOperation::StopEnvironment
+                            | RuntimeControllerOperation::RestartEnvironment
+                    )
+                {
+                    match self.service.admit_retained_execution(request.clone()) {
+                        Ok(None) => {
+                            let job = self
+                                .service
+                                .pending_retained_execution()
+                                .map_err(|_| {
+                                    io::Error::other(
+                                        "admitted retained operation could not be loaded",
+                                    )
+                                })?
+                                .ok_or_else(|| {
+                                    io::Error::other("admitted retained operation is missing")
+                                })?;
+                            return self.start_retained(job, vec![reply]);
+                        }
+                        result => {
+                            let response = retained_response(
+                                result.map(|receipt| receipt.expect("terminal admission")),
+                            );
+                            self.complete_wait()?;
+                            let _ = reply.send(response);
+                            return Ok(());
+                        }
+                    }
+                }
                 let response = control_response(&mut self.service, request);
                 self.complete_wait()?;
                 let _ = reply.send(response);
@@ -580,6 +753,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         lease: Weak::new(),
         waiting: None,
         lifecycle: None,
+        retained_failed: None,
     };
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
@@ -599,7 +773,15 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
                 return Err(io::Error::other("controller listeners stopped").into());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if owner.lifecycle.is_some() {
+                if owner.lifecycle.is_some()
+                    || owner
+                        .service
+                        .pending_retained_execution()
+                        .map_err(|_| {
+                            io::Error::other("retained operation recovery could not be loaded")
+                        })?
+                        .is_some()
+                {
                     continue;
                 }
                 let failed = match owner.service.recover_next_environment(&mut recovery_cursor) {

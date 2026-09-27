@@ -34,7 +34,8 @@ use spacesuit_core::{
         RuntimeControllerRequest, RuntimeDeleteExecution, RuntimeEnvironmentObservation,
         RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchDisposition,
         RuntimeLaunchExecution, RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest,
-        RuntimeLaunchStage, RuntimeOperationRequest, UnregisterProjectRequest,
+        RuntimeLaunchStage, RuntimeOperationRequest, RuntimeRetainedExecution,
+        UnregisterProjectRequest,
     },
     workspace::WorkspacePlan,
 };
@@ -2614,6 +2615,58 @@ struct RetainedDockerEffects<'a> {
 }
 
 impl RetainedDockerEffects<'_> {
+    fn prepare_restart(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        environment: &DockerEnvironmentState,
+        profile: &RegisteredEnvironmentProfile,
+    ) -> Result<PendingDockerMutation, RuntimeBackendFailure> {
+        // A retained strong-network environment can restart only after the
+        // native host has freshly admitted its policy and services. This
+        // closed Controller has no such authority, so reject before stopping
+        // or otherwise mutating the registered container.
+        if environment.resources.network_access == crate::DockerNetworkAccess::Isolated {
+            return Err(definitive_failure());
+        }
+        let recovery_only = is_service_recovery(request);
+        let prior = if recovery_only {
+            let resources = self.inspect(request, environment.resources.clone())?;
+            if !resources.running
+                || self
+                    .inspect_registered_app_server(
+                        request,
+                        &resources,
+                        &environment.readiness,
+                        environment.readiness.app_server_process_generation,
+                    )?
+                    .is_some()
+            {
+                return Err(definitive_failure());
+            }
+            resources
+        } else {
+            environment.resources.clone()
+        };
+        let target_app_server_process_generation = environment
+            .readiness
+            .app_server_process_generation
+            .checked_add(1)
+            .ok_or_else(definitive_failure)?;
+        let target_environment_generation = environment
+            .environment_generation
+            .checked_add(1)
+            .ok_or_else(definitive_failure)?;
+        Ok(PendingDockerMutation {
+            request: request.clone(),
+            realization_digest: profile.realization_digest.clone(),
+            environment_generation: target_environment_generation,
+            target_app_server_process_generation,
+            resources: recovery_only.then(|| prior.clone()),
+            prior,
+            recovery_only,
+        })
+    }
+
     fn provider_request(
         &mut self,
         request: &RuntimeControllerRequest,
@@ -2995,53 +3048,10 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
-        // A retained strong-network environment can restart only after the
-        // native host has freshly admitted its policy and services. This
-        // closed Controller has no such authority, so reject before stopping
-        // or otherwise mutating the registered container.
-        if environment.resources.network_access == crate::DockerNetworkAccess::Isolated {
-            return Err(definitive_failure());
-        }
-        let recovery_only = is_service_recovery(request);
-        let prior = if recovery_only {
-            let resources = self
-                .effects()
-                .inspect(request, environment.resources.clone())?;
-            if !resources.running
-                || self
-                    .effects()
-                    .inspect_registered_app_server(
-                        request,
-                        &resources,
-                        &environment.readiness,
-                        environment.readiness.app_server_process_generation,
-                    )?
-                    .is_some()
-            {
-                return Err(definitive_failure());
-            }
-            resources
-        } else {
-            environment.resources
-        };
-        let target_app_server_process_generation = environment
-            .readiness
-            .app_server_process_generation
-            .checked_add(1)
-            .ok_or_else(definitive_failure)?;
-        let target_environment_generation = environment
-            .environment_generation
-            .checked_add(1)
-            .ok_or_else(definitive_failure)?;
-        self.save_pending(PendingDockerMutation {
-            request: request.clone(),
-            realization_digest: profile.realization_digest.clone(),
-            environment_generation: target_environment_generation,
-            target_app_server_process_generation,
-            resources: recovery_only.then(|| prior.clone()),
-            prior,
-            recovery_only,
-        })?;
+        let pending = self
+            .effects()
+            .prepare_restart(request, &environment, profile)?;
+        self.save_pending(pending)?;
         match self.reconcile_pending_restart(profile) {
             Ok(observation) => Ok(observation),
             Err(failure) if !failure.may_have_mutated => {
@@ -3053,6 +3063,92 @@ impl RuntimeBackend for DockerRuntimeBackend {
     }
 }
 
+/// Immutable retained work; only the owner holds Controller/backend stores.
+#[derive(Clone)]
+pub struct DockerRetainedExecution {
+    pub core: RuntimeRetainedExecution,
+    environment: DockerEnvironmentState,
+    realization: DockerRuntimeRealization,
+    pending: Option<PendingDockerMutation>,
+    completed: bool,
+}
+
+#[derive(Clone)]
+pub struct DockerRetainedCheckpoint(RetainedCheckpoint);
+
+#[derive(Clone)]
+enum RetainedCheckpoint {
+    Restart(Box<PendingDockerMutation>),
+    Complete(Box<DockerEnvironmentState>),
+}
+
+impl DockerFoundationProvider {
+    pub fn execute_retained_runtime(
+        &mut self,
+        job: &DockerRetainedExecution,
+        checkpoint: impl FnMut(DockerRetainedCheckpoint) -> Result<(), RuntimeBackendFailure>,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+        RetainedDockerEffects { provider: self }.execute(job, checkpoint)
+    }
+}
+
+impl RetainedDockerEffects<'_> {
+    fn execute(
+        &mut self,
+        job: &DockerRetainedExecution,
+        mut checkpoint: impl FnMut(DockerRetainedCheckpoint) -> Result<(), RuntimeBackendFailure>,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+        if job.completed {
+            return Ok(observation(
+                &job.environment,
+                job.environment.readiness.app_server_process_generation,
+            ));
+        }
+        let mut environment = job.environment.clone();
+        match job.core.request.operation {
+            RuntimeControllerOperation::StopEnvironment => {
+                environment.resources = self.stop(&job.core.request, environment.resources)?;
+            }
+            RuntimeControllerOperation::RestartEnvironment => {
+                let pending = if let Some(pending) = &job.pending {
+                    pending.clone()
+                } else {
+                    let pending =
+                        self.prepare_restart(&job.core.request, &environment, &job.core.profile)?;
+                    checkpoint(DockerRetainedCheckpoint(RetainedCheckpoint::Restart(
+                        Box::new(pending.clone()),
+                    )))?;
+                    pending
+                };
+                let generation = pending.environment_generation;
+                let (resources, readiness) = self.resume_restart(
+                    pending,
+                    &job.realization,
+                    &environment.readiness,
+                    |pending| {
+                        checkpoint(DockerRetainedCheckpoint(RetainedCheckpoint::Restart(
+                            Box::new(pending),
+                        )))
+                    },
+                )?;
+                environment.resources = resources;
+                environment.readiness = readiness;
+                environment.environment_generation = generation;
+            }
+            _ => return Err(definitive_failure()),
+        }
+        let observed = observation(
+            &environment,
+            environment.readiness.app_server_process_generation,
+        );
+        checkpoint(DockerRetainedCheckpoint(RetainedCheckpoint::Complete(
+            Box::new(environment),
+        )))
+        .map_err(|_| uncertain_failure())?;
+        Ok(observed)
+    }
+}
+
 /// Closed Docker lifecycle service used by the controller executable.
 pub struct DockerRuntimeControllerService {
     controller: RuntimeController,
@@ -3060,6 +3156,166 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    pub fn admit_retained_execution(
+        &mut self,
+        request: RuntimeControllerRequest,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        reject_service_recovery_key(&request.idempotency_key)?;
+        self.backend.store.ensure_writable()?;
+        self.controller
+            .admit_retained_execution(request, &mut self.backend)
+    }
+
+    pub fn pending_retained_execution(
+        &self,
+    ) -> Result<Option<DockerRetainedExecution>, HostControlError> {
+        self.backend.store.ensure_writable()?;
+        let Some(core) = self.controller.pending_retained_execution()? else {
+            return Ok(None);
+        };
+        let environment = self
+            .backend
+            .state
+            .environments
+            .get(&core.request.environment_id)
+            .ok_or_else(HostControlError::partial_state)?
+            .clone();
+        let realization = self
+            .backend
+            .realization(&core.profile)
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let pending = self.backend.state.pending.clone();
+        let completed = core.request.operation == RuntimeControllerOperation::RestartEnvironment
+            && pending.is_none()
+            && core.environment.environment_generation.checked_add(1)
+                == Some(environment.environment_generation);
+        if environment.realization_digest != core.profile.realization_digest
+            || environment.resources.container_ownership != core.environment.ownership
+            || !realization.accepts_resources(&environment.resources)
+            || (!completed
+                && environment.environment_generation != core.environment.environment_generation)
+            || pending
+                .as_ref()
+                .is_some_and(|pending| pending.request != core.request)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        Ok(Some(DockerRetainedExecution {
+            core,
+            environment,
+            realization,
+            pending,
+            completed,
+        }))
+    }
+
+    pub fn commit_retained_checkpoint(
+        &mut self,
+        job: &DockerRetainedExecution,
+        checkpoint: DockerRetainedCheckpoint,
+    ) -> Result<(), HostControlError> {
+        if self.controller.pending_retained_execution()?.as_ref() != Some(&job.core) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let mut next = self.backend.state.clone();
+        if next
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.request != job.core.request)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        match checkpoint.0 {
+            RetainedCheckpoint::Restart(pending) => {
+                if job.core.request.operation != RuntimeControllerOperation::RestartEnvironment
+                    || pending.request != job.core.request
+                    || pending.realization_digest != job.core.profile.realization_digest
+                    || pending.prior.container_ownership
+                        != job.environment.resources.container_ownership
+                    || !job.realization.accepts_resources(&pending.prior)
+                    || job.core.environment.environment_generation.checked_add(1)
+                        != Some(pending.environment_generation)
+                {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+                next.pending = Some(*pending);
+            }
+            RetainedCheckpoint::Complete(environment) => {
+                let restart =
+                    job.core.request.operation == RuntimeControllerOperation::RestartEnvironment;
+                let expected_generation = job
+                    .core
+                    .environment
+                    .environment_generation
+                    .checked_add(u64::from(restart));
+                let expected_process = job
+                    .environment
+                    .readiness
+                    .app_server_process_generation
+                    .checked_add(u64::from(restart));
+                if environment.realization_digest != job.core.profile.realization_digest
+                    || Some(environment.environment_generation) != expected_generation
+                    || Some(environment.readiness.app_server_process_generation) != expected_process
+                    || environment.resources.container_ownership
+                        != job.environment.resources.container_ownership
+                    || !job.realization.accepts_resources(&environment.resources)
+                    || environment.resources.running != restart
+                    || (restart && next.pending.is_none())
+                {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+                environment
+                    .readiness
+                    .validate_for_resources(&environment.resources)?;
+                next.environments
+                    .insert(job.core.request.environment_id.clone(), *environment);
+                next.pending = None;
+            }
+        }
+        self.backend.store.save(&next)?;
+        self.backend.state = next;
+        Ok(())
+    }
+
+    pub fn complete_retained_execution(
+        &mut self,
+        job: &DockerRetainedExecution,
+        result: Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if self.controller.pending_retained_execution()?.as_ref() != Some(&job.core) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if let Ok(observed) = &result {
+            let current = self
+                .backend
+                .state
+                .environments
+                .get(&job.core.request.environment_id)
+                .ok_or_else(HostControlError::partial_state)?;
+            if self.backend.state.pending.is_some()
+                || &observation(current, current.readiness.app_server_process_generation)
+                    != observed
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+        } else if result
+            .as_ref()
+            .is_err_and(|failure| !failure.may_have_mutated)
+            && self
+                .backend
+                .state
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.request == job.core.request)
+        {
+            self.backend
+                .clear_pending()
+                .map_err(|_| HostControlError::partial_state())?;
+        }
+        self.controller
+            .complete_retained_execution(&job.core, result)
+    }
+
     pub fn next_runtime_delete_execution(
         &mut self,
     ) -> Result<Option<(RuntimeDeleteExecution, DockerResourceSet)>, HostControlError> {
@@ -9515,6 +9771,164 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(drifted.outcome, RuntimeControllerOutcome::Failed);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // I03/I07: the same retained restart can execute without a writable store.
+    #[test]
+    fn retained_executor_resumes_owner_checkpoints_and_metadata_only_completion() {
+        // Initial intent, stopped compute, started compute and final backend
+        // completion each survive a lost acknowledgement. The core receipt is
+        // deliberately absent until the reopened owner accepts the result.
+        for boundary in 0..4 {
+            let (root, mut service, fake) = recovery_fixture(true);
+            let request = request(
+                RuntimeControllerOperation::RestartEnvironment,
+                "worker-restart",
+                Some(1),
+            );
+            assert!(
+                service
+                    .admit_retained_execution(request.clone())
+                    .unwrap()
+                    .is_none()
+            );
+            let job = service.pending_retained_execution().unwrap().unwrap();
+            assert!(fake.lock().unwrap().calls.is_empty());
+            let mut provider = FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            };
+            let mut index = 0;
+            let result = RetainedDockerEffects {
+                provider: &mut provider,
+            }
+            .execute(&job, |checkpoint| {
+                service
+                    .commit_retained_checkpoint(&job, checkpoint)
+                    .unwrap();
+                let fail = index == boundary;
+                index += 1;
+                if fail {
+                    Err(uncertain_failure())
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(result.as_ref().unwrap_err().may_have_mutated);
+            assert_eq!(
+                service
+                    .complete_retained_execution(&job, result)
+                    .unwrap()
+                    .outcome,
+                RuntimeControllerOutcome::Uncertain
+            );
+            let calls_before = fake.lock().unwrap().calls.clone();
+            drop(service);
+            let mut service = open_recovery_service(&root, &fake);
+            let resumed = service.pending_retained_execution().unwrap().unwrap();
+            let result = RetainedDockerEffects {
+                provider: &mut provider,
+            }
+            .execute(&resumed, |checkpoint| {
+                service
+                    .commit_retained_checkpoint(&resumed, checkpoint)
+                    .map_err(|_| uncertain_failure())
+            });
+            let receipt = service
+                .complete_retained_execution(&resumed, result)
+                .unwrap();
+            assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
+            assert_eq!(receipt.environment_generation, Some(2));
+            assert_eq!(receipt.app_server_process_generation, Some(4));
+            assert_eq!(
+                service.admit_retained_execution(request).unwrap(),
+                Some(receipt)
+            );
+            assert!(service.pending_retained_execution().unwrap().is_none());
+            let calls = fake.lock().unwrap().calls.clone();
+            if boundary == 3 {
+                assert_eq!(
+                    calls, calls_before,
+                    "backend completion needs no repeated Docker work"
+                );
+            }
+            for effect in ["start", "start-app", "restore-ssh"] {
+                assert_eq!(
+                    calls.iter().filter(|call| **call == effect).count(),
+                    1,
+                    "repeated {effect} after boundary {boundary}"
+                );
+            }
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn retained_executor_stop_preserves_files_and_rejects_foreign_completion() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let request = request(
+            RuntimeControllerOperation::StopEnvironment,
+            "worker-stop",
+            Some(1),
+        );
+        let prior = service
+            .backend
+            .state
+            .environments
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        assert!(
+            service
+                .admit_retained_execution(request.clone())
+                .unwrap()
+                .is_none()
+        );
+        let job = service.pending_retained_execution().unwrap().unwrap();
+        let mut crossed = prior.clone();
+        crossed.resources.container_ownership.creation_nonce = Id::new("foreign-nonce").unwrap();
+        assert!(
+            service
+                .commit_retained_checkpoint(
+                    &job,
+                    DockerRetainedCheckpoint(RetainedCheckpoint::Complete(Box::new(crossed)))
+                )
+                .is_err()
+        );
+        assert_eq!(
+            serde_json::to_value(service.backend.state.environments.values().next().unwrap())
+                .unwrap(),
+            serde_json::to_value(&prior).unwrap()
+        );
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fake),
+        };
+        let result = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .execute(&job, |checkpoint| {
+            service
+                .commit_retained_checkpoint(&job, checkpoint)
+                .map_err(|_| uncertain_failure())
+        });
+        let receipt = service.complete_retained_execution(&job, result).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::StoppedRetained);
+        let after = service.backend.state.environments.values().next().unwrap();
+        assert_eq!(
+            after.resources.volume_ownership,
+            prior.resources.volume_ownership
+        );
+        assert_eq!(
+            after.resources.codex_session_volume_ownership,
+            prior.resources.codex_session_volume_ownership
+        );
+        assert_eq!(
+            service.admit_retained_execution(request).unwrap(),
+            Some(receipt)
+        );
+        drop(service);
         fs::remove_dir_all(root).unwrap();
     }
 
