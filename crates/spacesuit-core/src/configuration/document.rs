@@ -16,8 +16,8 @@ const MAX_CONFIGURATION_BYTES: usize = 4 * 1024 * 1024;
 
 /// A complete schema- and semantics-validated Spacesuit configuration.
 ///
-/// The inner representation is intentionally private: consumers cannot create
-/// this type without passing the frozen public contract.
+/// The inner representation is private. Project input and private runtime
+/// snapshots both pass the existing schema and semantic checks.
 #[derive(Clone)]
 pub struct ConfigurationDocument {
     authored_value: Value,
@@ -27,6 +27,70 @@ pub struct ConfigurationDocument {
     configured_secrets: BTreeMap<String, ConfiguredSecretValue>,
     source_bytes_digest: Digest,
     configuration_digest: Digest,
+}
+
+/// Validated normalized policy for the private runtime publication boundary.
+/// Resolved host secrets and Hub credentials are not part of this value.
+/// Copied payloads and credential bytes are supplied separately through the
+/// publication's scoped input references, never recaptured from this document.
+#[derive(Clone)]
+pub struct RuntimeConfiguration(Value);
+
+impl RuntimeConfiguration {
+    pub fn into_document(self) -> Result<ConfigurationDocument, ConfigurationError> {
+        let digest = Digest::of_bytes(&canonical_json_bytes(&self.0)?);
+        Ok(ConfigurationDocument {
+            authored_value: self.0.clone(),
+            value: self.0.clone(),
+            resolved_value: self.0,
+            radio_slack_credentials: None,
+            configured_secrets: BTreeMap::new(),
+            source_bytes_digest: digest.clone(),
+            configuration_digest: digest,
+        })
+    }
+
+    fn from_value(mut value: Value) -> Result<Self, ConfigurationError> {
+        schema::validate_internal_configuration(&value)?;
+        semantics::validate_configuration(&value)?;
+        for path in [
+            "/capabilities/radio/slack/appToken",
+            "/capabilities/radio/slack/botToken",
+        ] {
+            if value
+                .pointer(path)
+                .is_some_and(|token| token.as_str() != Some("[redacted]"))
+            {
+                return Err(ConfigurationError::schema(
+                    path,
+                    "runtime policy cannot contain Hub credentials",
+                ));
+            }
+        }
+        normalize_declaration_order(&mut value);
+        apply_safe_defaults(&mut value);
+        schema::validate_internal_configuration(&value)?;
+        Ok(Self(value))
+    }
+}
+
+impl Serialize for RuntimeConfiguration {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RuntimeConfiguration {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::from_value(Value::deserialize(deserializer)?)
+            .map_err(|_| serde::de::Error::custom("runtime configuration is invalid"))
+    }
+}
+
+impl fmt::Debug for RuntimeConfiguration {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RuntimeConfiguration([PRIVATE])")
+    }
 }
 
 /// Ephemeral project-configuration overrides for one invocation.
@@ -596,6 +660,12 @@ impl ConfigurationDocument {
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
         canonical_json_bytes(&self.authored_value)
+    }
+
+    /// Export validated policy only. Input capture and explicit credential
+    /// provisioning remain publisher responsibilities outside this boundary.
+    pub fn runtime_configuration(&self) -> Result<RuntimeConfiguration, ConfigurationError> {
+        RuntimeConfiguration::from_value(self.resolved_value.clone())
     }
 
     pub(crate) fn value(&self) -> &Value {

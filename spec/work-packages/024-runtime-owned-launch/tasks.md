@@ -106,7 +106,11 @@ the existing Controller store and ownership-scoped input directories. It reserve
 bounded storage, verifies completed object digests, rejects changed duplicate
 chunks and crossed scopes, and recovers partial uploads and interrupted aborts.
 Cleanup failures remain visible for that publication without blocking unrelated
-Controller work. Definition validation/atomic commit, commands and live/copy
+Controller work. A private normalized-configuration value now reuses the current
+schema/semantic checks without host-file reads or resolved secret export. Typed
+runtime input/live-binding references enforce scope and exact declared target
+access while preserving the selected engine's source representation.
+Complete definition closure/atomic commit, commands and live/copy
 delivery remain pending; staged inputs do not establish remote launch capability.
 
 - Depends on: [T002]

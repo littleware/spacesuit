@@ -204,6 +204,27 @@ publication races, publisher capture, private transport wiring and live bindings
 remain pending. Staged bytes are not a registered or launchable project, and
 neither the existing public protocol nor any running installation was upgraded.
 
+T003 definition-validation prerequisites, tested as amendments to `6e2e867`:
+the private `RuntimeConfiguration` round trip reuses current normalized schema
+and semantic validation, without exporting resolved host secrets or Hub tokens.
+It reconstructs policy after the config/dotenv files are removed; the public
+project parser still rejects this private shape. Runtime input/live-binding
+types preserve exact engine source strings and enforce project/runtime/consumer
+scope plus declared target/access; no Controller home/path resolution is used.
+Malformed deserialized bindings fail before their source can be consumed.
+
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract`:
+  16 passed (1.33 s), including three new configuration/binding checks and canonical
+  live-binding schema agreement. An initial test used an invalid public mount
+  fixture; corrected it to the existing `read_only`/`read_write` object shape.
+- `cargo test --locked -p spacesuit-core --lib`: 269 passed (2.36 s).
+- Core all-target/all-feature Clippy with warnings denied passed. No Docker,
+  real credential, model call, runtime registration or installed binary changed.
+  Formatting, diff and focused specification checks passed; fixture roots were removed.
+
+These checks support C02/C07/C09. Complete prepared-definition closure and atomic
+commit are still pending; this is not a committed-project or live-mount verdict.
+
 ## Required case ledger
 
 The four owning testcase artifacts define the exact assertions. All cases

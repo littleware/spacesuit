@@ -17,7 +17,7 @@ pub use canonical::{Digest, canonical_json_bytes};
 pub use document::{
     ConfigurationDocument, ConfiguredSecretValue, GpuFunctionConfiguration, GpuGrantConfiguration,
     GpuSelectionConfiguration, GpuVendorConfiguration, LinuxCapabilityConfiguration,
-    ProjectConfigurationOverrides, RadioSlackCredentialConfiguration,
+    ProjectConfigurationOverrides, RadioSlackCredentialConfiguration, RuntimeConfiguration,
     RuntimeDebuggingConfiguration, RuntimeHostNamespace, RuntimeSeccompConfiguration,
     RuntimeSecurityConfiguration, RuntimeUserNamespaceConfiguration, StatuslineConfiguration,
     StorageConfiguration, StorageMode,

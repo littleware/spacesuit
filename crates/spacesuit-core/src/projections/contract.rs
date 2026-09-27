@@ -5,11 +5,210 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::{
-    configuration::{Digest, GitContextResolution},
+    configuration::{Digest, GitContextResolution, TargetAccess, TargetClaim, TargetKind},
     host_control::Id,
 };
 
 const MAX_SECRET_BYTES: usize = 16 * 1024 * 1024;
+
+/// Runtime-scoped input reference from IFC-PROJECTIONS-MATERIALIZATION-001.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeInputKind {
+    Copied,
+    Credential,
+    LiveBinding,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeInputReference {
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub object_id: Id,
+    pub consumer: Id,
+    pub target_claim_id: Id,
+    pub kind: RuntimeInputKind,
+}
+
+impl RuntimeInputReference {
+    /// Validate scope before looking up or reading the referenced object.
+    pub fn validate_scope(
+        &self,
+        runtime: &Id,
+        project: &Id,
+        consumer: &Id,
+    ) -> Result<(), ProjectionError> {
+        for id in [
+            &self.runtime_id,
+            &self.project_id,
+            &self.object_id,
+            &self.consumer,
+            &self.target_claim_id,
+        ] {
+            Id::new(id.as_str())
+                .map_err(|_| ProjectionError::contract("runtime input identity is invalid"))?;
+        }
+        if &self.runtime_id != runtime || &self.project_id != project || &self.consumer != consumer
+        {
+            return Err(ProjectionError::contract("runtime input scope differs"));
+        }
+        Ok(())
+    }
+}
+
+/// Private binding in the selected engine's source representation. In
+/// particular, a Controller never resolves this against its own home or cwd.
+#[derive(Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeLiveBinding {
+    runtime_id: Id,
+    project_id: Id,
+    binding_id: Id,
+    source: String,
+    target: String,
+    access: TargetAccess,
+}
+
+impl<'de> Deserialize<'de> for RuntimeLiveBinding {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Wire {
+            runtime_id: Id,
+            project_id: Id,
+            binding_id: Id,
+            source: String,
+            target: String,
+            access: TargetAccess,
+        }
+        let value = Wire::deserialize(deserializer)?;
+        Self::new(
+            value.runtime_id,
+            value.project_id,
+            value.binding_id,
+            value.source,
+            value.target,
+            value.access,
+        )
+        .map_err(|_| serde::de::Error::custom("runtime live binding is invalid"))
+    }
+}
+
+impl RuntimeLiveBinding {
+    pub fn new(
+        runtime_id: Id,
+        project_id: Id,
+        binding_id: Id,
+        source: String,
+        target: String,
+        access: TargetAccess,
+    ) -> Result<Self, ProjectionError> {
+        let binding = Self {
+            runtime_id,
+            project_id,
+            binding_id,
+            source,
+            target,
+            access,
+        };
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    pub fn validate(&self) -> Result<(), ProjectionError> {
+        for id in [&self.runtime_id, &self.project_id, &self.binding_id] {
+            Id::new(id.as_str()).map_err(|_| {
+                ProjectionError::contract("runtime live binding identity is invalid")
+            })?;
+        }
+        let bytes = self.source.as_bytes();
+        let absolute = self.source.starts_with('/')
+            || self.source.starts_with("\\\\")
+            || (bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'/' | b'\\'));
+        if !absolute
+            || self.source.len() > 4096
+            || self.source.chars().any(char::is_control)
+            || !self.target.starts_with('/')
+            || self.target.len() > 4096
+            || self.target.chars().any(char::is_control)
+            || self
+                .target
+                .split('/')
+                .any(|part| matches!(part, "." | ".."))
+            || !matches!(
+                self.access,
+                TargetAccess::ReadOnly | TargetAccess::ReadWrite
+            )
+        {
+            return Err(ProjectionError::contract(
+                "runtime live binding path or access is invalid",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The reference must already be scoped to the requested project/consumer;
+    /// the claim comes from that configuration's globally validated claims.
+    pub fn validate_reference(
+        &self,
+        reference: &RuntimeInputReference,
+        claim: &TargetClaim,
+        consumer: &Id,
+    ) -> Result<(), ProjectionError> {
+        self.validate()?;
+        reference.validate_scope(&self.runtime_id, &self.project_id, consumer)?;
+        if reference.kind != RuntimeInputKind::LiveBinding
+            || reference.object_id != self.binding_id
+            || reference.target_claim_id.as_str() != claim.claim_id
+            || claim.target_kind != TargetKind::Path
+            || claim.normalized_target != self.target
+            || claim.access != self.access
+        {
+            return Err(ProjectionError::target(
+                "runtime live binding differs from its accepted claim",
+            ));
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn binding_id(&self) -> &Id {
+        &self.binding_id
+    }
+
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    #[must_use]
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    #[must_use]
+    pub const fn access(&self) -> TargetAccess {
+        self.access
+    }
+}
+
+impl fmt::Debug for RuntimeLiveBinding {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RuntimeLiveBinding")
+            .field("runtime_id", &self.runtime_id)
+            .field("project_id", &self.project_id)
+            .field("binding_id", &self.binding_id)
+            .field("access", &self.access)
+            .field("source", &"[PRIVATE]")
+            .field("target", &"[PRIVATE]")
+            .finish()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]

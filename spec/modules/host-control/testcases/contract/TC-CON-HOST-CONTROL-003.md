@@ -14,6 +14,7 @@ spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_registration_defaults_true_without_enabling_runtime_or_authentication
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_registration_rejects_wrong_types_and_undeclared_authority
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c02_runtime_configuration_roundtrip_preserves_policy_without_reading_host_inputs
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c05_failed_staging_admission_preserves_prior_state_and_can_retry_after_reopen
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c06_upload_recovery_retains_complete_objects_and_discards_only_partial_bytes
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c06_chunks_are_bounded_idempotent_and_conflicting_bytes_have_no_effect
@@ -23,8 +24,10 @@ automated_by:
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c06_manifest_count_metadata_and_secret_boundaries_are_checked_without_payload_allocation
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c06_links_and_reparse_points_cannot_redirect_upload_or_cleanup
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c07_scope_and_abort_preserve_unrelated_projects_and_replay_after_restart
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c07_live_bindings_preserve_exact_engine_paths_access_and_claim_scope
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_private_wire_rejects_unknown_fields_and_redacts_credential_chunks
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_publication_rust_validation_matches_canonical_admin_schema
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_runtime_configuration_uses_existing_schema_semantics_and_rejects_hub_secrets
 - crates/spacesuit-core/src/backend/facade.rs::tests::recorded_operation_preserves_durable_provider_outcomes
 - crates/spacesuit-core/src/backend/facade.rs::tests::recorded_operation_retains_uncertainty_without_repeating_effects
 ---
@@ -37,7 +40,12 @@ and the private staging portions of C05-C07/C09: durable admission, bounds,
 duplicate chunks, scoped bytes/cleanup, interrupted upload/abort recovery,
 link/reparse rejection, redaction and canonical begin-message validation.
 Staging recovery failures are isolated from unrelated Controller work.
-Definition commit/CAS, source capture, transport authorization, live bindings
+A private normalized-configuration round trip also preserves policy/claims after
+host files are removed, with resolved secret values absent. Live-binding tests
+validate scope and exact declared target/access while preserving Unix, drive and
+UNC engine representations. These are binding-contract assertions, not live
+engine availability or file propagation proof.
+Definition closure/commit/CAS, source capture, transport authorization, live delivery
 and auth-mode/adoption assertions remain pending; these cases are not complete.
 The linked core facade tests cover C08's shared journal boundary during T002
 extraction; C01/C08 as a whole and the remaining cases remain unverified.

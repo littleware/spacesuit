@@ -2,9 +2,12 @@
 
 use serde_json::{Value, json};
 use spacesuit_core::{
-    configuration::{ConfigurationDocument, Digest},
+    configuration::{ConfigurationDocument, Digest, RuntimeConfiguration, TargetAccess},
     host_control::Id,
-    projections::{SecretBytes, configured_authentication_intent},
+    projections::{
+        RuntimeInputKind, RuntimeInputReference, RuntimeLiveBinding, SecretBytes,
+        configured_authentication_intent, projection_target_claims,
+    },
     runtime_control::{
         AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,
         BeginPublicationRequest, PublicationChunk, PublicationObject, PublicationObjectKind,
@@ -757,5 +760,209 @@ fn c09_publication_rust_validation_matches_canonical_admin_schema() {
         let accepted = serde_json::from_value::<BeginPublicationRequest>(candidate)
             .is_ok_and(|request| request.validate().is_ok());
         assert!(!accepted, "{pointer}");
+    }
+}
+
+#[test]
+fn c02_runtime_configuration_roundtrip_preserves_policy_without_reading_host_inputs() {
+    let fixture = Fixture::new();
+    let configuration_root = fixture.0.join(".devcontainer");
+    fs::create_dir(&configuration_root).unwrap();
+    let path = configuration_root.join("spacesuit.yaml");
+    let env_path = fixture.0.join("selected.env");
+    fs::write(&env_path, b"PRIVATE_CANARY=runtime-secret-canary\n").unwrap();
+    let mut value = project_document(Some(json!({"autoUpdate": false})));
+    value["environment"] = json!({"include": ["selected.env"]});
+    value["radio"] = json!({"enabled": true, "slack": {
+        "app_token": "xapp-private-runtime-canary", "bot_token": "xoxb-private-runtime-canary"
+    }});
+    value["authentication"] =
+        json!({"hosts": {"github.com": {"token": "private-git-runtime-canary"}}});
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let configuration = ConfigurationDocument::from_path(&path).unwrap();
+    let claims = projection_target_claims(&configuration).unwrap();
+    let prepared = configuration.runtime_configuration().unwrap();
+    let bytes = serde_json::to_vec(&prepared).unwrap();
+    let encoded = std::str::from_utf8(&bytes).unwrap();
+    for secret in [
+        "runtime-secret-canary",
+        "xapp-private-runtime-canary",
+        "xoxb-private-runtime-canary",
+        "private-git-runtime-canary",
+    ] {
+        assert!(!encoded.contains(secret));
+        assert!(!format!("{prepared:?}").contains(secret));
+    }
+    // The private normalized boundary does not turn the public parser into
+    // another configuration language or reopen the original host input files.
+    assert!(ConfigurationDocument::from_yaml_bytes(&bytes).is_err());
+    fs::remove_file(&env_path).unwrap();
+    fs::remove_file(&path).unwrap();
+    let decoded: RuntimeConfiguration = serde_json::from_slice(&bytes).unwrap();
+    let restored = decoded.into_document().unwrap();
+    assert_eq!(restored.project_id(), configuration.project_id());
+    assert_eq!(restored.storage(), configuration.storage());
+    assert_eq!(
+        restored.runtime_security(),
+        configuration.runtime_security()
+    );
+    assert!(!restored.project_registration_auto_update());
+    assert!(restored.radio_enabled());
+    assert!(restored.radio_slack_credentials().is_none());
+    assert_eq!(projection_target_claims(&restored).unwrap(), claims);
+    let roundtrip = serde_json::to_vec(&restored.runtime_configuration().unwrap()).unwrap();
+    assert_eq!(roundtrip, bytes);
+    let resolved: Value = serde_json::from_slice(&bytes).unwrap();
+    for secret in resolved
+        .pointer("/capabilities/credentials/secrets/items")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        if let Some(entry) = secret.pointer("/source/entryId").and_then(Value::as_str) {
+            assert!(restored.configured_secret(entry).is_none());
+        }
+    }
+}
+
+#[test]
+fn c09_runtime_configuration_uses_existing_schema_semantics_and_rejects_hub_secrets() {
+    let value = project_document(None);
+    let configuration =
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let normalized = serde_json::to_value(configuration.runtime_configuration().unwrap()).unwrap();
+    assert!(serde_json::from_value::<RuntimeConfiguration>(value).is_err());
+    for (pointer, bad) in [
+        ("/schemaVersion", json!("999.0.0")),
+        ("/project/id", json!(null)),
+        ("/project/registration/autoUpdate", json!("false")),
+    ] {
+        let mut candidate = normalized.clone();
+        *candidate.pointer_mut(pointer).unwrap() = bad;
+        assert!(serde_json::from_value::<RuntimeConfiguration>(candidate).is_err());
+    }
+    let mut candidate = normalized.clone();
+    candidate["hostPath"] = json!("private-host-canary");
+    assert!(serde_json::from_value::<RuntimeConfiguration>(candidate).is_err());
+    let mut candidate = normalized;
+    candidate["capabilities"]["radio"] = json!({"enabled":true,"slack":{
+        "appToken":"xapp-private-runtime-canary", "botToken":"xoxb-private-runtime-canary"
+    }});
+    let error = serde_json::from_value::<RuntimeConfiguration>(candidate)
+        .unwrap_err()
+        .to_string();
+    assert!(!error.contains("canary"));
+}
+
+#[test]
+fn c07_live_bindings_preserve_exact_engine_paths_access_and_claim_scope() {
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/projections/schema.json"
+    ))
+    .unwrap();
+    let binding_schema = json!({"$schema":"https://json-schema.org/draft/2020-12/schema", "$defs":schema["$defs"], "$ref":"#/$defs/RuntimeLiveBinding"});
+    let binding_validator = jsonschema::validator_for(&binding_schema).unwrap();
+    for (mode, access) in [
+        ("read_only", TargetAccess::ReadOnly),
+        ("read_write", TargetAccess::ReadWrite),
+    ] {
+        let mut value = project_document(None);
+        value["mounts"] =
+            json!({mode:[{"source":"~/runtime-canary", "target":"/workspace/runtime-canary"}]});
+        let configuration =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let claims = projection_target_claims(&configuration).unwrap();
+        let claim = claims
+            .iter()
+            .find(|claim| claim.normalized_target == "/workspace/runtime-canary")
+            .unwrap();
+        let reference = RuntimeInputReference {
+            runtime_id: id("runtime"),
+            project_id: id("project"),
+            object_id: id("binding"),
+            consumer: id("primary"),
+            target_claim_id: id(&claim.claim_id),
+            kind: RuntimeInputKind::LiveBinding,
+        };
+        for source in [
+            "/runtime/owner/live",
+            "R:\\Selected Host\\live",
+            "\\\\engine-host\\selected\\live",
+        ] {
+            let binding = RuntimeLiveBinding::new(
+                id("runtime"),
+                id("project"),
+                id("binding"),
+                source.into(),
+                claim.normalized_target.clone(),
+                access,
+            )
+            .unwrap();
+            assert_eq!(binding.source(), source);
+            binding
+                .validate_reference(&reference, claim, &id("primary"))
+                .unwrap();
+            assert!(!format!("{binding:?}").contains(source));
+            let bytes = serde_json::to_vec(&binding).unwrap();
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(binding_validator.is_valid(&value));
+            for (field, invalid) in [
+                ("access", json!("create")),
+                ("target", json!("/workspace/../outside")),
+                ("source", json!("relative")),
+            ] {
+                let mut invalid_binding = value.clone();
+                invalid_binding[field] = invalid;
+                assert!(serde_json::from_value::<RuntimeLiveBinding>(invalid_binding).is_err());
+            }
+            let decoded: RuntimeLiveBinding = serde_json::from_slice(&bytes).unwrap();
+            decoded
+                .validate_reference(&reference, claim, &id("primary"))
+                .unwrap();
+            assert_eq!(decoded.source(), source);
+            let mut crossed = reference.clone();
+            crossed.project_id = id("other-project");
+            assert!(
+                binding
+                    .validate_reference(&crossed, claim, &id("primary"))
+                    .is_err()
+            );
+            assert!(
+                binding
+                    .validate_reference(&reference, claim, &id("other-consumer"))
+                    .is_err()
+            );
+            let mut widened = claim.clone();
+            widened.access = if access == TargetAccess::ReadOnly {
+                TargetAccess::ReadWrite
+            } else {
+                TargetAccess::ReadOnly
+            };
+            assert!(
+                binding
+                    .validate_reference(&reference, &widened, &id("primary"))
+                    .is_err()
+            );
+            let mut widened = claim.clone();
+            widened.normalized_target = "/workspace".into();
+            assert!(
+                binding
+                    .validate_reference(&reference, &widened, &id("primary"))
+                    .is_err()
+            );
+        }
+    }
+    for source in ["relative", "~/.codex/auth.json", "C:relative", "bad\npath"] {
+        assert!(
+            RuntimeLiveBinding::new(
+                id("runtime"),
+                id("project"),
+                id("binding"),
+                source.into(),
+                "/workspace/input".into(),
+                TargetAccess::ReadWrite
+            )
+            .is_err()
+        );
     }
 }
