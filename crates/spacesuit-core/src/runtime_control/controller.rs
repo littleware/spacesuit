@@ -3261,6 +3261,101 @@ mod tests {
         assert_eq!(controller.state.environments.len(), 1);
     }
 
+    // TC-INT-HOST-CONTROL-001 I16: unregister never purges active work, while
+    // historical terminal receipts do not prevent removing a project definition.
+    #[test]
+    fn project_unregister_requires_released_environments_and_pending_operations() {
+        let directory = TestDirectory::new();
+        let request = super::super::UnregisterProjectRequest {
+            contract_version: "5.0.0".into(),
+            operation: super::super::UnregisterProjectOperation::Unregister,
+            runtime_id: id("runtime-1"),
+            project_id: id("project-1"),
+            idempotency_key: id("unregister-project"),
+        };
+        let mut with_environment = controller(&directory);
+        let state = with_environment.state.clone();
+        assert!(with_environment.unregister_project(&request).is_err());
+        assert_eq!(with_environment.state, state);
+        drop(with_environment);
+        let (mut pending, _lease) = fresh_controller(&directory);
+        run_fresh(&mut pending, fresh_create("pending-create"));
+        let state = pending.state.clone();
+        assert!(pending.unregister_project(&request).is_err());
+        assert_eq!(pending.state, state);
+        pending
+            .handle_remote(
+                fresh_cancel("pending-create", "cancel-create"),
+                &mut FakeBackend::default(),
+            )
+            .unwrap();
+        assert!(pending.state.fresh_pending.is_none());
+        let receipts = pending.state.fresh_receipts.clone();
+        pending.unregister_project(&request).unwrap();
+        assert_eq!(pending.state.fresh_receipts, receipts);
+    }
+
+    // TC-CON-HOST-CONTROL-003 C06: private input administration cannot take
+    // the last receipt slot already reserved for an admitted lifecycle effect.
+    #[test]
+    fn project_unregister_preserves_pending_mutations_terminal_receipt_capacity() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        for index in 0..16_383 {
+            let key = id(&format!("historical-{index}"));
+            let receipt = serde_json::from_value(serde_json::json!({
+                "contractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
+                "idempotencyKey": key, "outcome": "observed", "runtimeId": "runtime-1",
+                "environmentId": "already-absent", "running": false
+            }))
+            .unwrap();
+            controller.state.receipts.insert(
+                key.clone(),
+                StoredReceipt {
+                    request_digest: Digest::of_text(key.as_str()),
+                    receipt,
+                    delete_fence: None,
+                },
+            );
+        }
+        controller.store.save(&controller.state).unwrap();
+        controller.fault_point = Some(RuntimeControllerFaultPoint::PendingSavedBeforeIntent);
+        let request = restart("reserved-terminal");
+        let mut backend = FakeBackend::default();
+        assert!(controller.handle(request.clone(), &mut backend).is_err());
+        assert!(controller.state.pending.is_some());
+        let before =
+            std::fs::read(directory.path().join("controller/controller-state.json")).unwrap();
+        assert!(
+            controller
+                .unregister_project(&super::super::UnregisterProjectRequest {
+                    contract_version: "5.0.0".into(),
+                    operation: super::super::UnregisterProjectOperation::Unregister,
+                    runtime_id: id("runtime-1"),
+                    project_id: id("other-project"),
+                    idempotency_key: id("unregister-other"),
+                })
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(directory.path().join("controller/controller-state.json")).unwrap(),
+            before
+        );
+        drop(controller);
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            id("runtime-1"),
+            quota(),
+        )
+        .unwrap();
+        let receipt = controller.handle(request.clone(), &mut backend).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+        assert!(controller.state.pending.is_none());
+        assert_eq!(controller.state.receipts.len(), 16_384);
+        assert_eq!(controller.handle(request, &mut backend).unwrap(), receipt);
+        assert_eq!(backend.restarts, 0);
+    }
+
     #[test]
     fn fresh_revocation_and_restart_remove_admission_without_losing_claims() {
         let directory = TestDirectory::new();

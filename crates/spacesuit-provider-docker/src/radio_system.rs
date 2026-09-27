@@ -674,7 +674,8 @@ fn decode_controller_admin_response(
         | DockerControllerAdminResponse::FreshCompleted { .. }
         | DockerControllerAdminResponse::Registered { .. }
         | DockerControllerAdminResponse::Unregistered { .. }
-        | DockerControllerAdminResponse::ProjectPublication(_) => true,
+        | DockerControllerAdminResponse::ProjectPublication(_)
+        | DockerControllerAdminResponse::ProjectUnregistered(_) => true,
         DockerControllerAdminResponse::Failed { .. } => false,
     };
     if response_succeeded == success(&outcome) {

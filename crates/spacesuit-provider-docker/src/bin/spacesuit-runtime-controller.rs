@@ -242,6 +242,14 @@ fn admin_response(
         DockerControllerAdminRequest::AbortProjectPublication(request) => {
             publication_response(service.abort_project_publication(&request))
         }
+        DockerControllerAdminRequest::UnregisterProject(request) => {
+            match service.unregister_project(&request) {
+                Ok(receipt) => DockerControllerAdminResponse::ProjectUnregistered(receipt),
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
         DockerControllerAdminRequest::RegisterFreshHost { registration } => {
             let runtime_id = registration.runtime_id.clone();
             let host_id = registration.host_id.clone();
@@ -722,6 +730,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(state["projects"]["project"]["revision"], 1);
+        let unregister = json!({"contractVersion":"5.0.0","operation":"unregister-project",
+            "runtimeId":"runtime","projectId":"project","idempotencyKey":"unregister"});
+        for (field, value) in [
+            ("kind", json!("query-installation-quota")),
+            ("purge", json!(true)),
+        ] {
+            let mut widened = unregister.clone();
+            widened[field] = value;
+            assert!(serde_json::from_value::<DockerControllerAdminRequest>(widened).is_err());
+        }
+        let receipt = publication_exchange(&mut service, &unregister);
+        assert_eq!(receipt["kind"], "project-unregistered");
+        assert_eq!(receipt["idempotencyKey"], "unregister");
+        assert_eq!(
+            std::fs::read_dir(fixture.0.join("controller/publication-inputs"))
+                .unwrap()
+                .count(),
+            0
+        );
+        drop(service);
+        let mut service = fixture.open();
+        assert_eq!(publication_exchange(&mut service, &unregister), receipt);
+        assert_eq!(publication_exchange(&mut service, &commit), committed);
+        let state: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(fixture.0.join("controller/controller-state.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(state.get("projects").is_none());
     }
 
     #[test]

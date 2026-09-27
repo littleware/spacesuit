@@ -28,6 +28,43 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T003 explicit unregister, tested as amendments to `813b7f8`: the existing private
+admin channel now dispatches the accepted operation. Its documented identity-only
+acknowledgement follows exact input cleanup. The Controller atomically freezes
+the owned publication set and removes the latest pointer before deleting files.
+Interrupted cleanup resumes the same set; terminal replay cannot unregister a
+later publication. Copied credential/input objects are removed, live source bytes
+and unrelated projects are preserved, and unexpected files cause visible failure.
+Active environments, pending operations and unfinished uploads prevent unregister;
+historical terminal receipts do not. Input quota is released only after removal,
+while bounded replay records retain their original meaning. Capacity accounting
+also reserves an admitted mutation's terminal slot against private administration.
+
+- Trusted full bootstrap on `813b7f835008653be8c6df931cc86108524c42fa` with the
+  private acknowledgement amendment: exit 0, 351345 ms; same trusted base and
+  enforcement digest as entry evidence, without tool/policy changes.
+- `cargo test --locked -p spacesuit-core --lib --quiet`: 284 passed (3.96 s),
+  including active-reference rejection and terminal completion at receipt capacity.
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract --quiet`:
+  29 passed (2.11 s), including three removal cycles, re-registration/replay,
+  failure before intent persistence, interrupted cleanup and source preservation.
+- `cargo test --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller
+  --quiet`: 5 passed (0.46 s), including framed unregister/reopen, widened-frame
+  rejection and both public request boundaries. This is not a live Unix-socket test.
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 194 passed,
+  1 existing live fixture ignored (5.46 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (48.01 s).
+  Formatting, diff and focused schema/traces/interfaces/code-linkage/tasks/
+  front-door checks pass. Publication and admin temporary fixture roots are gone.
+
+The initial new capacity fixture resumed the deliberately interrupted instance
+without reopening; corrected it to model actual restart and journal recovery.
+The provider compile also identified its exhaustive acknowledgement decoder;
+updated that existing consumer. CLI register/status/unregister wiring, automatic
+superseded-input collection after applied-reference release and T004-T008 remain
+pending. No installed runtime, engine resource or real credential was touched.
+
 T003 live/copy delivery, tested as amendments to `b8c7384`: public selected auth
 now expands to live by default, with explicit copy and official-home/file forms.
 Absent auth remains disabled; old normalized grants without mode retain copy.
@@ -478,7 +515,7 @@ remain unverified until their required automated and live evidence is present.
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
 | I15 | unverified | Windows live/copy canaries passed; runtime-owned delivery and applied-mode adoption pending |
-| I16 | unverified | Unregister and ownership-scoped input cleanup |
+| I16 | unverified | Private unregister/replay/interruption and three exact input cleanup cycles passed; applied-reference release and live provider cycles pending |
 | S01 | unverified | Private administration/engine denial |
 | S02 | unverified | Hostile branch cannot change approved policy |
 | S03 | unverified | Unsafe upload and target rejection |

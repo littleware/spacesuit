@@ -119,6 +119,8 @@ pub(crate) struct DurableControllerState {
     pub publications: BTreeMap<Id, super::publication::StoredPublication>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<Id, super::publication::StoredProjectDefinition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_unregistrations: BTreeMap<Id, super::publication::StoredProjectUnregistration>,
 }
 
 impl DurableControllerState {
@@ -139,6 +141,7 @@ impl DurableControllerState {
             fresh_pending: None,
             publications: BTreeMap::new(),
             projects: BTreeMap::new(),
+            project_unregistrations: BTreeMap::new(),
         }
     }
 
@@ -148,12 +151,7 @@ impl DurableControllerState {
         if !retained_version(&self.contract_version)
             || self.profiles.len() > MAX_PROFILES
             || self.environments.len() > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
-            || self
-                .receipts
-                .len()
-                .saturating_add(self.fresh_receipts.len())
-                .saturating_add(self.publications.len().saturating_mul(2))
-                > MAX_RECEIPTS
+            || self.reserved_receipts() > MAX_RECEIPTS
             || self.fresh_creations.len() > self.fresh_receipts.len()
             || (self.pending.is_some() && self.fresh_pending.is_some())
             || self.installation_quota.max_environments as usize
@@ -431,15 +429,27 @@ impl DurableControllerState {
         Ok(())
     }
 
+    fn reserved_receipts(&self) -> usize {
+        self.receipts
+            .len()
+            .saturating_add(self.fresh_receipts.len())
+            .saturating_add(self.publications.len().saturating_mul(2))
+            .saturating_add(self.project_unregistrations.len())
+            // Private administration cannot consume an admitted mutation's
+            // terminal slot while its provider effect is still in progress.
+            .saturating_add(usize::from(self.pending.as_ref().is_some_and(|pending| {
+                !self.receipts.contains_key(&pending.request.idempotency_key)
+            })))
+    }
+
     pub fn has_capacity_for_receipt(&self, key: &Id) -> bool {
         self.receipts.contains_key(key)
             || self.fresh_receipts.contains_key(key)
             || self
-                .receipts
-                .len()
-                .saturating_add(self.fresh_receipts.len())
-                .saturating_add(self.publications.len().saturating_mul(2))
-                < MAX_RECEIPTS
+                .pending
+                .as_ref()
+                .is_some_and(|pending| &pending.request.idempotency_key == key)
+            || self.reserved_receipts() < MAX_RECEIPTS
     }
 
     pub fn has_capacity_for_profile(&self, profile_id: &Id) -> bool {

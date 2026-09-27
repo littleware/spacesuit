@@ -28,8 +28,10 @@ pub use definition::{
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,
     BeginPublicationRequest, CommitPublicationOperation, CommitPublicationRequest,
-    PublicationChunk, PublicationMode, PublicationObject, PublicationObjectKind,
-    PublicationOutcome, PublicationReceipt, PublicationReceiptKind, WritePublicationOperation,
+    ProjectUnregistrationKind, ProjectUnregistrationReceipt, PublicationChunk, PublicationMode,
+    PublicationObject, PublicationObjectKind, PublicationOutcome, PublicationReceipt,
+    PublicationReceiptKind, UnregisterProjectOperation, UnregisterProjectRequest,
+    WritePublicationOperation,
 };
 pub use publisher::PreparedProjectPublication;
 pub use wire::{

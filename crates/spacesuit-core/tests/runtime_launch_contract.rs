@@ -13,7 +13,8 @@ use spacesuit_core::{
         BeginPublicationRequest, CommitPublicationOperation, CommitPublicationRequest,
         PreparedProjectDefinition, PublicationChunk, PublicationMode, PublicationObject,
         PublicationObjectKind, PublicationOutcome, PublicationReceipt, RuntimeController,
-        RuntimeControllerQuota, RuntimeControllerRemoteRequest, WritePublicationOperation,
+        RuntimeControllerQuota, RuntimeControllerRemoteRequest, UnregisterProjectOperation,
+        UnregisterProjectRequest, WritePublicationOperation,
     },
 };
 use std::{fs, path::PathBuf};
@@ -246,6 +247,247 @@ fn c02_complete_publication_is_atomic_idempotent_and_survives_controller_restart
     let mut conflict = request;
     conflict.mode = PublicationMode::LaunchOnly;
     assert!(controller.commit_project_publication(&conflict).is_err());
+}
+
+fn unregister(project: &str, key: &str) -> UnregisterProjectRequest {
+    UnregisterProjectRequest {
+        contract_version: "5.0.0".into(),
+        operation: UnregisterProjectOperation::Unregister,
+        runtime_id: id("runtime"),
+        project_id: id(project),
+        idempotency_key: id(key),
+    }
+}
+
+// TC-INT-HOST-CONTROL-001 I16, TC-SEC-HOST-CONTROL-001 S03/S05.
+#[test]
+fn i16_unregister_collects_exact_inputs_and_replay_preserves_new_registration() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (other, other_commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("other"),
+        "other",
+        None,
+        b"other-project",
+    );
+    controller
+        .commit_project_publication(&other_commit)
+        .unwrap();
+    let source = fixture.0.join("live-source");
+    fs::write(&source, b"live-host-canary").unwrap();
+    let source_text = source.to_str().unwrap().replace('\\', "/");
+    let mut public = project_document(None);
+    public["project"]["name"] = json!("project");
+    public["mounts"] =
+        json!({"read_write": [{"source": source_text, "target": "/workspace/shared"}]});
+    let document =
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&public).unwrap()).unwrap();
+    let claim = projection_target_claims(&document)
+        .unwrap()
+        .into_iter()
+        .find(|claim| claim.access == TargetAccess::ReadWrite)
+        .unwrap();
+    let projection_id = claim
+        .claim_id
+        .strip_prefix("projection:live-read-write:")
+        .unwrap();
+    let mut definition = serde_json::to_value(prepared_definition("project")).unwrap();
+    definition["configuration"] =
+        serde_json::to_value(document.runtime_configuration().unwrap()).unwrap();
+    definition["projections"][0]["outputs"][0]["reference"]["kind"] = json!("credential");
+    definition["projections"].as_array_mut().unwrap().push(json!({
+        "projectionId": projection_id, "mechanism": "live-read-write", "outputs": [{
+            "delivery": "live", "reference": {"runtimeId": "runtime", "projectId": "project",
+                "objectId": "binding", "consumer": "workspace", "targetClaimId": claim.claim_id, "kind": "live-binding"}}]
+    }));
+    definition["liveBindings"] = json!([{"runtimeId": "runtime", "projectId": "project", "bindingId": "binding",
+        "source": source_text, "target": "/workspace/shared", "access": "read-write"}]);
+    let definition = serde_json::from_value(definition).unwrap();
+    let mut previous = None;
+    for cycle in 1..=3 {
+        let (staged, commit) = stage_definition_object(
+            &mut controller,
+            &definition,
+            &format!("cycle-{cycle}"),
+            None,
+            b"synthetic-copied-credential",
+            PublicationObjectKind::Credential,
+        );
+        let committed = controller.commit_project_publication(&commit).unwrap();
+        assert_eq!(committed.definition_revision, Some(cycle));
+        if let Some((request, receipt)) = &previous {
+            assert_eq!(controller.unregister_project(request).unwrap(), *receipt);
+            assert_eq!(
+                controller.published_project_revision(&id("project")),
+                Some(cycle)
+            );
+            assert!(fixture.object(&staged, "input", "object").exists());
+        }
+        let request = unregister("project", &format!("unregister-{cycle}"));
+        let receipt = controller.unregister_project(&request).unwrap();
+        assert_eq!(controller.published_project_revision(&id("project")), None);
+        assert!(!fixture.directory(&staged).exists());
+        assert_eq!(fs::read(&source).unwrap(), b"live-host-canary");
+        assert_eq!(
+            fs::read(fixture.object(&other, "input", "object")).unwrap(),
+            b"other-project"
+        );
+        assert!(
+            controller
+                .load_committed_project_definition(
+                    &id("runtime"),
+                    &id("project"),
+                    &staged.publication_id
+                )
+                .is_err()
+        );
+        // The commit remains historical evidence; replay cannot republish it.
+        assert_eq!(
+            controller.commit_project_publication(&commit).unwrap(),
+            committed
+        );
+        assert_eq!(controller.published_project_revision(&id("project")), None);
+        drop(controller);
+        controller = fixture.open();
+        let state = fixture.state();
+        assert_eq!(controller.unregister_project(&request).unwrap(), receipt);
+        assert_eq!(fixture.state(), state);
+        assert_eq!(
+            fs::read_dir(fixture.0.join("publication-inputs"))
+                .unwrap()
+                .count(),
+            1
+        );
+        previous = Some((request, receipt));
+    }
+    assert!(
+        !String::from_utf8(fixture.state())
+            .unwrap()
+            .contains("synthetic-copied-credential")
+    );
+}
+
+// TC-INT-HOST-CONTROL-001 I16: intent precedes removal and recovery stays scoped.
+#[test]
+fn i16_unregister_recovers_exact_cleanup_and_preserves_unexpected_files() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (staged, commit) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&commit).unwrap();
+    let request = unregister("project", "unregister");
+    let before = fixture.state();
+    let failed_write = fixture.0.join("controller-state.json.new");
+    fs::create_dir(&failed_write).unwrap();
+    assert!(controller.unregister_project(&request).is_err());
+    assert_eq!(fixture.state(), before);
+    assert_eq!(
+        fs::read(fixture.object(&staged, "input", "object")).unwrap(),
+        b"first"
+    );
+    fs::remove_dir(&failed_write).unwrap();
+    let unexpected = fixture.directory(&staged).join("unexpected-owner-file");
+    fs::write(&unexpected, b"preserve").unwrap();
+    assert!(controller.unregister_project(&request).is_err());
+    assert_eq!(controller.published_project_revision(&id("project")), None);
+    assert_eq!(fs::read(&unexpected).unwrap(), b"preserve");
+    assert!(
+        controller
+            .begin_project_publication(begin("project", "too-early", b"new"))
+            .is_err()
+    );
+    assert!(
+        controller
+            .unregister_project(&unregister("project", "different-key"))
+            .is_err()
+    );
+    drop(controller);
+    let mut controller = fixture.open();
+    assert!(
+        controller
+            .publication_recovery_failures()
+            .contains_key(&staged.publication_id)
+    );
+    assert!(controller.unregister_project(&request).is_err());
+    let (_, other_commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("other"),
+        "other",
+        None,
+        b"other",
+    );
+    controller
+        .commit_project_publication(&other_commit)
+        .unwrap();
+    assert_eq!(fs::read(&unexpected).unwrap(), b"preserve");
+    // Only the fixture owner resolves the unexpected entry. Recovery then resumes.
+    fs::remove_file(&unexpected).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    assert!(controller.publication_recovery_failures().is_empty());
+    controller.unregister_project(&request).unwrap();
+    assert!(!fixture.directory(&staged).exists());
+    assert_eq!(controller.published_project_revision(&id("other")), Some(1));
+}
+
+#[test]
+fn c09_unregister_is_private_scoped_idempotent_and_rejects_active_publications() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let (staged, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "first",
+        None,
+        b"first",
+    );
+    let request = unregister("project", "unregister");
+    let state = fixture.state();
+    assert!(controller.unregister_project(&request).is_err());
+    assert_eq!(fixture.state(), state);
+    controller.commit_project_publication(&commit).unwrap();
+    for mut bad in [
+        unregister("project", "first"),
+        unregister("project", "commit-first"),
+        unregister("project", "wrong-runtime"),
+    ] {
+        if bad.idempotency_key == id("wrong-runtime") {
+            bad.runtime_id = id("different");
+        }
+        let state = fixture.state();
+        assert!(controller.unregister_project(&bad).is_err());
+        assert_eq!(fixture.state(), state);
+        assert!(fixture.object(&staged, "input", "object").exists());
+    }
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let value = serde_json::to_value(&request).unwrap();
+    assert!(validator.is_valid(&value));
+    assert!(serde_json::from_value::<RuntimeControllerRemoteRequest>(value.clone()).is_err());
+    for (field, addition) in [
+        ("contractVersion", json!("4.0.0")),
+        ("purge", json!(true)),
+        ("source", json!("C:/private")),
+    ] {
+        let mut bad = value.clone();
+        bad[field] = addition;
+        assert!(!validator.is_valid(&bad));
+        if let Ok(bad) = serde_json::from_value::<UnregisterProjectRequest>(bad) {
+            assert!(controller.unregister_project(&bad).is_err());
+        }
+    }
+    let receipt = controller.unregister_project(&request).unwrap();
+    assert!(validator.is_valid(&serde_json::to_value(&receipt).unwrap()));
+    assert!(
+        controller
+            .unregister_project(&unregister("other", "unregister"))
+            .is_err()
+    );
+    assert_eq!(controller.unregister_project(&request).unwrap(), receipt);
 }
 
 #[test]

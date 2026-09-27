@@ -49,6 +49,9 @@
       "$ref": "#/$defs/projectAdministration"
     },
     {
+      "$ref": "#/$defs/projectUnregistered"
+    },
+    {
       "$ref": "#/$defs/publicationReceipt"
     },
     {
@@ -2099,6 +2102,18 @@
         "idempotencyKey": {
           "$ref": "#/$defs/id"
         }
+      }
+    },
+    "projectUnregistered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "kind", "runtimeId", "projectId", "idempotencyKey"],
+      "properties": {
+        "contractVersion": { "const": "5.0.0" },
+        "kind": { "const": "project-unregistered" },
+        "runtimeId": { "$ref": "#/$defs/id" },
+        "projectId": { "$ref": "#/$defs/id" },
+        "idempotencyKey": { "$ref": "#/$defs/id" }
       }
     },
     "publicationReceipt": {

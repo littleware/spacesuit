@@ -297,12 +297,53 @@ pub struct PublicationReceipt {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum UnregisterProjectOperation {
+    #[serde(rename = "unregister-project")]
+    Unregister,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnregisterProjectRequest {
+    pub contract_version: String,
+    pub operation: UnregisterProjectOperation,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub idempotency_key: Id,
+}
+
+impl UnregisterProjectRequest {
+    fn validate(&self) -> Result<(), HostControlError> {
+        validate_scope(&self.contract_version, &self.runtime_id, &self.project_id)?;
+        validate_id(&self.idempotency_key)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ProjectUnregistrationKind {
+    #[serde(rename = "project-unregistered")]
+    ProjectUnregistered,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectUnregistrationReceipt {
+    pub contract_version: String,
+    pub kind: ProjectUnregistrationKind,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub idempotency_key: Id,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum UploadState {
     Staged,
     Aborting,
     Aborted,
     Committed,
+    Collecting,
+    Collected,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -330,6 +371,51 @@ pub(super) struct StoredPublication {
     commit: Option<StoredCommit>,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct StoredProjectUnregistration {
+    request: UnregisterProjectRequest,
+    publications: Vec<Id>,
+}
+
+fn project_has_active_work(state: &DurableControllerState, project: &Id) -> bool {
+    state
+        .environments
+        .values()
+        .any(|environment| &environment.project_id == project)
+        || state
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.request.project_id.as_ref() == Some(project))
+        || state
+            .fresh_pending
+            .as_ref()
+            .and_then(|key| state.fresh_creations.get(key))
+            .is_some_and(|creation| &creation.claim.project_id == project)
+        || state.publications.values().any(|publication| {
+            &publication.request.project_id == project
+                && matches!(
+                    publication.state,
+                    UploadState::Staged | UploadState::Aborting
+                )
+        })
+}
+
+fn unregistration_pending(state: &DurableControllerState, project: &Id) -> bool {
+    state
+        .project_unregistrations
+        .values()
+        .any(|unregistration| {
+            &unregistration.request.project_id == project
+                && unregistration.publications.iter().any(|id| {
+                    state
+                        .publications
+                        .get(id)
+                        .is_none_or(|publication| publication.state != UploadState::Collected)
+                })
+        })
+}
+
 pub(super) fn validate_publications(
     state: &DurableControllerState,
 ) -> Result<(), HostControlError> {
@@ -345,7 +431,10 @@ pub(super) fn validate_publications(
                 publication.state,
                 UploadState::Aborting | UploadState::Aborted
             ) != publication.abort_key.is_some()
-            || (publication.state == UploadState::Committed) != publication.commit.is_some()
+            || matches!(
+                publication.state,
+                UploadState::Committed | UploadState::Collecting | UploadState::Collected
+            ) != publication.commit.is_some()
         {
             return Err(invalid(
                 "publication ownership or operation identity differs",
@@ -373,7 +462,10 @@ pub(super) fn validate_publications(
                 return Err(invalid("publication commit identity is invalid"));
             }
         }
-        if publication.state != UploadState::Aborted {
+        if !matches!(
+            publication.state,
+            UploadState::Aborted | UploadState::Collected
+        ) {
             let reserved = project_bytes
                 .entry(&publication.request.project_id)
                 .or_default();
@@ -397,7 +489,8 @@ pub(super) fn validate_publications(
             .publications
             .get(&definition.publication_id)
             .ok_or_else(|| invalid("registered definition is missing"))?;
-        if &publication.request.project_id != project
+        if publication.state != UploadState::Committed
+            || &publication.request.project_id != project
             || publication
                 .commit
                 .as_ref()
@@ -405,6 +498,51 @@ pub(super) fn validate_publications(
         {
             return Err(invalid("registered definition scope differs"));
         }
+    }
+    let mut collected = BTreeSet::new();
+    for (key, unregistration) in &state.project_unregistrations {
+        unregistration.request.validate()?;
+        if key != &unregistration.request.idempotency_key
+            || unregistration.request.runtime_id != state.runtime_id
+            || !keys.insert(key)
+        {
+            return Err(invalid("project unregistration identity is inconsistent"));
+        }
+        let mut pending = false;
+        for id in &unregistration.publications {
+            let publication = state
+                .publications
+                .get(id)
+                .ok_or_else(|| invalid("project unregistration input is missing"))?;
+            if !collected.insert(id)
+                || publication.request.project_id != unregistration.request.project_id
+                || !matches!(
+                    publication.state,
+                    UploadState::Collecting | UploadState::Collected
+                )
+            {
+                return Err(invalid("project unregistration crosses its owned inputs"));
+            }
+            pending |= publication.state == UploadState::Collecting;
+        }
+        if pending
+            && (state
+                .projects
+                .contains_key(&unregistration.request.project_id)
+                || project_has_active_work(state, &unregistration.request.project_id))
+        {
+            return Err(invalid(
+                "project unregistration still has active references",
+            ));
+        }
+    }
+    if state.publications.iter().any(|(id, publication)| {
+        matches!(
+            publication.state,
+            UploadState::Collecting | UploadState::Collected
+        ) && !collected.contains(id)
+    }) {
+        return Err(invalid("publication collection has no owned intent"));
     }
     if keys.iter().any(|key| {
         state.receipts.contains_key(*key)
@@ -423,6 +561,81 @@ pub(super) fn validate_publications(
 }
 
 impl RuntimeController {
+    /// Private explicit administration. Freeze the exact input set and remove
+    /// the project pointer atomically before any deletion. A terminal replay
+    /// observes only this intent, never a later registration for the same project.
+    pub fn unregister_project(
+        &mut self,
+        request: &UnregisterProjectRequest,
+    ) -> Result<ProjectUnregistrationReceipt, HostControlError> {
+        request.validate()?;
+        if request.runtime_id != self.state.runtime_id {
+            return Err(invalid("project unregistration runtime differs"));
+        }
+        let publications = if let Some(stored) = self
+            .state
+            .project_unregistrations
+            .get(&request.idempotency_key)
+        {
+            if stored.request != *request {
+                return Err(invalid("project unregistration key conflicts"));
+            }
+            stored.publications.clone()
+        } else {
+            if project_has_active_work(&self.state, &request.project_id)
+                || unregistration_pending(&self.state, &request.project_id)
+            {
+                return Err(invalid(
+                    "project unregistration requires released operations and environments",
+                ));
+            }
+            let publications: Vec<_> = self
+                .state
+                .publications
+                .iter()
+                .filter(|(_, publication)| {
+                    publication.request.project_id == request.project_id
+                        && publication.state == UploadState::Committed
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            let mut next = self.state.clone();
+            next.projects.remove(&request.project_id);
+            for id in &publications {
+                next.publications
+                    .get_mut(id)
+                    .expect("selected publication")
+                    .state = UploadState::Collecting;
+            }
+            next.project_unregistrations.insert(
+                request.idempotency_key.clone(),
+                StoredProjectUnregistration {
+                    request: request.clone(),
+                    publications: publications.clone(),
+                },
+            );
+            // Store validation rejects crossed operation keys and exceeded
+            // receipt/storage bounds before the first object is removed.
+            self.store.save(&next)?;
+            self.state = next;
+            publications
+        };
+        for id in publications {
+            if let Err(error) = self.finish_publication_cleanup(&id) {
+                self.publication_recovery_failures.insert(id, error.clone());
+                return Err(error);
+            }
+            self.publication_recovery_failures.remove(&id);
+        }
+        Ok(ProjectUnregistrationReceipt {
+            contract_version: PUBLICATION_VERSION.to_owned(),
+            kind: ProjectUnregistrationKind::ProjectUnregistered,
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
+            idempotency_key: request.idempotency_key.clone(),
+        })
+    }
+
     /// Commit only after every declared object is durable and the typed input
     /// closure is valid. The existing state replacement publishes the pointer
     /// and its idempotent receipt together; no running environment is edited.
@@ -715,6 +928,9 @@ impl RuntimeController {
         if request.runtime_id != self.state.runtime_id {
             return Err(invalid("publication runtime differs"));
         }
+        if unregistration_pending(&self.state, &request.project_id) {
+            return Err(invalid("project unregistration cleanup is incomplete"));
+        }
         request
             .objects
             .sort_by(|left, right| left.object_id.cmp(&right.object_id));
@@ -876,7 +1092,7 @@ impl RuntimeController {
             &request.project_id,
             &request.publication_id,
         )?;
-        if publication.state == UploadState::Committed {
+        if publication.commit.is_some() {
             return Err(invalid("committed publication cannot be aborted"));
         }
         if publication
@@ -897,7 +1113,7 @@ impl RuntimeController {
             self.store.save(&next)?;
             self.state = next;
         }
-        self.finish_publication_abort(&request.publication_id)?;
+        self.finish_publication_cleanup(&request.publication_id)?;
         self.publication_recovery_failures
             .remove(&request.publication_id);
         Ok(self.state.publications[&request.publication_id].receipt(
@@ -923,11 +1139,14 @@ impl RuntimeController {
             .ok_or_else(|| invalid("publication is unavailable for this scope"))
     }
 
-    fn finish_publication_abort(&mut self, id: &Id) -> Result<(), HostControlError> {
+    fn finish_publication_cleanup(&mut self, id: &Id) -> Result<(), HostControlError> {
         let publication = &self.state.publications[id];
-        if publication.state == UploadState::Aborted {
-            return Ok(());
-        }
+        let terminal = match publication.state {
+            UploadState::Aborted | UploadState::Collected => return Ok(()),
+            UploadState::Aborting => UploadState::Aborted,
+            UploadState::Collecting => UploadState::Collected,
+            _ => return Err(invalid("publication cleanup has no durable intent")),
+        };
         if let Some(directory) = publication_directory(self.store.root(), id, false)? {
             for object in &publication.request.objects {
                 let (partial, complete) = object_paths(&directory, &object.object_id);
@@ -942,7 +1161,7 @@ impl RuntimeController {
         next.publications
             .get_mut(id)
             .expect("publication checked")
-            .state = UploadState::Aborted;
+            .state = terminal;
         self.store.save(&next)?;
         self.state = next;
         Ok(())
@@ -966,8 +1185,10 @@ impl RuntimeController {
     fn recover_publication(&mut self, id: &Id) -> Result<(), HostControlError> {
         let publication = &self.state.publications[id];
         match publication.state {
-            UploadState::Aborted | UploadState::Committed => {}
-            UploadState::Aborting => self.finish_publication_abort(id)?,
+            UploadState::Aborted | UploadState::Committed | UploadState::Collected => {}
+            UploadState::Aborting | UploadState::Collecting => {
+                self.finish_publication_cleanup(id)?
+            }
             UploadState::Staged => {
                 if let Some(directory) = publication_directory(self.store.root(), id, false)? {
                     for object in &publication.request.objects {

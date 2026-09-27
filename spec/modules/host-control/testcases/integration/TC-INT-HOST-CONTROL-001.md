@@ -12,6 +12,9 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_unregister_collects_exact_inputs_and_replay_preserves_new_registration
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_unregister_recovers_exact_cleanup_and_preserves_unexpected_files
+  - crates/spacesuit-core/src/runtime_control/controller.rs::tests::project_unregister_requires_released_environments_and_pending_operations
   - crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::live_codex_authentication_preserves_file_binding_and_source
   - crates/spacesuit-core/src/operations/store.rs::tests::environment_guard_selects_its_own_store_without_ambient_user_state
   - crates/spacesuit-provider-docker/src/environment_build.rs::tests::image_resolution_uses_each_explicit_directory
@@ -34,6 +37,13 @@ checks shared startup, two authenticated connections and the same live process
 after journal reopening. They do not establish live
 Controller launch, process interruption or complete integration acceptance;
 this artifact stays draft.
+
+The I16 private unregister fixtures check three input publication/removal cycles,
+immutable replay after re-registration, failure before intent persistence,
+interrupted exact cleanup and recovery. Live source files, other projects and
+unexpected files remain intact. Active environments/operations prevent unregister;
+terminal history does not. Provider execution, applied-reference release and
+replacement-time input collection still require their separate evidence.
 
 I15 also has a bounded Windows Docker canary for selected live auth: host writes,
 container write-back, read-only denial, snapshot-write refusal, binding identity

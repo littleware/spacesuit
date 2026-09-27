@@ -90,6 +90,13 @@ are neither uploaded nor deleted by object cleanup.
 `project-status` returns safe revision, eligibility and reason metadata.
 `unregister-project` is a separate explicit administration action; it refuses
 references from existing environments/operations and cannot purge them.
+Its private `project-unregistered` receipt contains the contract version,
+runtime/project IDs and original idempotency key. Success follows removal of
+the latest pointer and exact unreferenced stored inputs. The durable request
+freezes those objects before cleanup; interruption resumes that same set.
+An exact replay returns the original receipt and cannot remove a subsequent
+registration. Live host sources and other projects are never cleanup targets.
+An unfinished publication must be committed or explicitly aborted first.
 `adopt-environment` is private migration with exact ownership facts, not a new
 remote import capability. Existing native authority stays in place until commit.
 

@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/src/runtime_control/controller.rs::tests::project_unregister_preserves_pending_mutations_terminal_receipt_capacity
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_unregister_is_private_scoped_idempotent_and_rejects_active_publications
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_auth_delivery_defaults_live_and_retained_copy_stays_copy
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_live_auth_publication_restores_only_the_selected_binding
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c03_runtime_delivery_uses_committed_inputs_after_sources_and_latest_change
@@ -53,6 +55,10 @@ and the private staging portions of C05-C07/C09: durable admission, bounds,
 duplicate chunks, scoped bytes/cleanup, interrupted upload/abort recovery,
 link/reparse rejection, redaction and canonical begin-message validation.
 Staging recovery failures are isolated from unrelated Controller work.
+Private unregister schema/replay checks cover its scoped acknowledgement,
+operation-key conflicts and rejection of incomplete publications. The existing
+Controller executable framing fixture also checks unregister dispatch, restart
+replay and rejection on both public transports. CLI registration remains pending.
 A private normalized-configuration round trip also preserves policy/claims after
 host files are removed, with resolved secret values absent. Live-binding tests
 validate scope and exact declared target/access while preserving Unix, drive and

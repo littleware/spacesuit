@@ -137,7 +137,7 @@ publication into the existing materializer types, independent of later latest
 pointer changes or copied host sources. Restoration preserves scoped auth,
 context/environment identities, empty captures and portable live-source identity;
 staged, crossed, missing inputs and unrelated plans are rejected. Provider
-execution integration, native command wiring and input collection/unregister
+execution integration, native command wiring and replacement-time input collection
 remain pending. Public auth expansion now selects live by default, with explicit
 copy and retained normalized copy grants preserved. Native preparation binds
 only the live auth file; publication stores its binding without credential bytes.
@@ -146,6 +146,15 @@ identity check uses one short-lived network-disabled metadata probe, never a
 resident service. The Windows canary proves propagation, write-back, RO denial,
 copy-write refusal and cleanup; source replacement remained live on this host.
 Runtime-owned delivery, full adoption and physical Mac semantics remain unverified.
+Private explicit unregister now records its exact owned input set and removes
+the latest pointer before cleanup. Restart resumes that set; replay cannot remove
+a later registration. Retained environment/pending-operation and unfinished-upload
+guards prevent implicit purge. Terminal history does not block unregister.
+Three fixture cycles preserve live source bytes, other projects and unexpected
+files. Collected payloads release quota while immutable receipts remain bounded;
+an admitted lifecycle mutation retains its terminal receipt slot. Private admin
+dispatch and public-transport rejection pass. CLI wiring and applied-reference
+release in runtime execution still remain pending.
 Private publication and restoration alone do
 not establish remote launch capability.
 
