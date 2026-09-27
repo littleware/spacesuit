@@ -6,7 +6,7 @@ mod kubeconfig;
 mod prepare;
 mod source;
 
-pub(crate) use compile::runtime_projection_contract;
+pub(crate) use compile::{runtime_projection_contract, runtime_projection_omissions};
 pub(crate) use prepare::runtime_managed_codex_requirements;
 
 pub use compile::{

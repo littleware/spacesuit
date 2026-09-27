@@ -79,6 +79,17 @@ typed; no caller-supplied archive extraction. Stream file bytes in 64 KiB
 chunks. Reject links, reparse points, devices, traversal, duplicate targets,
 unstable reads and cross-project references. Persist only completed objects.
 
+Preserve existing native capture semantics for empty and optional inputs.
+Zero-byte file, environment and context values are declared in the private
+prepared definition and consume no uploaded payload object. They retain the
+same object identity, consumer and target checks. Native tree capture records
+when a successfully read source selects no files; this is distinct from an
+absent source and creates no directory. A missing output is otherwise accepted
+only for an explicitly non-required declaration. Neither representation permits
+empty authentication/opaque secrets or omission of generated configuration.
+Apply the existing per-file and environment limits and UTF-8/no-NUL environment
+validation before commit, including for bytes received through private upload.
+
 Interrupted staging is owned by one publication operation. On recovery remove
 only its unreferenced partial objects. At successful replacement or explicit
 project unregister, collect superseded objects only after journal/environment

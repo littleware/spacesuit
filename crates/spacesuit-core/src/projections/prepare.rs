@@ -290,6 +290,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
     let mut mounts = Vec::new();
     let mut environment = Vec::new();
     let mut files = Vec::new();
+    let mut empty_trees = BTreeSet::new();
     let mut context_injection = Vec::new();
     let mut forwarded_secrets = Vec::new();
     let mut substitution_values = BTreeMap::<String, Zeroizing<String>>::new();
@@ -331,13 +332,19 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
 
     for declaration in declarations {
         match declaration {
-            ProjectionDeclaration::Copied(value) => prepare_copied(
-                &value,
-                &project_root,
-                &runtime_user,
-                &descriptors,
-                &mut files,
-            )?,
+            ProjectionDeclaration::Copied(value) => {
+                if prepare_copied(
+                    &value,
+                    &project_root,
+                    &runtime_user,
+                    &descriptors,
+                    &mut files,
+                )? {
+                    empty_trees.insert(Id::new(text(&value, "id")?).map_err(|_| {
+                        ProjectionError::contract("copied projection identity is invalid")
+                    })?);
+                }
+            }
             ProjectionDeclaration::Kubeconfig {
                 configuration,
                 copied,
@@ -367,14 +374,18 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
             ProjectionDeclaration::Context(value)
                 if value.get("kind").and_then(Value::as_str) != Some("environment") =>
             {
-                prepare_file_context(
+                if prepare_file_context(
                     &value,
                     &project_root,
                     &runtime_user,
                     &descriptors,
                     &mut git_contexts,
                     &mut files,
-                )?;
+                )? {
+                    empty_trees.insert(Id::new(text(&value, "id")?).map_err(|_| {
+                        ProjectionError::contract("context projection identity is invalid")
+                    })?);
+                }
             }
             ProjectionDeclaration::CodexConfiguration(value) => {
                 prepare_codex_configuration(&value, &runtime_user, &descriptors, &mut files)?
@@ -398,6 +409,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
     environment.sort_by(|left, right| left.name.cmp(&right.name));
     files.sort_by(|left, right| left.target_path.cmp(&right.target_path));
     Ok(PreparedProjectionSet {
+        empty_trees,
         mounts,
         environment,
         files,
@@ -974,7 +986,7 @@ fn prepare_copied(
     runtime_user: &str,
     descriptors: &[ProjectionDescriptor],
     files: &mut Vec<ProjectionFile>,
-) -> Result<(), ProjectionError> {
+) -> Result<bool, ProjectionError> {
     let id = text(value, "id")?;
     let source_value = value
         .get("source")
@@ -988,13 +1000,14 @@ fn prepare_copied(
             .unwrap_or(true),
     )?
     else {
-        return Ok(());
+        return Ok(false);
     };
     let target = if let Some(target) = value.get("target") {
         normalize_environment_path(target, runtime_user)?
     } else {
         same_relative_target(source_value, runtime_user)?
     };
+    let first = files.len();
     prepare_file_tree(
         id,
         descriptor_claim(descriptors, id, ProjectionTargetMechanism::Copy, 0)?,
@@ -1004,7 +1017,8 @@ fn prepare_copied(
         &[],
         &[],
         files,
-    )
+    )?;
+    Ok(files.len() == first)
 }
 
 fn prepare_generated(
@@ -1130,8 +1144,9 @@ fn prepare_file_context(
     descriptors: &[ProjectionDescriptor],
     git_contexts: &mut BTreeMap<String, BoundGitContext>,
     files: &mut Vec<ProjectionFile>,
-) -> Result<(), ProjectionError> {
+) -> Result<bool, ProjectionError> {
     let id = text(value, "id")?;
+    let first = files.len();
     if text(value, "kind")?.starts_with("git-") {
         let context = git_contexts.remove(id).ok_or_else(|| {
             ProjectionError::source("a Git-backed context has no exact host resolution")
@@ -1177,7 +1192,7 @@ fn prepare_file_context(
                 files,
             )?;
         }
-        return Ok(());
+        return Ok(files.len() == first);
     }
     let source = resolve_host_path(
         value
@@ -1201,7 +1216,8 @@ fn prepare_file_context(
         &string_array(value, "includes")?,
         &string_array(value, "excludes")?,
         files,
-    )
+    )?;
+    Ok(files.len() == first)
 }
 
 fn prepare_codex_configuration(

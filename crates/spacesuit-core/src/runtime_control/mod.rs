@@ -21,7 +21,9 @@ pub use contract::{
     RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
 };
 pub use controller::{FreshWaitLease, RuntimeController};
-pub use definition::{PreparedProjectDefinition, PreparedRuntimeOutput, PreparedRuntimeProjection};
+pub use definition::{
+    PreparedEmptyInput, PreparedProjectDefinition, PreparedRuntimeOutput, PreparedRuntimeProjection,
+};
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,
     BeginPublicationRequest, CommitPublicationOperation, CommitPublicationRequest,

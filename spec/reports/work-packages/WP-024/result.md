@@ -227,6 +227,42 @@ commit are still pending; this is not a committed-project or live-mount verdict.
 
 ## Required case ledger
 
+T003 empty/optional capture and delivery validation, tested as amendments to
+`13463db`: zero-byte inputs are declared in the private definition without an
+uploaded object or synthetic payload. Exact object/consumer/target closure and
+the existing output-count bound still apply. Native capture records successful
+empty-tree selection; omitted outputs otherwise require the original declaration
+to be explicitly optional. Empty native file/context cloning preserves bytes;
+authentication and secret constructors retain their nonempty requirement.
+The upload schema and nonempty 64 KiB chunk contract are unchanged.
+
+Controller commit now also enforces existing 16 MiB file and 1 MiB environment
+limits, rejects non-UTF-8/NUL environment bytes and restricts generated files to
+their exact targets. Directory-copy/context descendants remain supported.
+Empty-input declaration order does not change an identical publication's revision.
+
+- `cargo test --locked -p spacesuit-core --lib runtime_control::publisher --quiet`:
+  8 passed (1.10 s), including four new tests. They publish actual native empty
+  file/generated/environment/context capture and an empty tree after source
+  removal, reopen committed state, verify no empty payload files were allocated,
+  and prove reordered metadata retains the revision. Negatives cover required
+  omission, wrong consumer/kind, object collisions/unused input, forged empty
+  generated configuration, oversized file/environment manifests and malformed
+  uploaded environment bytes. Invalid upload commits leave the project absent.
+- `cargo test --locked -p spacesuit-core --lib --quiet`: 278 passed (2.72 s).
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract --quiet`:
+  25 passed (1.97 s).
+- `cargo test --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet`:
+  5 passed (0.40 s).
+- Core/provider/CLI all-target/all-feature Clippy with warnings denied passed
+  (40.52 s), as did formatting, diff and focused schema/traces/code-linkage/tasks/
+  front-door checks. Temporary capture and admin fixture directory queries were
+  empty. No Docker image, real credential or installed runtime changed.
+
+This advances C02/C06/C07 and S03/S05; complete case verdicts remain unverified.
+Native command wiring, full delivery integration, live/copy auth and publication
+collection/unregister remain T003 work. No live runtime or user source changed.
+
 T003 prepared-input capture, tested as amendments to `9b9ec9b`: the native
 publisher conversion consumes the existing `PreparedProjectionSet` and selected
 authentication snapshot without reading host files or acquiring credentials.

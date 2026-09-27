@@ -1,4 +1,4 @@
-use std::{env, fs, path::PathBuf};
+use std::{collections::BTreeSet, env, fs, path::PathBuf};
 
 use serde_json::Value;
 
@@ -51,6 +51,36 @@ pub(crate) fn runtime_projection_contract(
 ) -> Result<(Vec<ProjectionDescriptor>, Vec<TargetClaim>), ProjectionError> {
     let derived = derive(configuration)?;
     Ok((derived.descriptors, derived.target_claims))
+}
+
+/// Omission is determined by the same validated declarations as native
+/// capture. Only an explicitly non-required source can be absent.
+pub(crate) fn runtime_projection_omissions(
+    configuration: &ConfigurationDocument,
+) -> Result<(BTreeSet<String>, BTreeSet<String>), ProjectionError> {
+    let mut optional = BTreeSet::new();
+    let mut trees = BTreeSet::new();
+    for declaration in derive(configuration)?.declarations {
+        match &declaration {
+            ProjectionDeclaration::Copied(value) => {
+                trees.insert(text(value, "id")?.to_owned());
+            }
+            ProjectionDeclaration::Context(value) if text(value, "kind")? != "environment" => {
+                trees.insert(text(value, "id")?.to_owned());
+            }
+            _ => {}
+        }
+        let value = match declaration {
+            ProjectionDeclaration::Copied(value)
+            | ProjectionDeclaration::Mount { value, .. }
+            | ProjectionDeclaration::Environment(value) => value,
+            _ => continue,
+        };
+        if value.get("required").and_then(Value::as_bool) == Some(false) {
+            optional.insert(text(&value, "id")?.to_owned());
+        }
+    }
+    Ok((optional, trees))
 }
 
 /// Compile enabled projection intent only when the plan binds the exact

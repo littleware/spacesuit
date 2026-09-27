@@ -689,6 +689,9 @@ impl fmt::Debug for BoundGitContext {
 }
 
 pub struct PreparedProjectionSet {
+    /// Successful tree capture with no selected files. This is not a missing
+    /// source and requires no materialization, matching native delivery.
+    pub empty_trees: std::collections::BTreeSet<Id>,
     pub mounts: Vec<ProjectionMount>,
     pub environment: Vec<ProjectionEnvironment>,
     pub files: Vec<ProjectionFile>,
@@ -702,6 +705,7 @@ impl fmt::Debug for PreparedProjectionSet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PreparedProjectionSet")
+            .field("empty_trees", &self.empty_trees)
             .field("mounts", &self.mounts)
             .field("environment", &self.environment)
             .field("files", &self.files)
@@ -920,6 +924,11 @@ impl SecretBytes {
     }
 
     pub fn try_clone(&self) -> Result<Self, ProjectionError> {
+        // Native file/context capture permits an empty regular file. Preserve
+        // that already-captured value; secret/auth constructors still reject it.
+        if self.is_empty() {
+            return Ok(Self::from_zeroizing(Zeroizing::new(Vec::new())));
+        }
         self.expose(|bytes| Self::new(bytes.to_vec()))
     }
 }

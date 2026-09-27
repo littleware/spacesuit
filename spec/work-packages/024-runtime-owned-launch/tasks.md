@@ -127,8 +127,12 @@ Conversion of native prepared inputs now produces a validated private definition
 and bounded upload chunks without reopening host sources. It retains exact live
 bindings, separate credential consumers and context delivery, and regenerates
 managed Codex policy from the retained configuration. Synthetic capture/upload/
-commit/reopen and interrupted-upload retry checks pass. Optional/empty inputs,
-remaining delivery validation, native command wiring, input collection/unregister
+commit/reopen and interrupted-upload retry checks pass. Empty files, environment
+values and context remain explicit zero-byte inputs in the private definition;
+successfully captured empty trees and explicitly optional absence are retained
+without weakening required-source checks. Existing per-file/environment limits,
+generated-file targets and environment text validity are checked before commit.
+Remaining delivery integration, native command wiring, input collection/unregister
 and live/copy delivery remain pending. Private publication and capture alone do
 not establish remote launch capability.
 

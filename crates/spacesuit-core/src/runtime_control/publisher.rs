@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     BeginPublicationOperation, BeginPublicationRequest, CommitPublicationOperation,
-    CommitPublicationRequest, PreparedProjectDefinition, PreparedRuntimeOutput,
+    CommitPublicationRequest, PreparedEmptyInput, PreparedProjectDefinition, PreparedRuntimeOutput,
     PreparedRuntimeProjection, PublicationChunk, PublicationMode, PublicationObject,
     PublicationObjectKind, PublicationOutcome, PublicationReceipt, RuntimeControllerQuota,
     WritePublicationOperation,
@@ -61,10 +61,12 @@ impl PreparedProjectPublication {
                             projection_id: Id::new(descriptor.id())?,
                             mechanism: descriptor.mechanism(),
                             outputs: Vec::new(),
+                            empty_tree: false,
                         })
                     })
                     .collect::<Result<_, HostControlError>>()?,
                 live_bindings: Vec::new(),
+                empty_inputs: Vec::new(),
             },
             objects: BTreeMap::new(),
         };
@@ -76,6 +78,7 @@ impl PreparedProjectPublication {
                 .and_then(|claim| Id::new(&claim.claim_id))
         };
         let PreparedProjectionSet {
+            empty_trees,
             mounts,
             environment,
             files,
@@ -84,6 +87,15 @@ impl PreparedProjectPublication {
             authentication: intent,
             managed_codex_requirements,
         } = projections;
+        for tree in empty_trees {
+            captured
+                .definition
+                .projections
+                .iter_mut()
+                .find(|projection| projection.projection_id == tree)
+                .ok_or_else(|| invalid("captured empty tree is not configured"))?
+                .empty_tree = true;
+        }
         if let Some(intent) = intent {
             let snapshot = authentication
                 .as_ref()
@@ -390,6 +402,27 @@ impl PreparedProjectPublication {
         consumer: &str,
         content: SecretBytes,
     ) -> Result<(), HostControlError> {
+        if self
+            .definition
+            .empty_inputs
+            .iter()
+            .any(|empty| empty.object_id == id)
+            || self.objects.contains_key(&id)
+        {
+            return Err(invalid("captured publication repeats an object identity"));
+        }
+        if content.is_empty() && kind != PublicationObjectKind::Definition {
+            self.definition.empty_inputs.push(PreparedEmptyInput {
+                object_id: id,
+                consumer: Id::new(consumer)?,
+                kind: if kind == PublicationObjectKind::Credential {
+                    RuntimeInputKind::Credential
+                } else {
+                    RuntimeInputKind::Copied
+                },
+            });
+            return Ok(());
+        }
         let object = PublicationObject {
             object_id: id.clone(),
             kind,
@@ -398,9 +431,7 @@ impl PreparedProjectPublication {
             digest: (kind != PublicationObjectKind::Credential)
                 .then(|| content.expose(Digest::of_bytes)),
         };
-        if self.objects.insert(id, (object, content)).is_some() {
-            return Err(invalid("captured publication repeats an object identity"));
-        }
+        self.objects.insert(id, (object, content));
         Ok(())
     }
 
@@ -810,5 +841,305 @@ mod tests {
             publish(&captured, &mut controller, "captured").definition_revision,
             Some(1)
         );
+    }
+
+    fn empty_fixture() -> (TestDirectory, ConfigurationDocument, PreparedProjectionSet) {
+        let directory = TestDirectory::new();
+        fs::write(directory.path().join("empty-file"), b"").unwrap();
+        fs::write(directory.path().join("EMPTY.md"), b"").unwrap();
+        fs::create_dir(directory.path().join("empty-tree")).unwrap();
+        let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+            "schema_version": "1", "project": { "name": "capture-test" },
+            "workspace": { "mode": "local-only" },
+            "seed": {
+                "files": [
+                    {"source": "empty-file", "target": "/workspace/empty-file"},
+                    {"source": "empty-tree", "target": "/workspace/empty-tree"},
+                    {"source": "missing", "target": "/workspace/optional", "required": false}
+                ],
+                "generate": [{"target": "/workspace/empty-generated", "content": ""}]
+            },
+            "environment": {"values": {"EMPTY": ""}},
+            "mounts": {
+                "read_only": [{"source": "missing-ro", "target": "/workspace/optional-ro", "required": false}],
+                "read_write": [{"source": "missing-rw", "target": "/workspace/optional-rw", "required": false}]
+            },
+            "spacesuit_context": {"injection": {"files": ["EMPTY.md"]}}
+        })).unwrap()).unwrap();
+        let prepared = prepare(&configuration, directory.path());
+        (directory, configuration, prepared)
+    }
+
+    // TC-CON-HOST-CONTROL-003 C02/C06/C07: empty content and optional absence
+    // survive native capture/publication without inventing bytes or host reads.
+    #[test]
+    fn c02_empty_files_values_context_and_trees_publish_without_payload_objects() {
+        let (directory, configuration, prepared) = empty_fixture();
+        assert_eq!(prepared.empty_trees.len(), 1);
+        for file in prepared.files.iter().filter(|file| file.content_len() == 0) {
+            assert!(file.try_clone_content().unwrap().is_empty());
+        }
+        assert!(
+            prepared.context_injection[0]
+                .try_clone_content()
+                .unwrap()
+                .is_empty()
+        );
+        fs::remove_file(directory.path().join("empty-file")).unwrap();
+        fs::remove_file(directory.path().join("EMPTY.md")).unwrap();
+        fs::remove_dir(directory.path().join("empty-tree")).unwrap();
+        let mut captured = capture(&configuration, prepared);
+        assert_eq!(captured.definition.empty_inputs.len(), 4);
+        assert!(captured.definition.live_bindings.is_empty());
+        assert!(
+            captured
+                .objects
+                .values()
+                .all(|(object, bytes)| object.byte_length > 0 && !bytes.is_empty())
+        );
+        assert!(
+            captured
+                .definition
+                .empty_inputs
+                .iter()
+                .all(|empty| !captured.objects.contains_key(&empty.object_id))
+        );
+        let store = directory.path().join("controller");
+        let mut controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let receipt = publish(&captured, &mut controller, "empty-first");
+        assert_eq!(receipt.definition_revision, Some(1));
+        let input_directory = store
+            .join("publication-inputs")
+            .join(&Digest::of_text(receipt.publication_id.as_str()).as_str()[7..]);
+        assert_eq!(
+            fs::read_dir(input_directory).unwrap().count(),
+            captured.objects.len()
+        );
+        // Empty input order has no meaning; preserve identical-publication semantics.
+        captured.definition.empty_inputs.reverse();
+        let definition = serde_json::to_vec(&captured.definition).unwrap();
+        captured.objects.remove(&Id::new("definition").unwrap());
+        captured
+            .object(
+                Id::new("definition").unwrap(),
+                PublicationObjectKind::Definition,
+                "controller",
+                SecretBytes::new(definition).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            publish(&captured, &mut controller, "empty-reordered").definition_revision,
+            Some(1)
+        );
+        drop(controller);
+        let controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let retained = controller
+            .load_published_project_definition(
+                &Id::new("runtime").unwrap(),
+                &Id::new("capture-test").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(retained.empty_inputs.len(), 4);
+        assert_eq!(
+            retained
+                .projections
+                .iter()
+                .filter(|projection| projection.empty_tree)
+                .count(),
+            1
+        );
+    }
+
+    // TC-CON-HOST-CONTROL-003 C07 and TC-SEC-HOST-CONTROL-001 S03/S05:
+    // optional absence cannot remove a required declaration, and inline empty
+    // objects obey the same exact closure, kind and consumer scope as uploads.
+    #[test]
+    fn c07_empty_inputs_do_not_weaken_required_capture_or_object_scope() {
+        let (_directory, configuration, prepared) = empty_fixture();
+        let captured = capture(&configuration, prepared);
+        let manifest = captured
+            .begin_request(Id::new("begin").unwrap(), None)
+            .unwrap();
+        let validate = |definition: &PreparedProjectDefinition| {
+            definition.validate(
+                &manifest.runtime_id,
+                &manifest.project_id,
+                &manifest.objects,
+            )
+        };
+        for mutation in 0..6 {
+            let mut definition = captured.definition.clone();
+            match mutation {
+                0 => definition.empty_inputs[0].consumer = Id::new("another-consumer").unwrap(),
+                1 => definition.empty_inputs[0].kind = RuntimeInputKind::LiveBinding,
+                2 => definition.empty_inputs[0].object_id = Id::new("definition").unwrap(),
+                3 => definition.empty_inputs.push(PreparedEmptyInput {
+                    object_id: Id::new("unused").unwrap(),
+                    consumer: Id::new("workspace").unwrap(),
+                    kind: RuntimeInputKind::Copied,
+                }),
+                4 => {
+                    let group = definition
+                        .projections
+                        .iter_mut()
+                        .find(|p| p.projection_id.as_str() == "codex-configuration")
+                        .unwrap();
+                    group.outputs.clear();
+                    group.empty_tree = true;
+                }
+                5 => {
+                    let mut value = serde_json::to_value(&definition.configuration).unwrap();
+                    value["capabilities"]["hostInputs"]["copied"]["items"][2]["required"] =
+                        json!(true);
+                    definition.configuration = serde_json::from_value(value).unwrap();
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                validate(&definition).is_err(),
+                "mutation {mutation} must fail"
+            );
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-003 C06/C07: publication retains stricter native
+    // delivery limits and exact targets for generated files.
+    #[test]
+    fn c06_publication_enforces_native_delivery_sizes_and_generated_targets() {
+        let directory = TestDirectory::new();
+        fs::write(directory.path().join("canary"), b"canary").unwrap();
+        fs::create_dir(directory.path().join("live")).unwrap();
+        let configuration = configuration();
+        let captured = capture(&configuration, prepare(&configuration, directory.path()));
+        for environment in [false, true] {
+            let mut definition = captured.definition.clone();
+            let output = definition
+                .projections
+                .iter_mut()
+                .flat_map(|group| &mut group.outputs)
+                .find(|output| {
+                    if environment {
+                        matches!(output, PreparedRuntimeOutput::Environment { .. })
+                    } else {
+                        matches!(output, PreparedRuntimeOutput::File { .. })
+                    }
+                })
+                .unwrap();
+            let (PreparedRuntimeOutput::Environment { reference, .. }
+            | PreparedRuntimeOutput::File { reference, .. }) = output
+            else {
+                unreachable!()
+            };
+            reference.kind = RuntimeInputKind::Copied;
+            let mut manifest = captured
+                .begin_request(Id::new("bounds").unwrap(), None)
+                .unwrap();
+            let object = manifest
+                .objects
+                .iter_mut()
+                .find(|object| object.object_id == reference.object_id)
+                .unwrap();
+            object.kind = PublicationObjectKind::Input;
+            object.digest = Some(Digest::of_text("bounded-fixture"));
+            object.byte_length = if environment {
+                1024 * 1024 + 1
+            } else {
+                16 * 1024 * 1024 + 1
+            };
+            manifest.declared_bytes = manifest
+                .objects
+                .iter()
+                .map(|object| object.byte_length)
+                .sum();
+            assert!(manifest.validate().is_ok());
+            assert!(
+                definition
+                    .validate(
+                        &manifest.runtime_id,
+                        &manifest.project_id,
+                        &manifest.objects
+                    )
+                    .is_err()
+            );
+        }
+        let mut definition = captured.definition.clone();
+        let group = definition
+            .projections
+            .iter_mut()
+            .find(|group| group.projection_id.as_str() == "codex-configuration")
+            .unwrap();
+        let PreparedRuntimeOutput::File { target, .. } = &mut group.outputs[0] else {
+            unreachable!()
+        };
+        target.push_str("/not-the-config-file");
+        let manifest = captured
+            .begin_request(Id::new("target").unwrap(), None)
+            .unwrap();
+        assert!(
+            definition
+                .validate(
+                    &manifest.runtime_id,
+                    &manifest.project_id,
+                    &manifest.objects
+                )
+                .is_err()
+        );
+    }
+
+    // TC-CON-HOST-CONTROL-003 C07: private uploaded bytes must also satisfy
+    // the native UTF-8/no-NUL environment boundary before publication commits.
+    #[test]
+    fn c07_invalid_environment_bytes_cannot_commit_a_definition() {
+        let directory = TestDirectory::new();
+        fs::write(directory.path().join("canary"), b"canary").unwrap();
+        fs::create_dir(directory.path().join("live")).unwrap();
+        let configuration = configuration();
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            Id::new("runtime").unwrap(),
+            quota(),
+        )
+        .unwrap();
+        for (index, byte) in [0, 0xff].into_iter().enumerate() {
+            let mut captured = capture(&configuration, prepare(&configuration, directory.path()));
+            let reference = captured
+                .definition
+                .projections
+                .iter()
+                .flat_map(|group| &group.outputs)
+                .find_map(|output| match output {
+                    PreparedRuntimeOutput::Environment { reference, .. } => Some(reference),
+                    _ => None,
+                })
+                .unwrap();
+            let (object, bytes) = captured.objects.get_mut(&reference.object_id).unwrap();
+            object.byte_length = 1;
+            *bytes = SecretBytes::new(vec![byte]).unwrap();
+            let staged = controller
+                .begin_project_publication(
+                    captured
+                        .begin_request(Id::new(format!("begin-{index}")).unwrap(), None)
+                        .unwrap(),
+                )
+                .unwrap();
+            captured
+                .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+                .unwrap();
+            let request = captured
+                .commit_request(
+                    &staged,
+                    Id::new(format!("commit-{index}")).unwrap(),
+                    None,
+                    PublicationMode::PublishLatest,
+                )
+                .unwrap();
+            assert!(controller.commit_project_publication(&request).is_err());
+            assert_eq!(
+                controller.published_project_revision(&Id::new("capture-test").unwrap()),
+                None
+            );
+        }
     }
 }

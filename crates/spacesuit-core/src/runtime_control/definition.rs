@@ -10,8 +10,9 @@ use crate::{
     environment::Platform,
     host_control::{HostControlError, Id},
     projections::{
-        ProjectionTargetMechanism, RuntimeInputKind, RuntimeInputReference, RuntimeLiveBinding,
-        SourceVersion, runtime_projection_contract,
+        ProjectionSourceKind, ProjectionTargetMechanism, RuntimeInputKind, RuntimeInputReference,
+        RuntimeLiveBinding, SourceVersion, runtime_projection_contract,
+        runtime_projection_omissions,
     },
 };
 
@@ -30,6 +31,18 @@ pub struct PreparedProjectDefinition {
     pub project_quota: RuntimeControllerQuota,
     pub projections: Vec<PreparedRuntimeProjection>,
     pub live_bindings: Vec<RuntimeLiveBinding>,
+    /// Zero-byte inputs live entirely in this private definition. No upload,
+    /// file allocation or synthetic nonempty payload is needed for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty_inputs: Vec<PreparedEmptyInput>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreparedEmptyInput {
+    pub object_id: Id,
+    pub consumer: Id,
+    pub kind: RuntimeInputKind,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -38,6 +51,10 @@ pub struct PreparedRuntimeProjection {
     pub projection_id: Id,
     pub mechanism: ProjectionTargetMechanism,
     pub outputs: Vec<PreparedRuntimeOutput>,
+    /// A successful native tree capture selected no files. It creates no
+    /// directory, preserving the existing materializer's behavior.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty_tree: bool,
 }
 
 /// Files preserve the concrete descendant selected by directory capture.
@@ -104,11 +121,37 @@ impl PreparedProjectDefinition {
             .map_err(|_| invalid("prepared projection contract is invalid"))?;
         compile_target_claims(&claims, &[])
             .map_err(|_| invalid("prepared projection targets conflict"))?;
-        if self.projections.len() != descriptors.len() || self.live_bindings.len() > 4096 {
+        let (optional, trees) = runtime_projection_omissions(&document)
+            .map_err(|_| invalid("prepared projection omissions are invalid"))?;
+        if self.projections.len() != descriptors.len()
+            || self.live_bindings.len() > 4096
+            || self.empty_inputs.len() > 4096
+        {
             return Err(invalid(
                 "prepared projections are incomplete or exceed their bounds",
             ));
         }
+        let mut all_objects = objects.to_vec();
+        let mut object_ids: BTreeSet<_> = objects.iter().map(|object| &object.object_id).collect();
+        for empty in &self.empty_inputs {
+            Id::new(empty.object_id.as_str())?;
+            Id::new(empty.consumer.as_str())?;
+            if !object_ids.insert(&empty.object_id) || empty.kind == RuntimeInputKind::LiveBinding {
+                return Err(invalid("prepared empty input identity or kind is invalid"));
+            }
+            all_objects.push(PublicationObject {
+                object_id: empty.object_id.clone(),
+                consumer: empty.consumer.clone(),
+                kind: if empty.kind == RuntimeInputKind::Credential {
+                    PublicationObjectKind::Credential
+                } else {
+                    PublicationObjectKind::Input
+                },
+                byte_length: 0,
+                digest: (empty.kind == RuntimeInputKind::Copied).then(|| Digest::of_bytes(&[])),
+            });
+        }
+        let objects = all_objects.as_slice();
         let mut seen_projections = BTreeSet::new();
         let mut used_objects = BTreeSet::new();
         let mut used_bindings = BTreeSet::new();
@@ -123,10 +166,24 @@ impl PreparedProjectDefinition {
                         && descriptor.mechanism() == projection.mechanism
                 })
                 .ok_or_else(|| invalid("prepared projection is not configured"))?;
-            if !seen_projections.insert(index) || projection.outputs.is_empty() {
-                return Err(invalid(
-                    "prepared projection is repeated or has no captured output",
-                ));
+            if !seen_projections.insert(index) {
+                return Err(invalid("prepared projection is repeated"));
+            }
+            if projection.empty_tree {
+                if !projection.outputs.is_empty()
+                    || !trees.contains(projection.projection_id.as_str())
+                {
+                    return Err(invalid(
+                        "prepared empty tree differs from configured capture",
+                    ));
+                }
+                continue;
+            }
+            if projection.outputs.is_empty() {
+                if !optional.contains(projection.projection_id.as_str()) {
+                    return Err(invalid("required projection has no captured output"));
+                }
+                continue;
             }
             let descriptor = &descriptors[index];
             let mut covered_claims = BTreeSet::new();
@@ -154,7 +211,13 @@ impl PreparedProjectDefinition {
                         {
                             return Err(invalid("prepared context metadata is invalid"));
                         }
-                        require_object(objects, object_id, "workspace", RuntimeInputKind::Copied)?;
+                        require_object(
+                            objects,
+                            object_id,
+                            "workspace",
+                            RuntimeInputKind::Copied,
+                            16 * 1024 * 1024,
+                        )?;
                         if !used_objects.insert(object_id) {
                             return Err(invalid("prepared object has multiple deliveries"));
                         }
@@ -238,6 +301,8 @@ impl PreparedProjectDefinition {
                             || !safe_target(target)
                             || !(target == &claim.normalized_target
                                 || (!secret
+                                    && (projection.mechanism == ProjectionTargetMechanism::Copy
+                                        || descriptor.source() == ProjectionSourceKind::Context)
                                     && target
                                         .strip_prefix(&claim.normalized_target)
                                         .is_some_and(|tail| tail.starts_with('/'))))
@@ -272,10 +337,27 @@ impl PreparedProjectDefinition {
                     }
                     PreparedRuntimeOutput::Context { .. } => unreachable!(),
                 }
-                if secret && reference.kind != RuntimeInputKind::Credential {
+                if secret
+                    && (reference.kind != RuntimeInputKind::Credential
+                        || self
+                            .empty_inputs
+                            .iter()
+                            .any(|empty| empty.object_id == reference.object_id))
+                {
                     return Err(invalid("prepared secret is not a credential object"));
                 }
-                require_object(objects, &reference.object_id, consumer, reference.kind)?;
+                let maximum = if matches!(output, PreparedRuntimeOutput::Environment { .. }) {
+                    1024 * 1024
+                } else {
+                    16 * 1024 * 1024
+                };
+                require_object(
+                    objects,
+                    &reference.object_id,
+                    consumer,
+                    reference.kind,
+                    maximum,
+                )?;
                 if !used_objects.insert(&reference.object_id) {
                     return Err(invalid("prepared object has multiple deliveries"));
                 }
@@ -312,6 +394,7 @@ fn require_object(
     id: &Id,
     consumer: &str,
     kind: RuntimeInputKind,
+    maximum: u64,
 ) -> Result<(), HostControlError> {
     Id::new(id.as_str())?;
     let expected = match kind {
@@ -322,11 +405,16 @@ fn require_object(
         }
     };
     if objects.iter().any(|object| {
-        &object.object_id == id && object.consumer.as_str() == consumer && object.kind == expected
+        &object.object_id == id
+            && object.consumer.as_str() == consumer
+            && object.kind == expected
+            && object.byte_length <= maximum
     }) {
         Ok(())
     } else {
-        Err(invalid("prepared object is missing or its scope differs"))
+        Err(invalid(
+            "prepared object is missing, oversized or its scope differs",
+        ))
     }
 }
 

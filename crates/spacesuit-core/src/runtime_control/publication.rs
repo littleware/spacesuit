@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    PreparedProjectDefinition, RuntimeController,
+    PreparedProjectDefinition, PreparedRuntimeOutput, RuntimeController,
     store::{DurableControllerState, ensure_directory, is_link_or_reparse, sync_directory},
 };
 
@@ -609,6 +609,36 @@ impl RuntimeController {
             &publication.request.project_id,
             &publication.request.objects,
         )?;
+        for output in definition
+            .projections
+            .iter()
+            .flat_map(|projection| &projection.outputs)
+        {
+            let PreparedRuntimeOutput::Environment { reference, .. } = output else {
+                continue;
+            };
+            if definition
+                .empty_inputs
+                .iter()
+                .any(|empty| empty.object_id == reference.object_id)
+            {
+                continue;
+            }
+            let object = publication
+                .request
+                .objects
+                .iter()
+                .find(|object| object.object_id == reference.object_id)
+                .expect("validated complete input closure");
+            let mut file = completed_object(&directory, object)?;
+            // Definition validation already applied the existing 1 MiB limit.
+            let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
+            file.read_exact(&mut bytes)
+                .map_err(|error| io("environment input read", &error))?;
+            if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+                return Err(invalid("prepared environment input is not valid text"));
+            }
+        }
         Ok(definition)
     }
 
@@ -1077,8 +1107,13 @@ fn equivalent_definition(
             }
             projections.sort_by_cached_key(serde_json::Value::to_string);
         }
-        if let Some(bindings) = value["liveBindings"].as_array_mut() {
-            bindings.sort_by_cached_key(serde_json::Value::to_string);
+        for field in ["liveBindings", "emptyInputs"] {
+            if let Some(bindings) = value
+                .get_mut(field)
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                bindings.sort_by_cached_key(serde_json::Value::to_string);
+            }
         }
         Ok(value)
     }

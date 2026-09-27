@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c02_empty_files_values_context_and_trees_publish_without_payload_objects
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_empty_inputs_do_not_weaken_required_capture_or_object_scope
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c06_publication_enforces_native_delivery_sizes_and_generated_targets
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_invalid_environment_bytes_cannot_commit_a_definition
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c02_native_capture_publishes_exact_bytes_without_rereading_sources
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c05_capture_retry_preserves_bytes_and_rejects_crossed_receipt_before_upload
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_incomplete_native_capture_cannot_become_a_publication
@@ -53,8 +57,11 @@ Core definition closure/commit/CAS and private framed dispatch have partial
 evidence in the WP-024 result. Publisher tests now convert actual native
 preparation into committed inputs after copied sources are removed, preserve
 credential consumers and live bindings, and retry an interrupted upload.
-Native command integration, optional/empty inputs, remaining delivery validation,
-live transport authorization/delivery and auth-mode/adoption assertions remain
+Empty/optional captures now have publication/reopen evidence, including exact
+empty-input closure and required-source negatives. File/environment limits,
+generated targets and malformed environment payloads are checked before commit.
+Native command integration, remaining delivery integration, live transport
+authorization/delivery and auth-mode/adoption assertions remain
 pending; these cases are not complete.
 The linked core facade tests cover C08's shared journal boundary during T002
 extraction; C01/C08 as a whole and the remaining cases remain unverified.
