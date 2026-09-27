@@ -306,6 +306,108 @@ impl Fixture {
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
+
+    fn publish(
+        &self,
+        captured: &spacesuit_core::runtime_control::PreparedProjectPublication,
+    ) -> spacesuit_core::runtime_control::PublicationReceipt {
+        use spacesuit_core::runtime_control::{PublicationMode, PublicationReceipt};
+        let project = captured.definition().project_id.as_str();
+        let staged: PublicationReceipt = self.admin(
+            &captured
+                .begin_request(Id::new(format!("begin-{project}")).unwrap(), None)
+                .unwrap(),
+        );
+        captured
+            .write_chunks(&staged, |chunk| Ok(self.admin(&chunk)))
+            .unwrap();
+        self.admin(
+            &captured
+                .commit_request(
+                    &staged,
+                    Id::new(format!("publish-{project}")).unwrap(),
+                    None,
+                    PublicationMode::PublishLatest,
+                )
+                .unwrap(),
+        )
+    }
+
+    fn launch_ready(
+        &self,
+        project: &str,
+        revision: u64,
+        key: &str,
+    ) -> spacesuit_provider_docker::DockerResourceSet {
+        use spacesuit_core::runtime_control::RuntimeLaunchStage;
+        use spacesuit_provider_docker::DockerControllerAdminResponse;
+        let DockerControllerAdminResponse::RuntimeLaunch { receipt: admitted } = self.admin(&json!({"kind":"launch-runtime", "request":{
+            "contractVersion":"5.0.0", "operation":"create-runtime-environment", "runtimeId":self.installation_id,
+            "projectId":project, "definitionRevision":revision, "idempotencyKey":key
+        }})) else { panic!("expected launch admission") };
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+        loop {
+            let DockerControllerAdminResponse::RuntimeLaunch { receipt } = self.admin(&json!({"kind":"runtime-launch-status", "request":{
+                "contractVersion":"5.0.0", "operation":"observe-operation", "runtimeId":self.installation_id,
+                "projectId":project, "operationId":admitted.operation_id,"idempotencyKey":format!("observe-{key}")
+            }})) else { panic!("expected launch status") };
+            receipt.validate_for_session(false).unwrap();
+            assert!(
+                receipt.reason.is_none(),
+                "launch failed: {:?}",
+                receipt.reason
+            );
+            if receipt.stage == RuntimeLaunchStage::Completed {
+                return serde_json::from_value(self.backend_state()["environments"][receipt.environment_id.as_str()]["resources"].clone()).unwrap();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "launch did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn app_requests(
+        &self,
+        resources: &spacesuit_provider_docker::DockerResourceSet,
+        requests: &[(&str, serde_json::Value)],
+    ) -> Vec<serde_json::Value> {
+        use spacesuit_core::backend::{Provider, ProviderRequest};
+        use spacesuit_provider_docker::{
+            AppServerRequest, DockerEnvironmentReadinessRegistration, DockerFoundationRequest,
+            DockerFoundationResponse, app_server_requests,
+        };
+        let readiness: DockerEnvironmentReadinessRegistration = serde_json::from_value(
+            self.backend_state()["environments"][resources.environment_id.as_str()]["readiness"]
+                .clone(),
+        )
+        .unwrap();
+        let mut provider = DockerFoundationProvider::new(
+            DockerTarget::new(DockerProduct::DockerDesktop, &self.docker_context).unwrap(),
+        );
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("fixture-inspect").unwrap(),
+                idempotency_key: Id::new("fixture-inspect-key").unwrap(),
+                intent_digest: Digest::of_text("fixture-inspect"),
+                payload: DockerFoundationRequest::InspectAppServer(
+                    AppServerRequest::new(
+                        resources.clone(),
+                        readiness.app_server_instance_id,
+                        readiness.app_server_process_generation,
+                        readiness.app_server_runtime_digest,
+                    )
+                    .unwrap(),
+                ),
+            })
+            .unwrap();
+        let DockerFoundationResponse::AppServer(process) = response.payload else {
+            panic!("expected app-server")
+        };
+        assert!(process.running);
+        app_server_requests(&mut provider, resources, &process, requests).unwrap()
+    }
 }
 
 fn assert_success(result: &SupervisedProcessOutcome) {
@@ -566,6 +668,160 @@ enum RemovalState {
     Running,
     Stopped,
     Absent,
+}
+
+// TC-INT-HOST-CONTROL-001 I06/I08: same-project and cross-project launches
+// isolate writable state, and selected deletion preserves the other environments.
+#[test]
+#[ignore = "requires a fresh socket-mounted task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_independent_environments_preserve_unselected_work() {
+    use spacesuit_core::{
+        environment::Platform,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+        runtime_control::{PreparedProjectPublication, RuntimeControllerQuota},
+    };
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let root = std::path::Path::new(&fixture.engine_canary_source)
+        .parent()
+        .unwrap();
+    let projects = [
+        fixture.installation_id.clone(),
+        format!("{}-other", fixture.installation_id),
+    ];
+    let mut environments = Vec::new();
+    for (index, project) in projects.iter().enumerate() {
+        let configuration = ConfigurationDocument::from_yaml_bytes(
+            &serde_json::to_vec(&json!({
+                "schema_version":"1", "project":{"name":project}, "workspace":{"mode":"local-only"},
+                "storage":{"workspace":"volume", "codex_home":"volume"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let prepared = prepare_projection_set(
+            compile_recorded_projection_manifest(
+                &configuration,
+                Digest::of_text("fixture-plan"),
+                configuration.configuration_digest(),
+            )
+            .unwrap(),
+            root,
+        )
+        .unwrap();
+        let captured = PreparedProjectPublication::capture(
+            Id::new(&fixture.installation_id).unwrap(),
+            &configuration,
+            fixture.base_image.clone(),
+            Platform::LinuxAmd64,
+            RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            },
+            &prepared,
+            None,
+        )
+        .unwrap();
+        let published = fixture.publish(&captured);
+        for number in 0..if index == 0 { 2 } else { 1 } {
+            environments.push(fixture.launch_ready(
+                project,
+                published.definition_revision.unwrap(),
+                &format!("create-{index}-{number}"),
+            ));
+        }
+    }
+    let mut threads = Vec::new();
+    for (index, resources) in environments.iter().enumerate() {
+        assert!(!resources.has_live_codex_authentication());
+        assert!(resources.projection_mounts.is_empty());
+        for other in &environments[..index] {
+            assert_ne!(resources.environment_id, other.environment_id);
+            assert_ne!(
+                resources.container_ownership.resource_id,
+                other.container_ownership.resource_id
+            );
+            assert_ne!(resources.volume_name, other.volume_name);
+            assert_ne!(
+                resources.codex_session_volume_name,
+                other.codex_session_volume_name
+            );
+        }
+        for path in ["/workspace/isolated", "/home/developer/.codex/isolated"] {
+            assert_success(&fixture.docker(
+                &[
+                    "exec",
+                    "-i",
+                    "--user",
+                    resources.runtime_user.as_str(),
+                    resources.container_ownership.resource_id.as_str(),
+                    "tee",
+                    path,
+                ],
+                Some(format!("environment-{index}").into_bytes()),
+            ));
+        }
+        let started = fixture.app_requests(resources, &[("thread/start", json!({"cwd":"/workspace","approvalPolicy":"never","permissions":":danger-full-access","ephemeral":false}))]);
+        let thread = started[0]["thread"]["id"]
+            .as_str()
+            .expect("thread identity")
+            .to_owned();
+        assert!(!threads.contains(&thread));
+        threads.push(thread);
+    }
+    fixture.restart_controller();
+    for (index, resources) in environments.iter().enumerate() {
+        for path in ["/workspace/isolated", "/home/developer/.codex/isolated"] {
+            let read = fixture.docker(
+                &[
+                    "exec",
+                    resources.container_ownership.resource_id.as_str(),
+                    "cat",
+                    path,
+                ],
+                None,
+            );
+            assert_success(&read);
+            assert_eq!(read.stdout, format!("environment-{index}").as_bytes());
+        }
+        let read = fixture.app_requests(
+            resources,
+            &[(
+                "thread/read",
+                json!({"threadId":threads[index],"includeTurns":false}),
+            )],
+        );
+        assert_eq!(read[0]["thread"]["id"], threads[index]);
+    }
+    for (index, resources) in environments.iter().enumerate() {
+        verify_controller_deletion(&fixture, resources, RemovalState::Running);
+        for (other_index, other) in environments.iter().enumerate().skip(index + 1) {
+            for path in ["/workspace/isolated", "/home/developer/.codex/isolated"] {
+                let read = fixture.docker(
+                    &[
+                        "exec",
+                        other.container_ownership.resource_id.as_str(),
+                        "cat",
+                        path,
+                    ],
+                    None,
+                );
+                assert_success(&read);
+                assert_eq!(read.stdout, format!("environment-{other_index}").as_bytes());
+            }
+            let read = fixture.app_requests(
+                other,
+                &[(
+                    "thread/read",
+                    json!({"threadId":threads[other_index],"includeTurns":false}),
+                )],
+            );
+            assert_eq!(read[0]["thread"]["id"], threads[other_index]);
+        }
+    }
+    eprintln!(
+        "Three environments across two projects preserve distinct files, Codex homes and threads through Controller restart and selected deletion"
+    );
 }
 
 fn verify_controller_native_launch(scenario: LiveLaunch) {
@@ -1025,6 +1281,7 @@ fn verify_controller_deletion(
     state: RemovalState,
 ) {
     use spacesuit_core::runtime_control::*;
+    let before = fixture.backend_state();
     let RuntimeControllerControlResponse::Healthy { capability } =
         fixture.controller_request("request", &RuntimeControllerControlRequest::Health)
     else {
@@ -1053,7 +1310,7 @@ fn verify_controller_deletion(
         environment_id: environment.environment_id,
         profile_generation: Some(environment.profile_generation),
         expected_environment_generation: Some(environment.environment_generation),
-        idempotency_key: Id::new("fixture-controller-delete").unwrap(),
+        idempotency_key: Id::new(format!("delete-{}", resources.environment_id)).unwrap(),
         retain_state: Some(false),
     });
     let invoke = || {
@@ -1094,12 +1351,21 @@ fn verify_controller_deletion(
     fixture.restart_controller();
     assert_eq!(invoke(), deleted);
     let backend = fixture.backend_state();
-    for field in ["environments", "realizations", "launches"] {
-        assert!(
-            backend
-                .get(field)
-                .is_none_or(|map| map.as_object().unwrap().is_empty()),
-            "backend {field} remains"
+    let realization =
+        before["environments"][resources.environment_id.as_str()]["realizationDigest"]
+            .as_str()
+            .unwrap();
+    for (field, key) in [
+        ("environments", resources.environment_id.as_str()),
+        ("realizations", realization),
+        ("launches", resources.creation_nonce.as_str()),
+    ] {
+        let mut expected = before[field].as_object().cloned().unwrap_or_default();
+        expected.remove(key);
+        assert_eq!(
+            backend[field].as_object().cloned().unwrap_or_default(),
+            expected,
+            "selected {field} cleanup changed unrelated records"
         );
     }
     let status: ProjectStatus = fixture.admin(&ProjectStatusRequest {
@@ -1114,8 +1380,20 @@ fn verify_controller_deletion(
         "project registration must survive deletion"
     );
     for kind in ["container", "network", "volume"] {
-        let filter = format!("label=dev.spacesuit.owner={}", fixture.installation_id);
-        let mut args = vec![kind, "ls", "-q", "--filter", &filter];
+        let owner = format!("label=dev.spacesuit.owner={}", resources.owner_id);
+        let environment = format!(
+            "label=dev.spacesuit.environment={}",
+            resources.environment_id
+        );
+        let mut args = vec![
+            kind,
+            "ls",
+            "-q",
+            "--filter",
+            &owner,
+            "--filter",
+            &environment,
+        ];
         if kind == "container" {
             args.push("--all");
         }

@@ -380,8 +380,14 @@ and engine; only observed absence permits release. Component tests cover partial
 resources, failed queries, crossed completions and metadata-only replay. A real
 held absence query leaves health/project status under two seconds; completion
 replays after Controller restart and the host source survives. Exact cleanup
-passes. Remaining interruption boundaries, independent-environment/storage cases
-and full Hub/client acceptance remain T004/T005.
+passes.
+The real I06 isolation case now launches two environments from one project and
+one from another, using separate workspace/Codex-home volumes. Distinct saved
+files and actual empty app-server threads survive Controller restart and selected
+deletion of neighboring environments. Exact backend records and all surviving
+work remain; both project registrations and the host source survive. No credential
+or model call is involved, and exact two-project cleanup is verified. Storage-mode,
+active-task, remaining interruption and full Hub/client cases remain T004/T005.
 
 - Depends on: [T003]
 - Impacts:

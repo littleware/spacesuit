@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_independent_environments_preserve_unselected_work
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_native_absence_remains_responsive_and_replays
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::native_absence_inspection_waits_for_owner_and_binds_completion_to_request
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::fresh_no_effect_needs_independent_absence_and_keeps_partial_or_error_reserved
@@ -96,6 +97,15 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+The I06 live fixture launches two environments from one project and one from
+another. It checks distinct workspace/Codex-home volumes and saved file bytes,
+creates real empty app-server threads without a model call, and verifies those
+threads after Controller restart and each neighboring environment's deletion.
+Selected deletion compares the exact remaining backend records and resource
+scope, preserving both project registrations and the fixture's host source.
+No credentials are provisioned; the explicit live-auth exception remains part
+of the existing I15 canary rather than another authentication test campaign.
 
 Native absence checks use the same lifecycle worker. Component cases bind each
 result to its request and engine, preserve reservations/registrations on partial

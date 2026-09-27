@@ -29,6 +29,30 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 independent-environment qualification, tested against `42d858f`: no product
+changes. The live fixture launches two environments from one project and one
+from another with separate workspace/Codex-home volumes. It writes distinct file
+markers and creates actual empty app-server threads without a model call. Files
+and threads survive Controller restart and successive deletion of neighbors.
+Selected cleanup compares exact remaining backend records, engine resources,
+project registration and host-source preservation.
+
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_independent_environments_preserve_unselected_work -- --ignored --exact --nocapture`:
+  passes on Windows Docker (103.58 s), with the fixture variable and cached images
+  documented below. Controller hash remains
+  `e992bae4c33fdc91d02c731c29a9a04ad2a930f01a7025ba82aab2a09b30c8a4`.
+- Default fixture descriptor test passes; explicit live cases remain ignored
+  unless selected. Test-target Windows/Linux Clippy pass (21.37/9.49 s).
+  Formatting/diff and six focused specification checks pass.
+- All three environments and their volumes/networks were removed through the
+  Controller. Exact owner queries for both projects are empty. The disposable
+  Controller, anonymous state volume and fixture files were then removed.
+  No user runtime, Hub/Desktop registration, real credential or model call changed.
+
+I06 is passed on Windows for separate writable state and unprovisioned credentials;
+configured live-auth byte propagation remains I15. This adds I08 scope evidence;
+remaining removal interruptions and full client teardown remain unverified.
+
 T004 native absence dispatch, tested as amendments to `4629373`: native release,
 unregistration, Delete completion and Fresh no-effect share read-only absence
 inspection on the existing lifecycle worker. Owner preparation/completion checks
@@ -1730,9 +1754,9 @@ does not complete a case that also depends on runtime execution or migration.
 | I03 | unverified | Journal/checkpoint/completion faults, start settlement and lost file/context/policy/auth recovery pass; changed outputs remain untouched; no-Hub restart retains process/project. Remaining creation/SSH interruption boundaries remain |
 | I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection, explicit observation, private registration and native absence checks keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
-| I06 | unverified | Independent environments and explicit auth sharing |
+| I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
-| I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Each individual removal interruption, independent-environment scope and Hub/client teardown remain. |
+| I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Three-environment/two-project deletion preserves unrelated backend records, files and threads. Each individual removal interruption and Hub/client teardown remain. |
 | I09 | unverified | Hub/session enrollment and recovery |
 | I10 | unverified | External removal without resurrection |
 | I11 | unverified | Exact image/input absence and recovery passed through Windows/Linux clients; deterministic helper ownership/engine-loss cases pass; full lifecycle faults pending |
