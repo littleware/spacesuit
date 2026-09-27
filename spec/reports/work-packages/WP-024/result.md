@@ -29,6 +29,37 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 native registration dispatch, tested as amendments to `bdab70d`: native
+reconciliation, explicit import and successful Fresh completion use the same
+readiness inspection on the existing worker. The owner prepares and rechecks
+registration metadata, recovers interrupted backend-first imports and commits
+the existing stores. Synchronous callers reuse the same inspection and finish
+steps. No wire format, store, service or dependency was added.
+
+- Windows provider library: 234 pass, one existing ignore (7.01 s); the fixture
+  descriptor passes. Linux provider/Controller: 236/20 pass (12.87/1.40 s), one
+  existing provider ignore. Existing reconciliation/fresh-import recovery tests
+  pass. New tests verify no registration during inspection, no provider calls
+  during owner completion, replay after reopen, missing app-server readiness
+  and foreign completion rejection without state changes.
+- Windows provider/CLI and Linux provider all-target/all-feature Clippy pass
+  (35.27/41.04 s). Formatting, diff and six focused specification checks pass.
+- Rebuilt Controller SHA-256
+  `6bc12c8a2d52d1b86140354adb92fa0ef2f9e8bcd711c1d5247ec3ce3bc14d67`.
+  With the same cached images and fixture/helper variables documented below,
+  `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch live_controller_registration_remains_responsive_and_preserves_environment -- --ignored --exact --nocapture`
+  passes (49.35 s). Each private reconciliation/import worker is held after the
+  background inspection is released. Health/project status respond within two
+  seconds; unchanged registration/replay, workspace edits and subsequent retained
+  stop/restart/project checks pass.
+- Exact workload/Controller containers, network, anonymous volume and fixture
+  files were removed. No installed runtime, user credentials, environment or
+  Desktop/Hub registration changed; no paid job or model call was used.
+
+Native deletion/no-effect absence checks, remaining effect interruptions,
+independent-environment scope and complete client acceptance remain open.
+This does not complete T004 or authorize installed rollout.
+
 T004 explicit observation dispatch, tested as amendments to `75684f3`: the
 existing lifecycle worker runs shared read-only inspection while the owner
 validates authority and commits observations. Pending retained recovery uses
@@ -1670,7 +1701,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults, start settlement and lost file/context/policy/auth recovery pass; changed outputs remain untouched; no-Hub restart retains process/project. Remaining creation/SSH interruption boundaries remain |
-| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection and explicit observation keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
+| I04 | partial | Actual server health/status and public cancellation pass during a held launch intent; live held Docker stop, background inspection, explicit observation and private registration keep health/project status under two seconds. Queued stop takes precedence over automatic repair; recovery preserves compute. Clone/cancel latency and unrelated-client scope remain. |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |

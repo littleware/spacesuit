@@ -366,8 +366,15 @@ a subsequent restart. Malformed/cross-runtime requests are rejected before
 execution. The live fixture releases a background worker, holds the explicit
 observation worker, and verifies health/project status within two seconds,
 followed by observation and retained stop/restart/file/project preservation.
-Native administration dispatch, remaining interruption boundaries and full
-Hub/client acceptance remain T004/T005.
+Native reconciliation/import and successful Fresh completion now use one shared
+readiness inspection on that worker. Metadata preparation, interrupted import
+recovery and completion stay on the owner. Component tests prove that inspection
+alone writes no registration, owner completion performs no engine work, missing
+readiness/foreign resources are rejected, and receipt replay survives reopen.
+Real private-endpoint reconciliation/import remain responsive during held Docker
+inspection and preserve registration identity, edited files and the later
+retained stop/restart/project journey. Native deletion/no-effect absence checks,
+remaining interruption boundaries and full Hub/client acceptance remain T004/T005.
 
 - Depends on: [T003]
 - Impacts:

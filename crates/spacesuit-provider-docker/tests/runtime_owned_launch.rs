@@ -348,6 +348,12 @@ fn live_controller_observation_remains_responsive_and_preserves_environment() {
     verify_controller_native_launch(LiveLaunch::EnvironmentObservation);
 }
 
+#[test]
+#[ignore = "requires a fresh task-owned Controller and SPACESUIT_WP024_HOLD_DOCKER"]
+fn live_controller_registration_remains_responsive_and_preserves_environment() {
+    verify_controller_native_launch(LiveLaunch::EnvironmentRegistration);
+}
+
 // I08 provider component: creation uses the Controller; removal calls the
 // worker's provider entry point directly. This does not prove Delete admission.
 #[test]
@@ -399,6 +405,7 @@ enum LiveLaunch {
     RetainedLifecycle,
     ServiceRecovery,
     EnvironmentObservation,
+    EnvironmentRegistration,
     RuntimeRemoval,
     ControllerRemoval(RemovalState),
     CancelFailed,
@@ -791,11 +798,15 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
     if scenario == LiveLaunch::EnvironmentObservation {
         verify_environment_observation(&fixture, &resources);
     }
+    if scenario == LiveLaunch::EnvironmentRegistration {
+        verify_environment_registration(&fixture, &resources);
+    }
     if matches!(
         scenario,
         LiveLaunch::RetainedLifecycle
             | LiveLaunch::ServiceRecovery
             | LiveLaunch::EnvironmentObservation
+            | LiveLaunch::EnvironmentRegistration
     ) {
         verify_retained_lifecycle(
             &fixture,
@@ -972,6 +983,113 @@ fn verify_controller_deletion(
     );
     eprintln!(
         "Controller deleted {state:?} environment and volumes; replay, project registration and host canary preserved"
+    );
+}
+
+fn verify_environment_registration(
+    fixture: &Fixture,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+) {
+    use spacesuit_core::runtime_control::{
+        ProjectStatus, RegisteredEnvironmentProfile, RuntimeControllerControlRequest,
+        RuntimeControllerControlResponse, RuntimeControllerQuota,
+    };
+    use spacesuit_provider_docker::{
+        DOCKER_RUNTIME_BACKEND_KIND, DockerControllerAdminRequest, DockerControllerAdminResponse,
+        DockerEnvironmentReadinessRegistration, DockerRuntimeRealization,
+    };
+    let state = fixture.backend_state();
+    let record = &state["environments"][resources.environment_id.as_str()];
+    let realization: DockerRuntimeRealization = serde_json::from_value(
+        state["realizations"][record["realizationDigest"].as_str().unwrap()].clone(),
+    )
+    .unwrap();
+    let readiness: DockerEnvironmentReadinessRegistration =
+        serde_json::from_value(record["readiness"].clone()).unwrap();
+    let generation = record["environmentGeneration"].as_u64().unwrap();
+    let quota = RuntimeControllerQuota {
+        max_environments: 2,
+        max_running_environments: 2,
+    };
+    let profile = RegisteredEnvironmentProfile {
+        contract_version: "3.0.0".into(),
+        profile_id: realization.profile_id.clone(),
+        runtime_id: realization.runtime_id.clone(),
+        project_id: realization.project_id.clone(),
+        generation: realization.profile_generation,
+        backend_kind: Id::new(DOCKER_RUNTIME_BACKEND_KIND).unwrap(),
+        realization_digest: realization.digest().unwrap(),
+        project_quota: quota,
+    };
+    let expected = DockerControllerAdminResponse::Registered {
+        profile_id: profile.profile_id.clone(),
+        profile_generation: profile.generation,
+        app_server_process_generation: readiness.app_server_process_generation,
+    };
+    for request in [
+        DockerControllerAdminRequest::ReconcileEnvironment {
+            plan_fingerprint: realization.plan_fingerprint.clone(),
+            project_quota: quota,
+            environment_generation: generation,
+            readiness: readiness.clone(),
+            resources: Box::new(resources.clone()),
+        },
+        DockerControllerAdminRequest::ImportEnvironment {
+            profile,
+            realization,
+            environment_generation: generation,
+            readiness,
+            resources: Box::new(resources.clone()),
+        },
+    ] {
+        let held = HeldDocker::install(fixture, "inspect");
+        held.wait_entered();
+        std::thread::scope(|scope| {
+            let registering =
+                scope.spawn(|| fixture.admin::<DockerControllerAdminResponse>(&request));
+            std::thread::sleep(Duration::from_millis(100));
+            assert_success(&held.action("step"));
+            held.wait_entered();
+            let start = std::time::Instant::now();
+            let health: RuntimeControllerControlResponse =
+                fixture.controller_request("request", &RuntimeControllerControlRequest::Health);
+            assert!(matches!(
+                health,
+                RuntimeControllerControlResponse::Healthy { .. }
+            ));
+            assert!(start.elapsed() < Duration::from_secs(2));
+            let start = std::time::Instant::now();
+            let _: ProjectStatus = fixture.admin(&json!({
+                "contractVersion":"5.0.0", "operation":"project-status", "runtimeId":fixture.installation_id,
+                "projectId":resources.owner_id, "idempotencyKey":"status-during-registration"
+            }));
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(!registering.is_finished());
+            assert_success(&held.action("release"));
+            assert_eq!(
+                serde_json::to_value(registering.join().unwrap()).unwrap(),
+                serde_json::to_value(&expected).unwrap()
+            );
+        });
+        assert_success(&held.action("restore"));
+        assert_eq!(
+            serde_json::to_value(fixture.admin::<DockerControllerAdminResponse>(&request)).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+    }
+    let edited = fixture.docker(
+        &[
+            "exec",
+            resources.container_ownership.resource_id.as_str(),
+            "cat",
+            "/workspace/canary",
+        ],
+        None,
+    );
+    assert_success(&edited);
+    assert_eq!(edited.stdout, b"edited-after-launch");
+    eprintln!(
+        "Native reconcile/import inspections preserve responsive status, registration identity and workspace edits"
     );
 }
 

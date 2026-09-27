@@ -2225,36 +2225,15 @@ impl DockerRuntimeBackend {
                 "Docker import cannot race pending mutation",
             ));
         }
-        let request = observation_request(profile, &resources.environment_id)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let observed = self
             .effects()
-            .inspect(&request, resources)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if observed.owner_id != profile.project_id
-            || observed.target_fingerprint != *self.state.target.fingerprint()
-            || !realization.accepts_resources(&observed)
-        {
-            return Err(HostControlError::invalid(
-                "Docker environment observation does not match its registration",
-            ));
-        }
-        readiness.validate_for_resources(&observed)?;
-        if observed.running {
-            self.effects()
-                .inspect_registered_app_server(
-                    &request,
-                    &observed,
-                    &readiness,
-                    readiness.app_server_process_generation,
-                )
-                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-                .ok_or_else(|| {
-                    HostControlError::invalid(
-                        "running Docker registration lacks its exact app-server readiness",
-                    )
-                })?;
-        }
+            .inspect_import(&DockerFreshEnvironmentImport {
+                profile: profile.clone(),
+                realization: realization.clone(),
+                environment_generation,
+                readiness: readiness.clone(),
+                resources: Box::new(resources),
+            })?;
         self.commit_observed_environment(
             profile,
             realization,
@@ -3053,6 +3032,13 @@ enum RetainedCheckpoint {
 }
 
 impl DockerFoundationProvider {
+    pub fn inspect_environment_import(
+        &mut self,
+        import: &DockerFreshEnvironmentImport,
+    ) -> Result<DockerResourceSet, HostControlError> {
+        RetainedDockerEffects { provider: self }.inspect_import(import)
+    }
+
     pub fn observe_runtime_environment(
         &mut self,
         job: &DockerRetainedExecution,
@@ -3078,6 +3064,41 @@ impl DockerFoundationProvider {
 }
 
 impl RetainedDockerEffects<'_> {
+    fn inspect_import(
+        &mut self,
+        import: &DockerFreshEnvironmentImport,
+    ) -> Result<DockerResourceSet, HostControlError> {
+        let request = observation_request(&import.profile, &import.resources.environment_id)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let observed = self
+            .inspect(&request, *import.resources.clone())
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if observed.owner_id != import.profile.project_id
+            || observed.target_fingerprint != import.realization.target_fingerprint
+            || !import.realization.accepts_resources(&observed)
+        {
+            return Err(HostControlError::invalid(
+                "Docker environment observation does not match its registration",
+            ));
+        }
+        import.readiness.validate_for_resources(&observed)?;
+        if observed.running {
+            self.inspect_registered_app_server(
+                &request,
+                &observed,
+                &import.readiness,
+                import.readiness.app_server_process_generation,
+            )
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+            .ok_or_else(|| {
+                HostControlError::invalid(
+                    "running Docker registration lacks its exact app-server readiness",
+                )
+            })?;
+        }
+        Ok(observed)
+    }
+
     fn observe_environment(
         &mut self,
         request: &RuntimeControllerRequest,
@@ -3962,10 +3983,38 @@ impl DockerRuntimeControllerService {
         &mut self,
         plan_fingerprint: Digest,
         project_quota: RuntimeControllerQuota,
-        mut environment_generation: u64,
+        environment_generation: u64,
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<RegisteredEnvironmentProfile, HostControlError> {
+        let import = self.prepare_reconciled_environment(
+            plan_fingerprint,
+            project_quota,
+            environment_generation,
+            readiness,
+            resources,
+        )?;
+        let profile = import.profile.clone();
+        self.import_environment(
+            import.profile,
+            import.realization,
+            import.environment_generation,
+            import.readiness,
+            *import.resources,
+        )?;
+        Ok(profile)
+    }
+
+    /// Allocate registration metadata on its existing owner. Engine readiness
+    /// is observed separately; interrupted backend-first writes are recovered here.
+    pub fn prepare_reconciled_environment(
+        &mut self,
+        plan_fingerprint: Digest,
+        project_quota: RuntimeControllerQuota,
+        mut environment_generation: u64,
+        readiness: DockerEnvironmentReadinessRegistration,
+        resources: DockerResourceSet,
+    ) -> Result<DockerFreshEnvironmentImport, HostControlError> {
         let runtime_id = self.controller.capability_snapshot()?.runtime_id;
         let identity = Digest::of_text(&format!(
             "spacesuit-runtime-profile/v1:{}:{}",
@@ -4116,24 +4165,48 @@ impl DockerRuntimeControllerService {
                 profile.realization_digest = realization.digest()?;
             }
         }
-        self.import_environment(
-            profile.clone(),
+        self.prepare_environment_import(
+            profile,
             realization,
             environment_generation,
             readiness,
             resources,
-        )?;
-        Ok(profile)
+        )
     }
 
     pub fn import_environment(
         &mut self,
-        mut profile: RegisteredEnvironmentProfile,
+        profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
         environment_generation: u64,
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
+        let import = self.prepare_environment_import(
+            profile,
+            realization,
+            environment_generation,
+            readiness,
+            resources,
+        )?;
+        let environment = self.backend.import_environment(
+            &import.profile,
+            import.realization.clone(),
+            import.environment_generation,
+            import.readiness.clone(),
+            *import.resources.clone(),
+        )?;
+        self.finish_environment_import(import, environment)
+    }
+
+    pub fn prepare_environment_import(
+        &self,
+        mut profile: RegisteredEnvironmentProfile,
+        realization: DockerRuntimeRealization,
+        environment_generation: u64,
+        readiness: DockerEnvironmentReadinessRegistration,
+        resources: DockerResourceSet,
+    ) -> Result<DockerFreshEnvironmentImport, HostControlError> {
         if self
             .controller
             .environment(&resources.environment_id)
@@ -4171,20 +4244,68 @@ impl DockerRuntimeControllerService {
             imported_environment_record(&profile, environment_generation, &readiness, &resources);
         self.controller
             .validate_imported_environment_registration(&profile, &registration)?;
-        let environment = self.backend.import_environment(
+        self.backend.validate_import(
             &profile,
+            &realization,
+            environment_generation,
+            &readiness,
+            &resources,
+        )?;
+        if self.backend.state.pending.is_some() {
+            return Err(HostControlError::invalid(
+                "Docker import cannot race pending mutation",
+            ));
+        }
+        Ok(DockerFreshEnvironmentImport {
+            profile,
             realization,
             environment_generation,
             readiness,
-            resources,
+            resources: Box::new(resources),
+        })
+    }
+
+    pub fn complete_environment_import(
+        &mut self,
+        import: DockerFreshEnvironmentImport,
+        observed: DockerResourceSet,
+    ) -> Result<(), HostControlError> {
+        // Recheck owner metadata after the worker returns, before either write.
+        let import = self.prepare_environment_import(
+            import.profile,
+            import.realization,
+            import.environment_generation,
+            import.readiness,
+            *import.resources,
         )?;
+        let environment = self.backend.commit_observed_environment(
+            &import.profile,
+            import.realization.clone(),
+            import.environment_generation,
+            import.readiness.clone(),
+            observed,
+        )?;
+        self.finish_environment_import(import, environment)
+    }
+
+    fn finish_environment_import(
+        &mut self,
+        import: DockerFreshEnvironmentImport,
+        environment: RuntimeEnvironmentRecord,
+    ) -> Result<(), HostControlError> {
+        let registration = imported_environment_record(
+            &import.profile,
+            import.environment_generation,
+            &import.readiness,
+            &import.resources,
+        );
         if environment != registration {
             return Err(HostControlError::invalid(
                 "Docker environment registration changed during import",
             ));
         }
         self.controller
-            .register_imported_environment(profile, environment)
+            .register_imported_environment(import.profile, environment)
     }
 
     pub fn release_environment(
@@ -4805,51 +4926,17 @@ impl DockerRuntimeControllerService {
         let claim = self.controller.fresh_claim_for_completion(&fence)?;
         match result {
             DockerFreshHostResult::Created { import } => {
-                let DockerFreshEnvironmentImport {
-                    profile,
-                    realization,
-                    environment_generation,
-                    readiness,
-                    resources,
-                } = *import;
-                if resources.environment_instance_id != claim.environment_instance_id {
-                    return Err(HostControlError::invalid(
-                        "Fresh import instance differs from its claim",
-                    ));
-                }
-                self.backend.validate_import(
-                    &profile,
-                    &realization,
-                    environment_generation,
-                    &readiness,
-                    &resources,
-                )?;
-                let registration = imported_environment_record(
-                    &profile,
-                    environment_generation,
-                    &readiness,
-                    &resources,
-                );
-                if let Some(receipt) =
-                    self.controller
-                        .validate_fresh_import(&fence, &profile, &registration)?
-                {
+                if let Some(receipt) = self.prepare_fresh_environment_import(&fence, &import)? {
                     return Ok(receipt);
                 }
                 let environment = self.backend.import_environment(
-                    &profile,
-                    realization,
-                    environment_generation,
-                    readiness,
-                    *resources,
+                    &import.profile,
+                    import.realization.clone(),
+                    import.environment_generation,
+                    import.readiness.clone(),
+                    *import.resources.clone(),
                 )?;
-                if environment != registration {
-                    return Err(HostControlError::invalid(
-                        "Fresh Docker registration changed during import",
-                    ));
-                }
-                self.controller
-                    .finish_fresh_created(&fence, profile, environment)
+                self.finish_fresh_environment_import(&fence, *import, environment)
             }
             DockerFreshHostResult::NoEffect { error_code } => {
                 if error_code == RuntimeControllerErrorCode::Uncertain {
@@ -4880,6 +4967,81 @@ impl DockerRuntimeControllerService {
             }
             DockerFreshHostResult::Uncertain => self.controller.finish_fresh_uncertain(&fence),
         }
+    }
+
+    pub fn prepare_fresh_environment_import(
+        &self,
+        fence: &FreshClaimFence,
+        import: &DockerFreshEnvironmentImport,
+    ) -> Result<Option<FreshReceipt>, HostControlError> {
+        let claim = self.controller.fresh_claim_for_completion(fence)?;
+        if import.resources.environment_instance_id != claim.environment_instance_id {
+            return Err(HostControlError::invalid(
+                "Fresh import instance differs from its claim",
+            ));
+        }
+        self.backend.validate_import(
+            &import.profile,
+            &import.realization,
+            import.environment_generation,
+            &import.readiness,
+            &import.resources,
+        )?;
+        let registration = imported_environment_record(
+            &import.profile,
+            import.environment_generation,
+            &import.readiness,
+            &import.resources,
+        );
+        let receipt =
+            self.controller
+                .validate_fresh_import(fence, &import.profile, &registration)?;
+        if receipt.is_none() && self.backend.state.pending.is_some() {
+            return Err(HostControlError::invalid(
+                "Docker import cannot race pending mutation",
+            ));
+        }
+        Ok(receipt)
+    }
+
+    pub fn complete_fresh_environment_import(
+        &mut self,
+        fence: &FreshClaimFence,
+        import: DockerFreshEnvironmentImport,
+        observed: DockerResourceSet,
+    ) -> Result<FreshReceipt, HostControlError> {
+        if let Some(receipt) = self.prepare_fresh_environment_import(fence, &import)? {
+            return Ok(receipt);
+        }
+        let environment = self.backend.commit_observed_environment(
+            &import.profile,
+            import.realization.clone(),
+            import.environment_generation,
+            import.readiness.clone(),
+            observed,
+        )?;
+        self.finish_fresh_environment_import(fence, import, environment)
+    }
+
+    fn finish_fresh_environment_import(
+        &mut self,
+        fence: &FreshClaimFence,
+        import: DockerFreshEnvironmentImport,
+        environment: RuntimeEnvironmentRecord,
+    ) -> Result<FreshReceipt, HostControlError> {
+        let registration = imported_environment_record(
+            &import.profile,
+            import.environment_generation,
+            &import.readiness,
+            &import.resources,
+        );
+        if environment != registration {
+            return Err(HostControlError::invalid(
+                "Fresh Docker registration changed during import",
+            ));
+        }
+        self.controller
+            .finish_fresh_created(fence, import.profile, environment)
     }
 }
 
@@ -7569,6 +7731,143 @@ mod tests {
     }
 
     // TC-CON-HOST-CONTROL-002: native callers supply facts, not profile counters.
+    #[test]
+    fn registration_inspection_waits_for_owner_and_preserves_completion_replay() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let fence = fixture.claim.fence();
+        fixture.fake.lock().unwrap().calls.clear();
+        assert!(
+            fixture
+                .service
+                .prepare_fresh_environment_import(&fence, &import)
+                .unwrap()
+                .is_none()
+        );
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fixture.fake),
+        };
+        let observed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .inspect_import(&import)
+        .unwrap();
+        assert!(
+            fixture
+                .service
+                .capability_snapshot()
+                .unwrap()
+                .environments
+                .is_empty()
+        );
+        assert!(fixture.service.backend.state.environments.is_empty());
+        assert_eq!(
+            fixture.fake.lock().unwrap().calls,
+            ["inspect", "inspect-app"]
+        );
+        fixture.fake.lock().unwrap().calls.clear();
+        let receipt = fixture
+            .service
+            .complete_fresh_environment_import(&fence, import.clone(), observed)
+            .unwrap();
+        assert_eq!(
+            receipt.outcome,
+            spacesuit_core::runtime_control::FreshOutcome::Created
+        );
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        fixture.reopen();
+        assert_eq!(
+            fixture
+                .service
+                .prepare_fresh_environment_import(&fence, &import)
+                .unwrap(),
+            Some(receipt)
+        );
+        let before = fixture.service.capability_snapshot().unwrap();
+        let prepared = fixture
+            .service
+            .prepare_reconciled_environment(
+                Digest::of_text("updated-native-plan"),
+                import.profile.project_quota,
+                import.environment_generation,
+                import.readiness.clone(),
+                *import.resources.clone(),
+            )
+            .unwrap();
+        assert_eq!(prepared.profile.generation, import.profile.generation + 1);
+        assert_eq!(fixture.service.capability_snapshot().unwrap(), before);
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        let observed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .inspect_import(&prepared)
+        .unwrap();
+        fixture.fake.lock().unwrap().calls.clear();
+        fixture
+            .service
+            .complete_environment_import(prepared.clone(), observed)
+            .unwrap();
+        assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        fixture.reopen();
+        let current = fixture.service.capability_snapshot().unwrap();
+        assert_eq!(
+            current.environments[0].profile_generation,
+            prepared.profile.generation
+        );
+        assert_eq!(
+            current.environments[0].environment_generation,
+            before.environments[0].environment_generation
+        );
+        assert_eq!(
+            fixture.fake.lock().unwrap().environments[&prepared.resources.environment_id],
+            *prepared.resources
+        );
+    }
+
+    #[test]
+    fn registration_inspection_rejects_missing_readiness_and_foreign_completion() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        fixture.finish(import.clone()).unwrap();
+        let prepared = fixture
+            .service
+            .prepare_environment_import(
+                import.profile,
+                import.realization,
+                import.environment_generation,
+                import.readiness,
+                *import.resources,
+            )
+            .unwrap();
+        let before = fs::read(fixture.root.join("docker/docker-runtime-state.json")).unwrap();
+        let core = fixture.service.capability_snapshot().unwrap();
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fixture.fake),
+        };
+        fixture.fake.lock().unwrap().app_servers.clear();
+        assert!(
+            RetainedDockerEffects {
+                provider: &mut provider
+            }
+            .inspect_import(&prepared)
+            .is_err()
+        );
+        let mut foreign = *prepared.resources.clone();
+        foreign.container_ownership.resource_id = Id::new("other-container").unwrap();
+        assert!(
+            fixture
+                .service
+                .complete_environment_import(prepared, foreign)
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("docker/docker-runtime-state.json")).unwrap(),
+            before
+        );
+        assert_eq!(fixture.service.capability_snapshot().unwrap(), core);
+    }
+
     #[test]
     fn reconcile_owns_revisions_and_recovers_backend_first_commits() {
         let mut fixture = FreshFixture::new();

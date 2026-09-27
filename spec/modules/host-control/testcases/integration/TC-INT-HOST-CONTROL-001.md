@@ -12,6 +12,9 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_registration_remains_responsive_and_preserves_environment
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::registration_inspection_waits_for_owner_and_preserves_completion_replay
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::registration_inspection_rejects_missing_readiness_and_foreign_completion
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::explicit_observation_rejects_invalid_authority_without_starting_work
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_observation_remains_responsive_and_preserves_environment
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::explicit_observation_commits_only_owner_accepted_facts_and_preserves_absence

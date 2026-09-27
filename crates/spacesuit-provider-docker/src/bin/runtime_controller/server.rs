@@ -13,7 +13,7 @@ use std::{
 };
 
 use spacesuit_core::runtime_control::{
-    FreshWaitLease, PreparedProjectInputCleanup, RuntimeBackendFailure,
+    FreshClaimFence, FreshWaitLease, PreparedProjectInputCleanup, RuntimeBackendFailure,
     RuntimeControllerCapabilitySnapshot, RuntimeControllerError, RuntimeControllerErrorCode,
     RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerReceipt,
     RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
@@ -21,9 +21,10 @@ use spacesuit_core::runtime_control::{
     RuntimeLaunchReason,
 };
 use spacesuit_provider_docker::{
-    DockerCleanupReceipt, DockerFoundationProvider, DockerRetainedCheckpoint,
-    DockerRetainedExecution, DockerRuntimeLaunchCheckpoint, DockerServiceObservation,
-    RuntimeExecutionJournal, RuntimeJournalAppend,
+    DockerCleanupReceipt, DockerFoundationProvider, DockerFreshEnvironmentImport,
+    DockerFreshHostResult, DockerResourceSet, DockerRetainedCheckpoint, DockerRetainedExecution,
+    DockerRuntimeLaunchCheckpoint, DockerServiceObservation, RuntimeExecutionJournal,
+    RuntimeJournalAppend,
 };
 
 use super::*;
@@ -148,6 +149,12 @@ struct Owner {
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    Register {
+        import: Box<DockerFreshEnvironmentImport>,
+        fresh: Option<Box<FreshClaimFence>>,
+        reply: SyncSender<AdminReply>,
+        worker: thread::JoinHandle<Result<DockerResourceSet, HostControlError>>,
+    },
     Observe {
         job: Box<DockerRetainedExecution>,
         reply: SyncSender<RuntimeControllerControlResponse>,
@@ -228,6 +235,29 @@ enum LaunchOutcome {
 }
 
 impl Owner {
+    fn start_registration(
+        &mut self,
+        import: DockerFreshEnvironmentImport,
+        fresh: Option<Box<FreshClaimFence>>,
+        reply: SyncSender<AdminReply>,
+    ) -> io::Result<()> {
+        let target = self.service.runtime_target().clone();
+        let execution = import.clone();
+        let worker = thread::Builder::new()
+            .name("controller-lifecycle".into())
+            .spawn(move || {
+                DockerFoundationProvider::new_for_mounted_engine(target)
+                    .inspect_environment_import(&execution)
+            })?;
+        self.lifecycle = Some(ActiveLifecycle::Register {
+            import: Box::new(import),
+            fresh,
+            reply,
+            worker,
+        });
+        self.publish()
+    }
+
     fn start_observation(
         &mut self,
         request: RuntimeControllerRequest,
@@ -359,6 +389,48 @@ impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::Register { worker, .. }) = &self.lifecycle {
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::Register {
+                import,
+                fresh,
+                reply,
+                worker,
+            }) = self.lifecycle.take()
+            else {
+                unreachable!()
+            };
+            let result = worker
+                .join()
+                .unwrap_or_else(|_| Err(HostControlError::backend_failure(true)))
+                .and_then(|observed| {
+                    if let Some(fence) = fresh {
+                        self.service
+                            .complete_fresh_environment_import(&fence, *import, observed)
+                            .map(|receipt| DockerControllerAdminResponse::FreshCompleted {
+                                receipt,
+                            })
+                    } else {
+                        let response = DockerControllerAdminResponse::Registered {
+                            profile_id: import.profile.profile_id.clone(),
+                            profile_generation: import.profile.generation,
+                            app_server_process_generation: import
+                                .readiness
+                                .app_server_process_generation,
+                        };
+                        self.service
+                            .complete_environment_import(*import, observed)
+                            .map(|()| response)
+                    }
+                });
+            let response = result.unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            });
+            let _ = reply.send(AdminReply::Complete(Box::new(response)));
+            return self.complete_wait();
+        }
         if let Some(ActiveLifecycle::Observe { worker, .. }) = &self.lifecycle {
             if !worker.is_finished() {
                 return Ok(());
@@ -869,6 +941,67 @@ impl Owner {
                 let _ = reply.send(response);
             }
             Work::Admin(request, reply) => {
+                let registration = match request.as_ref() {
+                    DockerControllerAdminRequest::ReconcileEnvironment {
+                        plan_fingerprint,
+                        project_quota,
+                        environment_generation,
+                        readiness,
+                        resources,
+                    } => Some((
+                        self.service.prepare_reconciled_environment(
+                            plan_fingerprint.clone(),
+                            *project_quota,
+                            *environment_generation,
+                            readiness.clone(),
+                            *resources.clone(),
+                        ),
+                        None,
+                    )),
+                    DockerControllerAdminRequest::ImportEnvironment {
+                        profile,
+                        realization,
+                        environment_generation,
+                        readiness,
+                        resources,
+                    } => Some((
+                        self.service.prepare_environment_import(
+                            profile.clone(),
+                            realization.clone(),
+                            *environment_generation,
+                            readiness.clone(),
+                            *resources.clone(),
+                        ),
+                        None,
+                    )),
+                    DockerControllerAdminRequest::CompleteFreshLaunch {
+                        fence,
+                        result: DockerFreshHostResult::Created { import },
+                    } => match self.service.prepare_fresh_environment_import(fence, import) {
+                        Ok(Some(receipt)) => {
+                            let _ = reply.send(AdminReply::Complete(Box::new(
+                                DockerControllerAdminResponse::FreshCompleted { receipt },
+                            )));
+                            return self.complete_wait();
+                        }
+                        Ok(None) => Some((Ok(*import.clone()), Some(Box::new(fence.clone())))),
+                        Err(error) => Some((Err(error), None)),
+                    },
+                    _ => None,
+                };
+                if let Some((prepared, fresh)) = registration {
+                    match prepared {
+                        Ok(import) => return self.start_registration(import, fresh, reply),
+                        Err(error) => {
+                            let _ = reply.send(AdminReply::Complete(Box::new(
+                                DockerControllerAdminResponse::Failed {
+                                    failure: classify_error(&error),
+                                },
+                            )));
+                            return self.complete_wait();
+                        }
+                    }
+                }
                 let allow_delete = matches!(
                     *request,
                     DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
