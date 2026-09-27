@@ -335,6 +335,50 @@ impl PreparedProjectPublication {
         &self.definition
     }
 
+    /// Resolve publisher paths into the selected provider's engine bindings.
+    /// Only source representation changes; scope, targets and access stay fixed.
+    /// Resolve and validate the complete replacement before changing this capture.
+    pub fn resolve_live_sources(
+        &mut self,
+        mut resolve: impl FnMut(&str) -> Result<String, HostControlError>,
+    ) -> Result<(), HostControlError> {
+        if self.definition.live_bindings.is_empty() {
+            return Ok(());
+        }
+        let mut definition = self.definition.clone();
+        for binding in &mut definition.live_bindings {
+            *binding = RuntimeLiveBinding::new(
+                definition.runtime_id.clone(),
+                definition.project_id.clone(),
+                binding.binding_id().clone(),
+                resolve(binding.source())?,
+                binding.target().to_owned(),
+                binding.access(),
+            )
+            .map_err(|_| invalid("engine live binding is invalid"))?;
+        }
+        let bytes = SecretBytes::from_zeroizing(Zeroizing::new(
+            serde_json::to_vec(&definition)
+                .map_err(|_| invalid("engine definition cannot serialize"))?,
+        ));
+        let mut request = self.begin_request(Id::new("engine-binding-validation")?, None)?;
+        let object = request
+            .objects
+            .iter_mut()
+            .find(|object| object.kind == PublicationObjectKind::Definition)
+            .ok_or_else(|| invalid("captured definition is absent"))?;
+        request.declared_bytes = request.declared_bytes - object.byte_length + bytes.len() as u64;
+        object.byte_length = bytes.len() as u64;
+        object.digest = Some(bytes.expose(Digest::of_bytes));
+        let object = object.clone();
+        request.validate()?;
+        definition.validate(&request.runtime_id, &request.project_id, &request.objects)?;
+        self.objects
+            .insert(object.object_id.clone(), (object, bytes));
+        self.definition = definition;
+        Ok(())
+    }
+
     pub fn begin_request(
         &self,
         idempotency_key: Id,
@@ -578,6 +622,67 @@ mod tests {
             max_environments: 4,
             max_running_environments: 4,
         }
+    }
+
+    // TC-CON-HOST-CONTROL-003 C07: the engine binding changes only delivery;
+    // publisher policy and exact target/access survive publication and restore.
+    #[test]
+    fn c07_engine_source_resolution_is_atomic_and_survives_publication() {
+        let directory = TestDirectory::new();
+        fs::write(directory.path().join("canary"), b"copied-canary").unwrap();
+        fs::create_dir(directory.path().join("live")).unwrap();
+        let configuration = configuration();
+        let prepared = prepare(&configuration, directory.path());
+        let original = prepared.mounts[0].clone();
+        let mut captured = capture(&configuration, prepared);
+        let before = serde_json::to_vec(captured.definition()).unwrap();
+        assert!(
+            captured
+                .resolve_live_sources(|_| Err(invalid("unavailable engine binding")))
+                .is_err()
+        );
+        assert_eq!(serde_json::to_vec(captured.definition()).unwrap(), before);
+        assert!(
+            captured
+                .resolve_live_sources(|_| Ok("relative".into()))
+                .is_err()
+        );
+        assert_eq!(serde_json::to_vec(captured.definition()).unwrap(), before);
+        captured
+            .resolve_live_sources(|_| Ok("/engine/shared/live".into()))
+            .unwrap();
+        assert_eq!(
+            captured.definition.live_bindings[0].source(),
+            "/engine/shared/live"
+        );
+        assert_eq!(
+            serde_json::to_value(&captured.definition.configuration).unwrap(),
+            serde_json::to_value(configuration.runtime_configuration().unwrap()).unwrap()
+        );
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            Id::new("runtime").unwrap(),
+            quota(),
+        )
+        .unwrap();
+        let receipt = publish(&captured, &mut controller, "engine-source");
+        let restored = controller
+            .load_prepared_project_inputs(
+                &receipt.runtime_id,
+                &receipt.project_id,
+                &receipt.publication_id,
+                &runtime_plan(captured.definition()),
+            )
+            .unwrap();
+        let binding = &restored.projections.mounts[0];
+        assert_eq!(binding.source_path(), Path::new("/engine/shared/live"));
+        assert_eq!(binding.target_path(), original.target_path());
+        assert_eq!(binding.writable(), original.writable());
+        assert_eq!(
+            binding.target_claim_id_digest(),
+            original.target_claim_id_digest()
+        );
+        assert!(directory.path().join("live").is_dir());
     }
 
     fn runtime_plan(definition: &PreparedProjectDefinition) -> crate::configuration::ResolvedPlan {

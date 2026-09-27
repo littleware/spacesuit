@@ -28,6 +28,83 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T003 engine-input checks, tested as amendments to `c91b9fa`: source syntax,
+Docker argument normalization and recorded mount identity are now independent
+of the Controller process OS. Exact-image validation reuses the current image
+contract/platform checks. Availability uses the selected engine and one
+network-disabled metadata probe with dropped capabilities, read-only root and
+the configured user. Commands use the existing 30-second supervisor. A retained
+operation identity names the helper; recovery verifies labels/image and removes
+only its exact observed ID. Foreign or ambiguous resources remain untouched.
+
+The first real missing-source check failed: Docker Desktop created an empty
+directory from a Windows alias, even with `bind-create-src=false`. This matches
+the upstream report in [docker/for-win#11958](https://github.com/docker/for-win/issues/11958).
+Using the engine's WSL2 path rejected absence without creation. Registration
+now observes the backend and resolves supported drive bindings before upload,
+atomically rebuilding only the private definition object. Existing native inputs,
+policy, targets and access remain unchanged. Unsupported Windows forms stay
+explicitly host-dependent; availability never submits those aliases to Docker.
+No mapping store, process, dependency, parent-directory grant or wire field added.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  287 library tests passed (4.05 s), 34 contract tests passed (2.52 s).
+  New cases prove portable source checks and atomic engine-binding publication/
+  restoration without changing target/access or touching the original source.
+- `cargo test --locked -p spacesuit-provider-docker --lib --bin spacesuit-runtime-controller --test runtime_owned_launch --quiet`:
+  202 library tests passed, 1 existing ignored (5.46 s); 5 Controller tests passed
+  (0.43 s); the new live target's fixture guard passed, 1 explicit live test ignored.
+  Eight provider cases cover cached-image identity/platform/contract, engine loss,
+  mount access, raw alias refusal, cross-OS identity, exact cleanup after lost
+  replies, foreign preservation and cleanup before recovery.
+- `cargo test --locked -p spacesuit-cli --bin spacesuit commands::project::tests --quiet`:
+  6 passed (1.18 s). Publication invokes the selected provider's binding resolver.
+- Core/provider/CLI all-target/all-feature Clippy with warnings denied passed
+  (29.23 s). Formatting/diff checks passed.
+- Local Linux Rust 1.94.1 build: portable engine-source test passed, engine-binding
+  publication/restore test passed (0.74 s), eight provider cases passed (0.45 s).
+  The Controller and explicit live-test executable were built locally with two
+  jobs, no debug symbols and a 4 GiB container limit. No paid runner was used.
+- Explicit live command: `cargo test --locked -p spacesuit-provider-docker
+  --test runtime_owned_launch live_engine_inputs_preserve_sources_and_report_missing_inputs
+  -- --ignored --exact --nocapture --test-threads=1`, with the target's documented
+  `SPACESUIT_WP024_FIXTURE` descriptor. Windows passed (5.31 s); the compiled Linux
+  equivalent inside the cached Controller image passed (2.60 s). Both checked
+  valid RO/RW/auth canary bindings, missing exact image, missing source and recovery.
+  A preliminary abbreviated filter selected zero tests and is not counted.
+- The additional Windows `live_native_publication_resolves_bindings_without_changing_sources`
+  test exercises native projection capture and the actual backend-observing
+  publication resolver with synthetic live auth and an RO mount. Resolved inputs
+  pass the real provider check while native mount records/source bytes stay intact.
+  Running `runtime_owned_launch live_ -- --ignored --nocapture --test-threads=1`
+  passed both live tests (7.18 s); provider all-target/all-feature Clippy passed
+  again after this addition (37.22 s). The default target now ignores two live
+  tests on Windows and one on Linux.
+- One Linux invocation overlapped the Windows test using the same fixture and
+  operation identity and returned `runtime-unavailable`. A serial rerun passed
+  (2.62 s). The fixture explicitly requires serial use across processes; this
+  does not qualify concurrent production operations or attribute an unobserved
+  internal failure boundary.
+- Final helper names hash a structured runtime/project/operation tuple. The eight
+  focused provider cases passed again on Windows (0.28 s) and Linux (0.47 s).
+  Both Windows live cases passed (7.18 s); the rebuilt Linux live case passed
+  (2.63 s). Exact fixture/probe label queries found no containers. Canary bytes
+  were unchanged and the missing source stayed absent; all synthetic source/
+  descriptor files and probe-created empty directories were removed. Only the
+  ordinary local Linux build cache remains for the next private-transport check.
+  Focused schema/traces/interfaces/code-linkage/tasks/front-door validation passed.
+
+Local image identities: development base
+`sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`,
+Controller fixture base
+`sha256:0fe74c224d063907351a1122f7aa55a2316b008efb128971bf75cf52c86b55d3`,
+Rust build base
+`sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55`.
+The selected engine was Docker Desktop 29.8.0 / WSL2 on this Windows host.
+This qualifies these input checks, not a shipped Controller image or runtime
+launch. Live private administration and native launch qualification remain T003
+work; Controller executor wiring remains T004. Physical Mac remains unverified.
+
 T003 initialization and applied-input retention, tested as amendments to
 `8dccf29`: successful init now attempts registration only with an enabled healthy
 Controller. Existing opt-out registration is checked before input/image preparation;
@@ -588,7 +665,7 @@ remain unverified until their required automated and live evidence is present.
 | C04 | unverified | Core and native publisher opt-out/initial/explicit registration passed; applied environment and full CLI journey pending |
 | C05 | unverified | Core CAS/failed-write/reopen and uncertain-store guard passed; remaining durable-boundary faults pending |
 | C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
-| C07 | unverified | Core object closure, scoped restoration, live binding identity and exact abort passed; provider availability/delivery pending |
+| C07 | unverified | Core closure/restoration, engine bindings and live provider availability passed; full Controller delivery pending |
 | C08 | unverified | Creation identity, retries, cancellation and bounds |
 | C09 | unverified | Publication stdin/framing/dispatch/public-union rejection passed; complete v5 lifecycle and live boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
@@ -604,7 +681,7 @@ remain unverified until their required automated and live evidence is present.
 | I08 | unverified | Exact cleanup and interrupted deletion |
 | I09 | unverified | Hub/session enrollment and recovery |
 | I10 | unverified | External removal without resurrection |
-| I11 | unverified | Missing image/input, foreign ownership and engine outage |
+| I11 | unverified | Exact image/input absence and recovery passed through Windows/Linux clients; deterministic helper ownership/engine-loss cases pass; full lifecycle faults pending |
 | I12 | unverified | In-place adoption with live work |
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |

@@ -579,6 +579,14 @@ fn validate_image_reference(reference: &str) -> Result<(), EnvironmentError> {
     }
 }
 
+pub(crate) fn validate_prepared_image(
+    stdout: &[u8],
+    identity: &str,
+    platform: Platform,
+) -> Result<(), EnvironmentError> {
+    validated_image(&parse_single_inspection(stdout)?, Some(identity), platform).map(|_| ())
+}
+
 fn parse_single_inspection(stdout: &[u8]) -> Result<DockerImageInspection, EnvironmentError> {
     let mut inspections: Vec<DockerImageInspection> =
         serde_json::from_slice(stdout).map_err(|_| {

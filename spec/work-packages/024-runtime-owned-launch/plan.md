@@ -114,6 +114,19 @@ claim that the accepted auth field already works in the released parser.
 
 ## Ordered implementation
 
+T003 provider evidence exposed Docker Desktop's Windows alias behavior:
+`--mount` can create a missing source directory even with source creation
+disabled (upstream [docker/for-win#11958](https://github.com/docker/for-win/issues/11958)).
+Publication therefore resolves local Windows drive bindings to the WSL2
+engine's `/run/desktop/mnt/host/<drive>/...` representation only after observing
+that backend. Provider-native Unix sources stay unchanged. Unsupported Windows
+forms, including UNC, remain explicit host-dependent bindings; native input
+preparation and existing environments are unchanged. This uses the existing
+private source field, not a new registry, service, grant or mount of a parent.
+The publication converter validates the full replacement before updating its
+manifest. Runtime availability never submits an unresolved Windows alias.
+The same real fixture must prove that a missing engine source remains absent.
+
 1. Accept the bounded design and promote its direct contract changes. Pass full
    trusted validation. Add contract fixtures/schema-negative tests before effects.
 2. Extract shared launch and full cleanup using explicit inputs, store and

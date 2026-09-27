@@ -17,8 +17,8 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     ContainerImage, DockerControllerAdminRequest as Request,
-    DockerControllerAdminResponse as Response, DockerHostArchitecture, DockerRadioHubStatus,
-    DockerRadioSystem, DockerTarget,
+    DockerControllerAdminResponse as Response, DockerFoundationProvider, DockerHostArchitecture,
+    DockerRadioHubStatus, DockerRadioSystem, DockerTarget,
 };
 
 use super::{CommandError, foundation, radio, runtime};
@@ -148,6 +148,7 @@ fn register_project(
     )?;
     let receipt = publish(
         &project.configuration,
+        &prepared.target,
         &image,
         platform,
         &prepared.projections,
@@ -233,6 +234,7 @@ pub(super) fn publish_native_launch(
     require_controller(observed)?;
     publish(
         configuration,
+        target,
         image,
         platform,
         projections,
@@ -273,8 +275,10 @@ fn status(
     Ok(status)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish(
     configuration: &ConfigurationDocument,
+    target: &DockerTarget,
     image: &ContainerImage,
     platform: Platform,
     projections: &PreparedProjectionSet,
@@ -290,7 +294,7 @@ fn publish(
         return Err(HostControlError::invalid("runtime quota is unavailable"));
     };
     quota.validate()?;
-    let captured = PreparedProjectPublication::capture(
+    let mut captured = PreparedProjectPublication::capture(
         Id::new(radio::LOCAL_RUNTIME_ID)?,
         configuration,
         image.digest(),
@@ -299,6 +303,8 @@ fn publish(
         projections,
         authentication,
     )?;
+    let mut provider = DockerFoundationProvider::new(target.clone());
+    provider.resolve_runtime_live_sources(&mut captured)?;
     let begin = captured.begin_request(operation_key("publish")?, expected)?;
     let begin_reply = match admin(Request::BeginProjectPublication(begin.clone())) {
         Ok(reply) => reply,
@@ -598,6 +604,7 @@ mod tests {
         assert_eq!(mode, PublicationMode::LaunchOnly);
         let receipt = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -638,6 +645,7 @@ mod tests {
         assert!(!configuration.project_registration_auto_update());
         let first = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -650,6 +658,7 @@ mod tests {
         let (configuration, prepared) = fixture.prepare(b"changed local bytes");
         let local = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -674,6 +683,7 @@ mod tests {
         assert!(!capability.launchable);
         let latest = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -688,6 +698,7 @@ mod tests {
         );
         let identical = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -732,6 +743,7 @@ mod tests {
         let mut commits = Vec::new();
         let receipt = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -766,6 +778,7 @@ mod tests {
         let (configuration, prepared) = fixture.prepare(b"retained");
         let first = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -779,6 +792,7 @@ mod tests {
         let mut aborts = 0;
         let result = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,
@@ -819,6 +833,7 @@ mod tests {
         let (configuration, prepared) = fixture.prepare(b"private canary");
         let result = publish(
             &configuration,
+            &DockerTarget::new(DockerProduct::DockerDesktop, "fixture-unreachable").unwrap(),
             &image(),
             Platform::LinuxAmd64,
             &prepared,

@@ -122,16 +122,7 @@ impl RuntimeLiveBinding {
                 ProjectionError::contract("runtime live binding identity is invalid")
             })?;
         }
-        let bytes = self.source.as_bytes();
-        let absolute = self.source.starts_with('/')
-            || self.source.starts_with("\\\\")
-            || (bytes.len() >= 3
-                && bytes[0].is_ascii_alphabetic()
-                && bytes[1] == b':'
-                && matches!(bytes[2], b'/' | b'\\'));
-        if !absolute
-            || self.source.len() > 4096
-            || self.source.chars().any(char::is_control)
+        if !valid_engine_source(&self.source)
             || !self.target.starts_with('/')
             || self.target.len() > 4096
             || self.target.chars().any(char::is_control)
@@ -406,6 +397,13 @@ impl ProjectionMount {
         &self.source_path
     }
 
+    /// Validate the engine's source syntax independently of the caller's OS.
+    /// A Linux Controller may use a Windows-published Docker Desktop binding.
+    #[must_use]
+    pub fn has_valid_engine_source(&self) -> bool {
+        self.source_path.to_str().is_some_and(valid_engine_source)
+    }
+
     #[must_use]
     pub fn target_claim_id_digest(&self) -> &Digest {
         &self.target_claim_id_digest
@@ -425,6 +423,17 @@ impl ProjectionMount {
     pub const fn writable(&self) -> bool {
         self.writable
     }
+}
+
+fn valid_engine_source(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    let absolute = source.starts_with('/')
+        || source.starts_with("\\\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'));
+    absolute && source.len() <= 4096 && !source.chars().any(char::is_control)
 }
 
 impl fmt::Debug for ProjectionMount {
@@ -1449,3 +1458,49 @@ impl fmt::Display for ProjectionError {
 }
 
 impl std::error::Error for ProjectionError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // TC-CON-HOST-CONTROL-003 C07: engine paths are independent of publisher
+    // and Controller OS; relative or malformed source inputs remain invalid.
+    #[test]
+    fn engine_mount_sources_accept_windows_and_unix_paths_on_every_platform() {
+        for (source, expected) in [
+            ("/srv/project/live", true),
+            (r"C:\project\live", true),
+            ("C:/project/live", true),
+            (r"\\?\C:\project\live", true),
+            (r"\\server\share\live", true),
+            (r"\\?\UNC\server\share\live", true),
+            ("relative/live", false),
+            (r"C:relative\live", false),
+            ("/srv/live\nother", false),
+            ("", false),
+        ] {
+            let mount = ProjectionMount {
+                projection_id: Id::new("live").unwrap(),
+                target_claim_id_digest: Digest::of_text("claim"),
+                source_path: source.into(),
+                source_path_digest: Digest::of_text("source"),
+                target_path: "/workspace/live".into(),
+                writable: true,
+            };
+            assert_eq!(mount.has_valid_engine_source(), expected, "{source:?}");
+            assert_eq!(
+                RuntimeLiveBinding::new(
+                    Id::new("runtime").unwrap(),
+                    Id::new("project").unwrap(),
+                    Id::new("live").unwrap(),
+                    source.into(),
+                    mount.target_path.clone(),
+                    TargetAccess::ReadWrite,
+                )
+                .is_ok(),
+                expected,
+                "{source:?}",
+            );
+        }
+    }
+}

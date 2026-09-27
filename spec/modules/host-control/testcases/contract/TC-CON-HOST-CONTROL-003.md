@@ -12,6 +12,18 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_native_publication_resolves_bindings_without_changing_sources
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_engine_source_resolution_is_atomic_and_survives_publication
+- crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_i11_input_check_requires_the_exact_compatible_cached_image
+- crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_i11_input_check_reports_engine_loss_and_invalid_scope
+- crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_input_check_preserves_live_mount_access_and_checks_auth_metadata_only
+- crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_runtime_bindings_resolve_windows_drives_and_preserve_engine_paths
+- crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_runtime_checks_do_not_submit_unresolved_windows_aliases_to_docker
+- crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_recorded_mount_identity_is_independent_of_controller_os
+- crates/spacesuit-cli/src/commands/project.rs::tests::initialization_registration_respects_enablement_and_existing_opt_out
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c04_launch_only_inputs_survive_until_claim_and_are_collected_after_release
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c05_applied_reference_writes_are_atomic_scoped_and_bounded
+- crates/spacesuit-core/src/projections/contract.rs::tests::engine_mount_sources_accept_windows_and_unix_paths_on_every_platform
 - crates/spacesuit-cli/src/commands/project.rs::tests::publication_preserves_opt_out_and_explicit_registration_replaces_latest
 - crates/spacesuit-cli/src/commands/project.rs::tests::lost_commit_acknowledgement_does_not_publish_a_second_revision
 - crates/spacesuit-cli/src/commands/project.rs::tests::failed_upload_is_collected_and_keeps_existing_registration

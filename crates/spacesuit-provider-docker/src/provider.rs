@@ -49,6 +49,7 @@ use spacesuit_core::{
         ProjectionEnvironment, ProjectionFile, ProjectionMount, RefreshDecision, SecretBytes,
         SourceVersion,
     },
+    runtime_control::{PreparedProjectDefinition, ProjectUnavailableReason},
     workspace::{
         ExportDestinationKind, GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution,
         RemoteWorkspaceIntent, RepositoryIdentity, ResolvedWorkspaceCreation, WorkspaceContract,
@@ -1043,14 +1044,13 @@ fn native_docker_command(arguments: &[String]) -> Result<NativeCommand, ()> {
 
 fn docker_host_path_argument(path: &Path) -> Option<String> {
     let value = path.to_str()?;
-    #[cfg(windows)]
-    {
-        if let Some(unc) = value.strip_prefix("\\\\?\\UNC\\") {
-            return Some(format!("\\\\{unc}"));
-        }
-        if let Some(local) = value.strip_prefix("\\\\?\\") {
-            return Some(local.to_owned());
-        }
+    // A Linux Controller can consume a binding published by a Windows client.
+    // Normalize the source's syntax, independent of this process's host OS.
+    if let Some(unc) = value.strip_prefix("\\\\?\\UNC\\") {
+        return Some(format!("\\\\{unc}"));
+    }
+    if let Some(local) = value.strip_prefix("\\\\?\\") {
+        return Some(local.to_owned());
     }
     Some(value.to_owned())
 }
@@ -1572,6 +1572,301 @@ impl DockerFoundationProvider {
     #[must_use]
     pub fn target(&self) -> &DockerTarget {
         &self.target
+    }
+
+    /// Docker Desktop's Windows aliases can create missing bind sources even
+    /// with --mount. Retain the WSL2 engine path instead, so a later launch
+    /// checks the source without that host-path creation behavior. Native
+    /// preparation and existing environments retain their original host paths.
+    pub fn runtime_live_source(&self, source: &str) -> Result<String, HostControlError> {
+        let source = docker_host_path_argument(Path::new(source))
+            .ok_or_else(|| HostControlError::invalid("runtime live source is invalid"))?;
+        let bytes = source.as_bytes();
+        if self.target.product() == DockerProduct::DockerDesktop
+            && bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            return Ok(format!(
+                "/run/desktop/mnt/host/{}/{}",
+                char::from(bytes[0].to_ascii_lowercase()),
+                source[3..].replace('\\', "/")
+            ));
+        }
+        if !source.starts_with('/') {
+            return Err(HostControlError::invalid(
+                "runtime live source requires a supported engine binding",
+            ));
+        }
+        Ok(source)
+    }
+
+    /// Prepare only bindings supported by the selected engine. Unsupported
+    /// host aliases remain explicit so capability checking reports HostDependent;
+    /// registration does not remove their existing native launch support.
+    pub fn resolve_runtime_live_sources(
+        &mut self,
+        publication: &mut spacesuit_core::runtime_control::PreparedProjectPublication,
+    ) -> Result<(), HostControlError> {
+        if publication
+            .definition()
+            .live_bindings
+            .iter()
+            .any(|binding| !binding.source().starts_with('/'))
+        {
+            let output = self
+                .runtime_input_command(
+                    strings(["info", "--format", "{{json .KernelVersion}}"]),
+                    false,
+                )
+                .map_err(|_| {
+                    HostControlError::invalid("runtime engine binding observation failed")
+                })?;
+            if output.exit_code != Some(0) {
+                return Err(HostControlError::invalid(
+                    "runtime engine binding observation failed",
+                ));
+            }
+            let kernel: String = serde_json::from_slice(&output.stdout).map_err(|_| {
+                HostControlError::invalid("runtime engine binding observation is invalid")
+            })?;
+            if !kernel
+                .to_ascii_lowercase()
+                .contains("microsoft-standard-wsl2")
+            {
+                return Ok(());
+            }
+        }
+        publication.resolve_live_sources(|source| {
+            // Preserve an unsupported declared binding, never replace its
+            // authority with another path or a copied-input fallback.
+            Ok(self
+                .runtime_live_source(source)
+                .unwrap_or_else(|_| source.to_owned()))
+        })
+    }
+
+    /// Check prepared inputs on the selected engine, without opening publisher
+    /// paths, acquiring an image, writing a live source or starting a workload.
+    /// The caller persists this operation identity before these bounded effects.
+    pub fn check_runtime_project_inputs(
+        &mut self,
+        definition: &PreparedProjectDefinition,
+        operation: &Id,
+    ) -> Result<(), ProjectUnavailableReason> {
+        use ProjectUnavailableReason::{
+            HostDependent, ImageUnavailable, InputUnavailable, RuntimeUnavailable,
+        };
+        let configuration = definition
+            .configuration
+            .clone()
+            .into_document()
+            .map_err(|_| InputUnavailable)?;
+        if configuration.project_id() != definition.project_id.as_str() {
+            return Err(InputUnavailable);
+        }
+        if configuration.network_control_enabled()
+            || configuration.private_engine_access() != "deny"
+            || definition
+                .live_bindings
+                .iter()
+                .any(|binding| !binding.source().starts_with('/'))
+        {
+            return Err(HostDependent);
+        }
+        let runtime_user = Id::new(configuration.runtime_user()).map_err(|_| InputUnavailable)?;
+        if runtime_user.as_str().contains(['.', ':']) {
+            return Err(InputUnavailable);
+        }
+        let engine = self
+            .runtime_input_command(strings(["info", "--format", "{{json .OSType}}"]), false)
+            .map_err(|_| RuntimeUnavailable)?;
+        if engine.exit_code != Some(0) || trim_ascii(&engine.stdout) != b"\"linux\"" {
+            return Err(RuntimeUnavailable);
+        }
+        let identity = Digest::of_json(&json!([
+            definition.runtime_id,
+            definition.project_id,
+            operation
+        ]))
+        .map_err(|_| InputUnavailable)?;
+        let helper = format!("spacesuit-input-check-{}", &identity.as_str()[7..31]);
+        self.remove_runtime_input_probe(&helper, definition, operation)
+            .map_err(|_| RuntimeUnavailable)?;
+        let image = self.runtime_input_command(strings([
+            "image", "inspect", "--format",
+            "[{\"Id\":{{json .Id}},\"Os\":{{json .Os}},\"Architecture\":{{json .Architecture}},\"Config\":{\"Labels\":{\"io.github.littleware.spacesuit.contract\":{{json (index .Config.Labels \"io.github.littleware.spacesuit.contract\")}}}}}]",
+            definition.image_identity.as_str(),
+        ]), false).map_err(|_| RuntimeUnavailable)?;
+        if image.exit_code != Some(0)
+            || crate::environment_build::validate_prepared_image(
+                &image.stdout,
+                definition.image_identity.as_str(),
+                definition.platform,
+            )
+            .is_err()
+        {
+            return Err(ImageUnavailable);
+        }
+        if definition.live_bindings.is_empty() {
+            return Ok(());
+        }
+        let mut arguments = strings([
+            "container",
+            "run",
+            "--rm",
+            "--name",
+            &helper,
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            runtime_user.as_str(),
+        ]);
+        for (key, value) in [
+            (LABEL_OWNER, definition.project_id.as_str()),
+            (LABEL_NONCE, operation.as_str()),
+            (LABEL_TARGET, self.target.fingerprint().as_str()),
+            (LABEL_RESOURCE_KIND, "runtime-input-probe"),
+        ] {
+            arguments.extend(["--label".into(), format!("{key}={value}")]);
+        }
+        let mut checks = Vec::new();
+        for (index, binding) in definition.live_bindings.iter().enumerate() {
+            binding.validate().map_err(|_| InputUnavailable)?;
+            let source =
+                docker_host_path_argument(Path::new(binding.source())).ok_or(InputUnavailable)?;
+            let target = format!("/run/spacesuit-input-{index}");
+            let writable =
+                binding.access() == spacesuit_core::configuration::TargetAccess::ReadWrite;
+            let mount = format!(
+                "type=bind,source={},target={target}{}",
+                docker_mount_field(&source),
+                if writable { "" } else { ",readonly" }
+            );
+            arguments.extend(["--mount".into(), mount]);
+            let mode = if binding.target() == format!("/home/{runtime_user}/.codex/auth.json") {
+                "auth"
+            } else if writable {
+                "rw"
+            } else {
+                "ro"
+            };
+            checks.extend([target, mode.to_owned()]);
+        }
+        arguments.extend(strings([
+            "--entrypoint", "/bin/sh", definition.image_identity.as_str(), "-c",
+            "set -eu; while test \"$#\" -gt 0; do test ! -L \"$1\"; test -r \"$1\"; if test -d \"$1\"; then test -x \"$1\"; else test -f \"$1\"; fi; case \"$2\" in rw) test -w \"$1\";; auth) test -f \"$1\"; test -s \"$1\"; test -w \"$1\";; ro) :;; *) exit 1;; esac; shift 2; done; printf 'ready\\n'",
+            "spacesuit-runtime-input-probe",
+        ]));
+        arguments.extend(checks);
+        let result = self.runtime_input_command(arguments, true);
+        // Even a lost run response must settle the exact task-owned helper.
+        self.remove_runtime_input_probe(&helper, definition, operation)
+            .map_err(|_| RuntimeUnavailable)?;
+        let result = result.map_err(|_| RuntimeUnavailable)?;
+        if result.exit_code == Some(0) && result.stdout == b"ready\n" && result.stderr.is_empty() {
+            Ok(())
+        } else {
+            Err(InputUnavailable)
+        }
+    }
+
+    // Use the existing supervised runner (30 seconds per invocation), including
+    // observation and cleanup. Engine loss must not strand this worker forever.
+    fn runtime_input_command(
+        &mut self,
+        arguments: Vec<String>,
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut exact = vec!["--context".into(), self.execution_context.to_string()];
+        exact.extend(arguments);
+        self.runner
+            .run_with_input(&exact, Vec::new())
+            .map_err(|()| ProviderFailure {
+                retryable: !may_have_mutated,
+                may_have_mutated,
+            })
+    }
+
+    fn runtime_input_probe_exists(&mut self, helper: &str) -> Result<bool, ProviderFailure> {
+        let result = self.runtime_input_command(
+            strings([
+                "container",
+                "ls",
+                "--all",
+                "--filter",
+                &format!("name=^/{helper}$"),
+                "--format",
+                "{{json .Names}}",
+            ]),
+            false,
+        )?;
+        if result.exit_code != Some(0) {
+            return Err(provider_contract());
+        }
+        if trim_ascii(&result.stdout).is_empty() {
+            return Ok(false);
+        }
+        match serde_json::from_slice::<String>(&result.stdout) {
+            Ok(name) if name == helper => Ok(true),
+            _ => Err(provider_contract()),
+        }
+    }
+
+    fn remove_runtime_input_probe(
+        &mut self,
+        helper: &str,
+        definition: &PreparedProjectDefinition,
+        operation: &Id,
+    ) -> Result<(), ProviderFailure> {
+        if !self.runtime_input_probe_exists(helper)? {
+            return Ok(());
+        }
+        let observed = self.runtime_input_command(strings([
+            "container", "inspect", "--format",
+            "{\"id\":{{json .Id}},\"image\":{{json .Config.Image}},\"labels\":{{json .Config.Labels}}}", helper,
+        ]), false)?;
+        if observed.exit_code != Some(0) {
+            return Err(provider_contract());
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Probe {
+            id: String,
+            image: String,
+            labels: BTreeMap<String, String>,
+        }
+        let observed: Probe =
+            serde_json::from_slice(&observed.stdout).map_err(|_| provider_contract())?;
+        if !valid_lower_hex(&observed.id, 64)
+            || observed.image != definition.image_identity.as_str()
+            || [
+                (LABEL_OWNER, definition.project_id.as_str()),
+                (LABEL_NONCE, operation.as_str()),
+                (LABEL_TARGET, self.target.fingerprint().as_str()),
+                (LABEL_RESOURCE_KIND, "runtime-input-probe"),
+            ]
+            .into_iter()
+            .any(|(key, value)| observed.labels.get(key).map(String::as_str) != Some(value))
+        {
+            return Err(provider_contract());
+        }
+        let removed = self.runtime_input_command(
+            strings(["container", "rm", "--force", "--volumes", &observed.id]),
+            true,
+        )?;
+        if removed.exit_code != Some(0) || self.runtime_input_probe_exists(helper)? {
+            return Err(uncertain());
+        }
+        Ok(())
     }
 
     /// Resolve once before persistent workspace effects, or recover the exact
@@ -14187,27 +14482,16 @@ fn host_mount_source_matches(observed: &str, expected: &Path) -> bool {
 }
 
 fn normalized_host_mount_source(value: &str) -> String {
-    #[cfg(windows)]
-    {
-        let value = value
-            .strip_prefix(r"\\?\UNC\")
-            .map(|suffix| format!(r"\\{suffix}"))
-            .or_else(|| value.strip_prefix(r"\\?\").map(str::to_owned))
-            .unwrap_or_else(|| value.to_owned());
-        let bytes = value.as_bytes();
-        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-            return format!(
-                "{}{}",
-                char::from(bytes[0].to_ascii_lowercase()),
-                &value[1..]
-            );
-        }
-        value
+    let value = docker_host_path_argument(Path::new(value)).unwrap_or_else(|| value.to_owned());
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return format!(
+            "{}{}",
+            char::from(bytes[0].to_ascii_lowercase()),
+            &value[1..]
+        );
     }
-    #[cfg(not(windows))]
-    {
-        value.to_owned()
-    }
+    value
 }
 
 fn projection_environment_matches(observed: &[String], expected: &[ProjectionEnvironment]) -> bool {
@@ -15946,6 +16230,9 @@ where
 }
 
 #[cfg(test)]
+mod runtime_input_tests;
+
+#[cfg(test)]
 mod tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
@@ -16284,7 +16571,6 @@ mod tests {
         assert_eq!(docker_host_path_argument(path).as_deref(), path.to_str());
     }
 
-    #[cfg(windows)]
     #[test]
     fn windows_extended_paths_are_projected_for_docker_cli() {
         assert_eq!(

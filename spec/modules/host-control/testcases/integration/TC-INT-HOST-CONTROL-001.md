@@ -12,6 +12,11 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_engine_inputs_preserve_sources_and_report_missing_inputs
+  - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i11_failed_input_probe_cleans_its_exact_id_and_preserves_foreign_resources
+  - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i11_input_check_recovers_its_prior_helper_before_inspecting_inputs
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_applied_inputs_survive_until_the_exact_last_owner_releases_them
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_replacement_cleanup_recovers_without_reverting_the_committed_definition
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_unregister_collects_exact_inputs_and_replay_preserves_new_registration
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_unregister_recovers_exact_cleanup_and_preserves_unexpected_files
   - crates/spacesuit-core/src/runtime_control/controller.rs::tests::project_unregister_requires_released_environments_and_pending_operations
@@ -51,7 +56,14 @@ after source replacement, and preservation of the source during cleanup. This
 fixture uses no real credential or model. Runtime-owned launch, adoption and
 physical Mac replacement semantics still require their separate evidence.
 
-Planned target: `crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs`.
+The target `crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs`
+now has a disposable-fixture guard and explicit live engine-input checks.
+The latter verifies existing RO/RW/auth bindings, absent exact image, absent
+required source, and a subsequent successful check through Windows and Linux
+clients. It does not yet launch a Controller-owned environment. Provider tests
+also cover bounded-runner use, exact helper recovery and foreign preservation.
+
+Planned remaining coverage in that target:
 One test target supports deterministic recording-provider cases and explicitly
 ignored live Docker cases. Never silently skip a requested live test when its
 prerequisite is absent. The live wrapper uses a random task-owned installation,

@@ -180,8 +180,15 @@ Identical replacement keeps its revision and retires the unreferenced duplicate;
 unclaimed launch-only inputs survive until lifecycle admission. Restart, exact
 handoff/release, write faults, bounds and unexpected-file checks pass. The new
 Controller launch executor still must consume/release these references in T004,
-including settling abandoned launch-only publication. Provider availability and
-actual private Docker transport/native launch qualification remain T003 work.
+including settling abandoned launch-only publication. Actual private Docker
+transport/native launch qualification remain T003 work.
+Provider availability now inspects the exact cached image and uses one bounded,
+network-disabled metadata probe for all declared live inputs. Exact-ID cleanup
+checks ownership, including after lost responses and on recovery. Publication
+resolves observed Docker Desktop WSL2 drive bindings to strict engine paths;
+unsupported Windows aliases remain host-dependent. Windows and Linux live
+canaries verify valid mounts, missing image/source, no missing-directory creation
+and source preservation. Full Controller dispatch/execution still remains pending.
 Private publication and restoration alone do
 not establish remote launch capability.
 
