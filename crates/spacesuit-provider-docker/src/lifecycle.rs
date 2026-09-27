@@ -13,8 +13,10 @@ use spacesuit_core::{
         HostControlError, Id, Journal, JournalEvent, ProviderDisposition, TerminalDisposition,
     },
     operations::{
+        BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
-        EnvironmentStateRecord, ResourceActivity, ResourceObservation,
+        EnvironmentStateRecord, ImageCompatibility, LifecycleState, ResolvedSchemaVersions,
+        ResourceActivity, ResourceObservation, TargetArchitecture,
     },
     projections::{ContextInjectionFile, PreparedManagedCodexRequirements, ProjectionFile},
 };
@@ -22,9 +24,101 @@ use spacesuit_core::{
 use crate::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, DockerCleanupReceipt,
     DockerCleanupScope, DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerNetworkAccess, DockerProjectionFileRecord, DockerResourceSet,
-    EnsureWorkspaceRequest, FoundationRejectionCode, RemoveWorkspaceRequest,
+    DockerFoundationResponse, DockerHostArchitecture, DockerNetworkAccess, DockerProduct,
+    DockerProjectionFileRecord, DockerResourceSet, EnsureWorkspaceRequest, FoundationRejectionCode,
+    RemoveWorkspaceRequest,
 };
+
+/// Already captured launch content. No host path is resolved by reconciliation.
+pub struct DockerLaunchContent {
+    pub configuration_digest: Digest,
+    pub source_digest: Digest,
+    pub files: Vec<ProjectionFile>,
+    pub context: Vec<ContextInjectionFile>,
+    pub requirements: Option<PreparedManagedCodexRequirements>,
+}
+
+/// The caller's retained realization, without native client or registration data.
+pub struct DockerLaunchHistory {
+    pub resources: DockerResourceSet,
+    pub source_digest: Option<Digest>,
+    pub codex_runtime: Option<CodexRuntimeIdentity>,
+    pub files: Vec<DockerProjectionFileRecord>,
+}
+
+/// Preserve a running service unless its captured inputs changed on the same
+/// compute. The caller must durably accept a discovered service before it stops;
+/// a failed state commit prevents both stop and input publication.
+#[allow(clippy::too_many_arguments)]
+pub fn reconcile_launch_content<E: From<HostControlError>>(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+    prior: Option<&DockerLaunchHistory>,
+    content: DockerLaunchContent,
+    mut commit_service: impl FnMut(&CodexRuntimeIdentity, &AppServerProcess) -> Result<(), E>,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<Vec<DockerProjectionFileRecord>, E> {
+    if prior.is_some_and(|prior| {
+        compute_instance_was_reused(&prior.resources, resources)
+            && prior.source_digest.as_ref() != Some(&content.source_digest)
+            && prior.codex_runtime.is_some()
+    }) {
+        let runtime =
+            inspect_codex_for_launch(provider, journal, resources, operation_identity, clock)?;
+        let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
+        if let Some(process) = provider
+            .discover_app_server(resources, &instance, &runtime.runtime_digest)
+            .map_err(lifecycle_provider_failure)?
+        {
+            commit_service(&runtime, &process)?;
+            let request = AppServerRequest::new(
+                resources.clone(),
+                instance,
+                process.process_generation,
+                runtime.runtime_digest.clone(),
+            )?;
+            let intent_digest = Digest::of_json(&json!({
+                "kind": "configuration-stop-app-server", "environment": resources.environment_id,
+                "generation": process.process_generation, "runtime": runtime.runtime_digest,
+                "configuration": content.configuration_digest,
+            }))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            let operation_id =
+                operation_identity("configuration-stop-app-server", journal.records().len())?;
+            accept_foundation_response(invoke_recorded_operation(
+                provider,
+                journal,
+                ProviderRequest {
+                    idempotency_key: Id::new(format!("{operation_id}-key"))?,
+                    operation_id,
+                    intent_digest,
+                    payload: DockerFoundationRequest::StopAppServer(request),
+                },
+                clock,
+            )?)?;
+        }
+    }
+    provider
+        .materialize_launch_inputs(
+            resources,
+            prior.map_or(&[], |prior| prior.files.as_slice()),
+            content.files,
+            content.context,
+            content.requirements,
+        )
+        .map_err(lifecycle_provider_failure)
+        .map_err(Into::into)
+}
+
+fn lifecycle_provider_failure(failure: ProviderFailure) -> HostControlError {
+    if failure.may_have_mutated {
+        HostControlError::partial_state()
+    } else {
+        HostControlError::backend_failure(failure.retryable)
+    }
+}
 
 impl DockerFoundationProvider {
     /// Apply already prepared content in the same order for native and runtime launch.
@@ -400,6 +494,81 @@ pub fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64>
         .and_then(|remainder| remainder.split_once('-'))
         .and_then(|(generation, _)| generation.parse::<u64>().ok())
         .filter(|generation| *generation > 0)
+}
+
+/// Build the caller-owned state from one already inspected Docker realization.
+pub fn docker_environment_state(
+    discovery: &crate::DockerDiscovery,
+    resources: &DockerResourceSet,
+    plan_fingerprint: Digest,
+    resource_evidence: ContractRecordReference,
+    codex: Option<CodexCompatibility>,
+    updated_at: String,
+) -> Result<EnvironmentStateRecord, HostControlError> {
+    let discovery_evidence = ContractRecordReference::new(
+        "IFC-BACKEND-DOCKER-PROVIDER-001",
+        "1.0.0",
+        "docker-discovery",
+        discovery.target.target_id().as_str(),
+        Digest::of_json(
+            &serde_json::to_value(discovery)
+                .expect("a typed Docker discovery result always serializes"),
+        )
+        .map_err(|_| HostControlError::provider_contract_mismatch())?,
+    )?;
+    let runtime_name = match discovery.runtime.product {
+        DockerProduct::DockerDesktop => "docker-desktop",
+        DockerProduct::OrbStack => "orbstack",
+    };
+    let architecture = match discovery.runtime.host_architecture {
+        DockerHostArchitecture::Arm64 => TargetArchitecture::Arm64,
+        DockerHostArchitecture::Amd64 => TargetArchitecture::Amd64,
+    };
+    let observations = resource_observations(resources)?;
+    EnvironmentStateRecord::new(
+        resources.owner_id.clone(),
+        resources.environment_id.clone(),
+        LifecycleState::Ready,
+        Some(plan_fingerprint),
+        ResolvedSchemaVersions::current(),
+        Some(BackendCompatibility {
+            provider: "docker".to_owned(),
+            runtime_name: Id::new(runtime_name)?,
+            runtime_version: discovery.runtime.version.clone(),
+            target_fingerprint: resources.target_fingerprint.clone(),
+            evidence: discovery_evidence,
+            verdict: CompatibilityVerdict::Compatible,
+        }),
+        Some(ImageCompatibility {
+            digest: resources.image.digest(),
+            architecture,
+            evidence: resource_evidence,
+            verdict: CompatibilityVerdict::Compatible,
+        }),
+        codex,
+        None,
+        observations,
+        updated_at,
+    )
+}
+
+pub fn codex_state_was_reused(previous: &DockerResourceSet, current: &DockerResourceSet) -> bool {
+    match (
+        &previous.codex_session_volume_ownership,
+        &current.codex_session_volume_ownership,
+    ) {
+        (Some(previous), Some(current)) => previous == current,
+        (None, None) => compute_instance_was_reused(previous, current),
+        _ => false,
+    }
+}
+
+pub fn compute_instance_was_reused(
+    previous: &DockerResourceSet,
+    current: &DockerResourceSet,
+) -> bool {
+    previous.compute_instance_id.is_some()
+        && previous.compute_instance_id == current.compute_instance_id
 }
 
 /// A frozen, ownership-checked removal. Contains no ambient paths or store access.

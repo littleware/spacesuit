@@ -28,9 +28,11 @@ pub use contract::{
 };
 pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolver};
 pub use lifecycle::{
-    DockerCleanupOperation, accept_foundation_response, app_server_generation_candidates,
-    app_server_generation_from_operation_id, app_server_start_intent, ensure_started_workspace,
-    inspect_app_server_for_launch, inspect_app_server_generations, inspect_codex_for_launch,
+    DockerCleanupOperation, DockerLaunchContent, DockerLaunchHistory, accept_foundation_response,
+    app_server_generation_candidates, app_server_generation_from_operation_id,
+    app_server_start_intent, codex_state_was_reused, compute_instance_was_reused,
+    docker_environment_state, ensure_started_workspace, inspect_app_server_for_launch,
+    inspect_app_server_generations, inspect_codex_for_launch, reconcile_launch_content,
     resource_observations, reuse_or_start_app_server, start_app_server_for_launch,
     successful_app_server_generation_from_events,
 };

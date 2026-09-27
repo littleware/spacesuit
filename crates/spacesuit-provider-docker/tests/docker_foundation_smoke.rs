@@ -2602,7 +2602,8 @@ fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
 fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     use spacesuit_core::host_control::HostControlError;
     use spacesuit_provider_docker::{
-        ensure_started_workspace, inspect_app_server_for_launch, inspect_codex_for_launch,
+        DockerLaunchContent, DockerLaunchHistory, ensure_started_workspace,
+        inspect_app_server_for_launch, inspect_codex_for_launch, reconcile_launch_content,
         reuse_or_start_app_server, start_app_server_for_launch,
     };
 
@@ -2766,20 +2767,84 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     )
     .unwrap();
     assert_eq!(reused, process);
-    let app_request = AppServerRequest::new(
-        resources.clone(),
-        process.app_server_instance_id.clone(),
-        process.process_generation,
-        runtime_digest.clone(),
-    )
-    .unwrap();
-    let stopped = app_server_response(invoke_operation(
+    let source_digest = Digest::of_text("original launch inputs");
+    let prior = DockerLaunchHistory {
+        resources: resources.clone(),
+        source_digest: Some(source_digest.clone()),
+        codex_runtime: Some(runtime.clone()),
+        files: vec![],
+    };
+    let content = |source_digest| DockerLaunchContent {
+        configuration_digest: Digest::of_text("service fixture configuration"),
+        source_digest,
+        files: vec![],
+        context: vec![],
+        requirements: None,
+    };
+    // TC-INT-HOST-CONTROL-001 I02/I03 (partial): unchanged inputs preserve the
+    // process; changed inputs cannot stop it if the caller's durable commit fails.
+    reconcile_launch_content::<HostControlError>(
         &mut provider,
         &mut journal,
-        "stop-app-server",
-        "stop-one-app-server",
-        DockerFoundationRequest::StopAppServer(app_request),
-    ));
+        &resources,
+        Some(&prior),
+        content(source_digest),
+        |_, _| panic!("unchanged inputs must not require a service commit"),
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap();
+    let changed = Digest::of_text("changed launch inputs");
+    let rejected = reconcile_launch_content::<HostControlError>(
+        &mut provider,
+        &mut journal,
+        &resources,
+        Some(&prior),
+        content(changed.clone()),
+        |_, _| Err(HostControlError::partial_state()),
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap_err();
+    assert_eq!(rejected.code, HostControlError::partial_state().code);
+    let still_running = provider
+        .discover_app_server(&resources, &process.app_server_instance_id, &runtime_digest)
+        .unwrap()
+        .expect("a rejected state commit must preserve the running process");
+    assert_eq!(still_running.pid, process.pid);
+    assert!(!journal.records().iter().any(|record| matches!(
+        &record.event,
+        spacesuit_core::host_control::JournalEvent::Intent { operation_id, .. }
+            if operation_id.as_str().starts_with("configuration-stop-app-server-")
+    )));
+    let committed = std::cell::Cell::new(false);
+    reconcile_launch_content::<HostControlError>(
+        &mut provider,
+        &mut journal,
+        &resources,
+        Some(&prior),
+        content(changed),
+        |observed_runtime, observed_process| {
+            assert_eq!(observed_runtime, &runtime);
+            assert_eq!(observed_process.pid, process.pid);
+            committed.set(true);
+            Ok(())
+        },
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap();
+    assert!(committed.get());
+    let (stopped, _) = inspect_app_server_for_launch(
+        &mut provider,
+        &mut journal,
+        &resources,
+        &runtime_digest,
+        None,
+        &mut operation_identity,
+        &mut clock,
+    )
+    .unwrap();
     assert!(!stopped.running);
 
     drop(journal);

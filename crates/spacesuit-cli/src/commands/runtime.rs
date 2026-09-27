@@ -42,9 +42,8 @@ use spacesuit_core::{
         Timestamp as NetworkTimestamp, compile_network_control, resolve_active_codex_egress,
     },
     operations::{
-        BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
-        DestructivePreview, EnvironmentSetGuard, EnvironmentStateRecord, ImageCompatibility,
-        LifecycleState, OperationsStore, ResolvedSchemaVersions, TargetArchitecture,
+        CodexCompatibility, CompatibilityVerdict, ContractRecordReference, DestructivePreview,
+        EnvironmentSetGuard, EnvironmentStateRecord, LifecycleState, OperationsStore,
         current_timestamp,
     },
     policy::evaluate_policy,
@@ -77,7 +76,9 @@ use spacesuit_provider_docker::{
     DockerPrivateEngineRequest, DockerProduct, DockerProjectionFileRecord, DockerResourceSet,
     DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
     EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
-    NetworkAdmissionEvidence, local_interface_inventory_digest, resource_observations,
+    NetworkAdmissionEvidence, codex_state_was_reused, compute_instance_was_reused,
+    docker_environment_state as environment_state, local_interface_inventory_digest,
+    resource_observations,
 };
 use zeroize::Zeroizing;
 
@@ -3110,28 +3111,30 @@ fn activate_for_project_with_configuration(
             )?;
             (resources, None, None)
         };
-    if let Some(prior) = &mut prior_operation_record
-        && compute_instance_was_reused(&prior.resources, &resources)
-        && prior.projection_sources_digest.as_ref() != Some(&projection_sources_digest)
-        && prior.codex_runtime.is_some()
-    {
-        // A Controller may have restarted the server since the saved record.
-        // Discover its exact owned runtime/socket before requesting a stop.
-        let inspection = invoke_foundation(
-            &mut provider,
-            &mut journal,
-            "inspect-image-codex",
-            Digest::of_json(&json!({"kind": "inspect-image-codex", "resources": &resources}))?,
-            DockerFoundationRequest::InspectCodex(resources.clone()),
-        )?;
-        let DockerFoundationResponse::CodexRuntime(runtime) = inspection.payload else {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        };
-        let instance = Id::new(format!("app-server-{environment_id}"))?;
-        if let Some(process) = provider
-            .discover_app_server(&resources, &instance, &runtime.runtime_digest)
-            .map_err(provider_failure)?
-        {
+    let launch_history = prior_operation_record.as_ref().map(|prior| {
+        spacesuit_provider_docker::DockerLaunchHistory {
+            resources: prior.resources.clone(),
+            source_digest: prior.projection_sources_digest.clone(),
+            codex_runtime: prior.codex_runtime.clone(),
+            files: prior.projection_files.clone(),
+        }
+    });
+    let projection_files = spacesuit_provider_docker::reconcile_launch_content(
+        &mut provider,
+        &mut journal,
+        &resources,
+        launch_history.as_ref(),
+        spacesuit_provider_docker::DockerLaunchContent {
+            configuration_digest: configuration.configuration_digest().clone(),
+            source_digest: projection_sources_digest.clone(),
+            files: projection_files,
+            context: context_injection,
+            requirements: managed_codex_requirements,
+        },
+        |runtime, process| -> Result<(), CommandError> {
+            let prior = prior_operation_record
+                .as_mut()
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
             prior.app_server_process_generation = Some(
                 prior
                     .app_server_process_generation()
@@ -3147,39 +3150,11 @@ fn activate_for_project_with_configuration(
                     .ok_or_else(HostControlError::provider_contract_mismatch)?,
                 prior,
                 LifecycleState::Ready,
-            )?;
-            let request = AppServerRequest::new(
-                resources.clone(),
-                instance,
-                process.process_generation,
-                runtime.runtime_digest.clone(),
-            )?;
-            let intent = Digest::of_json(
-                &json!({ "kind": "configuration-stop-app-server", "environment": environment_id,
-                "generation": process.process_generation, "runtime": runtime.runtime_digest, "configuration": configuration.configuration_digest() }),
-            )?;
-            invoke_foundation(
-                &mut provider,
-                &mut journal,
-                "configuration-stop-app-server",
-                intent,
-                DockerFoundationRequest::StopAppServer(request),
-            )?;
-        }
-    }
-    let prior_projection_files = prior_operation_record
-        .as_ref()
-        .map(|record| record.projection_files.as_slice())
-        .unwrap_or_default();
-    let projection_files = provider
-        .materialize_launch_inputs(
-            &resources,
-            prior_projection_files,
-            projection_files,
-            context_injection,
-            managed_codex_requirements,
-        )
-        .map_err(provider_failure)?;
+            )
+        },
+        &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
+        &mut current_timestamp,
+    )?;
 
     let prior_authentication_source_version = prior_operation_record
         .as_ref()
@@ -3746,61 +3721,6 @@ fn prior_docker_operation_record(
     Ok(Some(load_docker_operation_record(store, state)?))
 }
 
-fn environment_state(
-    discovery: &spacesuit_provider_docker::DockerDiscovery,
-    resources: &DockerResourceSet,
-    plan_fingerprint: Digest,
-    resource_evidence: ContractRecordReference,
-    codex: Option<CodexCompatibility>,
-    updated_at: String,
-) -> Result<EnvironmentStateRecord, CommandError> {
-    let discovery_evidence = ContractRecordReference::new(
-        "IFC-BACKEND-DOCKER-PROVIDER-001",
-        "1.0.0",
-        "docker-discovery",
-        discovery.target.target_id().as_str(),
-        Digest::of_json(
-            &serde_json::to_value(discovery)
-                .expect("a typed Docker discovery result always serializes"),
-        )?,
-    )?;
-    let runtime_name = match discovery.runtime.product {
-        DockerProduct::DockerDesktop => "docker-desktop",
-        DockerProduct::OrbStack => "orbstack",
-    };
-    let architecture = match discovery.runtime.host_architecture {
-        DockerHostArchitecture::Arm64 => TargetArchitecture::Arm64,
-        DockerHostArchitecture::Amd64 => TargetArchitecture::Amd64,
-    };
-    let observations = resource_observations(resources)?;
-    EnvironmentStateRecord::new(
-        resources.owner_id.clone(),
-        resources.environment_id.clone(),
-        LifecycleState::Ready,
-        Some(plan_fingerprint),
-        ResolvedSchemaVersions::current(),
-        Some(BackendCompatibility {
-            provider: "docker".to_owned(),
-            runtime_name: Id::new(runtime_name)?,
-            runtime_version: discovery.runtime.version.clone(),
-            target_fingerprint: resources.target_fingerprint.clone(),
-            evidence: discovery_evidence,
-            verdict: CompatibilityVerdict::Compatible,
-        }),
-        Some(ImageCompatibility {
-            digest: resources.image.digest(),
-            architecture,
-            evidence: resource_evidence,
-            verdict: CompatibilityVerdict::Compatible,
-        }),
-        codex,
-        None,
-        observations,
-        updated_at,
-    )
-    .map_err(Into::into)
-}
-
 fn compatibility_matches_runtime(
     compatibility: &CodexCompatibility,
     runtime: &CodexRuntimeIdentity,
@@ -4182,22 +4102,6 @@ fn private_engine_mechanism(
 
 fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
     selected_docker_target()
-}
-
-fn codex_state_was_reused(previous: &DockerResourceSet, current: &DockerResourceSet) -> bool {
-    match (
-        &previous.codex_session_volume_ownership,
-        &current.codex_session_volume_ownership,
-    ) {
-        (Some(previous), Some(current)) => previous == current,
-        (None, None) => compute_instance_was_reused(previous, current),
-        _ => false,
-    }
-}
-
-fn compute_instance_was_reused(previous: &DockerResourceSet, current: &DockerResourceSet) -> bool {
-    previous.compute_instance_id.is_some()
-        && previous.compute_instance_id == current.compute_instance_id
 }
 
 fn local_environment_generation(

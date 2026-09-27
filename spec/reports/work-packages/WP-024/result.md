@@ -130,6 +130,20 @@ registration has been changed by this implementation work.
   Existing tests use their own fixtures; no real Hub/Desktop registration,
   credential, installed runtime or live user workload was modified.
 
+- T002 content/state composition, tested as amendments to `1e184fa`: changed-input
+  service reconciliation, Docker state construction and compute/session reuse
+  checks now live in the shared provider; state persistence remains caller-owned.
+  Provider library tests: 194 passed, 1 ignored; CLI runtime tests: 40 passed,
+  3 ignored; core `network_control::` tests: 19 passed. Provider/CLI Clippy with
+  all targets/features and warnings denied, formatting and diff checks passed.
+  The same WP-006 live command/image above passed (52.36 s), additionally proving
+  unchanged-input process retention, failed persistence before any stop intent,
+  and successful persistence before stop/materialization. The new content is
+  empty, so this is service-ordering evidence, not complete projection coverage.
+  Exact owner `wp006-smoke-1790470193690` had no remaining containers, volumes,
+  networks or temporary directory. No real credentials or registration were used.
+  Controller placement and the full WP-024 cases remain pending.
+
 ## Required case ledger
 
 The four owning testcase artifacts define the exact assertions. All cases

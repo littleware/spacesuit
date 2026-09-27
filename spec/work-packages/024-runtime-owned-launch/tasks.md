@@ -67,6 +67,10 @@ Host projection/auth capture now returns one private prepared input result;
 native image preparation is separate and still runs at its original point in
 activation. The full CLI suite passes (159 command tests and 8 setup tests,
 4 existing live fixtures ignored). This does not yet move lifecycle ownership.
+Changed-input service reconciliation, Docker state construction and compute/session
+reuse decisions now also live in the shared provider. The live service regression
+proves that failed state persistence prevents stop and publication, while unchanged
+inputs preserve the running process. Provider, CLI and network regressions pass.
 Complete launch composition and local/Controller equivalence remain pending;
 this is not T002 completion.
 
