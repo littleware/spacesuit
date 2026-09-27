@@ -1811,6 +1811,15 @@ impl RuntimeController {
         if let Some(receipt) = self.admit_request(request, backend, true)? {
             return Ok(receipt);
         }
+        self.execute_pending_retained(backend)
+    }
+
+    /// Inline placement of already-admitted work, sharing completion and
+    /// uncertain-effect reconciliation with the ordinary synchronous caller.
+    pub fn execute_pending_retained<B: RuntimeBackend>(
+        &mut self,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
         let job = self
             .pending_retained_execution()?
             .ok_or_else(HostControlError::partial_state)?;
@@ -2189,6 +2198,32 @@ impl RuntimeController {
                 );
             }
         };
+        self.complete_environment_observation(request, &recorded, observation)
+    }
+
+    /// Commit a read-only executor's observation only while its selected record
+    /// still belongs to this request. Process observations may advance or decrease;
+    /// an inspection must never overwrite a subsequent lifecycle result.
+    pub fn complete_environment_observation(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        recorded: &RuntimeEnvironmentRecord,
+        observation: RuntimeEnvironmentObservation,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        request
+            .validate()
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if request.operation != RuntimeControllerOperation::ObserveEnvironment
+            || request.runtime_id != self.state.runtime_id
+            || request.environment_id != recorded.environment_id
+            || self.state.environments.get(&request.environment_id) != Some(recorded)
+            || request
+                .project_id
+                .as_ref()
+                .is_some_and(|project| project != &recorded.project_id)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
         if request.contract_version == "3.0.0"
             && observation == RuntimeEnvironmentObservation::Absent
         {
@@ -2225,7 +2260,7 @@ impl RuntimeController {
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false),
             );
         }
-        let mut observed = recorded;
+        let mut observed = recorded.clone();
         observed.app_server_process_generation = app_server_process_generation;
         observed.running = running;
         observed.retained_workspace = retained_workspace;

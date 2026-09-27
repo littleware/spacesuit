@@ -64,6 +64,7 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         waiting: None,
         lifecycle: None,
         retained_failed: None,
+        reported_recovery_failure: false,
     };
     (owner, connections, requests)
 }

@@ -349,8 +349,16 @@ tests cover all restart checkpoint acknowledgements and metadata-only completion
 A real Docker stop held by a disposable test helper leaves health/project status
 responsive within two seconds and concurrent replay performs one stop. Existing
 compute, saved workspace/Codex-home files and the official project survive restart.
-Background service recovery still uses synchronous provider calls; that dispatch,
-remaining interruption boundaries and full Hub/client acceptance remain T004/T005.
+Background service inspection now uses the same worker and publishes changed
+observations through the owner. Missing services on running compute admit the
+existing repair sequence; stopped compute remains stopped and healthy processes
+are reused. User lifecycle requests queued during read-only inspection take
+precedence over automatic repair. The live fixture kills its app-server while
+inspection is held: health/status respond within two seconds, recovery preserves
+compute start time, edited files and project, and a queued stop/restart preserves
+the same environment. Exact fixture cleanup passes. Explicit provider-observation
+and native administration dispatch, remaining interruption boundaries and full
+Hub/client acceptance remain T004/T005.
 
 - Depends on: [T003]
 - Impacts:

@@ -10,9 +10,10 @@ use std::{
 
 const CLI: &str = "/usr/local/bin/docker";
 const REAL: &str = "/usr/local/bin/docker.wp024-real";
-const ENTERED: &str = "/tmp/wp024-stop-entered";
-const RELEASE: &str = "/tmp/wp024-stop-release";
+const ENTERED: &str = "/tmp/wp024-docker-entered";
+const RELEASE: &str = "/tmp/wp024-docker-release";
 const CALLS: &str = "/tmp/wp024-stop-calls";
+const COMMAND: &str = "/tmp/wp024-docker-command";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -35,6 +36,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if Path::new(REAL).exists() {
                     return Err("helper already installed".into());
                 }
+                let command = args
+                    .get(3)
+                    .and_then(|arg| arg.to_str())
+                    .ok_or("hold command required")?;
+                if !matches!(command, "stop" | "inspect") {
+                    return Err("unsupported hold command".into());
+                }
+                fs::write(COMMAND, command)?;
+                fs::write(CALLS, b"")?;
                 fs::rename(CLI, REAL)?;
                 fs::copy(std::env::current_exe()?, CLI)?;
             }
@@ -47,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("calls") => std::io::stdout().write_all(&fs::read(CALLS)?)?,
             Some("restore") => {
                 fs::rename(REAL, CLI)?;
-                for path in [ENTERED, RELEASE, CALLS] {
+                for path in [ENTERED, RELEASE, CALLS, COMMAND] {
                     fs::remove_file(path)?;
                 }
                 fs::remove_file(std::env::current_exe()?)?;
@@ -62,6 +72,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .append(true)
             .open(CALLS)?
             .write_all(b"s")?;
+    }
+    let command = fs::read_to_string(COMMAND)?;
+    if args.iter().any(|arg| arg == command.as_str()) {
         fs::write(ENTERED, b"")?;
         let deadline = Instant::now() + Duration::from_secs(15);
         while !Path::new(RELEASE).exists() {

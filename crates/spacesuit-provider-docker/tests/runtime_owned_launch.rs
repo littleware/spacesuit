@@ -57,6 +57,62 @@ struct ControllerFixture {
     image: Digest,
 }
 
+struct HeldDocker<'a> {
+    fixture: &'a Fixture,
+    operation: &'static str,
+}
+
+impl<'a> HeldDocker<'a> {
+    fn install(fixture: &'a Fixture, operation: &'static str) -> Self {
+        fixture.check_controller();
+        let helper = std::env::var("SPACESUIT_WP024_HOLD_DOCKER")
+            .expect("SPACESUIT_WP024_HOLD_DOCKER must name the compiled Linux test helper");
+        assert!(std::path::Path::new(&helper).is_absolute());
+        assert_success(&fixture.docker(
+            &[
+                "cp",
+                &helper,
+                &format!("{}:/tmp/wp024-held-docker", fixture.controller_id()),
+            ],
+            None,
+        ));
+        let held = Self { fixture, operation };
+        assert_success(&held.action("install"));
+        held
+    }
+
+    fn action(&self, action: &str) -> SupervisedProcessOutcome {
+        self.fixture.docker(
+            &[
+                "exec",
+                "--user",
+                "0",
+                self.fixture.controller_id(),
+                "/tmp/wp024-held-docker",
+                "--fixture",
+                &self.fixture.installation_id,
+                action,
+                self.operation,
+            ],
+            None,
+        )
+    }
+
+    fn wait_entered(&self) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if self.action("entered").process == (NativeProcessTermination::Exit { exit_code: 0 }) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "worker did not enter held Docker command"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
 impl Fixture {
     fn validate(&self) -> Result<(), &'static str> {
         let suffix = self
@@ -277,6 +333,14 @@ fn live_controller_stop_restart_preserves_workspace_and_codex_home() {
     verify_controller_native_launch(LiveLaunch::RetainedLifecycle);
 }
 
+// I03/I04/I07: background inspection stays read-only and responsive, service
+// repair preserves compute, and a queued user stop wins over automatic repair.
+#[test]
+#[ignore = "requires a fresh task-owned Controller and SPACESUIT_WP024_HOLD_DOCKER"]
+fn live_controller_service_recovery_preserves_compute_and_remains_responsive() {
+    verify_controller_native_launch(LiveLaunch::ServiceRecovery);
+}
+
 // I08 provider component: creation uses the Controller; removal calls the
 // worker's provider entry point directly. This does not prove Delete admission.
 #[test]
@@ -326,6 +390,7 @@ fn live_controller_retry_preserves_edited_workspace_after_service_failure() {
 enum LiveLaunch {
     Ready,
     RetainedLifecycle,
+    ServiceRecovery,
     RuntimeRemoval,
     ControllerRemoval(RemovalState),
     CancelFailed,
@@ -712,8 +777,20 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         .unwrap(),
         projects
     );
-    if scenario == LiveLaunch::RetainedLifecycle {
-        verify_retained_lifecycle(&fixture, &resources, &completed.environment_id, &projects);
+    if scenario == LiveLaunch::ServiceRecovery {
+        verify_service_recovery(&fixture, &resources, &resumed, &projects);
+    }
+    if matches!(
+        scenario,
+        LiveLaunch::RetainedLifecycle | LiveLaunch::ServiceRecovery
+    ) {
+        verify_retained_lifecycle(
+            &fixture,
+            &resources,
+            &completed.environment_id,
+            &projects,
+            scenario == LiveLaunch::ServiceRecovery,
+        );
     }
     if let LiveLaunch::ControllerRemoval(state) = scenario {
         verify_controller_deletion(&fixture, &resources, state);
@@ -885,11 +962,138 @@ fn verify_controller_deletion(
     );
 }
 
+fn verify_service_recovery(
+    fixture: &Fixture,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+    prior: &spacesuit_provider_docker::AppServerProcess,
+    projects: &[serde_json::Value],
+) {
+    use spacesuit_core::{
+        backend::{Provider, ProviderRequest},
+        runtime_control::{
+            ProjectStatus, RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+        },
+    };
+    use spacesuit_provider_docker::{
+        AppServerRequest, DockerEnvironmentReadinessRegistration, DockerFoundationRequest,
+        DockerFoundationResponse, app_server_requests,
+    };
+    let container = resources.container_ownership.resource_id.as_str();
+    let started_at = || {
+        let result = fixture.docker(
+            &["inspect", "--format", "{{.State.StartedAt}}", container],
+            None,
+        );
+        assert_success(&result);
+        result.stdout
+    };
+    let started = started_at();
+    let capability = || {
+        let RuntimeControllerControlResponse::Healthy { capability } =
+            fixture.controller_request("request", &RuntimeControllerControlRequest::Health)
+        else {
+            panic!("expected healthy Controller");
+        };
+        capability
+            .environments
+            .into_iter()
+            .find(|environment| environment.environment_id == resources.environment_id)
+            .unwrap()
+    };
+    let held = HeldDocker::install(fixture, "inspect");
+    held.wait_entered();
+    assert_success(&fixture.docker(
+        &[
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            container,
+            "/bin/sh",
+            "-c",
+            "kill -TERM \"$1\"",
+            "sh",
+            &prior.pid.unwrap().to_string(),
+        ],
+        None,
+    ));
+    let start = std::time::Instant::now();
+    let current = capability();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let start = std::time::Instant::now();
+    let _: ProjectStatus = fixture.admin(&json!({
+        "contractVersion":"5.0.0", "operation":"project-status", "runtimeId":current.runtime_id,
+        "projectId":current.project_id, "idempotencyKey":"status-during-service-inspection"
+    }));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_success(&held.action("release"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if capability().app_server_process_generation > prior.process_generation {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "service recovery did not complete"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_success(&held.action("restore"));
+    assert_eq!(
+        started_at(),
+        started,
+        "service recovery must not restart compute"
+    );
+    let state = fixture.backend_state();
+    let record = &state["environments"][resources.environment_id.as_str()];
+    let readiness: DockerEnvironmentReadinessRegistration =
+        serde_json::from_value(record["readiness"].clone()).unwrap();
+    let mut provider = DockerFoundationProvider::new(
+        DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap(),
+    );
+    let response = provider
+        .invoke(ProviderRequest {
+            operation_id: Id::new("recovery-inspect").unwrap(),
+            idempotency_key: Id::new("recovery-inspect-key").unwrap(),
+            intent_digest: Digest::of_text("recovery-inspect"),
+            payload: DockerFoundationRequest::InspectAppServer(
+                AppServerRequest::new(
+                    resources.clone(),
+                    readiness.app_server_instance_id,
+                    readiness.app_server_process_generation,
+                    readiness.app_server_runtime_digest,
+                )
+                .unwrap(),
+            ),
+        })
+        .unwrap();
+    let DockerFoundationResponse::AppServer(recovered) = response.payload else {
+        panic!("expected recovered app-server");
+    };
+    assert!(recovered.running);
+    assert_eq!(
+        app_server_requests(
+            &mut provider,
+            resources,
+            &recovered,
+            &[("project/list", json!({"limit":100,"cursor":null}))]
+        )
+        .unwrap(),
+        projects
+    );
+    let canary = fixture.docker(&["exec", container, "cat", "/workspace/canary"], None);
+    assert_success(&canary);
+    assert_eq!(canary.stdout, b"edited-after-launch");
+    eprintln!(
+        "Background inspection remains responsive; service recovery preserves compute, workspace edits and the official project"
+    );
+}
+
 fn verify_retained_lifecycle(
     fixture: &Fixture,
     resources: &spacesuit_provider_docker::DockerResourceSet,
     environment_id: &Id,
     projects: &[serde_json::Value],
+    hold_inspection: bool,
 ) {
     use spacesuit_core::{
         backend::{Provider, ProviderRequest},
@@ -964,48 +1168,14 @@ fn verify_retained_lifecycle(
     let stop = request(RuntimeControllerOperation::StopEnvironment, "fixture-stop");
     // Hold only this disposable Controller's Docker stop command. Exercise the
     // actual sockets while its worker is blocked, without any product test hook.
-    fixture.check_controller();
-    let helper = std::env::var("SPACESUIT_WP024_HOLD_DOCKER")
-        .expect("SPACESUIT_WP024_HOLD_DOCKER must name the compiled Linux test helper");
-    assert!(std::path::Path::new(&helper).is_absolute());
-    let helper_path = "/tmp/wp024-held-docker";
-    assert_success(&fixture.docker(
-        &[
-            "cp",
-            &helper,
-            &format!("{}:{helper_path}", fixture.controller_id()),
-        ],
-        None,
-    ));
-    let helper = |operation: &str| {
-        fixture.docker(
-            &[
-                "exec",
-                "--user",
-                "0",
-                fixture.controller_id(),
-                helper_path,
-                "--fixture",
-                &fixture.installation_id,
-                operation,
-            ],
-            None,
-        )
-    };
-    assert_success(&helper("install"));
+    let held = HeldDocker::install(fixture, if hold_inspection { "inspect" } else { "stop" });
+    if hold_inspection {
+        held.wait_entered();
+    }
     let stopped = std::thread::scope(|scope| {
         let first = scope.spawn(|| invoke(&stop));
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let entered = helper("entered");
-            if entered.process == (NativeProcessTermination::Exit { exit_code: 0 }) {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "stop worker did not enter Docker"
-            );
-            std::thread::sleep(Duration::from_millis(25));
+        if !hold_inspection {
+            held.wait_entered();
         }
         let replay = scope.spawn(|| invoke(&stop));
         let started = std::time::Instant::now();
@@ -1027,15 +1197,15 @@ fn verify_retained_lifecycle(
             !first.is_finished() && !replay.is_finished(),
             "both callers await the final retained result"
         );
-        assert_success(&helper("release"));
+        assert_success(&held.action("release"));
         let result = first.join().unwrap();
         assert_eq!(replay.join().unwrap(), result);
         result
     });
-    let calls = helper("calls");
+    let calls = held.action("calls");
     assert_success(&calls);
     assert_eq!(calls.stdout, b"s", "concurrent replay shares the same stop");
-    assert_success(&helper("restore"));
+    assert_success(&held.action("restore"));
     assert_eq!(stopped.outcome, RuntimeControllerOutcome::StoppedRetained);
     assert_eq!(stopped.running, Some(false));
     assert_eq!(stopped.retained_workspace, Some(true));

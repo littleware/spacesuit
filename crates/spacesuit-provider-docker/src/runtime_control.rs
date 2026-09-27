@@ -1539,7 +1539,7 @@ impl DockerEnvironmentReadinessRegistration {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DockerEnvironmentState {
     realization_digest: Digest,
@@ -3076,6 +3076,13 @@ pub struct DockerRetainedExecution {
 #[derive(Clone)]
 pub struct DockerRetainedCheckpoint(RetainedCheckpoint);
 
+/// Read-only recovery result; only the Controller owner can publish it or
+/// admit the existing service-repair operation.
+pub struct DockerServiceObservation {
+    environment: DockerEnvironmentState,
+    needs_recovery: bool,
+}
+
 #[derive(Clone)]
 enum RetainedCheckpoint {
     Restart(Box<PendingDockerMutation>),
@@ -3083,6 +3090,13 @@ enum RetainedCheckpoint {
 }
 
 impl DockerFoundationProvider {
+    pub fn inspect_runtime_services(
+        &mut self,
+        job: &DockerRetainedExecution,
+    ) -> Result<DockerServiceObservation, RuntimeBackendFailure> {
+        RetainedDockerEffects { provider: self }.inspect_services(job)
+    }
+
     pub fn execute_retained_runtime(
         &mut self,
         job: &DockerRetainedExecution,
@@ -3093,6 +3107,30 @@ impl DockerFoundationProvider {
 }
 
 impl RetainedDockerEffects<'_> {
+    fn inspect_services(
+        &mut self,
+        job: &DockerRetainedExecution,
+    ) -> Result<DockerServiceObservation, RuntimeBackendFailure> {
+        let mut environment = job.environment.clone();
+        environment.resources = self.inspect(&job.core.request, environment.resources)?;
+        if !job.realization.accepts_resources(&environment.resources) {
+            return Err(definitive_failure());
+        }
+        let process = if environment.resources.running {
+            self.discover_registered_app_server(&environment.resources, &environment.readiness)?
+        } else {
+            None
+        };
+        let needs_recovery = environment.resources.running && process.is_none();
+        if let Some(process) = process {
+            environment.readiness.app_server_process_generation = process.process_generation;
+        }
+        Ok(DockerServiceObservation {
+            environment,
+            needs_recovery,
+        })
+    }
+
     fn execute(
         &mut self,
         job: &DockerRetainedExecution,
@@ -4360,22 +4398,17 @@ impl DockerRuntimeControllerService {
             })
     }
 
-    /// Reconcile at most one registered environment per service tick. The
-    /// caller serializes it with local administration and remote control;
-    /// connection handling must remain independent of this provider work.
-    /// Docker owns compute restart; this path only restores retained services.
-    pub fn recover_next_environment(
-        &mut self,
+    /// Select one retained environment using metadata only. The returned job
+    /// owns no store and its inspection cannot start or stop compute.
+    pub fn next_service_inspection(
+        &self,
         after: &mut Option<Id>,
-    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
-        if let Some(pending) = &self.backend.state.pending {
-            return if pending.recovery_only {
-                self.controller
-                    .handle(pending.request.clone(), &mut self.backend)
-                    .map(Some)
-            } else {
-                Ok(None)
-            };
+    ) -> Result<Option<DockerRetainedExecution>, HostControlError> {
+        self.backend.store.ensure_writable()?;
+        if self.backend.state.pending.is_some()
+            || self.controller.pending_retained_execution()?.is_some()
+        {
+            return Ok(None);
         }
         let snapshot = self.controller.capability_snapshot()?;
         let Some(capability) = snapshot
@@ -4399,83 +4432,179 @@ impl DockerRuntimeControllerService {
         {
             return Ok(None);
         }
+        let recorded = self
+            .controller
+            .environment(&capability.environment_id)
+            .cloned()
+            .ok_or_else(HostControlError::partial_state)?;
         let profile = self
             .controller
-            .profile(&capability.profile_id)
+            .profile(&recorded.profile_id)
             .cloned()
-            .ok_or_else(|| HostControlError::backend_failure(false))?;
+            .ok_or_else(HostControlError::partial_state)?;
         let environment = self
             .backend
             .state
             .environments
-            .get(&capability.environment_id)
+            .get(&recorded.environment_id)
             .cloned()
-            .ok_or_else(|| HostControlError::backend_failure(false))?;
-        let observed_request = observation_request(&profile, &capability.environment_id)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        // Complete a backend commit whose Controller receipt did not survive.
-        if environment.environment_generation != capability.environment_generation
-            || environment.readiness.app_server_process_generation
-                != capability.app_server_process_generation
-        {
-            return self
-                .controller
-                .handle(observed_request, &mut self.backend)
-                .map(Some);
-        }
-        self.backend
+            .ok_or_else(HostControlError::partial_state)?;
+        let realization = self
+            .backend
             .realization(&profile)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        let resources = self
-            .backend
-            .effects()
-            .inspect(&observed_request, environment.resources.clone())
+        let request = observation_request(&profile, &recorded.environment_id)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if !resources.running || resources.network_access == crate::DockerNetworkAccess::Isolated {
-            return Ok(None);
-        }
-        if !capability.running {
-            let observed = self
+        Ok(Some(DockerRetainedExecution {
+            core: RuntimeRetainedExecution {
+                request,
+                profile,
+                environment: recorded,
+            },
+            environment,
+            realization,
+            pending: None,
+            completed: false,
+        }))
+    }
+
+    /// Publish inspected facts and, only when services are absent on running
+    /// compute, admit repair. All provider work runs on the lifecycle worker.
+    pub fn complete_service_inspection(
+        &mut self,
+        job: &DockerRetainedExecution,
+        observed: DockerServiceObservation,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        self.backend.store.ensure_writable()?;
+        if self.backend.state.pending.is_some()
+            || self.controller.pending_retained_execution()?.is_some()
+            || self
                 .controller
-                .handle(observed_request.clone(), &mut self.backend)?;
-            if observed.error_code.is_some() || observed.running != Some(true) {
-                return Ok(Some(observed));
-            }
-        }
-        if let Some(process) = self
-            .backend
-            .effects()
-            .discover_registered_app_server(&resources, &environment.readiness)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+                .runtime_deletion_pending(&job.core.environment.environment_id)
         {
-            if process.process_generation != environment.readiness.app_server_process_generation {
-                return self
-                    .controller
-                    .handle(observed_request, &mut self.backend)
-                    .map(Some);
-            }
-            return Ok(None);
+            return Err(HostControlError::partial_state());
+        }
+        if self
+            .controller
+            .environment(&job.core.environment.environment_id)
+            != Some(&job.core.environment)
+            || self.controller.profile(&job.core.profile.profile_id) != Some(&job.core.profile)
+            || self
+                .backend
+                .state
+                .environments
+                .get(&job.core.environment.environment_id)
+                != Some(&job.environment)
+            || observed.environment.realization_digest != job.environment.realization_digest
+            || observed.environment.environment_generation != job.environment.environment_generation
+            || observed.environment.resources.container_ownership
+                != job.environment.resources.container_ownership
+            || !job
+                .realization
+                .accepts_resources(&observed.environment.resources)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        observed
+            .environment
+            .readiness
+            .validate_for_resources(&observed.environment.resources)?;
+        if observed.environment != job.environment {
+            let mut next = self.backend.state.clone();
+            next.environments.insert(
+                job.core.environment.environment_id.clone(),
+                observed.environment.clone(),
+            );
+            self.backend.store.save(&next)?;
+            self.backend.state = next;
+        }
+        let current = imported_environment_record(
+            &job.core.profile,
+            observed.environment.environment_generation,
+            &observed.environment.readiness,
+            &observed.environment.resources,
+        );
+        let receipt = if current != job.core.environment {
+            Some(self.controller.complete_environment_observation(
+                &job.core.request,
+                &job.core.environment,
+                observation(
+                    &observed.environment,
+                    observed.environment.readiness.app_server_process_generation,
+                ),
+            )?)
+        } else {
+            None
+        };
+        if receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.error_code.is_some())
+        {
+            return Ok(receipt);
+        }
+        if !observed.needs_recovery {
+            // Publish an externally stopped observation, but preserve the
+            // recovery result's distinction between a repair and no work.
+            return Ok(if observed.environment.resources.running {
+                receipt
+            } else {
+                None
+            });
         }
         let digest = Digest::of_json(&serde_json::json!({
-            "profile": profile.realization_digest,
-            "environmentId": capability.environment_id,
-            "environmentGeneration": capability.environment_generation,
-            "processGeneration": capability.app_server_process_generation,
-            "computeInstanceId": resources.compute_instance_id,
+            "profile": job.core.profile.realization_digest,
+            "environmentId": current.environment_id,
+            "environmentGeneration": current.environment_generation,
+            "processGeneration": current.app_server_process_generation,
+            "computeInstanceId": observed.environment.resources.compute_instance_id,
         }))
         .map_err(|_| HostControlError::invalid("service recovery identity is invalid"))?;
         let request = RuntimeControllerRequest {
             operation: RuntimeControllerOperation::RestartEnvironment,
-            project_id: Some(profile.project_id),
-            profile_generation: Some(profile.generation),
-            expected_environment_generation: Some(capability.environment_generation),
+            project_id: Some(job.core.profile.project_id.clone()),
+            profile_generation: Some(job.core.profile.generation),
+            expected_environment_generation: Some(current.environment_generation),
             idempotency_key: Id::new(format!(
                 "{SERVICE_RECOVERY_PREFIX}{}",
                 &digest.as_str()[7..39]
             ))?,
-            ..observed_request
+            ..job.core.request.clone()
         };
-        self.controller.handle(request, &mut self.backend).map(Some)
+        self.controller
+            .admit_retained_execution(request, &mut self.backend)
+    }
+
+    /// Synchronous caller of the same inspection/admission/repair sequence.
+    /// The server uses its three separate phases on the existing worker.
+    pub fn recover_next_environment(
+        &mut self,
+        after: &mut Option<Id>,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if let Some(pending) = &self.backend.state.pending {
+            return if pending.recovery_only {
+                self.controller
+                    .handle(pending.request.clone(), &mut self.backend)
+                    .map(Some)
+            } else {
+                Ok(None)
+            };
+        }
+        let Some(job) = self.next_service_inspection(after)? else {
+            return Ok(None);
+        };
+        let observed = self
+            .backend
+            .effects()
+            .inspect_services(&job)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let result = self.complete_service_inspection(&job, observed)?;
+        if self.controller.pending_retained_execution()?.is_some() {
+            return self
+                .controller
+                .execute_pending_retained(&mut self.backend)
+                .map(Some);
+        }
+        Ok(result)
     }
 
     pub fn register_fresh_host(
@@ -8609,6 +8738,158 @@ mod tests {
                 generation
             );
         }
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn service_inspection_admits_repair_without_provider_mutation_and_preserves_compute() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        fake.lock()
+            .unwrap()
+            .environments
+            .values_mut()
+            .next()
+            .unwrap()
+            .running = true;
+        let retained = fake.lock().unwrap().environments.clone();
+        let job = service.next_service_inspection(&mut None).unwrap().unwrap();
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fake),
+        };
+        let observed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .inspect_services(&job)
+        .unwrap();
+        assert!(service.pending_retained_execution().unwrap().is_none());
+        assert!(
+            service
+                .complete_service_inspection(&job, observed)
+                .unwrap()
+                .is_none()
+        );
+        let repair = service.pending_retained_execution().unwrap().unwrap();
+        assert!(is_service_recovery(&repair.core.request));
+        assert!(
+            fake.lock()
+                .unwrap()
+                .calls
+                .iter()
+                .all(|call| matches!(*call, "inspect" | "inspect-app"))
+        );
+        let result = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .execute(&repair, |checkpoint| {
+            service
+                .commit_retained_checkpoint(&repair, checkpoint)
+                .map_err(|_| uncertain_failure())
+        });
+        assert_eq!(
+            service
+                .complete_retained_execution(&repair, result)
+                .unwrap()
+                .outcome,
+            RuntimeControllerOutcome::Restarted
+        );
+        assert_eq!(fake.lock().unwrap().environments, retained);
+        assert!(
+            !fake
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|call| matches!(*call, "stop" | "start"))
+        );
+        let job = service.next_service_inspection(&mut None).unwrap().unwrap();
+        let observed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .inspect_services(&job)
+        .unwrap();
+        assert!(
+            service
+                .complete_service_inspection(&job, observed)
+                .unwrap()
+                .is_none()
+        );
+        assert!(service.pending_retained_execution().unwrap().is_none());
+        assert_eq!(
+            fake.lock()
+                .unwrap()
+                .calls
+                .iter()
+                .filter(|call| **call == "start-app")
+                .count(),
+            1
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn service_inspection_cannot_overwrite_a_user_stop_or_repair_stopped_compute() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let job = service.next_service_inspection(&mut None).unwrap().unwrap();
+        let mut provider = FakeDockerLifecycle {
+            state: Arc::clone(&fake),
+        };
+        let stopped = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .inspect_services(&job)
+        .unwrap();
+        assert!(
+            service
+                .complete_service_inspection(&job, stopped)
+                .unwrap()
+                .is_none()
+        );
+        assert!(service.pending_retained_execution().unwrap().is_none());
+        fake.lock()
+            .unwrap()
+            .environments
+            .values_mut()
+            .next()
+            .unwrap()
+            .running = true;
+        service.handle(job.core.request.clone()).unwrap();
+        let job = service.next_service_inspection(&mut None).unwrap().unwrap();
+        let observed = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .inspect_services(&job)
+        .unwrap();
+        assert!(
+            service
+                .admit_retained_execution(request(
+                    RuntimeControllerOperation::StopEnvironment,
+                    "user-stop",
+                    Some(1)
+                ))
+                .unwrap()
+                .is_none()
+        );
+        assert!(service.complete_service_inspection(&job, observed).is_err());
+        let stop = service.pending_retained_execution().unwrap().unwrap();
+        let result = RetainedDockerEffects {
+            provider: &mut provider,
+        }
+        .execute(&stop, |checkpoint| {
+            service
+                .commit_retained_checkpoint(&stop, checkpoint)
+                .map_err(|_| uncertain_failure())
+        });
+        assert_eq!(
+            service
+                .complete_retained_execution(&stop, result)
+                .unwrap()
+                .outcome,
+            RuntimeControllerOutcome::StoppedRetained
+        );
+        assert!(!fake.lock().unwrap().calls.contains(&"start-app"));
+        assert!(!service.capability_snapshot().unwrap().environments[0].running);
         drop(service);
         fs::remove_dir_all(root).unwrap();
     }

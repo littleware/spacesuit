@@ -21,8 +21,8 @@ use spacesuit_core::runtime_control::{
 };
 use spacesuit_provider_docker::{
     DockerCleanupReceipt, DockerFoundationProvider, DockerRetainedCheckpoint,
-    DockerRetainedExecution, DockerRuntimeLaunchCheckpoint, RuntimeExecutionJournal,
-    RuntimeJournalAppend,
+    DockerRetainedExecution, DockerRuntimeLaunchCheckpoint, DockerServiceObservation,
+    RuntimeExecutionJournal, RuntimeJournalAppend,
 };
 
 use super::*;
@@ -40,6 +40,47 @@ enum Work {
     ),
     Admin(Box<DockerControllerAdminRequest>, SyncSender<AdminReply>),
     ListenerFailed(io::Error),
+}
+
+impl Work {
+    fn needs_lifecycle(&self) -> bool {
+        match self {
+            Self::Control(RuntimeControllerControlRequest::Runtime { request }, _) => !matches!(
+                request.as_ref(),
+                RuntimeControllerRemoteRequest::CreateRuntime(_)
+                    | RuntimeControllerRemoteRequest::RuntimeOperation(_)
+            ),
+            Self::Admin(request, _) => matches!(
+                request.as_ref(),
+                DockerControllerAdminRequest::ReconcileEnvironment { .. }
+                    | DockerControllerAdminRequest::ImportEnvironment { .. }
+                    | DockerControllerAdminRequest::ReleaseEnvironment { .. }
+                    | DockerControllerAdminRequest::UnregisterEnvironment { .. }
+                    | DockerControllerAdminRequest::CompleteFreshLaunch { .. }
+                    | DockerControllerAdminRequest::CompleteDeleteEnvironment { .. }
+            ),
+            _ => false,
+        }
+    }
+
+    fn unavailable(self) -> io::Result<()> {
+        match self {
+            Self::Control(_, reply) => {
+                let _ = reply.send(RuntimeControllerControlResponse::Failed {
+                    failure: RuntimeControllerControlFailure::Unavailable,
+                });
+            }
+            Self::Admin(_, reply) => {
+                let _ = reply.send(AdminReply::Complete(Box::new(
+                    DockerControllerAdminResponse::Failed {
+                        failure: RuntimeControllerControlFailure::Unavailable,
+                    },
+                )));
+            }
+            Self::ListenerFailed(error) => return Err(error),
+        }
+        Ok(())
+    }
 }
 
 enum AdminReply {
@@ -101,10 +142,16 @@ struct Owner {
     waiting: Option<Waiting>,
     lifecycle: Option<ActiveLifecycle>,
     retained_failed: Option<Id>,
+    reported_recovery_failure: bool,
 }
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    InspectServices {
+        job: Box<DockerRetainedExecution>,
+        deferred: Vec<Work>,
+        worker: thread::JoinHandle<Result<DockerServiceObservation, RuntimeBackendFailure>>,
+    },
     Retained {
         job: Box<DockerRetainedExecution>,
         checkpoints: Receiver<RetainedCheckpointCommit>,
@@ -169,6 +216,51 @@ enum LaunchOutcome {
 }
 
 impl Owner {
+    fn report_recovery(&mut self, result: Result<Option<&RuntimeControllerReceipt>, ()>) {
+        let failed = match result {
+            Ok(Some(receipt)) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
+                eprintln!(
+                    "Restored retained client services for {}.",
+                    receipt.environment_id
+                );
+                self.reported_recovery_failure = false;
+                false
+            }
+            Ok(Some(receipt)) => receipt.error_code.is_some(),
+            Ok(None) => false,
+            Err(()) => true,
+        };
+        if failed && !self.reported_recovery_failure {
+            eprintln!("Retained service recovery is blocked; inspect the affected environment.");
+            self.reported_recovery_failure = true;
+        }
+    }
+
+    fn start_service_inspection(&mut self, after: &mut Option<Id>) -> io::Result<()> {
+        let job = match self.service.next_service_inspection(after) {
+            Ok(Some(job)) => job,
+            Ok(None) => return Ok(()),
+            Err(_) => {
+                self.report_recovery(Err(()));
+                return Ok(());
+            }
+        };
+        let target = self.service.runtime_target().clone();
+        let execution = job.clone();
+        let worker = thread::Builder::new()
+            .name("controller-lifecycle".into())
+            .spawn(move || {
+                DockerFoundationProvider::new_for_mounted_engine(target)
+                    .inspect_runtime_services(&execution)
+            })?;
+        self.lifecycle = Some(ActiveLifecycle::InspectServices {
+            job: Box::new(job),
+            deferred: Vec::new(),
+            worker,
+        });
+        Ok(())
+    }
+
     fn start_retained(
         &mut self,
         job: DockerRetainedExecution,
@@ -205,6 +297,40 @@ impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::InspectServices { worker, .. }) = &self.lifecycle {
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::InspectServices {
+                job,
+                deferred,
+                worker,
+            }) = self.lifecycle.take()
+            else {
+                unreachable!("selected service inspection")
+            };
+            let result = worker.join().unwrap_or_else(|_| Err(retained_uncertain()));
+            if !deferred.is_empty() {
+                // Queued user lifecycle work takes precedence over automatic
+                // repair. Discard this read-only result before executing it.
+                for work in deferred {
+                    self.handle(work)?;
+                }
+                return self.publish();
+            }
+            let result = result.map_err(|_| ()).and_then(|observed| {
+                self.service
+                    .complete_service_inspection(&job, observed)
+                    .map_err(|_| ())
+            });
+            self.report_recovery(
+                result
+                    .as_ref()
+                    .map(|receipt| receipt.as_ref())
+                    .map_err(|_| ()),
+            );
+            return self.publish();
+        }
         if let Some(ActiveLifecycle::Retained {
             job,
             checkpoints,
@@ -233,6 +359,9 @@ impl Owner {
             };
             let result = worker.join().unwrap_or_else(|_| Err(retained_uncertain()));
             let receipt = self.service.complete_retained_execution(&job, result);
+            if replies.is_empty() {
+                self.report_recovery(receipt.as_ref().map(Some).map_err(|_| ()));
+            }
             if receipt
                 .as_ref()
                 .is_ok_and(|receipt| receipt.outcome == RuntimeControllerOutcome::Uncertain)
@@ -572,6 +701,15 @@ impl Owner {
     }
 
     fn handle(&mut self, work: Work) -> io::Result<()> {
+        if work.needs_lifecycle()
+            && let Some(ActiveLifecycle::InspectServices { deferred, .. }) = &mut self.lifecycle
+        {
+            if deferred.len() == QUEUE_LIMIT {
+                return work.unavailable();
+            }
+            deferred.push(work);
+            return Ok(());
+        }
         if let (
             Some(ActiveLifecycle::Retained { job, replies, .. }),
             Work::Control(RuntimeControllerControlRequest::Runtime { request }, reply),
@@ -591,37 +729,8 @@ impl Owner {
             (Some(ActiveLifecycle::Delete { job, .. }), Work::Control(RuntimeControllerControlRequest::Runtime { request }, _))
             if matches!(request.as_ref(), spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::Retained(request)
                 if request == &job.request));
-        if self.lifecycle.is_some() {
-            match &work {
-                Work::Control(RuntimeControllerControlRequest::Runtime { request }, reply)
-                    if !deletion_replay && !matches!(request.as_ref(),
-                        spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::CreateRuntime(_)
-                            | spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::RuntimeOperation(_)) => {
-                    let _ = reply.send(RuntimeControllerControlResponse::Failed {
-                        failure: RuntimeControllerControlFailure::Unavailable,
-                    });
-                    return Ok(());
-                }
-                Work::Admin(request, reply)
-                    if matches!(
-                        request.as_ref(),
-                        DockerControllerAdminRequest::ReconcileEnvironment { .. }
-                            | DockerControllerAdminRequest::ImportEnvironment { .. }
-                            | DockerControllerAdminRequest::ReleaseEnvironment { .. }
-                            | DockerControllerAdminRequest::UnregisterEnvironment { .. }
-                            | DockerControllerAdminRequest::CompleteFreshLaunch { .. }
-                            | DockerControllerAdminRequest::CompleteDeleteEnvironment { .. }
-                    ) =>
-                {
-                    let _ = reply.send(AdminReply::Complete(Box::new(
-                        DockerControllerAdminResponse::Failed {
-                            failure: RuntimeControllerControlFailure::Unavailable,
-                        },
-                    )));
-                    return Ok(());
-                }
-                _ => {}
-            }
+        if self.lifecycle.is_some() && !deletion_replay && work.needs_lifecycle() {
+            return work.unavailable();
         }
         match work {
             Work::ListenerFailed(error) => return Err(error),
@@ -754,9 +863,9 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         waiting: None,
         lifecycle: None,
         retained_failed: None,
+        reported_recovery_failure: false,
     };
     let mut recovery_cursor = None;
-    let mut reported_recovery_failure = false;
     loop {
         let now_ms = u64::try_from(jiff::Timestamp::now().as_millisecond())
             .map_err(|_| io::Error::other("controller clock precedes the Unix epoch"))?;
@@ -784,26 +893,8 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
                 {
                     continue;
                 }
-                let failed = match owner.service.recover_next_environment(&mut recovery_cursor) {
-                    Ok(Some(receipt)) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
-                        eprintln!(
-                            "Restored retained client services for {}.",
-                            receipt.environment_id
-                        );
-                        reported_recovery_failure = false;
-                        false
-                    }
-                    Ok(Some(receipt)) => receipt.error_code.is_some(),
-                    Ok(None) => false,
-                    Err(_) => true,
-                };
+                owner.start_service_inspection(&mut recovery_cursor)?;
                 owner.complete_wait()?;
-                if failed && !reported_recovery_failure {
-                    eprintln!(
-                        "Retained service recovery is blocked; inspect the affected environment."
-                    );
-                    reported_recovery_failure = true;
-                }
             }
         }
     }

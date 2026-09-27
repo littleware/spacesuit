@@ -12,6 +12,9 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_service_recovery_preserves_compute_and_remains_responsive
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::service_inspection_admits_repair_without_provider_mutation_and_preserves_compute
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::service_inspection_cannot_overwrite_a_user_stop_or_repair_stopped_compute
   - crates/spacesuit-core/src/runtime_control/controller.rs::tests::deferred_retained_admission_and_completion_preserve_replay_without_provider_calls
   - crates/spacesuit-core/src/runtime_control/controller.rs::tests::deferred_retained_uncertainty_preserves_the_original_intent
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::retained_executor_resumes_owner_checkpoints_and_metadata_only_completion
@@ -82,6 +85,18 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+Background service inspection now executes off the state owner and admits the
+existing repair sequence only for running compute with missing services. The
+component cases prove that inspection/admission perform no mutation, late
+observations cannot overwrite a user stop, and repair preserves compute. Existing
+process-counter refresh, healthy-process reuse, uncertain recovery and concurrent
+stop cases use the same phases. The explicit live service-recovery case holds
+Docker inspection, kills the disposable app-server and checks health/project
+status within two seconds. Recovery preserves compute start time, edited files
+and the official project; a later held inspection queues user stop ahead of repair.
+Retained restart/replay then preserve that environment. This does not establish
+clone cancellation, independent live clients or all lifecycle interruption cases.
 
 Retained stop/restart admission and completion now exercise the same lifecycle
 worker. Core tests prove admission/replay performs no provider calls, preserves
