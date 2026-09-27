@@ -171,6 +171,27 @@ impl PreparedProjectPublication {
             )?;
         }
         for value in environment {
+            let descriptor = descriptors
+                .iter()
+                .find(|descriptor| {
+                    descriptor
+                        .target_claim_id_digests()
+                        .contains(&value.target_claim_id_digest)
+                })
+                .ok_or_else(|| invalid("captured environment claim is not configured"))?;
+            let owner = Id::new(descriptor.id())?;
+            let expected_id = if descriptor.mechanism()
+                == crate::projections::ProjectionTargetMechanism::Context
+            {
+                format!("{}-{}", owner, value.name)
+            } else {
+                owner.as_str().to_owned()
+            };
+            if value.projection_id.as_str() != expected_id {
+                return Err(invalid(
+                    "captured environment identity differs from its claim",
+                ));
+            }
             let bytes =
                 SecretBytes::from_zeroizing(Zeroizing::new(value.value.as_bytes().to_vec()));
             let reference = captured.credential(
@@ -181,7 +202,7 @@ impl PreparedProjectPublication {
                 bytes,
             )?;
             captured.output(
-                &value.projection_id,
+                &owner,
                 PreparedRuntimeOutput::Environment {
                     reference,
                     name: value.name,
@@ -496,6 +517,12 @@ mod tests {
             max_environments: 4,
             max_running_environments: 4,
         }
+    }
+
+    fn runtime_plan(definition: &PreparedProjectDefinition) -> crate::configuration::ResolvedPlan {
+        let configuration = definition.configuration.clone().into_document().unwrap();
+        let claims = projection_target_claims(&configuration).unwrap();
+        compile_test_plan_with_claims(&configuration, &claims)
     }
 
     fn configuration() -> ConfigurationDocument {
@@ -837,10 +864,40 @@ mod tests {
             quota(),
         )
         .unwrap();
-        assert_eq!(
-            publish(&captured, &mut controller, "captured").definition_revision,
-            Some(1)
+        let receipt = publish(&captured, &mut controller, "captured");
+        assert_eq!(receipt.definition_revision, Some(1));
+        let restored = controller
+            .load_prepared_project_inputs(
+                &receipt.runtime_id,
+                &receipt.project_id,
+                &receipt.publication_id,
+                &runtime_plan(&captured.definition),
+            )
+            .unwrap();
+        assert!(restored.projections.authentication.is_none());
+        assert!(
+            restored
+                .projections
+                .files
+                .iter()
+                .all(|file| !file.target_path().ends_with("/.codex/auth.json"))
         );
+        let authentication = restored.authentication.unwrap();
+        authentication.try_clone_content().unwrap().expose(|bytes| {
+            assert!(
+                std::str::from_utf8(bytes)
+                    .unwrap()
+                    .contains("synthetic-auth-canary")
+            )
+        });
+        assert_eq!(
+            restored.projections.forwarded_secrets[0].consumer(),
+            "example.test"
+        );
+        restored.projections.context_injection[0]
+            .try_clone_content()
+            .unwrap()
+            .expose(|bytes| assert_eq!(bytes, b"captured context"));
     }
 
     fn empty_fixture() -> (TestDirectory, ConfigurationDocument, PreparedProjectionSet) {
@@ -942,6 +999,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(retained.empty_inputs.len(), 4);
+        let restored = controller
+            .load_prepared_project_inputs(
+                &receipt.runtime_id,
+                &receipt.project_id,
+                &receipt.publication_id,
+                &runtime_plan(&retained),
+            )
+            .unwrap();
+        assert_eq!(restored.projections.empty_trees.len(), 1);
+        assert_eq!(
+            restored
+                .projections
+                .files
+                .iter()
+                .filter(|file| file.content_len() == 0)
+                .count(),
+            2
+        );
+        assert!(restored.projections.environment[0].expose(str::is_empty));
+        assert_eq!(restored.projections.context_injection[0].content_len(), 0);
+        assert!(restored.projections.mounts.is_empty());
         assert_eq!(
             retained
                 .projections
@@ -1140,6 +1218,261 @@ mod tests {
                 controller.published_project_revision(&Id::new("capture-test").unwrap()),
                 None
             );
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-003 C03/C07: exact applied publication survives a
+    // newer latest pointer, source removal and Controller restart.
+    #[test]
+    fn c03_runtime_delivery_uses_committed_inputs_after_sources_and_latest_change() {
+        let directory = TestDirectory::new();
+        fs::write(directory.path().join("canary"), b"first-capture").unwrap();
+        fs::create_dir(directory.path().join("live")).unwrap();
+        let configuration = configuration();
+        let native = prepare(&configuration, directory.path());
+        let expected_mount = native.mounts[0].clone();
+        let first = capture(&configuration, native);
+        let store = directory.path().join("controller");
+        let mut controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let receipt = publish(&first, &mut controller, "first");
+        fs::write(directory.path().join("canary"), b"second-capture").unwrap();
+        let second = capture(&configuration, prepare(&configuration, directory.path()));
+        fs::remove_file(directory.path().join("canary")).unwrap();
+        let staged = controller
+            .begin_project_publication(
+                second
+                    .begin_request(Id::new("second").unwrap(), Some(1))
+                    .unwrap(),
+            )
+            .unwrap();
+        second
+            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .unwrap();
+        let newer = controller
+            .commit_project_publication(
+                &second
+                    .commit_request(
+                        &staged,
+                        Id::new("second-commit").unwrap(),
+                        Some(1),
+                        PublicationMode::PublishLatest,
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+        drop(controller);
+        let controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        assert_eq!(
+            controller.published_project_revision(&receipt.project_id),
+            Some(2)
+        );
+        for (selected, expected) in [
+            (&receipt, b"first-capture".as_slice()),
+            (&newer, b"second-capture".as_slice()),
+        ] {
+            let definition = controller
+                .load_committed_project_definition(
+                    &selected.runtime_id,
+                    &selected.project_id,
+                    &selected.publication_id,
+                )
+                .unwrap();
+            let restored = controller
+                .load_prepared_project_inputs(
+                    &selected.runtime_id,
+                    &selected.project_id,
+                    &selected.publication_id,
+                    &runtime_plan(&definition),
+                )
+                .unwrap();
+            restored
+                .projections
+                .files
+                .iter()
+                .find(|file| file.target_path() == "/workspace/canary")
+                .unwrap()
+                .try_clone_content()
+                .unwrap()
+                .expose(|bytes| assert_eq!(bytes, expected));
+            assert_eq!(restored.projections.mounts[0], expected_mount);
+            assert!(restored.projections.environment[0].expose(|value| value == "captured-value"));
+            assert!(restored.projections.managed_codex_requirements.is_some());
+            assert!(restored.authentication.is_none());
+            assert_eq!(format!("{restored:?}"), "PreparedProjectInputs([PRIVATE])");
+        }
+        assert!(directory.path().join("live").is_dir());
+    }
+
+    // TC-CON-HOST-CONTROL-003 C07 and TC-SEC-HOST-CONTROL-001 S05:
+    // staged/crossed/missing inputs and an unrelated plan never yield delivery.
+    #[test]
+    fn c07_runtime_delivery_rejects_uncommitted_crossed_or_unavailable_inputs() {
+        let (directory, configuration, prepared) = empty_fixture();
+        let captured = capture(&configuration, prepared);
+        let plan = runtime_plan(&captured.definition);
+        let store = directory.path().join("controller");
+        let mut controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let staged = controller
+            .begin_project_publication(
+                captured
+                    .begin_request(Id::new("stage").unwrap(), None)
+                    .unwrap(),
+            )
+            .unwrap();
+        captured
+            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .unwrap();
+        assert!(
+            controller
+                .load_prepared_project_inputs(
+                    &staged.runtime_id,
+                    &staged.project_id,
+                    &staged.publication_id,
+                    &plan
+                )
+                .is_err()
+        );
+        controller
+            .commit_project_publication(
+                &captured
+                    .commit_request(
+                        &staged,
+                        Id::new("commit").unwrap(),
+                        None,
+                        PublicationMode::PublishLatest,
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+        assert!(
+            controller
+                .load_prepared_project_inputs(
+                    &Id::new("other-runtime").unwrap(),
+                    &staged.project_id,
+                    &staged.publication_id,
+                    &plan
+                )
+                .is_err()
+        );
+        assert!(
+            controller
+                .load_prepared_project_inputs(
+                    &staged.runtime_id,
+                    &Id::new("other-project").unwrap(),
+                    &staged.publication_id,
+                    &plan
+                )
+                .is_err()
+        );
+        let other_configuration = self::configuration();
+        let claims = projection_target_claims(&other_configuration).unwrap();
+        let wrong_plan = compile_test_plan_with_claims(&other_configuration, &claims);
+        assert!(
+            controller
+                .load_prepared_project_inputs(
+                    &staged.runtime_id,
+                    &staged.project_id,
+                    &staged.publication_id,
+                    &wrong_plan
+                )
+                .is_err()
+        );
+        let input = captured
+            .objects
+            .iter()
+            .find(|(_, (object, _))| object.kind != PublicationObjectKind::Definition)
+            .unwrap()
+            .0;
+        let path = store
+            .join("publication-inputs")
+            .join(&Digest::of_text(staged.publication_id.as_str()).as_str()[7..])
+            .join(format!(
+                "{}.object",
+                &Digest::of_text(input.as_str()).as_str()[7..]
+            ));
+        fs::remove_file(&path).unwrap();
+        assert!(
+            controller
+                .load_prepared_project_inputs(
+                    &staged.runtime_id,
+                    &staged.project_id,
+                    &staged.publication_id,
+                    &plan
+                )
+                .is_err()
+        );
+        assert!(!path.exists());
+    }
+
+    // TC-CON-HOST-CONTROL-003 C02/C07: each selected context variable keeps
+    // its native identity and claim when the committed inputs are restored.
+    #[test]
+    fn c07_environment_context_restores_each_captured_variable() {
+        let directory = TestDirectory::new();
+        let base = ConfigurationDocument::from_yaml_bytes(
+            br#"{"schema_version":"1","project":{"name":"context-test"},"workspace":{"mode":"local-only"}}"#,
+        )
+        .unwrap();
+        let mut value = serde_json::to_value(base.runtime_configuration().unwrap()).unwrap();
+        value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "contexts": {"enabled": true, "items": [{
+                "id": "selected-environment", "kind": "environment",
+                "precedence": 1, "refresh": "create",
+                "variables": [
+                    {"source": "PATH", "target": "CONTEXT_FIRST"},
+                    {"source": "PATH", "target": "CONTEXT_SECOND"}
+                ]
+            }]}
+        });
+        let configuration =
+            serde_json::from_value::<crate::configuration::RuntimeConfiguration>(value)
+                .unwrap()
+                .into_document()
+                .unwrap();
+        let prepared = prepare(&configuration, directory.path());
+        let expected: Vec<_> = prepared
+            .environment
+            .iter()
+            .map(|value| {
+                (
+                    value.projection_id.clone(),
+                    value.target_claim_id_digest.clone(),
+                    value.name.clone(),
+                    value.value_digest.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(expected.len(), 2);
+        let captured = capture(&configuration, prepared);
+        let store = directory.path().join("controller");
+        let mut controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let receipt = publish(&captured, &mut controller, "context");
+        drop(controller);
+        let controller =
+            RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
+        let restored = controller
+            .load_prepared_project_inputs(
+                &receipt.runtime_id,
+                &receipt.project_id,
+                &receipt.publication_id,
+                &runtime_plan(&captured.definition),
+            )
+            .unwrap();
+        assert_eq!(restored.projections.environment.len(), expected.len());
+        for (actual, (id, claim, name, digest)) in
+            restored.projections.environment.iter().zip(expected)
+        {
+            assert_eq!(actual.projection_id, id);
+            assert_eq!(actual.target_claim_id_digest, claim);
+            assert_eq!(actual.name, name);
+            // Do not disclose the selected host value in failure diagnostics.
+            assert!(actual.value_digest == digest);
+            assert!(actual.expose(|value| Digest::of_text(value) == digest));
         }
     }
 }

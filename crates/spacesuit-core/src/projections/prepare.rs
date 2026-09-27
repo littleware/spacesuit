@@ -1114,27 +1114,7 @@ fn host_path_identity_text(path: &Path) -> Result<String, ProjectionError> {
     let value = path
         .to_str()
         .ok_or_else(|| ProjectionError::source("a selected host path is not valid Unicode"))?;
-    #[cfg(windows)]
-    {
-        let value = value
-            .strip_prefix(r"\\?\UNC\")
-            .map(|suffix| format!(r"\\{suffix}"))
-            .or_else(|| value.strip_prefix(r"\\?\").map(str::to_owned))
-            .unwrap_or_else(|| value.to_owned());
-        let bytes = value.as_bytes();
-        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-            return Ok(format!(
-                "{}{}",
-                char::from(bytes[0].to_ascii_lowercase()),
-                &value[1..]
-            ));
-        }
-        Ok(value)
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(value.to_owned())
-    }
+    Ok(super::contract::engine_source_identity_text(value))
 }
 
 fn prepare_file_context(

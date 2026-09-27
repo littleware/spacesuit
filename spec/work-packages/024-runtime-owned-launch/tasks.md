@@ -132,8 +132,13 @@ values and context remain explicit zero-byte inputs in the private definition;
 successfully captured empty trees and explicitly optional absence are retained
 without weakening required-source checks. Existing per-file/environment limits,
 generated-file targets and environment text validity are checked before commit.
-Remaining delivery integration, native command wiring, input collection/unregister
-and live/copy delivery remain pending. Private publication and capture alone do
+The Controller can now restore prepared inputs from an exact committed
+publication into the existing materializer types, independent of later latest
+pointer changes or copied host sources. Restoration preserves scoped auth,
+context/environment identities, empty captures and portable live-source identity;
+staged, crossed, missing inputs and unrelated plans are rejected. Provider
+execution integration, native command wiring, input collection/unregister and
+live/copy delivery remain pending. Private publication and restoration alone do
 not establish remote launch capability.
 
 - Depends on: [T002]

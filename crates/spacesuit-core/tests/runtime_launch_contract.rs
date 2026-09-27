@@ -1404,10 +1404,18 @@ fn c07_live_bindings_preserve_exact_engine_paths_access_and_claim_scope() {
             target_claim_id: id(&claim.claim_id),
             kind: RuntimeInputKind::LiveBinding,
         };
-        for source in [
-            "/runtime/owner/live",
-            "R:\\Selected Host\\live",
-            "\\\\engine-host\\selected\\live",
+        for (source, identity) in [
+            ("/runtime/owner/live", "/runtime/owner/live"),
+            (r"R:\Selected Host\live", r"r:\Selected Host\live"),
+            (
+                r"\\engine-host\selected\live",
+                r"\\engine-host\selected\live",
+            ),
+            (r"\\?\R:\Selected Host\live", r"r:\Selected Host\live"),
+            (
+                r"\\?\UNC\engine-host\selected\live",
+                r"\\engine-host\selected\live",
+            ),
         ] {
             let binding = RuntimeLiveBinding::new(
                 id("runtime"),
@@ -1419,6 +1427,7 @@ fn c07_live_bindings_preserve_exact_engine_paths_access_and_claim_scope() {
             )
             .unwrap();
             assert_eq!(binding.source(), source);
+            assert_eq!(binding.source_path_digest(), Digest::of_text(identity));
             binding
                 .validate_reference(&reference, claim, &id("primary"))
                 .unwrap();

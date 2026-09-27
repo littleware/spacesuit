@@ -28,6 +28,36 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T003 retained-input restoration, tested as amendments to `fe6d763`: the private
+Controller loader selects an exact committed publication and reconstructs the
+existing prepared projection/auth types without resolving host sources. A
+new latest publication leaves the old selection usable. Reopened-store tests
+preserve each publication's bytes, copied auth and forwarding consumers, empty
+captures, environment-context identities and live source/access identity.
+Windows drive/verbatim/UNC identity is normalized identically on either OS;
+this is not a claim that those paths are accessible to a Linux engine.
+Staged publications, crossed runtime/project scopes, unrelated plans and
+missing retained objects fail before inputs are returned. Copied auth requires
+its declared 0600 permissions. No new service, dependency or storage was added.
+
+- `cargo test --locked -p spacesuit-core --lib runtime_control::publisher --quiet`:
+  11 passed (1.31 s). The first new environment-context fixture omitted required
+  precedence/refresh fields; correcting the fixture resolved that schema failure.
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract --quiet`:
+  25 passed (2.02 s), including cross-platform source-identity checks.
+- `cargo test --locked -p spacesuit-core --lib --quiet`: 281 passed (2.79 s).
+- `cargo test --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet`:
+  5 passed (0.43 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (28.83 s).
+  Formatting, diff and focused schema/traces/code-linkage/tasks/front-door checks
+  passed; no capture or private-admin temporary fixture directories remain.
+
+This is partial C02/C03/C07 and S05 evidence. Actual Controller lifecycle
+execution, provider availability, command wiring, live auth and input collection
+remain pending. No Docker resource, installed binary, credential or registration
+was changed by these tests.
+
 - T002 first extraction: provider-call terminal journaling moved from CLI to
   the existing core backend facade, with explicit identity, payload, journal
   and clock. No runtime dependency, process, store or new source module added.
@@ -369,11 +399,11 @@ remain unverified until their required automated and live evidence is present.
 |---|---|---|
 | C01 | unverified | Configuration parsing and retained-mode behavior |
 | C02 | unverified | Capture/commit/identical retry/reopen and private dispatch passed; command integration and full input support pending |
-| C03 | unverified | Latest pointer preservation passed; applied environment selection pending |
+| C03 | unverified | Latest pointer preservation and exact committed input restoration passed; applied environment selection pending |
 | C04 | unverified | Core launch-only/initial registration passed; CLI preference and explicit commands pending |
 | C05 | unverified | Core CAS/failed-write/reopen and uncertain-store guard passed; remaining durable-boundary faults pending |
 | C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
-| C07 | unverified | Core object closure/live binding scope and exact abort passed; provider availability/delivery pending |
+| C07 | unverified | Core object closure, scoped restoration, live binding identity and exact abort passed; provider availability/delivery pending |
 | C08 | unverified | Creation identity, retries, cancellation and bounds |
 | C09 | unverified | Publication stdin/framing/dispatch/public-union rejection passed; complete v5 lifecycle and live boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |

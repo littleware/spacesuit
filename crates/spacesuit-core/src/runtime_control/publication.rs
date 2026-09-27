@@ -13,13 +13,13 @@ use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
 use crate::{
-    configuration::Digest,
+    configuration::{Digest, ResolvedPlan},
     host_control::{HostControlError, Id},
     projections::SecretBytes,
 };
 
 use super::{
-    PreparedProjectDefinition, PreparedRuntimeOutput, RuntimeController,
+    PreparedProjectDefinition, PreparedProjectInputs, PreparedRuntimeOutput, RuntimeController,
     store::{DurableControllerState, ensure_directory, is_link_or_reparse, sync_directory},
 };
 
@@ -561,12 +561,75 @@ impl RuntimeController {
             .projects
             .get(project)
             .ok_or_else(|| invalid("project is not registered"))?;
-        let publication = self.publication(runtime, project, &stored.publication_id)?;
+        self.load_committed_project_definition(runtime, project, &stored.publication_id)
+    }
+
+    /// Select retained applied inputs by exact publication, independent of any
+    /// later change to the project's latest pointer. Staged uploads are invalid.
+    pub fn load_committed_project_definition(
+        &self,
+        runtime: &Id,
+        project: &Id,
+        publication_id: &Id,
+    ) -> Result<PreparedProjectDefinition, HostControlError> {
+        validate_scope(PUBLICATION_VERSION, runtime, project)?;
+        validate_id(publication_id)?;
+        let publication = self.publication(runtime, project, publication_id)?;
         let commit = publication
             .commit
             .as_ref()
-            .expect("validated committed definition");
-        self.read_prepared_definition(&stored.publication_id, &commit.request.definition_object_id)
+            .filter(|_| publication.state == UploadState::Committed)
+            .ok_or_else(|| invalid("project publication is not committed"))?;
+        self.read_prepared_definition(publication_id, &commit.request.definition_object_id)
+    }
+
+    /// Private backend input loading. All values come from this committed
+    /// publication; configuration paths are never opened against Controller home.
+    pub fn load_prepared_project_inputs(
+        &self,
+        runtime: &Id,
+        project: &Id,
+        publication_id: &Id,
+        plan: &ResolvedPlan,
+    ) -> Result<PreparedProjectInputs, HostControlError> {
+        let definition =
+            self.load_committed_project_definition(runtime, project, publication_id)?;
+        let publication = self.publication(runtime, project, publication_id)?;
+        let directory = publication_directory(self.store.root(), publication_id, false)?
+            .ok_or_else(|| invalid("prepared publication objects are unavailable"))?;
+        definition.restore_inputs(plan, |id| {
+            if definition
+                .empty_inputs
+                .iter()
+                .any(|empty| &empty.object_id == id)
+            {
+                return Ok(SecretBytes::from_zeroizing(Zeroizing::new(Vec::new())));
+            }
+            let object = publication
+                .request
+                .objects
+                .iter()
+                .find(|object| {
+                    &object.object_id == id && object.kind != PublicationObjectKind::Definition
+                })
+                .ok_or_else(|| invalid("prepared input is not in this publication"))?;
+            let mut file = completed_object(&directory, object)?;
+            // Exact file identity, size and content are rechecked at consumption.
+            verify_object(&mut file, object)?;
+            file.rewind()
+                .map_err(|error| io("prepared input seek", &error))?;
+            let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
+            file.read_exact(&mut bytes)
+                .map_err(|error| io("prepared input read", &error))?;
+            if object
+                .digest
+                .as_ref()
+                .is_some_and(|digest| digest != &Digest::of_bytes(&bytes))
+            {
+                return Err(invalid("prepared input integrity changed"));
+            }
+            Ok(SecretBytes::from_zeroizing(bytes))
+        })
     }
 
     fn read_prepared_definition(

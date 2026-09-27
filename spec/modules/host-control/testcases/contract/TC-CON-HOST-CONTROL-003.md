@@ -12,6 +12,9 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c03_runtime_delivery_uses_committed_inputs_after_sources_and_latest_change
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_runtime_delivery_rejects_uncommitted_crossed_or_unavailable_inputs
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_environment_context_restores_each_captured_variable
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c02_empty_files_values_context_and_trees_publish_without_payload_objects
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_empty_inputs_do_not_weaken_required_capture_or_object_scope
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c06_publication_enforces_native_delivery_sizes_and_generated_targets
@@ -60,6 +63,11 @@ credential consumers and live bindings, and retry an interrupted upload.
 Empty/optional captures now have publication/reopen evidence, including exact
 empty-input closure and required-source negatives. File/environment limits,
 generated targets and malformed environment payloads are checked before commit.
+Restoration now preserves exact committed input selection after restart and a
+newer publication, including empty content, copied auth, context variables and
+portable mount identity. Staged, crossed or unavailable inputs and unrelated
+plans fail before materializer inputs are returned. This does not yet prove
+actual Controller execution or provider live-source availability.
 Native command integration, remaining delivery integration, live transport
 authorization/delivery and auth-mode/adoption assertions remain
 pending; these cases are not complete.

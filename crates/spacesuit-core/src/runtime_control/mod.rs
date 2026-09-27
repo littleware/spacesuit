@@ -22,7 +22,8 @@ pub use contract::{
 };
 pub use controller::{FreshWaitLease, RuntimeController};
 pub use definition::{
-    PreparedEmptyInput, PreparedProjectDefinition, PreparedRuntimeOutput, PreparedRuntimeProjection,
+    PreparedEmptyInput, PreparedProjectDefinition, PreparedProjectInputs, PreparedRuntimeOutput,
+    PreparedRuntimeProjection,
 };
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,

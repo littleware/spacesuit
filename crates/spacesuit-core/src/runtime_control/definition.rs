@@ -1,18 +1,22 @@
 //! Private prepared definition. Policy remains the existing configuration;
 //! delivery metadata binds captured bytes to its existing projection claims.
 
-use std::{collections::BTreeSet, fmt};
+use std::{collections::BTreeSet, fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::{
-    configuration::{Digest, RuntimeConfiguration, TargetKind, compile_target_claims},
+    configuration::{
+        Digest, ResolvedPlan, RuntimeConfiguration, TargetAccess, TargetKind, compile_target_claims,
+    },
     environment::Platform,
     host_control::{HostControlError, Id},
     projections::{
-        ProjectionSourceKind, ProjectionTargetMechanism, RuntimeInputKind, RuntimeInputReference,
-        RuntimeLiveBinding, SourceVersion, runtime_projection_contract,
-        runtime_projection_omissions,
+        AuthenticationSnapshot, ContextInjectionFile, ForwardedSecret, PreparedProjectionSet,
+        ProjectionEnvironment, ProjectionFile, ProjectionMount, ProjectionSourceKind,
+        ProjectionTargetMechanism, RuntimeInputKind, RuntimeInputReference, RuntimeLiveBinding,
+        SecretBytes, SourceVersion, runtime_projection_contract, runtime_projection_omissions,
     },
 };
 
@@ -43,6 +47,19 @@ pub struct PreparedEmptyInput {
     pub object_id: Id,
     pub consumer: Id,
     pub kind: RuntimeInputKind,
+}
+
+/// Private captured inputs ready for the existing provider materializer. It
+/// has no host-source resolver and carries auth separately from ordinary files.
+pub struct PreparedProjectInputs {
+    pub projections: PreparedProjectionSet,
+    pub authentication: Option<AuthenticationSnapshot>,
+}
+
+impl fmt::Debug for PreparedProjectInputs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("PreparedProjectInputs([PRIVATE])")
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -295,6 +312,9 @@ impl PreparedProjectDefinition {
                         ..
                     } => {
                         if live
+                            || (projection.mechanism
+                                == ProjectionTargetMechanism::CodexAuthentication
+                                && *permissions != 0o600)
                             || claim.target_kind != TargetKind::Path
                             || *permissions > 0o777
                             || SourceVersion::parse(source_version).is_err()
@@ -386,6 +406,191 @@ impl PreparedProjectDefinition {
             ));
         }
         Ok(())
+    }
+
+    /// Called only after the committed definition and its full object closure
+    /// have been validated. The reader is scoped to that immutable publication.
+    pub(super) fn restore_inputs(
+        &self,
+        plan: &ResolvedPlan,
+        mut read: impl FnMut(&Id) -> Result<SecretBytes, HostControlError>,
+    ) -> Result<PreparedProjectInputs, HostControlError> {
+        let configuration = self
+            .configuration
+            .clone()
+            .into_document()
+            .map_err(|_| invalid("prepared configuration is invalid"))?;
+        let (descriptors, claims) = runtime_projection_contract(&configuration)
+            .map_err(|_| invalid("prepared projection contract is invalid"))?;
+        let expected = compile_target_claims(&claims, &[])
+            .map_err(|_| invalid("prepared projection targets conflict"))?;
+        if !plan.binds_configuration(&configuration)
+            || expected
+                .iter()
+                .any(|claim| !plan.target_claims().contains(claim))
+        {
+            return Err(invalid(
+                "accepted plan does not bind the prepared configuration and targets",
+            ));
+        }
+        let mut inputs = PreparedProjectInputs {
+            projections: PreparedProjectionSet {
+                empty_trees: BTreeSet::new(),
+                mounts: Vec::new(),
+                environment: Vec::new(),
+                files: Vec::new(),
+                context_injection: Vec::new(),
+                forwarded_secrets: Vec::new(),
+                authentication: None,
+                managed_codex_requirements: self.managed_codex_requirements()?,
+            },
+            authentication: None,
+        };
+        // Projection/context order comes from the approved configuration, not
+        // the order in which a private publisher serialized its groups.
+        for descriptor in &descriptors {
+            let group = self
+                .projections
+                .iter()
+                .find(|group| group.projection_id.as_str() == descriptor.id())
+                .ok_or_else(|| invalid("prepared projection is missing"))?;
+            if group.empty_tree {
+                inputs
+                    .projections
+                    .empty_trees
+                    .insert(group.projection_id.clone());
+            }
+            for output in &group.outputs {
+                match output {
+                    PreparedRuntimeOutput::File {
+                        reference,
+                        target,
+                        permissions,
+                        source_version,
+                    } => {
+                        let content = read(&reference.object_id)?;
+                        let source_version = SourceVersion::parse(source_version)
+                            .map_err(|_| invalid("prepared source version is invalid"))?;
+                        let integrity_digest = content.expose(Digest::of_bytes);
+                        let claim = Digest::of_text(reference.target_claim_id.as_str());
+                        if group.mechanism == ProjectionTargetMechanism::CodexAuthentication {
+                            if inputs.authentication.is_some() {
+                                return Err(invalid("prepared authentication is repeated"));
+                            }
+                            inputs.authentication = Some(AuthenticationSnapshot {
+                                projection_id: group.projection_id.clone(),
+                                plan_fingerprint: plan.fingerprint().clone(),
+                                target_claim_id_digest: claim,
+                                target_path: target.clone(),
+                                source_version,
+                                prior_source_version: None,
+                                integrity_digest,
+                                secret: content,
+                            });
+                        } else {
+                            inputs.projections.files.push(ProjectionFile {
+                                projection_id: group.projection_id.clone(),
+                                target_claim_id_digest: claim,
+                                target_path: target.clone(),
+                                permissions: *permissions,
+                                source_version,
+                                integrity_digest,
+                                content,
+                            });
+                        }
+                    }
+                    PreparedRuntimeOutput::Environment { reference, name } => {
+                        let content = read(&reference.object_id)?;
+                        let value = content
+                            .expose(|bytes| {
+                                std::str::from_utf8(bytes)
+                                    .ok()
+                                    .filter(|value| {
+                                        value.len() <= 1024 * 1024 && !value.contains('\0')
+                                    })
+                                    .map(|value| Zeroizing::new(value.to_owned()))
+                            })
+                            .ok_or_else(|| {
+                                invalid("prepared environment input is not valid text")
+                            })?;
+                        inputs.projections.environment.push(ProjectionEnvironment {
+                            projection_id: if group.mechanism == ProjectionTargetMechanism::Context
+                            {
+                                Id::new(format!("{}-{name}", group.projection_id))?
+                            } else {
+                                group.projection_id.clone()
+                            },
+                            target_claim_id_digest: Digest::of_text(
+                                reference.target_claim_id.as_str(),
+                            ),
+                            name: name.clone(),
+                            value_digest: content.expose(Digest::of_bytes),
+                            value,
+                        });
+                    }
+                    PreparedRuntimeOutput::Forward { reference } => {
+                        inputs.projections.forwarded_secrets.push(ForwardedSecret {
+                            projection_id: group.projection_id.clone(),
+                            target_claim_id_digest: Digest::of_text(
+                                reference.target_claim_id.as_str(),
+                            ),
+                            consumer: reference.consumer.as_str().to_owned(),
+                            value: read(&reference.object_id)?,
+                        });
+                    }
+                    PreparedRuntimeOutput::Context {
+                        object_id,
+                        source_identity,
+                        preferred_name,
+                        source_version,
+                    } => {
+                        let content = read(object_id)?;
+                        inputs
+                            .projections
+                            .context_injection
+                            .push(ContextInjectionFile {
+                                projection_id: group.projection_id.clone(),
+                                source_identity: source_identity.clone(),
+                                preferred_name: preferred_name.clone(),
+                                source_version: SourceVersion::parse(source_version)
+                                    .map_err(|_| invalid("prepared context version is invalid"))?,
+                                integrity_digest: content.expose(Digest::of_bytes),
+                                content,
+                            });
+                    }
+                    PreparedRuntimeOutput::Live { reference } => {
+                        let binding = self
+                            .live_bindings
+                            .iter()
+                            .find(|binding| binding.binding_id() == &reference.object_id)
+                            .ok_or_else(|| invalid("prepared live binding is missing"))?;
+                        inputs.projections.mounts.push(ProjectionMount {
+                            projection_id: group.projection_id.clone(),
+                            target_claim_id_digest: Digest::of_text(
+                                reference.target_claim_id.as_str(),
+                            ),
+                            source_path: PathBuf::from(binding.source()),
+                            source_path_digest: binding.source_path_digest(),
+                            target_path: binding.target().to_owned(),
+                            writable: binding.access() == TargetAccess::ReadWrite,
+                        });
+                    }
+                }
+            }
+        }
+        inputs
+            .projections
+            .mounts
+            .sort_by(|left, right| left.target_path.cmp(&right.target_path));
+        inputs
+            .projections
+            .environment
+            .sort_by(|left, right| left.name.cmp(&right.name));
+        inputs
+            .projections
+            .files
+            .sort_by(|left, right| left.target_path.cmp(&right.target_path));
+        Ok(inputs)
     }
 }
 

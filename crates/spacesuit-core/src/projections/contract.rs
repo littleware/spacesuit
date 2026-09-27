@@ -186,6 +186,11 @@ impl RuntimeLiveBinding {
     }
 
     #[must_use]
+    pub fn source_path_digest(&self) -> Digest {
+        Digest::of_text(&engine_source_identity_text(&self.source))
+    }
+
+    #[must_use]
     pub fn target(&self) -> &str {
         &self.target
     }
@@ -207,6 +212,31 @@ impl fmt::Debug for RuntimeLiveBinding {
             .field("source", &"[PRIVATE]")
             .field("target", &"[PRIVATE]")
             .finish()
+    }
+}
+
+/// Preserve native path identity when the Controller runs on a different OS.
+/// This normalizes only the existing Windows prefix/drive representation; it
+/// never resolves a source against the current machine's filesystem.
+pub(super) fn engine_source_identity_text(value: &str) -> String {
+    let value = value
+        .strip_prefix(r"\\?\UNC\")
+        .map(|suffix| format!(r"\\{suffix}"))
+        .or_else(|| value.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| value.to_owned());
+    let bytes = value.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+    {
+        format!(
+            "{}{}",
+            char::from(bytes[0].to_ascii_lowercase()),
+            &value[1..]
+        )
+    } else {
+        value
     }
 }
 
