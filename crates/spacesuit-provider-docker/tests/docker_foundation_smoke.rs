@@ -2833,7 +2833,11 @@ fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
 #[test]
 #[ignore = "requires SPACESUIT_WP006_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
-    use spacesuit_core::host_control::HostControlError;
+    use spacesuit_core::{
+        configuration::ConfigurationDocument,
+        host_control::HostControlError,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+    };
     use spacesuit_provider_docker::{
         DockerLaunchContent, DockerLaunchHistory, ensure_started_workspace,
         inspect_app_server_for_launch, inspect_codex_for_launch, reconcile_launch_content,
@@ -2884,19 +2888,40 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     )
     .unwrap();
     cleanup.track(&resources);
-    provider
+    let source = temporary.join("launch-canary.txt");
+    fs::write(&source, b"initial-launch-input").unwrap();
+    let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+        "schema_version": "1", "project": {"name": "service-recovery"},
+        "workspace": {"mode": "local-only"},
+        "seed": {"files": [{"source": "launch-canary.txt", "target": "/workspace/launch-canary.txt", "permissions": "0644"}]}
+    })).unwrap()).unwrap();
+    let capture = || {
+        let manifest = compile_recorded_projection_manifest(
+            &configuration,
+            Digest::of_text("fixture-plan"),
+            configuration.configuration_digest(),
+        )
+        .unwrap();
+        let prepared = prepare_projection_set(manifest, &temporary).unwrap();
+        DockerLaunchContent {
+            configuration_digest: configuration.configuration_digest().clone(),
+            source_digest: Digest::of_text("captured-launch-inputs"),
+            files: prepared.files,
+            context: prepared.context_injection,
+            requirements: prepared.managed_codex_requirements,
+        }
+    };
+    let initial_inputs = capture();
+    let recovery_inputs = capture();
+    fs::remove_file(source).unwrap();
+    let mut setup_identity = |kind: &str, _sequence| Id::new(format!("service-setup-{kind}"));
+    let initial_files = provider
         .materialize_launch_inputs(
             &mut journal,
             &resources,
             &[],
-            spacesuit_provider_docker::DockerLaunchContent {
-                configuration_digest: Digest::of_text("fixture-configuration"),
-                source_digest: Digest::of_text("empty-fixture-inputs"),
-                files: vec![],
-                context: vec![],
-                requirements: None,
-            },
-            &mut operation_identity,
+            initial_inputs,
+            &mut setup_identity,
             &mut clock,
         )
         .unwrap();
@@ -3013,6 +3038,56 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     )
     .unwrap();
     assert_eq!(reused, process);
+    // TC-INT-HOST-CONTROL-001 I03: completed setup must preserve edits made
+    // after launch, including after the journal has been reopened. Only the
+    // original applied metadata is reconstructed; no Docker write is replayed.
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "edit-launched-input",
+            resources.clone(),
+            [
+                "sh",
+                "-c",
+                "printf 'edited-after-launch' > /workspace/launch-canary.txt"
+            ],
+        )
+        .exit_code,
+        Some(0)
+    );
+    let before_recovery = journal.records().to_vec();
+    let recovered_files = provider
+        .materialize_launch_inputs(
+            &mut journal,
+            &resources,
+            &[],
+            recovery_inputs,
+            &mut setup_identity,
+            &mut clock,
+        )
+        .unwrap();
+    assert_eq!(recovered_files, initial_files);
+    assert_eq!(journal.records(), before_recovery);
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "read-recovered-input",
+            resources.clone(),
+            ["cat", "/workspace/launch-canary.txt"],
+        )
+        .stdout,
+        b"edited-after-launch"
+    );
+    assert_eq!(
+        provider
+            .discover_app_server(&resources, &process.app_server_instance_id, &runtime_digest)
+            .unwrap()
+            .unwrap()
+            .pid,
+        process.pid
+    );
     let source_digest = Digest::of_text("original launch inputs");
     let prior = DockerLaunchHistory {
         resources: resources.clone(),

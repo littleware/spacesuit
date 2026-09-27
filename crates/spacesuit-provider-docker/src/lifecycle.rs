@@ -179,6 +179,76 @@ pub(crate) fn record_launch_effect<T>(
         .map(|response| response.payload)
 }
 
+/// Recover a completed setup step from its exact intent and success receipt.
+/// The caller reconstructs only its private result metadata, never current file
+/// contents. An acknowledged write must not overwrite subsequent workspace or
+/// credential changes merely because a later launch step was interrupted.
+pub(crate) fn completed_launch_effect(
+    journal: &mut impl OperationJournal,
+    request: &ProviderRequest<()>,
+    receipt: &Digest,
+    clock: &mut impl FnMut() -> String,
+) -> Result<bool, HostControlError> {
+    let mut intended = false;
+    let mut observed = None;
+    let mut terminal = None;
+    for record in journal.records() {
+        match &record.event {
+            JournalEvent::Intent {
+                operation_id,
+                idempotency_key,
+                intent_digest,
+            } if operation_id == &request.operation_id => {
+                if idempotency_key != &request.idempotency_key
+                    || intent_digest != &request.intent_digest
+                {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+                intended = true;
+                observed = None;
+                terminal = None;
+            }
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition,
+                receipt_digest,
+            } if operation_id == &request.operation_id => {
+                observed = Some((disposition, receipt_digest));
+            }
+            JournalEvent::Terminal {
+                operation_id,
+                disposition,
+            } if operation_id == &request.operation_id => terminal = Some(disposition),
+            _ => {}
+        }
+    }
+    match observed {
+        Some((ProviderDisposition::Succeeded, Some(recorded)))
+            if intended && recorded == receipt => {}
+        Some((ProviderDisposition::Succeeded, _)) => {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        _ if terminal == Some(&TerminalDisposition::Succeeded) => {
+            return Err(HostControlError::partial_state());
+        }
+        _ => return Ok(false),
+    }
+    match terminal {
+        Some(TerminalDisposition::Succeeded) => {}
+        Some(_) => return Err(HostControlError::partial_state()),
+        None => journal
+            .append(
+                &clock(),
+                JournalEvent::Terminal {
+                    operation_id: request.operation_id.clone(),
+                    disposition: TerminalDisposition::Succeeded,
+                },
+            )
+            .map_err(|_| HostControlError::partial_state())?,
+    }
+    Ok(true)
+}
+
 /// Realize prepared workspace inputs without consulting a client filesystem or
 /// store. Both callers use this sequence; their owner commits the returned state.
 /// The strong adapter must keep its admission authority alive throughout this call.
@@ -333,26 +403,35 @@ impl DockerFoundationProvider {
             })
         };
         let files = request("materialize-files", journal.records().len())?;
-        let records = record_launch_effect(journal, files, clock, || {
-            let records = self.reconcile_projection_files(resources, prior, content.files)?;
-            let digest = Digest::of_json(&json!(records)).map_err(|_| ProviderFailure {
-                retryable: false,
-                may_have_mutated: true,
+        let records: Vec<_> = content
+            .files
+            .iter()
+            .map(DockerProjectionFileRecord::from)
+            .collect();
+        let files_digest = Digest::of_json(&json!(records))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if !completed_launch_effect(journal, &files, &files_digest, clock)? {
+            record_launch_effect(journal, files, clock, || {
+                self.reconcile_projection_files(resources, prior, content.files)?;
+                Ok(((), files_digest))
             })?;
-            Ok((records, digest))
-        })?;
+        }
         let context = request("materialize-context", journal.records().len())?;
         let context_digest = context.intent_digest.clone();
-        record_launch_effect(journal, context, clock, || {
-            self.publish_context_injection(resources, content.context)?;
-            Ok(((), context_digest))
-        })?;
+        if !completed_launch_effect(journal, &context, &context_digest, clock)? {
+            record_launch_effect(journal, context, clock, || {
+                self.publish_context_injection(resources, content.context)?;
+                Ok(((), context_digest))
+            })?;
+        }
         let requirements = request("materialize-policy", journal.records().len())?;
         let requirements_digest = requirements.intent_digest.clone();
-        record_launch_effect(journal, requirements, clock, || {
-            self.reconcile_codex_managed_requirements(resources, content.requirements)?;
-            Ok(((), requirements_digest))
-        })?;
+        if !completed_launch_effect(journal, &requirements, &requirements_digest, clock)? {
+            record_launch_effect(journal, requirements, clock, || {
+                self.reconcile_codex_managed_requirements(resources, content.requirements)?;
+                Ok(((), requirements_digest))
+            })?;
+        }
         Ok(records)
     }
 }
@@ -1483,6 +1562,129 @@ mod tests {
         host_control::OwnershipProof,
         operations::{DestructiveOperation, OperationScope},
     };
+
+    #[test]
+    fn i03_completed_setup_recovery_requires_exact_success_and_repairs_terminal() {
+        use spacesuit_core::host_control::{Journal, JournalRecord};
+
+        // TC-INT-HOST-CONTROL-001 I03: a durable provider success is sufficient
+        // to finish a lost terminal acknowledgement, without repeating its write.
+        struct DenyAppend<'a>(&'a mut Journal);
+        impl OperationJournal for DenyAppend<'_> {
+            fn records(&self) -> &[JournalRecord] {
+                self.0.records()
+            }
+            fn append(&mut self, _: &str, _: JournalEvent) -> Result<(), HostControlError> {
+                Err(HostControlError::backend_failure(true))
+            }
+        }
+        let serial = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("spacesuit-setup-recovery-{serial}"));
+        std::fs::create_dir(&root).unwrap();
+        let request = ProviderRequest {
+            operation_id: Id::new("creation-1-materialize-files").unwrap(),
+            idempotency_key: Id::new("creation-1-materialize-files-key").unwrap(),
+            intent_digest: Digest::of_text("retained-definition-and-resources"),
+            payload: (),
+        };
+        let receipt = Digest::of_text("materialized-records");
+        let mut clock = || "2026-09-27T00:00:00Z".to_owned();
+        for disposition in [
+            None,
+            Some(ProviderDisposition::Failed),
+            Some(ProviderDisposition::Partial),
+            Some(ProviderDisposition::Succeeded),
+        ] {
+            let path = root.join(format!("{disposition:?}.jsonl"));
+            let mut journal = Journal::open(&path).unwrap();
+            assert!(
+                !completed_launch_effect(&mut journal, &request, &receipt, &mut clock).unwrap()
+            );
+            journal
+                .append(
+                    clock(),
+                    JournalEvent::Intent {
+                        operation_id: request.operation_id.clone(),
+                        idempotency_key: request.idempotency_key.clone(),
+                        intent_digest: request.intent_digest.clone(),
+                    },
+                )
+                .unwrap();
+            if let Some(disposition) = disposition {
+                journal
+                    .append(
+                        clock(),
+                        JournalEvent::ProviderObserved {
+                            operation_id: request.operation_id.clone(),
+                            disposition,
+                            receipt_digest: (disposition == ProviderDisposition::Succeeded)
+                                .then(|| receipt.clone()),
+                        },
+                    )
+                    .unwrap();
+            }
+            drop(journal);
+            let mut journal = Journal::open(&path).unwrap();
+            let before = journal.records().to_vec();
+            let succeeded = disposition == Some(ProviderDisposition::Succeeded);
+            if succeeded {
+                assert_eq!(
+                    completed_launch_effect(
+                        &mut DenyAppend(&mut journal),
+                        &request,
+                        &receipt,
+                        &mut clock
+                    )
+                    .unwrap_err()
+                    .code,
+                    HostControlError::partial_state().code
+                );
+                assert_eq!(journal.records(), before);
+                // Neither changed identity/content nor a mismatching success
+                // receipt may turn an earlier write into a skipped operation.
+                for changed in ["key", "intent", "receipt"] {
+                    let mut candidate = ProviderRequest {
+                        operation_id: request.operation_id.clone(),
+                        idempotency_key: request.idempotency_key.clone(),
+                        intent_digest: request.intent_digest.clone(),
+                        payload: (),
+                    };
+                    let mut expected = receipt.clone();
+                    match changed {
+                        "key" => candidate.idempotency_key = Id::new("different-key").unwrap(),
+                        "intent" => candidate.intent_digest = Digest::of_text("different-intent"),
+                        _ => expected = Digest::of_text("different-receipt"),
+                    }
+                    assert!(
+                        completed_launch_effect(&mut journal, &candidate, &expected, &mut clock)
+                            .is_err()
+                    );
+                    assert_eq!(journal.records(), before);
+                }
+            }
+            assert_eq!(
+                completed_launch_effect(&mut journal, &request, &receipt, &mut clock).unwrap(),
+                succeeded
+            );
+            assert_eq!(
+                journal.records().len(),
+                before.len() + usize::from(succeeded)
+            );
+            drop(journal);
+            let mut journal = Journal::open(&path).unwrap();
+            let before = journal.records().to_vec();
+            assert_eq!(
+                completed_launch_effect(&mut journal, &request, &receipt, &mut clock).unwrap(),
+                succeeded
+            );
+            assert_eq!(journal.records(), before);
+            drop(journal);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn cleanup_observation(kind: &str, scope: DurabilityScope) -> ResourceObservation {
         let ownership = OwnershipProof {

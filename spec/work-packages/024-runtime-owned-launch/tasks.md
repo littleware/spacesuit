@@ -232,6 +232,11 @@ Full service execution/recovery, retry/cancel settlement, provider removal and
 abandoned launch-only cleanup remain. Capability/peer v5 cutover and client
 adoption remain part of T005/T006; accepting these two requests is not a complete
 v5 deployment or successful runtime-launch qualification.
+Completed file/context/policy setup now resumes from its exact provider success
+receipt without rewriting inputs. Input checks and copied-auth seeding share
+that validation, including repair of an interrupted terminal acknowledgement.
+The journal fault test and live edited-file regression cover this completed-step
+boundary; unacknowledged provider success and full service recovery remain.
 The state tests do not establish real provider readiness or runtime launch, and
 no installed rollout follows from them.
 

@@ -298,7 +298,14 @@ impl DockerFoundationProvider {
                 payload: (),
             };
             let mut unavailable = None;
-            if !launch_effect_succeeded(journal, &operation) {
+            if !crate::lifecycle::completed_launch_effect(
+                journal,
+                &input_request,
+                &prepared.definition.image_identity,
+                &mut timestamp,
+            )
+            .map_err(runtime_launch_effect_error)?
+            {
                 crate::lifecycle::record_launch_effect(
                     journal,
                     input_request,
@@ -439,28 +446,31 @@ impl DockerFoundationProvider {
             let operation = execution
                 .effect_id("seed-authentication")
                 .map_err(runtime_launch_effect_error)?;
-            if !launch_effect_succeeded(journal, &operation) {
-                let source = authentication.source_version().clone();
-                let intent = Digest::of_json(&serde_json::json!({
-                    "resources": resources, "source": source,
-                }))
-                .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
-                crate::lifecycle::record_launch_effect(
-                    journal,
-                    ProviderRequest {
-                        operation_id: operation,
-                        idempotency_key: execution
-                            .effect_id("seed-authentication-key")
-                            .map_err(runtime_launch_effect_error)?,
-                        intent_digest: intent.clone(),
-                        payload: (),
-                    },
-                    &mut timestamp,
-                    || {
-                        self.seed_codex_authentication(resources, authentication, None)?;
-                        Ok(((), intent))
-                    },
-                )
+            let source = authentication.source_version().clone();
+            let intent = Digest::of_json(&serde_json::json!({
+                "resources": resources, "source": source,
+            }))
+            .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+            let request = ProviderRequest {
+                operation_id: operation,
+                idempotency_key: execution
+                    .effect_id("seed-authentication-key")
+                    .map_err(runtime_launch_effect_error)?,
+                intent_digest: intent.clone(),
+                payload: (),
+            };
+            if !crate::lifecycle::completed_launch_effect(
+                journal,
+                &request,
+                &intent,
+                &mut timestamp,
+            )
+            .map_err(runtime_launch_effect_error)?
+            {
+                crate::lifecycle::record_launch_effect(journal, request, &mut timestamp, || {
+                    self.seed_codex_authentication(resources, authentication, None)?;
+                    Ok(((), intent))
+                })
                 .map_err(runtime_launch_effect_error)?;
             }
         }
@@ -595,30 +605,6 @@ fn runtime_launch_effect_error(error: HostControlError) -> RuntimeLaunchReason {
         }
         _ => RuntimeLaunchReason::RuntimeUnavailable,
     }
-}
-
-fn launch_effect_succeeded(journal: &impl OperationJournal, operation: &Id) -> bool {
-    journal
-        .records()
-        .iter()
-        .rev()
-        .find_map(|record| match &record.event {
-            JournalEvent::Intent { operation_id, .. }
-            | JournalEvent::ProviderObserved { operation_id, .. }
-            | JournalEvent::AdmissionNonceConsumed { operation_id, .. }
-                if operation_id == operation =>
-            {
-                Some(false)
-            }
-            JournalEvent::Terminal {
-                operation_id,
-                disposition,
-            } if operation_id == operation => {
-                Some(*disposition == spacesuit_core::host_control::TerminalDisposition::Succeeded)
-            }
-            _ => None,
-        })
-        .unwrap_or(false)
 }
 
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";

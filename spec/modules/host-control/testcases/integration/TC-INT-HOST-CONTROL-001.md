@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/lifecycle.rs::tests::i03_completed_setup_recovery_requires_exact_success_and_repairs_terminal
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_public_create_observe_and_replay_preserve_exact_identity
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_worker_failure_is_durable_and_health_stays_responsive
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty
@@ -68,6 +69,15 @@ checks shared startup, two authenticated connections and the same live process
 after journal reopening. They do not establish live
 Controller launch, process interruption or complete integration acceptance;
 this artifact stays draft.
+
+Completed input materialization now reuses the exact durable intent and provider
+success receipt. The journal test reopens before/after the terminal record,
+rejects mismatched identity/intent/receipt, and preserves uncertainty when the
+terminal acknowledgement fails. The existing live app-server fixture also
+checks that replay after reopening preserves a subsequently edited workspace
+file, returns the original applied file metadata, adds no setup events and
+retains the running process. These cover completed setup recovery; ambiguous
+provider outcomes without a success receipt still require separate reconciliation.
 
 The shared workspace phase also runs on a separate thread with bounded journal
 requests to its owner. Faults before/after each acknowledgement prove that

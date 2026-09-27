@@ -29,6 +29,41 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 completed-setup recovery, tested as amendments to `c20430d`: shared
+file/context/policy materialization recognizes its exact intent and successful
+provider receipt, reconstructs applied metadata and skips completed writes.
+Input checks and copied-auth seeding use the same validation. If success was
+saved but its terminal acknowledgement was interrupted, recovery saves only
+that terminal record. Mismatched keys, intent or receipt are rejected; failure
+to acknowledge recovery preserves uncertainty. No new store or process is added.
+
+- Windows provider library: 219 passed/one ignored (5.46 s). Linux provider
+  library: 221 passed/one ignored (9.02 s); Controller binary: 14 passed (0.95 s).
+  The new `i03_completed_setup_recovery_requires_exact_success_and_repairs_terminal`
+  test reopens actual journals at success/failure boundaries and tests failed
+  terminal acknowledgement plus key/intent/receipt mismatch without writes.
+- Local Windows Docker: `cargo test --locked -p spacesuit-provider-docker
+  --test docker_foundation_smoke native_docker_runs_one_verified_app_server_through_authenticated_loopback
+  -- --ignored --exact --nocapture --test-threads=1`: passed (56.30 s), using
+  `desktop-linux` and development image
+  `sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`.
+  Captured input survives source removal; replay with a reopened journal keeps
+  a later workspace edit, original applied metadata and the same live process,
+  without new setup events. Existing authenticated connections and failed-commit
+  service protection also pass. Exact fixture resource and directory queries
+  were empty after cleanup.
+- Provider/CLI all-target/all-feature Clippy passed on Windows (34.97 s), and
+  provider Clippy passed on Linux (43.93 s), after fixing a test-only borrow.
+  Formatting, diff and focused specification checks passed.
+- Windows `cargo test --locked -p spacesuit-cli --all-targets --quiet`:
+  160 command tests passed/four existing live tests ignored (42.75 s), and
+  eight setup tests passed (0.28 s).
+
+This is completed-step recovery evidence, not full service recovery: provider
+success without a saved observation, retry/cancel, removal and T005-T008 remain.
+No installed runtime, user environment, real credential, registration, paid
+Actions job or model call changed or ran.
+
 T004 public create/status dispatch, tested as amendments to `25a70ad`: typed
 creation and observe-operation requests now traverse the existing bounded
 public frame and owner handler. Admission responds before engine work; status
