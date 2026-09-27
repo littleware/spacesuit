@@ -344,10 +344,18 @@ impl RuntimeController {
             delete.registration_removed = true;
         }
         let receipts_removed = next.receipts.len() != receipt_count;
+        let collecting = if environment_removed {
+            super::publication::release_environment_inputs(&mut next, project_id, environment_id)
+        } else {
+            Vec::new()
+        };
         let changed = environment_removed || profile_removed || receipts_removed;
         if changed {
             self.store.save(&next)?;
             self.state = next;
+            for id in collecting {
+                let _ = self.finish_publication_cleanup_recorded(&id);
+            }
         }
         Ok(changed)
     }

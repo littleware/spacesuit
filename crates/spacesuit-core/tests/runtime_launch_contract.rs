@@ -3,17 +3,18 @@
 use serde_json::{Value, json};
 use spacesuit_core::{
     configuration::{ConfigurationDocument, Digest, RuntimeConfiguration, TargetAccess},
-    host_control::Id,
+    host_control::{Id, OwnershipProof},
     projections::{
         RuntimeInputKind, RuntimeInputReference, RuntimeLiveBinding, SecretBytes,
         configured_authentication_intent, projection_target_claims,
     },
     runtime_control::{
-        AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,
-        BeginPublicationRequest, CommitPublicationOperation, CommitPublicationRequest,
-        PreparedProjectDefinition, PublicationChunk, PublicationMode, PublicationObject,
-        PublicationObjectKind, PublicationOutcome, PublicationReceipt, RuntimeController,
-        RuntimeControllerQuota, RuntimeControllerRemoteRequest, UnregisterProjectOperation,
+        AbortPublicationOperation, AbortPublicationRequest, AppliedDefinitionOwner,
+        BeginPublicationOperation, BeginPublicationRequest, CommitPublicationOperation,
+        CommitPublicationRequest, PreparedProjectDefinition, PublicationChunk, PublicationMode,
+        PublicationObject, PublicationObjectKind, PublicationOutcome, PublicationReceipt,
+        RegisteredEnvironmentProfile, RuntimeController, RuntimeControllerQuota,
+        RuntimeControllerRemoteRequest, RuntimeEnvironmentRecord, UnregisterProjectOperation,
         UnregisterProjectRequest, WritePublicationOperation,
     },
 };
@@ -584,6 +585,14 @@ fn c03_c05_concurrent_changed_publication_conflicts_and_preserves_previous_input
     let definition = prepared_definition("project");
     let (first, initial) = stage_definition(&mut controller, &definition, "first", None, b"first");
     controller.commit_project_publication(&initial).unwrap();
+    controller
+        .retain_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &first.publication_id,
+            AppliedDefinitionOwner::Operation(id("active-launch")),
+        )
+        .unwrap();
     let (_, left) = stage_definition(&mut controller, &definition, "left", Some(1), b"left");
     let (_, right) = stage_definition(&mut controller, &definition, "right", Some(1), b"right");
     assert_eq!(
@@ -662,6 +671,411 @@ fn c04_launch_only_preserves_latest_and_initial_registration_still_occurs() {
     assert_eq!(
         controller.published_project_revision(&id("project")),
         Some(3)
+    );
+}
+
+// C03/I16: latest and applied definitions have independent lifetimes. Handoff
+// retains the environment before releasing the operation, including on restart.
+#[test]
+fn i16_applied_inputs_survive_until_the_exact_last_owner_releases_them() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (first, first_commit) =
+        stage_definition(&mut controller, &definition, "first", None, b"first");
+    let first_receipt = controller
+        .commit_project_publication(&first_commit)
+        .unwrap();
+    let operation = AppliedDefinitionOwner::Operation(id("launch"));
+    let environment = AppliedDefinitionOwner::Environment(id("environment"));
+    controller
+        .register_imported_environment(
+            RegisteredEnvironmentProfile {
+                contract_version:
+                    spacesuit_core::runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION.into(),
+                profile_id: id("profile"),
+                runtime_id: id("runtime"),
+                project_id: id("project"),
+                generation: 1,
+                backend_kind: id("fixture"),
+                realization_digest: Digest::of_text("fixture"),
+                project_quota: RuntimeControllerQuota {
+                    max_environments: 4,
+                    max_running_environments: 4,
+                },
+            },
+            RuntimeEnvironmentRecord {
+                runtime_id: id("runtime"),
+                project_id: id("project"),
+                environment_id: id("environment"),
+                profile_id: id("profile"),
+                profile_generation: 1,
+                environment_generation: 1,
+                app_server_process_generation: 1,
+                running: false,
+                restart_supported: true,
+                retained_workspace: true,
+                retained_codex_home: true,
+                ownership: OwnershipProof {
+                    owner_id: id("project"),
+                    resource_id: id("environment"),
+                    provider_id: id("fixture"),
+                    creation_nonce: id("nonce"),
+                    receipt_digest: Digest::of_text("fixture"),
+                },
+            },
+        )
+        .unwrap();
+    controller
+        .retain_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &first.publication_id,
+            operation.clone(),
+        )
+        .unwrap();
+    let (_, next) = stage_definition(&mut controller, &definition, "next", Some(1), b"next");
+    let latest = controller.commit_project_publication(&next).unwrap();
+    assert!(
+        controller
+            .retain_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &latest.publication_id,
+                operation.clone()
+            )
+            .is_err()
+    );
+    controller
+        .retain_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &first.publication_id,
+            environment.clone(),
+        )
+        .unwrap();
+    controller
+        .release_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &first.publication_id,
+            &operation,
+        )
+        .unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    assert_eq!(
+        fs::read(fixture.object(&first, "input", "object")).unwrap(),
+        b"first"
+    );
+    assert!(
+        controller
+            .unregister_project(&unregister("project", "unregister"))
+            .is_err()
+    );
+    assert!(
+        controller
+            .release_project_publication(
+                &id("runtime"),
+                &id("other"),
+                &first.publication_id,
+                &environment
+            )
+            .is_err()
+    );
+    assert!(
+        controller
+            .release_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &first.publication_id,
+                &environment,
+            )
+            .is_err()
+    );
+    assert!(
+        controller
+            .unregister_imported_environment(
+                &id("runtime"),
+                &id("project"),
+                &id("environment"),
+                &id("profile"),
+                1,
+                1,
+            )
+            .unwrap()
+    );
+    assert!(!fixture.directory(&first).exists());
+    assert_eq!(
+        fs::read(fixture.object(&latest, "input", "object")).unwrap(),
+        b"next"
+    );
+    assert_eq!(
+        controller
+            .commit_project_publication(&first_commit)
+            .unwrap(),
+        first_receipt
+    );
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(2)
+    );
+
+    // An old release is harmless even after the same owner selected newer inputs.
+    controller
+        .retain_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &latest.publication_id,
+            environment.clone(),
+        )
+        .unwrap();
+    controller
+        .release_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &first.publication_id,
+            &environment,
+        )
+        .unwrap();
+    assert!(
+        controller
+            .unregister_project(&unregister("project", "unregister"))
+            .is_err()
+    );
+    controller
+        .release_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &latest.publication_id,
+            &environment,
+        )
+        .unwrap();
+    // The latest definition remains useful with zero environments.
+    assert!(fixture.directory(&latest).exists());
+    let (identical, identical_commit) =
+        stage_definition(&mut controller, &definition, "identical", Some(2), b"next");
+    assert_eq!(
+        controller
+            .commit_project_publication(&identical_commit)
+            .unwrap()
+            .definition_revision,
+        Some(2)
+    );
+    assert!(!fixture.directory(&latest).exists());
+    assert!(fixture.directory(&identical).exists());
+    controller
+        .unregister_project(&unregister("project", "unregister"))
+        .unwrap();
+    assert!(!fixture.directory(&identical).exists());
+}
+
+// C05/I16: collection errors cannot undo a successful publication or turn a
+// retry into a different operation. Only the exact manifest is deleted.
+#[test]
+fn i16_replacement_cleanup_recovers_without_reverting_the_committed_definition() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (first, first_commit) =
+        stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller
+        .commit_project_publication(&first_commit)
+        .unwrap();
+    let foreign = fixture.directory(&first).join("unexpected");
+    fs::write(&foreign, b"preserve").unwrap();
+    let (next, next_commit) =
+        stage_definition(&mut controller, &definition, "next", Some(1), b"next");
+    let receipt = controller.commit_project_publication(&next_commit).unwrap();
+    assert_eq!(receipt.definition_revision, Some(2));
+    assert!(
+        controller
+            .publication_recovery_failures()
+            .contains_key(&first.publication_id)
+    );
+    assert_eq!(fs::read(&foreign).unwrap(), b"preserve");
+    assert!(!fixture.object(&first, "input", "object").exists());
+    drop(controller);
+    let mut controller = fixture.open();
+    assert!(
+        controller
+            .publication_recovery_failures()
+            .contains_key(&first.publication_id)
+    );
+    assert_eq!(
+        controller.commit_project_publication(&next_commit).unwrap(),
+        receipt
+    );
+    assert!(
+        controller
+            .load_published_project_definition(&id("runtime"), &id("project"))
+            .is_ok()
+    );
+    fs::remove_file(&foreign).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    assert!(controller.publication_recovery_failures().is_empty());
+    assert!(!fixture.directory(&first).exists());
+    assert_eq!(
+        fs::read(fixture.object(&next, "input", "object")).unwrap(),
+        b"next"
+    );
+    assert_eq!(
+        controller.commit_project_publication(&next_commit).unwrap(),
+        receipt
+    );
+}
+
+// C04/I16: an operation-scoped upload is not garbage merely because its create
+// request has not yet arrived. Once claimed it follows exact applied owners.
+#[test]
+fn c04_launch_only_inputs_survive_until_claim_and_are_collected_after_release() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (_, first) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&first).unwrap();
+    let (local, mut local_commit) =
+        stage_definition(&mut controller, &definition, "local", Some(1), b"local");
+    local_commit.mode = PublicationMode::LaunchOnly;
+    controller
+        .commit_project_publication(&local_commit)
+        .unwrap();
+    let (next, next_commit) =
+        stage_definition(&mut controller, &definition, "next", Some(1), b"next");
+    controller.commit_project_publication(&next_commit).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    assert_eq!(
+        fs::read(fixture.object(&local, "input", "object")).unwrap(),
+        b"local"
+    );
+    let owner = AppliedDefinitionOwner::Operation(id("local-launch"));
+    controller
+        .retain_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &local.publication_id,
+            owner.clone(),
+        )
+        .unwrap();
+    controller
+        .release_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &local.publication_id,
+            &owner,
+        )
+        .unwrap();
+    assert!(!fixture.directory(&local).exists());
+    assert!(fixture.directory(&next).exists());
+}
+
+// C05/S05: failed state writes, crossed scope and reference limits cannot
+// release retained bytes or admit a partial set of owners.
+#[test]
+fn c05_applied_reference_writes_are_atomic_scoped_and_bounded() {
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (first, commit) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&commit).unwrap();
+    let owner = AppliedDefinitionOwner::Operation(id("launch"));
+    let before = fixture.state();
+    let fault = fixture.0.join("controller-state.json.new");
+    fs::create_dir(&fault).unwrap();
+    assert!(
+        controller
+            .retain_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &first.publication_id,
+                owner.clone()
+            )
+            .is_err()
+    );
+    assert_eq!(fixture.state(), before);
+    fs::remove_dir(&fault).unwrap();
+    assert!(
+        controller
+            .retain_project_publication(
+                &id("other-runtime"),
+                &id("project"),
+                &first.publication_id,
+                owner.clone()
+            )
+            .is_err()
+    );
+    assert!(
+        controller
+            .retain_project_publication(
+                &id("runtime"),
+                &id("other-project"),
+                &first.publication_id,
+                owner.clone()
+            )
+            .is_err()
+    );
+    controller
+        .retain_project_publication(
+            &id("runtime"),
+            &id("project"),
+            &first.publication_id,
+            owner.clone(),
+        )
+        .unwrap();
+    let (_, next) = stage_definition(&mut controller, &definition, "next", Some(1), b"next");
+    controller.commit_project_publication(&next).unwrap();
+    let before = fixture.state();
+    fs::create_dir(&fault).unwrap();
+    assert!(
+        controller
+            .release_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &first.publication_id,
+                &owner
+            )
+            .is_err()
+    );
+    assert_eq!(fixture.state(), before);
+    assert_eq!(
+        fs::read(fixture.object(&first, "input", "object")).unwrap(),
+        b"first"
+    );
+    fs::remove_dir(&fault).unwrap();
+    for index in 1..16 {
+        controller
+            .retain_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &first.publication_id,
+                AppliedDefinitionOwner::Operation(id(&format!("launch-{index}"))),
+            )
+            .unwrap();
+    }
+    let before = fixture.state();
+    assert!(
+        controller
+            .retain_project_publication(
+                &id("runtime"),
+                &id("project"),
+                &first.publication_id,
+                AppliedDefinitionOwner::Operation(id("over-limit"))
+            )
+            .is_err()
+    );
+    assert_eq!(fixture.state(), before);
+    drop(controller);
+    let controller = fixture.open();
+    assert!(
+        controller
+            .load_committed_project_definition(
+                &id("runtime"),
+                &id("project"),
+                &first.publication_id
+            )
+            .is_ok()
     );
 }
 

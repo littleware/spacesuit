@@ -440,6 +440,28 @@ struct StoredCommit {
     revision: u64,
 }
 
+/// Exact lifecycle owners of prepared inputs. These are private state references,
+/// not requests accepted on either Controller transport.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "id",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
+pub enum AppliedDefinitionOwner {
+    Operation(Id),
+    Environment(Id),
+}
+
+impl AppliedDefinitionOwner {
+    fn id(&self) -> &Id {
+        match self {
+            Self::Operation(id) | Self::Environment(id) => id,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct StoredProjectDefinition {
@@ -458,6 +480,12 @@ pub(super) struct StoredPublication {
     abort_key: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     commit: Option<StoredCommit>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    applied: BTreeSet<AppliedDefinitionOwner>,
+    // A launch-only commit must survive the gap before lifecycle admission.
+    // Once claimed, ordinary exact-owner retention determines its lifetime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    launch_claimed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -483,10 +511,11 @@ fn project_has_active_work(state: &DurableControllerState, project: &Id) -> bool
             .is_some_and(|creation| &creation.claim.project_id == project)
         || state.publications.values().any(|publication| {
             &publication.request.project_id == project
-                && matches!(
-                    publication.state,
-                    UploadState::Staged | UploadState::Aborting
-                )
+                && (!publication.applied.is_empty()
+                    || matches!(
+                        publication.state,
+                        UploadState::Staged | UploadState::Aborting
+                    ))
         })
 }
 
@@ -511,6 +540,7 @@ pub(super) fn validate_publications(
     let mut keys = BTreeSet::new();
     let mut project_bytes = BTreeMap::<&Id, u64>::new();
     let mut bytes = 0_u64;
+    let mut applied = BTreeSet::new();
     for (id, publication) in &state.publications {
         validate_id(id)?;
         publication.request.validate()?;
@@ -551,6 +581,37 @@ pub(super) fn validate_publications(
                 return Err(invalid("publication commit identity is invalid"));
             }
         }
+        if (!publication.applied.is_empty() && publication.state != UploadState::Committed)
+            || (publication.launch_claimed && publication.commit.is_none())
+        {
+            return Err(invalid("applied definition has no committed inputs"));
+        }
+        for owner in &publication.applied {
+            validate_id(owner.id())?;
+            if !applied.insert(owner) {
+                return Err(invalid(
+                    "lifecycle owner has conflicting applied definitions",
+                ));
+            }
+            let project = &publication.request.project_id;
+            let crossed = match owner {
+                AppliedDefinitionOwner::Environment(id) => state
+                    .environments
+                    .get(id)
+                    .is_some_and(|environment| &environment.project_id != project),
+                AppliedDefinitionOwner::Operation(id) => {
+                    state.pending.as_ref().is_some_and(|pending| {
+                        &pending.operation_id == id
+                            && pending.request.project_id.as_ref() != Some(project)
+                    }) || state.fresh_creations.values().any(|creation| {
+                        &creation.claim.operation_id == id && &creation.claim.project_id != project
+                    })
+                }
+            };
+            if crossed {
+                return Err(invalid("applied definition crosses lifecycle scope"));
+            }
+        }
         if !matches!(
             publication.state,
             UploadState::Aborted | UploadState::Collected
@@ -568,6 +629,21 @@ pub(super) fn validate_publications(
                 .checked_add(publication.request.declared_bytes)
                 .ok_or_else(|| invalid("publication quota overflow"))?;
         }
+    }
+    if applied
+        .iter()
+        .filter(|owner| matches!(owner, AppliedDefinitionOwner::Operation(_)))
+        .count()
+        > 16
+        || applied
+            .iter()
+            .filter(|owner| matches!(owner, AppliedDefinitionOwner::Environment(_)))
+            .count()
+            > super::contract::MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
+    {
+        return Err(invalid(
+            "applied definition references exceed lifecycle bounds",
+        ));
     }
     if state.projects.len() > 64 {
         return Err(invalid("registered project quota exceeded"));
@@ -625,14 +701,6 @@ pub(super) fn validate_publications(
             ));
         }
     }
-    if state.publications.iter().any(|(id, publication)| {
-        matches!(
-            publication.state,
-            UploadState::Collecting | UploadState::Collected
-        ) && !collected.contains(id)
-    }) {
-        return Err(invalid("publication collection has no owned intent"));
-    }
     if keys.iter().any(|key| {
         state.receipts.contains_key(*key)
             || state.fresh_receipts.contains_key(*key)
@@ -650,6 +718,88 @@ pub(super) fn validate_publications(
 }
 
 impl RuntimeController {
+    /// The lifecycle owner persists this reference before effects. During
+    /// operation-to-environment handoff, retain the environment first, then
+    /// release the operation so interrupted handoff cannot lose inputs.
+    pub fn retain_project_publication(
+        &mut self,
+        runtime: &Id,
+        project: &Id,
+        publication: &Id,
+        owner: AppliedDefinitionOwner,
+    ) -> Result<(), HostControlError> {
+        validate_id(owner.id())?;
+        let stored = self.publication(runtime, project, publication)?;
+        if stored.state != UploadState::Committed {
+            return Err(invalid("applied definition inputs are no longer available"));
+        }
+        if stored.applied.contains(&owner) {
+            return Ok(());
+        }
+        let mut next = self.state.clone();
+        let stored = next
+            .publications
+            .get_mut(publication)
+            .expect("publication checked");
+        stored.applied.insert(owner);
+        stored.launch_claimed = true;
+        self.store.save(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
+    /// Release only the exact publication/owner pair after its lifecycle has
+    /// settled. A delayed release cannot remove a newer owner's reference.
+    pub fn release_project_publication(
+        &mut self,
+        runtime: &Id,
+        project: &Id,
+        publication: &Id,
+        owner: &AppliedDefinitionOwner,
+    ) -> Result<(), HostControlError> {
+        validate_id(owner.id())?;
+        let stored = self.publication(runtime, project, publication)?;
+        if stored.state == UploadState::Collecting {
+            return self.finish_publication_cleanup_recorded(publication);
+        }
+        if !stored.applied.contains(owner) {
+            return Ok(());
+        }
+        let active = match owner {
+            AppliedDefinitionOwner::Environment(id) => self.state.environments.contains_key(id),
+            AppliedDefinitionOwner::Operation(id) => {
+                self.state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| &pending.operation_id == id)
+                    || self
+                        .state
+                        .fresh_pending
+                        .as_ref()
+                        .and_then(|key| self.state.fresh_creations.get(key))
+                        .is_some_and(|creation| &creation.claim.operation_id == id)
+            }
+        };
+        if active {
+            return Err(invalid(
+                "applied definition still has an active lifecycle owner",
+            ));
+        }
+        let mut next = self.state.clone();
+        next.publications
+            .get_mut(publication)
+            .expect("publication checked")
+            .applied
+            .remove(owner);
+        let collecting = mark_superseded_inputs(&mut next, project);
+        self.store.save(&next)?;
+        self.state = next;
+        for id in collecting {
+            self.finish_publication_cleanup_recorded(&id)?;
+        }
+        Ok(())
+    }
+
     /// Private explicit administration. Freeze the exact input set and remove
     /// the project pointer atomically before any deletion. A terminal replay
     /// observes only this intent, never a later registration for the same project.
@@ -684,7 +834,10 @@ impl RuntimeController {
                 .iter()
                 .filter(|(_, publication)| {
                     publication.request.project_id == request.project_id
-                        && publication.state == UploadState::Committed
+                        && matches!(
+                            publication.state,
+                            UploadState::Committed | UploadState::Collecting
+                        )
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -825,7 +978,7 @@ impl RuntimeController {
             PublicationOutcome::Committed,
             request.idempotency_key.clone(),
         );
-        if current.is_none() || (!identical && request.mode == PublicationMode::PublishLatest) {
+        if current.is_none() || request.mode == PublicationMode::PublishLatest {
             next.projects.insert(
                 request.project_id.clone(),
                 StoredProjectDefinition {
@@ -845,8 +998,14 @@ impl RuntimeController {
                 },
             );
         }
+        let collecting = mark_superseded_inputs(&mut next, &request.project_id);
         self.store.save(&next)?;
         self.state = next;
+        // Publication has succeeded. Cleanup failure retains its durable intent
+        // and diagnostics; it cannot turn the committed receipt into an abort.
+        for id in collecting {
+            let _ = self.finish_publication_cleanup_recorded(&id);
+        }
         Ok(receipt)
     }
 
@@ -1112,6 +1271,8 @@ impl RuntimeController {
             state: UploadState::Staged,
             abort_key: None,
             commit: None,
+            applied: BTreeSet::new(),
+            launch_claimed: false,
         };
         let receipt = publication.receipt(
             id.clone(),
@@ -1308,6 +1469,23 @@ impl RuntimeController {
         Ok(())
     }
 
+    pub(super) fn finish_publication_cleanup_recorded(
+        &mut self,
+        id: &Id,
+    ) -> Result<(), HostControlError> {
+        match self.finish_publication_cleanup(id) {
+            Ok(()) => {
+                self.publication_recovery_failures.remove(id);
+                Ok(())
+            }
+            Err(error) => {
+                self.publication_recovery_failures
+                    .insert(id.clone(), error.clone());
+                Err(error)
+            }
+        }
+    }
+
     /// Safe per-publication diagnostics. An unsafe or unavailable staging path
     /// retains its reservation and cannot prevent unrelated runtime work.
     pub fn publication_recovery_failures(&self) -> &BTreeMap<Id, HostControlError> {
@@ -1344,6 +1522,50 @@ impl RuntimeController {
         }
         Ok(())
     }
+}
+
+/// Part of the same state replacement that removes the exact environment.
+pub(super) fn release_environment_inputs(
+    state: &mut DurableControllerState,
+    project: &Id,
+    environment: &Id,
+) -> Vec<Id> {
+    let owner = AppliedDefinitionOwner::Environment(environment.clone());
+    let mut released = false;
+    for publication in state.publications.values_mut() {
+        if &publication.request.project_id == project {
+            released |= publication.applied.remove(&owner);
+        }
+    }
+    if released {
+        mark_superseded_inputs(state, project)
+    } else {
+        Vec::new()
+    }
+}
+
+// The state replacement containing this exact, immutable manifest is the
+// cleanup intent. No secondary cleanup journal or directory enumeration.
+fn mark_superseded_inputs(state: &mut DurableControllerState, project: &Id) -> Vec<Id> {
+    let latest = state
+        .projects
+        .get(project)
+        .map(|definition| &definition.publication_id);
+    let mut collecting = Vec::new();
+    for (id, publication) in &mut state.publications {
+        if &publication.request.project_id == project
+            && Some(id) != latest
+            && publication.applied.is_empty()
+            && publication.state == UploadState::Committed
+            && publication.commit.as_ref().is_some_and(|commit| {
+                commit.request.mode == PublicationMode::PublishLatest || publication.launch_claimed
+            })
+        {
+            publication.state = UploadState::Collecting;
+            collecting.push(id.clone());
+        }
+    }
+    collecting
 }
 
 impl StoredPublication {

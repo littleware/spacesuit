@@ -72,6 +72,18 @@ impl InitCommand {
             "{}",
             serde_json::to_string(&result).expect("initialization result always serializes")
         );
+        match super::super::project::register_after_init(&project_root) {
+            Ok(Some(receipt)) => eprintln!(
+                "Runtime project definition registered at revision {}.",
+                receipt
+                    .definition_revision
+                    .expect("validated publication receipt")
+            ),
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "Initialization completed; runtime project registration was not completed: {error}. Run spacesuit project register when the project inputs and runtime are available."
+            ),
+        }
         Ok(())
     }
 

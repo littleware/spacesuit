@@ -1,6 +1,6 @@
 //! Native project administration through the existing private Controller client.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use spacesuit_core::{
@@ -105,32 +105,8 @@ impl ProjectCommand {
                 }
             }
             ProjectOperation::Register(_) => {
-                let prepared = runtime::prepare_native_project(
-                    target,
-                    &project.canonical_root,
-                    &project.configuration,
-                    None,
-                )?;
-                let platform = match prepared.discovery.runtime.host_architecture {
-                    DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
-                    DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
-                };
-                let image = runtime::prepare_native_project_image(
-                    &project.configuration,
-                    &prepared.target,
-                    &prepared.local_project_root,
-                    platform,
-                    false,
-                )?;
-                let receipt = publish(
-                    &project.configuration,
-                    &image,
-                    platform,
-                    &prepared.projections,
-                    prepared.authentication.as_ref(),
-                    PublicationMode::PublishLatest,
-                    &mut admin,
-                )?;
+                let receipt =
+                    register_project(&project, target, PublicationMode::PublishLatest, &mut admin)?;
                 if arguments.format == foundation::LaunchOutputFormat::Json {
                     print_json(&receipt)?;
                 } else {
@@ -144,6 +120,88 @@ impl ProjectCommand {
             }
         }
         Ok(())
+    }
+}
+
+fn register_project(
+    project: &foundation::PreparedProject,
+    target: DockerTarget,
+    mode: PublicationMode,
+    admin: impl FnMut(Request) -> Result<Response, HostControlError>,
+) -> Result<PublicationReceipt, CommandError> {
+    let prepared = runtime::prepare_native_project(
+        target,
+        &project.canonical_root,
+        &project.configuration,
+        None,
+    )?;
+    let platform = match prepared.discovery.runtime.host_architecture {
+        DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
+        DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
+    };
+    let image = runtime::prepare_native_project_image(
+        &project.configuration,
+        &prepared.target,
+        &prepared.local_project_root,
+        platform,
+        false,
+    )?;
+    let receipt = publish(
+        &project.configuration,
+        &image,
+        platform,
+        &prepared.projections,
+        prepared.authentication.as_ref(),
+        mode,
+        admin,
+    )?;
+    Ok(receipt)
+}
+
+/// Initialization owns only the frozen project files. This separate follow-up
+/// captures inputs only after confirming that runtime management is enabled.
+pub(super) fn register_after_init(root: &Path) -> Result<Option<PublicationReceipt>, CommandError> {
+    let project = foundation::prepare_project(root, &Default::default())?;
+    let target = runtime::selected_target(&project.configuration)?;
+    let system = DockerRadioSystem::open(target.clone(), radio::radio_system_root()?)?;
+    let mut admin = |request| system.controller_admin(&request);
+    let Some(mode) = init_registration_mode(
+        &project.configuration,
+        system.runtime_controller_status()?,
+        &mut admin,
+    )?
+    else {
+        return Ok(None);
+    };
+    register_project(&project, target, mode, admin).map(Some)
+}
+
+fn init_registration_mode(
+    configuration: &ConfigurationDocument,
+    observed: DockerRadioHubStatus,
+    admin: impl FnMut(Request) -> Result<Response, HostControlError>,
+) -> Result<Option<PublicationMode>, HostControlError> {
+    if observed == DockerRadioHubStatus::Absent {
+        return Ok(None);
+    }
+    require_controller(observed)?;
+    let mode = native_publication_mode(configuration);
+    if mode == PublicationMode::LaunchOnly
+        && status(&Id::new(configuration.project_id())?, admin)?
+            .capability
+            .is_some()
+    {
+        // Init creates no environment, so an opt-out needs no transient inputs.
+        return Ok(None);
+    }
+    Ok(Some(mode))
+}
+
+fn native_publication_mode(configuration: &ConfigurationDocument) -> PublicationMode {
+    if configuration.project_registration_auto_update() {
+        PublicationMode::PublishLatest
+    } else {
+        PublicationMode::LaunchOnly
     }
 }
 
@@ -179,11 +237,7 @@ pub(super) fn publish_native_launch(
         platform,
         projections,
         authentication,
-        if configuration.project_registration_auto_update() {
-            PublicationMode::PublishLatest
-        } else {
-            PublicationMode::LaunchOnly
-        },
+        native_publication_mode(configuration),
         |request| system.controller_admin(&request),
     )?;
     Ok(())
@@ -513,6 +567,65 @@ mod tests {
     }
     fn image() -> ContainerImage {
         ContainerImage::new(Digest::of_text("fixture-image").as_str()).unwrap()
+    }
+
+    // C01/C04: init publishes an initial registration even with opt-out, but
+    // does not capture or upload a throwaway definition for an existing one.
+    #[test]
+    fn initialization_registration_respects_enablement_and_existing_opt_out() {
+        let fixture = Fixture::new();
+        let mut controller = fixture.open();
+        let (configuration, prepared) = fixture.prepare(b"initial inputs");
+        assert_eq!(
+            init_registration_mode(&configuration, DockerRadioHubStatus::Absent, |_| {
+                panic!("disabled runtime must not receive administration")
+            })
+            .unwrap(),
+            None
+        );
+        assert!(
+            init_registration_mode(&configuration, DockerRadioHubStatus::Stopped, |_| {
+                panic!("unavailable runtime must not receive administration")
+            })
+            .is_err()
+        );
+        let mode =
+            init_registration_mode(&configuration, DockerRadioHubStatus::Healthy, |request| {
+                exchange(&mut controller, request)
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(mode, PublicationMode::LaunchOnly);
+        let receipt = publish(
+            &configuration,
+            &image(),
+            Platform::LinuxAmd64,
+            &prepared,
+            None,
+            mode,
+            |request| exchange(&mut controller, request),
+        )
+        .unwrap();
+        assert_eq!(
+            init_registration_mode(&configuration, DockerRadioHubStatus::Healthy, |request| {
+                assert!(matches!(request, Request::ProjectStatus(_)));
+                exchange(&mut controller, request)
+            })
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            controller.published_project_revision(&receipt.project_id),
+            Some(1)
+        );
+        let enabled = ConfigurationDocument::from_yaml_bytes(b"schema_version: '1'\nproject:\n  name: cli-publication\nworkspace:\n  mode: local-only\n").unwrap();
+        assert_eq!(
+            init_registration_mode(&enabled, DockerRadioHubStatus::Healthy, |_| {
+                panic!("default-on registration does not need an early status query")
+            })
+            .unwrap(),
+            Some(PublicationMode::PublishLatest)
+        );
     }
 
     // TC-CON-HOST-CONTROL-003 C02/C04: real native capture, publication and

@@ -28,6 +28,53 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T003 initialization and applied-input retention, tested as amendments to
+`8dccf29`: successful init now attempts registration only with an enabled healthy
+Controller. Existing opt-out registration is checked before input/image preparation;
+initial opt-out still registers. Initialization retains its frozen stdout result
+and reports a failed follow-up separately. The six deterministic project-command
+tests pass (1.28 s); actual init/private Docker transport remains unverified.
+
+Applied operation/environment references now live in the existing publication
+record. An owner selects one exact publication; crossing scopes or binding that
+owner to a different publication fails before persistence. The bounded reference
+set survives restart and operation-to-environment handoff. Environment removal
+releases its reference atomically with the existing exact registration removal.
+Replacement retains latest/applied inputs and marks obsolete manifests for
+collection in the same state replacement. Collection removes only their declared
+copied objects, never live host paths. Failed collection retains its intent and
+safe diagnostic while the new publication remains committed. Restart resumes it.
+Identical publication retains its revision and can collect the prior unreferenced
+copy. Unclaimed launch-only inputs stay reserved until the lifecycle consumes them;
+T004/T005 admission, completion and abandonment must wire this ownership through
+the full runtime flow before that journey can be claimed complete.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  285 library tests passed (3.97 s), 34 contract tests passed (2.56 s).
+  New cases cover exact retention/release and environment removal, unchanged
+  historical receipts, identical duplicate collection, interrupted cleanup with
+  unexpected-file preservation, launch-only admission delay, crossed scope,
+  reference bounds and failed state writes before retain/release.
+- Two earlier publisher fixtures assumed unreferenced old copies were retained.
+  They now check the current publication's exact captured bytes; the applied-input
+  restoration test explicitly retains its older definition before replacement.
+- No runtime service, dependency, store or wire operation was added. No real
+  engine, credential, workload, Desktop registration or installed binary changed.
+  The temporary WP-024 fixture-root query was empty after the passing core tests.
+
+- `cargo test --locked -p spacesuit-provider-docker --lib --bin spacesuit-runtime-controller --quiet`:
+  194 library tests passed, 1 existing live fixture ignored (5.45 s); 5 Controller
+  tests passed (0.44 s).
+- `cargo test --locked -p spacesuit-cli --bin spacesuit commands:: --quiet`:
+  165 passed, 4 existing live fixtures ignored (43.42 s).
+- Core/provider/CLI all-target/all-feature Clippy with warnings denied passed
+  (25.64 s). Formatting, diff and focused schema/traces/interfaces/code-linkage/
+  tasks/front-door checks passed. CLI/core publication and private-admin fixture
+  directory queries were empty. No paid Actions or API-model call was used.
+
+T003 remains in progress; provider availability and live command qualification
+remain, followed by T004-T008. The complete case ledger remains unverified.
+
 T003 native project commands and publication, tested as amendments to
 `137bc36`: `project register/status/unregister` now use existing private admin
 messages. Registration prepares inputs and an exact image without creating an
@@ -537,7 +584,7 @@ remain unverified until their required automated and live evidence is present.
 |---|---|---|
 | C01 | unverified | Registration/auth parsing, live default and retained normalized copy passed; applied adoption pending |
 | C02 | unverified | Capture/commit/reopen, private dispatch and deterministic command publication passed; live command integration and full input support pending |
-| C03 | unverified | Latest pointer preservation and exact committed input restoration passed; applied environment selection pending |
+| C03 | unverified | Exact input restoration, durable applied references and latest replacement passed; Controller launch selection pending |
 | C04 | unverified | Core and native publisher opt-out/initial/explicit registration passed; applied environment and full CLI journey pending |
 | C05 | unverified | Core CAS/failed-write/reopen and uncertain-store guard passed; remaining durable-boundary faults pending |
 | C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
@@ -562,7 +609,7 @@ remain unverified until their required automated and live evidence is present.
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
 | I15 | unverified | Windows live/copy canaries passed; runtime-owned delivery and applied-mode adoption pending |
-| I16 | unverified | Private unregister/replay/interruption and three exact input cleanup cycles passed; applied-reference release and live provider cycles pending |
+| I16 | unverified | Unregister/replay, applied-reference release with environment removal and interrupted replacement cleanup passed; runtime executor and live provider cycles pending |
 | S01 | unverified | Private administration/engine denial |
 | S02 | unverified | Hostile branch cannot change approved policy |
 | S03 | unverified | Unsafe upload and target rejection |

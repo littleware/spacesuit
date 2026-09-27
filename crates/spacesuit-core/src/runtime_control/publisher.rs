@@ -910,10 +910,8 @@ mod tests {
         assert_eq!(receipt.definition_revision, Some(1));
         // Recapture timestamps do not turn identical prepared bytes into a new revision.
         let repeated = capture(&configuration, repeated);
-        assert_eq!(
-            publish(&repeated, &mut controller, "second").definition_revision,
-            Some(1)
-        );
+        let receipt = publish(&repeated, &mut controller, "second");
+        assert_eq!(receipt.definition_revision, Some(1));
         drop(controller);
         let controller =
             RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
@@ -935,13 +933,13 @@ mod tests {
         let input_directory = store
             .join("publication-inputs")
             .join(&Digest::of_text(receipt.publication_id.as_str()).as_str()[7..]);
-        for (id, (manifest, expected)) in &captured.objects {
+        for (id, (manifest, expected)) in &repeated.objects {
             let path = input_directory.join(format!(
                 "{}.object",
                 &Digest::of_text(id.as_str()).as_str()[7..]
             ));
             let stored = fs::read(path).unwrap();
-            expected.expose(|bytes| assert_eq!(stored, bytes));
+            expected.expose(|bytes| assert!(stored == bytes, "captured object differs"));
             assert_eq!(stored.len() as u64, manifest.byte_length);
         }
         let state = fs::read_to_string(store.join("controller-state.json")).unwrap();
@@ -1260,10 +1258,8 @@ mod tests {
                 SecretBytes::new(definition).unwrap(),
             )
             .unwrap();
-        assert_eq!(
-            publish(&captured, &mut controller, "empty-reordered").definition_revision,
-            Some(1)
-        );
+        let receipt = publish(&captured, &mut controller, "empty-reordered");
+        assert_eq!(receipt.definition_revision, Some(1));
         drop(controller);
         let controller =
             RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
@@ -1513,6 +1509,16 @@ mod tests {
         let mut controller =
             RuntimeController::open(&store, Id::new("runtime").unwrap(), quota()).unwrap();
         let receipt = publish(&first, &mut controller, "first");
+        controller
+            .retain_project_publication(
+                &receipt.runtime_id,
+                &receipt.project_id,
+                &receipt.publication_id,
+                crate::runtime_control::AppliedDefinitionOwner::Environment(
+                    Id::new("retained-environment").unwrap(),
+                ),
+            )
+            .unwrap();
         fs::write(directory.path().join("canary"), b"second-capture").unwrap();
         let second = capture(&configuration, prepare(&configuration, directory.path()));
         fs::remove_file(directory.path().join("canary")).unwrap();

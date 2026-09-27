@@ -168,9 +168,20 @@ receipt rejection. Status is metadata-only and retains no operation receipt.
 Host-fetch-only forwarded credentials are omitted after context capture while
 separately selected runtime consumers remain intact. Publication borrows bounded
 native capture; no second host read or persistent helper is added.
-Post-init registration, provider availability, applied-reference tracking and
-superseded-input collection remain T003 work. Actual private Docker transport
-and native launch behavior are still awaiting live integration qualification.
+Post-init now follows successful local initialization through the same publisher.
+Disabled runtimes are skipped; an unavailable enabled runtime reports incomplete
+registration without undoing the initialized files. With auto-update false, an
+existing registration is inspected before capture and left untouched.
+Existing publication records now retain bounded exact operation/environment
+references. Replacement records collection intent atomically with the new latest
+pointer; environment removal releases its input reference in the same state save.
+Cleanup touches only manifest-owned copied objects and resumes after interruption.
+Identical replacement keeps its revision and retires the unreferenced duplicate;
+unclaimed launch-only inputs survive until lifecycle admission. Restart, exact
+handoff/release, write faults, bounds and unexpected-file checks pass. The new
+Controller launch executor still must consume/release these references in T004,
+including settling abandoned launch-only publication. Provider availability and
+actual private Docker transport/native launch qualification remain T003 work.
 Private publication and restoration alone do
 not establish remote launch capability.
 
