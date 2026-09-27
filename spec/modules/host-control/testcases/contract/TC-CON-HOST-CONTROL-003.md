@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_auth_delivery_defaults_live_and_retained_copy_stays_copy
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_live_auth_publication_restores_only_the_selected_binding
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c03_runtime_delivery_uses_committed_inputs_after_sources_and_latest_change
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_runtime_delivery_rejects_uncommitted_crossed_or_unavailable_inputs
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_environment_context_restores_each_captured_variable

@@ -30,6 +30,86 @@ fn project_document(registration: Option<Value>) -> Value {
     value
 }
 
+// TC-CON-HOST-CONTROL-003 C01: public defaults do not rewrite retained policy.
+#[test]
+fn c01_auth_delivery_defaults_live_and_retained_copy_stays_copy() {
+    for (selection, expected) in [
+        (json!("host"), "live"),
+        (json!({}), "live"),
+        (json!({"file": "~/selected-auth.json"}), "live"),
+        (json!({"mode": "live"}), "live"),
+        (json!({"mode": "copy"}), "copy"),
+        (
+            json!({"file": "~/selected-auth.json", "mode": "copy"}),
+            "copy",
+        ),
+    ] {
+        let mut value = project_document(None);
+        value["authentication"] = json!({"codex": selection});
+        let document =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let mut normalized =
+            serde_json::to_value(document.runtime_configuration().unwrap()).unwrap();
+        let auth = &mut normalized["capabilities"]["credentials"]["authentication"]["items"][0];
+        assert_eq!(auth["mode"], expected);
+        assert_eq!(
+            auth["target"]["direction"],
+            if expected == "live" {
+                "bidirectional"
+            } else {
+                "host-to-environment"
+            }
+        );
+        let access = |document: &ConfigurationDocument| {
+            projection_target_claims(document)
+                .unwrap()
+                .into_iter()
+                .find(|claim| claim.normalized_target == "/home/developer/.codex/auth.json")
+                .unwrap()
+                .access
+        };
+        assert_eq!(
+            access(&document),
+            if expected == "live" {
+                TargetAccess::ReadWrite
+            } else {
+                TargetAccess::Create
+            }
+        );
+        // A pre-mode normalized snapshot is unambiguously the old copy grant.
+        auth.as_object_mut().unwrap().remove("mode");
+        auth["target"]["direction"] = json!("host-to-environment");
+        let retained = serde_json::from_value::<RuntimeConfiguration>(normalized)
+            .unwrap()
+            .into_document()
+            .unwrap();
+        assert_eq!(access(&retained), TargetAccess::Create);
+    }
+    for invalid in [
+        json!("invalid"),
+        json!(true),
+        json!({"mode": "invalid"}),
+        json!({"mode": false}),
+        json!({"mode": null}),
+    ] {
+        let mut value = project_document(None);
+        value["authentication"] = json!({"codex": invalid});
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).is_err()
+        );
+    }
+    let disabled = ConfigurationDocument::from_yaml_bytes(
+        &serde_json::to_vec(&project_document(None)).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !projection_target_claims(&disabled)
+            .unwrap()
+            .iter()
+            .any(|claim| claim.normalized_target.ends_with("/auth.json"))
+    );
+}
+
 fn prepared_definition(project: &str) -> PreparedProjectDefinition {
     let mut public = project_document(None);
     public["project"]["name"] = json!(project);

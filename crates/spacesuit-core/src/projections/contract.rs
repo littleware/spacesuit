@@ -827,6 +827,7 @@ impl fmt::Debug for ForwardedSecret {
 /// A selected official Codex authentication source. The host path is private
 /// and deliberately absent from Debug and serialized contracts.
 pub struct AuthenticationIntent {
+    pub(crate) delivery: AuthenticationDelivery,
     pub(crate) projection_id: Id,
     pub(crate) plan_fingerprint: Digest,
     pub(crate) target_claim_id_digest: Digest,
@@ -835,6 +836,11 @@ pub struct AuthenticationIntent {
 }
 
 impl AuthenticationIntent {
+    #[must_use]
+    pub fn delivery(&self) -> AuthenticationDelivery {
+        self.delivery
+    }
+
     #[must_use]
     pub fn projection_id(&self) -> &str {
         self.projection_id.as_str()
@@ -860,6 +866,7 @@ impl fmt::Debug for AuthenticationIntent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AuthenticationIntent")
+            .field("delivery", &self.delivery)
             .field("projection_id", &self.projection_id)
             .field("plan_fingerprint", &self.plan_fingerprint)
             .field("target_claim_id_digest", &self.target_claim_id_digest)
@@ -867,6 +874,13 @@ impl fmt::Debug for AuthenticationIntent {
             .field("target_path", &self.target_path)
             .finish()
     }
+}
+
+/// File delivery authority, independent of Codex's credential/authentication type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthenticationDelivery {
+    Copy,
+    Live,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

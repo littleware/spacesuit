@@ -2503,6 +2503,179 @@ fn native_docker_keeps_two_owned_environments_independent() {
 
 #[test]
 #[ignore = "requires SPACESUIT_WP008_DOCKER_IMAGE and an explicitly selected local Docker context"]
+fn live_codex_authentication_preserves_file_binding_and_source() {
+    use spacesuit_core::{
+        configuration::ConfigurationDocument,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+    };
+    let context = std::env::var("SPACESUIT_WP008_DOCKER_CONTEXT").unwrap();
+    let image =
+        ContainerImage::new(std::env::var("SPACESUIT_WP008_DOCKER_IMAGE").unwrap()).unwrap();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp024-live-auth-{serial}")).unwrap();
+    let nonce = Id::new("live-auth-1").unwrap();
+    eprintln!("Live auth canary fixture owner={owner}; creationNonce={nonce}");
+    let mut cleanup = OwnedCleanup::new(context.clone(), owner.clone(), nonce.clone());
+    let temporary = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("spacesuit-wp024-live-auth-{serial}"));
+    fs::create_dir(&temporary).unwrap();
+    let source = temporary.join("auth.json");
+    fs::write(&source, b"initial-canary").unwrap();
+    let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+        "schema_version": "1", "project": {"name": owner.as_str()}, "workspace": {"mode": "local-only"},
+        "authentication": {"codex": {"file": source}},
+        "mounts": {"read_only": [{"source": source, "target": "/workspace/readonly-canary"}]}
+    })).unwrap()).unwrap();
+    let manifest = compile_recorded_projection_manifest(
+        &configuration,
+        Digest::of_text("live-canary-plan"),
+        configuration.configuration_digest(),
+    )
+    .unwrap();
+    let prepared = prepare_projection_set(manifest, &temporary).unwrap();
+    let binding = prepared
+        .mounts
+        .iter()
+        .find(|mount| mount.target_path() == "/home/developer/.codex/auth.json")
+        .unwrap()
+        .clone();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let mut provider = DockerFoundationProvider::new(
+        DockerTarget::new(DockerProduct::DockerDesktop, context).unwrap(),
+    );
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "create-live-auth",
+        "create-live-auth",
+        DockerFoundationRequest::EnsureWorkspace(
+            EnsureWorkspaceRequest::new(
+                owner,
+                Id::new("live-auth").unwrap(),
+                nonce,
+                image,
+                "developer",
+                PreparedWorkspace::Local(local_plan()),
+            )
+            .unwrap()
+            .with_unrestricted_network()
+            .with_projections(prepared.mounts, prepared.environment)
+            .unwrap(),
+        ),
+    ));
+    cleanup.track(&resources);
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-live-auth",
+        "start-live-auth",
+        DockerFoundationRequest::Start(resources),
+    ));
+    let compute = resources.compute_instance_id.clone();
+    assert!(resources.has_live_codex_authentication());
+    assert!(
+        provider
+            .live_codex_authentication_binding_matches(&resources, &binding)
+            .unwrap()
+    );
+    fs::write(&source, b"host-update").unwrap();
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "read-live-auth",
+            resources.clone(),
+            ["cat", "/home/developer/.codex/auth.json"]
+        )
+        .stdout,
+        b"host-update"
+    );
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "write-live-auth",
+            resources.clone(),
+            [
+                "sh",
+                "-c",
+                "printf 'container-update' > /home/developer/.codex/auth.json"
+            ]
+        )
+        .exit_code,
+        Some(0)
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"container-update");
+    assert_ne!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "write-readonly-auth",
+            resources.clone(),
+            [
+                "sh",
+                "-c",
+                "printf 'forbidden' > /workspace/readonly-canary"
+            ]
+        )
+        .exit_code,
+        Some(0)
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"container-update");
+    // TC-INT-HOST-CONTROL-001 I15 / TC-SEC-HOST-CONTROL-001 S06:
+    // a snapshot publisher must never overwrite the live source.
+    assert!(
+        provider
+            .seed_codex_authentication(&resources, authentication_snapshot(&source, None), None)
+            .is_err()
+    );
+    assert!(
+        provider
+            .publish_codex_authentication(&resources, authentication_snapshot(&source, None))
+            .is_err()
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"container-update");
+    assert!(
+        provider
+            .live_codex_authentication_binding_matches(&resources, &binding)
+            .unwrap()
+    );
+    fs::rename(&source, temporary.join("previous-auth.json")).unwrap();
+    fs::write(&source, b"replaced-canary").unwrap();
+    let observed = exec(
+        &mut provider,
+        &mut journal,
+        "read-replaced-auth",
+        resources.clone(),
+        ["cat", "/home/developer/.codex/auth.json"],
+    );
+    let still_current = provider
+        .live_codex_authentication_binding_matches(&resources, &binding)
+        .unwrap();
+    eprintln!("Live auth replacement binding remains current: {still_current}");
+    assert_eq!(still_current, observed.stdout == b"replaced-canary");
+    assert_eq!(resources.compute_instance_id, compute);
+    drop(journal);
+    cleanup.finish();
+    assert_eq!(fs::read(&source).unwrap(), b"replaced-canary");
+    assert_eq!(
+        fs::read(temporary.join("previous-auth.json")).unwrap(),
+        b"container-update"
+    );
+    assert_eq!(
+        temporary.parent(),
+        Some(std::env::temp_dir().canonicalize().unwrap().as_path())
+    );
+    fs::remove_dir_all(temporary).unwrap();
+}
+
+#[test]
+#[ignore = "requires SPACESUIT_WP008_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
     let context = std::env::var("SPACESUIT_WP008_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP008_DOCKER_CONTEXT is required");

@@ -1497,6 +1497,15 @@ pub struct DockerResourceSet {
 }
 
 impl DockerResourceSet {
+    /// Applied binding authority survives changes to the project's latest config.
+    #[must_use]
+    pub fn has_live_codex_authentication(&self) -> bool {
+        let target = format!("/home/{}/.codex/auth.json", self.runtime_user);
+        self.projection_mounts
+            .iter()
+            .any(|mount| mount.target_path == target)
+    }
+
     /// Physical owner of /workspace, including when it is in the primary.
     #[must_use]
     pub fn workspace_ownership(&self) -> &OwnershipProof {

@@ -680,6 +680,12 @@ fn refresh_controller_authentication(
     state_digest: &Digest,
     source_version: &str,
 ) -> Result<serde_json::Value, CommandError> {
+    if launched.active.resources.has_live_codex_authentication() {
+        return Err(HostControlError::invalid(
+            "live authentication does not accept snapshot refresh",
+        )
+        .into());
+    }
     let _environment_set = launched.active.lock_unchanged_environment()?;
     let prior = launched
         .active

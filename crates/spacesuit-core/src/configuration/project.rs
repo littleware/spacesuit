@@ -532,22 +532,24 @@ fn expand_credentials(value: &Value) -> Result<Option<Value>, ConfigurationError
     let mut authentication = Vec::new();
 
     if let Some(codex) = value.pointer("/authentication/codex") {
-        let source = if codex.as_str() == Some("host") {
-            json!({"kind": "official-codex-home"})
-        } else {
+        let mode = codex.get("mode").and_then(Value::as_str).unwrap_or("live");
+        let source = if let Some(file) = codex.get("file").and_then(Value::as_str) {
             json!({
                 "kind": "official-codex-auth-file",
-                "path": host_source(required_field_text(codex, "file", "/authentication/codex/file")?)
+                "path": host_source(file)
             })
+        } else {
+            json!({"kind": "official-codex-home"})
         };
         authentication.push(json!({
             "id": "codex-owner",
+            "mode": mode,
             "source": source,
             "target": {
                 "kind": "codex-authentication-file",
                 "consumer": "official-codex",
                 "permissions": "0600",
-                "direction": "host-to-environment"
+                "direction": if mode == "live" { "bidirectional" } else { "host-to-environment" }
             }
         }));
     }

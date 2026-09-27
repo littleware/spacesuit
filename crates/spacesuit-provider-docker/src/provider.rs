@@ -2828,6 +2828,91 @@ impl DockerFoundationProvider {
         }
     }
 
+    /// Compare the mounted file with a fresh engine binding by filesystem
+    /// identity. A replaced host file must not masquerade as the old live view.
+    /// Only metadata is read; no credentials are captured or synchronized.
+    pub fn live_codex_authentication_binding_matches(
+        &mut self,
+        recorded: &DockerResourceSet,
+        binding: &ProjectionMount,
+    ) -> Result<bool, ProviderFailure> {
+        let target = format!("/home/{}/.codex/auth.json", recorded.runtime_user);
+        if binding.target_path() != target
+            || !binding.writable()
+            || !recorded
+                .projection_mounts
+                .contains(&DockerProjectionMountRecord::from(binding))
+        {
+            return Err(provider_contract());
+        }
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+        let mounted = self.docker(strings([
+            "container", "exec", "--user", resources.runtime_user.as_str(),
+            resources.container_name.as_str(), "/bin/sh", "-c",
+            "test ! -L \"$1\" && test -f \"$1\" && test -s \"$1\" && test -r \"$1\" && test -w \"$1\" && stat -c '%d:%i' -- \"$1\"",
+            "spacesuit-live-auth-binding", target.as_str(),
+        ]))?;
+        if mounted.exit_code != Some(0) {
+            return Ok(false);
+        }
+        let source =
+            docker_host_path_argument(binding.source_path()).ok_or_else(provider_contract)?;
+        if source.contains(',') {
+            return Err(provider_contract());
+        }
+        let helper = format!("spacesuit-auth-binding-{}", random_suffix()?);
+        if self.container_exists(&helper)? {
+            return Err(provider_contract());
+        }
+        let mount = format!("type=bind,source={source},target=/run/spacesuit-auth-source,readonly");
+        let mut args = strings([
+            "container",
+            "run",
+            "--rm",
+            "--name",
+            helper.as_str(),
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--mount",
+            mount.as_str(),
+        ]);
+        for (key, value) in [
+            (LABEL_OWNER, resources.owner_id.as_str()),
+            (LABEL_NONCE, resources.creation_nonce.as_str()),
+            (LABEL_RESOURCE_KIND, "auth-binding-probe"),
+        ] {
+            args.extend(["--label".into(), format!("{key}={value}")]);
+        }
+        args.extend(strings([
+            "--entrypoint", "/bin/sh", resources.image.as_str(), "-c",
+            "test ! -L /run/spacesuit-auth-source && test -f /run/spacesuit-auth-source && test -s /run/spacesuit-auth-source && stat -c '%d:%i' -- /run/spacesuit-auth-source",
+        ]));
+        let current = self.docker(args)?;
+        // --rm owns this one temporary probe. Never remove another resource if
+        // an uncertain command result leaves cleanup incomplete.
+        if self.container_exists(&helper)? {
+            return Err(uncertain());
+        }
+        Ok(current.exit_code == Some(0)
+            && current.stderr.is_empty()
+            && mounted.stderr.is_empty()
+            && !mounted.stdout.is_empty()
+            && mounted.stdout.len() < 128
+            && mounted.stdout == current.stdout)
+    }
+
     /// Seed on launch unless the same source already seeded a retained owned home.
     /// Explicit authentication refresh uses unconditional publication instead.
     pub fn seed_codex_authentication(
@@ -2836,6 +2921,9 @@ impl DockerFoundationProvider {
         snapshot: AuthenticationSnapshot,
         previous_source: Option<&SourceVersion>,
     ) -> Result<bool, ProviderFailure> {
+        if recorded.has_live_codex_authentication() {
+            return Err(provider_contract());
+        }
         if previous_source == Some(snapshot.source_version())
             && self.has_codex_authentication(recorded)?
         {
@@ -2878,6 +2966,9 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         snapshot: AuthenticationSnapshot,
     ) -> Result<AuthenticationMaterialization, ProviderFailure> {
+        if recorded.has_live_codex_authentication() {
+            return Err(provider_contract());
+        }
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)? {
             return Err(provider_contract());

@@ -283,7 +283,9 @@ impl PreparedProjectDefinition {
                     projection.mechanism,
                     ProjectionTargetMechanism::LiveReadOnly
                         | ProjectionTargetMechanism::LiveReadWrite
-                );
+                ) || (projection.mechanism
+                    == ProjectionTargetMechanism::CodexAuthentication
+                    && claim.access == TargetAccess::ReadWrite);
                 match output {
                     PreparedRuntimeOutput::Live { .. } => {
                         if !live || reference.kind != RuntimeInputKind::LiveBinding {

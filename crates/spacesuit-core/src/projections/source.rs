@@ -8,11 +8,38 @@ use crate::configuration::Digest;
 use zeroize::Zeroizing;
 
 use super::{
-    AuthenticationCapture, AuthenticationIntent, AuthenticationSnapshot, AuthenticationWarning,
-    RefreshDecision, SecretBytes, SourceVersion,
+    AuthenticationCapture, AuthenticationDelivery, AuthenticationIntent, AuthenticationSnapshot,
+    AuthenticationWarning, ProjectionError, ProjectionMount, RefreshDecision, SecretBytes,
+    SourceVersion,
 };
 
 const MAX_AUTHENTICATION_BYTES: usize = 16 * 1024 * 1024;
+
+/// Bind only the explicitly selected regular auth file. This reads metadata,
+/// never creates a missing source and never captures credentials for live mode.
+pub fn prepare_authentication_mount(
+    intent: &AuthenticationIntent,
+) -> Result<Option<ProjectionMount>, ProjectionError> {
+    if intent.delivery != AuthenticationDelivery::Live {
+        return Ok(None);
+    }
+    inspect_authentication_source(intent)
+        .map_err(|_| ProjectionError::authentication_unavailable())?;
+    let source_path = fs::canonicalize(&intent.source_path)
+        .map_err(|_| ProjectionError::authentication_unavailable())?;
+    let source = source_path.to_str().ok_or_else(|| {
+        ProjectionError::source("the selected authentication path is not valid Unicode")
+    })?;
+    let source_path_digest = Digest::of_text(&super::contract::engine_source_identity_text(source));
+    Ok(Some(ProjectionMount {
+        projection_id: intent.projection_id.clone(),
+        target_claim_id_digest: intent.target_claim_id_digest.clone(),
+        source_path_digest,
+        source_path,
+        target_path: intent.target_path.clone(),
+        writable: true,
+    }))
+}
 
 /// Inspect whether the selected authentication source is a bounded readable
 /// regular file without reading or returning any of its bytes.
@@ -305,6 +332,7 @@ mod tests {
         fs::write(&source, b"opaque-canary").unwrap();
         let capture = |path| {
             let intent = AuthenticationIntent {
+                delivery: super::AuthenticationDelivery::Copy,
                 projection_id: Id::new("codex-owner").unwrap(),
                 plan_fingerprint: Digest::of_text("plan"),
                 target_claim_id_digest: Digest::of_text("claim"),
@@ -343,6 +371,7 @@ mod tests {
         let source = directory.path().join("auth.json");
         fs::write(&source, b"opaque-canary").unwrap();
         let intent = AuthenticationIntent {
+            delivery: super::AuthenticationDelivery::Copy,
             projection_id: Id::new("codex-owner").unwrap(),
             plan_fingerprint: Digest::of_text("plan"),
             target_claim_id_digest: Digest::of_text("claim"),

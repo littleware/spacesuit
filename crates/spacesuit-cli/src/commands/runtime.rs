@@ -1969,7 +1969,9 @@ impl ActiveDockerEnvironment {
         runtime: &CodexRuntimeIdentity,
     ) -> Result<(), CommandError> {
         let mut published_authentication_source_version = None;
-        if let Some(snapshot) = self.authentication.take() {
+        if let Some(snapshot) = self.authentication.take()
+            && !self.resources.has_live_codex_authentication()
+        {
             published_authentication_source_version = Some(snapshot.source_version().clone());
             self.provider
                 .seed_codex_authentication(
@@ -2475,6 +2477,12 @@ fn prepare_native_docker_launch(
     } = prepare_runtime_projections(&mut provider, &target, configuration, &local_project_root)?;
     let projection_sources_digest = projection_sources_digest(configuration, &projections)?;
     let authentication = match projections.authentication.take() {
+        Some(intent)
+            if intent.delivery() == spacesuit_core::projections::AuthenticationDelivery::Live
+                && !configuration.network_control_enabled() =>
+        {
+            None
+        }
         Some(intent) => match capture_authentication(intent, None) {
             AuthenticationCapture::Available(snapshot) => Some(snapshot),
             AuthenticationCapture::Unavailable(_) => {
@@ -2650,6 +2658,11 @@ fn activate_for_project_with_configuration(
         managed_codex_requirements,
         ..
     } = projections;
+    let auth_target = format!("/home/{}/.codex/auth.json", configuration.runtime_user());
+    let live_authentication_mount = projection_mounts
+        .iter()
+        .find(|mount| mount.target_path() == auth_target)
+        .cloned();
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
@@ -2812,6 +2825,14 @@ fn activate_for_project_with_configuration(
         {
             let mut active = reopen_ready_environment(store, state.clone())?;
             active.provider = provider;
+            if let Some(binding) = live_authentication_mount.as_ref()
+                && !active
+                    .provider
+                    .live_codex_authentication_binding_matches(&active.resources, binding)
+                    .map_err(provider_failure)?
+            {
+                return Err(HostControlError::invalid("live authentication source was replaced; explicitly reconfigure the environment to rebind it").into());
+            }
             active.authentication = authentication;
             active.codex_auto_update = codex_auto_update;
             active.codex_update_checked = false;
@@ -3259,6 +3280,14 @@ fn activate_for_project_with_configuration(
     remove_replaced_operation_record(&store, prior_state.as_ref(), &state)?;
     if strong_network_control && let Some(previous) = &prior_operation_record {
         settle_failed_network_attempts(&mut journal, &previous.resources)?;
+    }
+
+    if let Some(binding) = live_authentication_mount.as_ref()
+        && !provider
+            .live_codex_authentication_binding_matches(&resources, binding)
+            .map_err(provider_failure)?
+    {
+        return Err(HostControlError::invalid("live authentication source is unavailable or was replaced; explicitly reconfigure the environment to rebind it").into());
     }
 
     Ok(ActiveDockerEnvironment {

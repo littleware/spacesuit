@@ -405,6 +405,11 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         ));
     }
 
+    if let Some(intent) = authentication.as_ref()
+        && let Some(mount) = super::prepare_authentication_mount(intent)?
+    {
+        mounts.push(mount);
+    }
     mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
     environment.sort_by(|left, right| left.name.cmp(&right.name));
     files.sort_by(|left, right| left.target_path.cmp(&right.target_path));

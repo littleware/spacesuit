@@ -137,8 +137,16 @@ publication into the existing materializer types, independent of later latest
 pointer changes or copied host sources. Restoration preserves scoped auth,
 context/environment identities, empty captures and portable live-source identity;
 staged, crossed, missing inputs and unrelated plans are rejected. Provider
-execution integration, native command wiring, input collection/unregister and
-live/copy delivery remain pending. Private publication and restoration alone do
+execution integration, native command wiring and input collection/unregister
+remain pending. Public auth expansion now selects live by default, with explicit
+copy and retained normalized copy grants preserved. Native preparation binds
+only the live auth file; publication stores its binding without credential bytes.
+Launch/refresh check the selected live file without copying over it; the binding
+identity check uses one short-lived network-disabled metadata probe, never a
+resident service. The Windows canary proves propagation, write-back, RO denial,
+copy-write refusal and cleanup; source replacement remained live on this host.
+Runtime-owned delivery, full adoption and physical Mac semantics remain unverified.
+Private publication and restoration alone do
 not establish remote launch capability.
 
 - Depends on: [T002]

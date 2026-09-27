@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/docker_foundation_smoke.rs::live_codex_authentication_preserves_file_binding_and_source
   - crates/spacesuit-core/src/operations/store.rs::tests::environment_guard_selects_its_own_store_without_ambient_user_state
   - crates/spacesuit-provider-docker/src/environment_build.rs::tests::image_resolution_uses_each_explicit_directory
   - crates/spacesuit-provider-docker/src/environment_build.rs::tests::image_resolution_rejects_relative_directories_before_docker
@@ -33,6 +34,12 @@ checks shared startup, two authenticated connections and the same live process
 after journal reopening. They do not establish live
 Controller launch, process interruption or complete integration acceptance;
 this artifact stays draft.
+
+I15 also has a bounded Windows Docker canary for selected live auth: host writes,
+container write-back, read-only denial, snapshot-write refusal, binding identity
+after source replacement, and preservation of the source during cleanup. This
+fixture uses no real credential or model. Runtime-owned launch, adoption and
+physical Mac replacement semantics still require their separate evidence.
 
 Planned target: `crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs`.
 One test target supports deterministic recording-provider cases and explicitly

@@ -28,6 +28,60 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T003 live/copy delivery, tested as amendments to `b8c7384`: public selected auth
+now expands to live by default, with explicit copy and official-home/file forms.
+Absent auth remains disabled; old normalized grants without mode retain copy.
+The bundled private schema now matches the accepted mode/direction contract.
+Core preparation binds only the selected nonempty regular auth file read-write.
+Publication/restoration retains its exact Codex-scoped binding, without storing
+auth bytes or silently substituting a snapshot. Missing sources are not created.
+
+Native default-allow live preparation reads metadata only. Strong mode retains
+its existing in-memory auth-type inspection for egress policy; it never seeds a
+snapshot over an applied live mount. Launch and live refresh check binding
+identity/availability without restarting services or writing credentials. The
+provider compares metadata against one fresh read-only engine bind in a
+short-lived, network-disabled, unprivileged `--rm` container using the existing
+image. This detects stale bind identity without a credential hash, wider host
+mount, persistent helper or state store. Both snapshot entry points reject live
+targets; private copy-refresh entry points reject them before stopping Codex.
+
+- `cargo test --locked -p spacesuit-core --lib runtime_control::publisher --quiet`:
+  12 passed (1.29 s).
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract --quiet`:
+  26 passed (2.11 s), including mode/default/invalid-input and retained-copy cases.
+- On Docker Desktop Linux 29.8.0, set `SPACESUIT_WP008_DOCKER_CONTEXT=desktop-linux`
+  and `SPACESUIT_WP008_DOCKER_IMAGE=sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`
+  (cached Linux/amd64 image), then ran
+  `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke
+  live_codex_authentication_preserves_file_binding_and_source -- --ignored --exact
+  --test-threads=1 --nocapture`: 1 passed (22.39 s). Host-to-container writes,
+  write-back, RO denial, snapshot refusal, metadata checks and source-preserving
+  cleanup passed. Replacement remained live on this Windows provider (`true`);
+  this does not establish Mac or other Linux filesystem replacement semantics.
+- With the same fixture image/context, the same Cargo target selecting
+  `native_docker_publishes_codex_authentication_one_way_and_atomically` with the
+  same ignored/exact/single-thread flags passed: 1 test (19.07 s).
+- `cargo test --locked -p spacesuit-cli --bin spacesuit commands:: --quiet`:
+  159 passed, 4 existing live fixtures ignored (37.60 s).
+- `cargo test --locked -p spacesuit-core --lib --quiet`: 282 passed (2.94 s).
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`:
+  194 passed, 1 existing live fixture ignored (5.45 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (38.04 s).
+  Formatting, diff and focused schema/traces/code-linkage/tasks/front-door checks
+  passed. The initial core run exposed the old bundled schema; it passes after
+  aligning the already accepted auth definition. A final formatting check found
+  two newly added guard statements; formatting corrected them without behavior changes.
+
+Exact owner-label queries for `wp024-live-auth-1790481233844` found no remaining
+containers (including probes), volumes or networks. The live-auth and copy-auth
+temporary roots were absent after their fixtures completed. No real credentials,
+model calls, image pulls, Desktop registrations or installed-runtime changes.
+This is partial C01/C07/I15/S06 evidence, not full runtime-owned launch/adoption
+or CLI end-to-end qualification. T003 publication commands/cleanup and T004-T008
+remain pending.
+
 T003 retained-input restoration, tested as amendments to `fe6d763`: the private
 Controller loader selects an exact committed publication and reconstructs the
 existing prepared projection/auth types without resolving host sources. A
@@ -397,7 +451,7 @@ remain unverified until their required automated and live evidence is present.
 
 | Case | Result | Evidence still required |
 |---|---|---|
-| C01 | unverified | Configuration parsing and retained-mode behavior |
+| C01 | unverified | Registration/auth parsing, live default and retained normalized copy passed; applied adoption pending |
 | C02 | unverified | Capture/commit/identical retry/reopen and private dispatch passed; command integration and full input support pending |
 | C03 | unverified | Latest pointer preservation and exact committed input restoration passed; applied environment selection pending |
 | C04 | unverified | Core launch-only/initial registration passed; CLI preference and explicit commands pending |
@@ -423,7 +477,7 @@ remain unverified until their required automated and live evidence is present.
 | I12 | unverified | In-place adoption with live work |
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
-| I15 | unverified | Bounded mount/auth canary and applied-mode preservation |
+| I15 | unverified | Windows live/copy canaries passed; runtime-owned delivery and applied-mode adoption pending |
 | I16 | unverified | Unregister and ownership-scoped input cleanup |
 | S01 | unverified | Private administration/engine denial |
 | S02 | unverified | Hostile branch cannot change approved policy |

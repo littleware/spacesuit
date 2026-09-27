@@ -550,6 +550,61 @@ impl AuthRefreshCommand {
         require_ready(&state)?;
         let record = load_docker_operation_record(&store, &state)?;
         let configuration = selected_configuration(&self.selection.config, &state, &record)?;
+        if record.resources().has_live_codex_authentication() {
+            let intent = configured_authentication_intent(
+                &configuration,
+                record.plan_fingerprint().clone(),
+            )?
+            .ok_or_else(|| {
+                HostControlError::invalid("live authentication has no selected source")
+            })?;
+            let binding = spacesuit_core::projections::prepare_authentication_mount(&intent)?
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "authentication delivery differs from the applied live binding",
+                    )
+                })?;
+            let mut active = crate::commands::runtime::reopen_ready_environment(store, state)?;
+            if configuration.network_control_enabled() {
+                let config_path = self.selection.config.canonicalize().map_err(|_| {
+                    HostControlError::invalid("the selected configuration is unavailable")
+                })?;
+                let project_root = config_path.parent()
+                    .filter(|path| path.file_name().is_some_and(|name| name == ".devcontainer"))
+                    .and_then(std::path::Path::parent)
+                    .ok_or_else(|| HostControlError::invalid("restricted-network authentication refresh requires the initialized project configuration"))?;
+                let prepared = PreparedProject {
+                    canonical_root: project_root.to_owned(),
+                    configuration,
+                    fresh: None,
+                };
+                let controller = foundation::existing_network_controller(
+                    &prepared,
+                    record.environment_instance_id(),
+                )?;
+                active.provider = controller.provider()?;
+            }
+            if !active
+                .provider
+                .live_codex_authentication_binding_matches(&active.resources, &binding)
+                .map_err(provider_failure)?
+            {
+                return Err(HostControlError::invalid(
+                    "live authentication source is unavailable or was replaced; explicitly reconfigure the environment to rebind it",
+                ).into());
+            }
+            match self.format {
+                OperationFormat::Json => print_json(&json!({
+                    "schema": "spacesuit.auth-refresh/v1", "projectId": active.resources.owner_id,
+                    "environmentId": active.resources.environment_id, "mode": "live",
+                    "unchanged": true, "codexRestarted": false,
+                })),
+                OperationFormat::Human => println!(
+                    "live authentication binding verified; Codex and connected clients were left running"
+                ),
+            }
+            return Ok(());
+        }
         let snapshot = match capture_refresh_authentication(
             &configuration,
             record.plan_fingerprint().clone(),
@@ -676,6 +731,12 @@ pub(crate) fn refresh_active_authentication(
     configuration: &ConfigurationDocument,
     snapshot: AuthenticationSnapshot,
 ) -> Result<(AuthenticationMaterialization, CodexClientConnections), CommandError> {
+    if active.resources.has_live_codex_authentication() {
+        return Err(HostControlError::invalid(
+            "live authentication does not accept snapshot refresh",
+        )
+        .into());
+    }
     let runtime = active.inspect_codex_runtime()?;
     let radio_configuration = configuration.radio_enabled().then_some(configuration);
     replace_cached_authentication(

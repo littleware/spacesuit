@@ -1106,10 +1106,18 @@
             "kind": { "const": "codex-authentication-file" },
             "consumer": { "const": "official-codex" },
             "permissions": { "const": "0600" },
-            "direction": { "const": "host-to-environment" }
+            "direction": { "enum": ["host-to-environment", "bidirectional"] }
           }
+        },
+        "mode": { "enum": ["live", "copy"], "default": "copy" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "live" } }, "required": ["mode"] },
+          "then": { "properties": { "target": { "properties": { "direction": { "const": "bidirectional" } } } } },
+          "else": { "properties": { "target": { "properties": { "direction": { "const": "host-to-environment" } } } } }
         }
-      }
+      ]
     },
     "CopiedInputsCapability": {
       "type": "object",

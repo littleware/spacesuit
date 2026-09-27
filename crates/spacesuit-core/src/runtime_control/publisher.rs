@@ -96,7 +96,9 @@ impl PreparedProjectPublication {
                 .ok_or_else(|| invalid("captured empty tree is not configured"))?
                 .empty_tree = true;
         }
-        if let Some(intent) = intent {
+        if let Some(intent) = intent
+            .filter(|intent| intent.delivery() == crate::projections::AuthenticationDelivery::Copy)
+        {
             let snapshot = authentication
                 .as_ref()
                 .ok_or_else(|| invalid("selected authentication has not been captured"))?;
@@ -125,6 +127,15 @@ impl PreparedProjectPublication {
         }
         for mount in mounts {
             let claim = claim_id(&mount.target_claim_id_digest)?;
+            let consumer = if descriptors.iter().any(|descriptor| {
+                descriptor.id() == mount.projection_id.as_str()
+                    && descriptor.mechanism()
+                        == crate::projections::ProjectionTargetMechanism::CodexAuthentication
+            }) {
+                "codex"
+            } else {
+                "workspace"
+            };
             let object_id = object_id(&mount.projection_id, &mount.target_path)?;
             let source = mount
                 .source_path
@@ -146,7 +157,7 @@ impl PreparedProjectPublication {
                 .map_err(|_| invalid("captured live binding is invalid"))?,
             );
             let reference =
-                captured.reference(object_id, claim, "workspace", RuntimeInputKind::LiveBinding)?;
+                captured.reference(object_id, claim, consumer, RuntimeInputKind::LiveBinding)?;
             captured.output(
                 &mount.projection_id,
                 PreparedRuntimeOutput::Live { reference },
@@ -523,6 +534,74 @@ mod tests {
         let configuration = definition.configuration.clone().into_document().unwrap();
         let claims = projection_target_claims(&configuration).unwrap();
         compile_test_plan_with_claims(&configuration, &claims)
+    }
+
+    // TC-CON-HOST-CONTROL-003 C01/C07 and TC-SEC-HOST-CONTROL-001 S06:
+    // live auth retains only its exact writable binding, never a copied token.
+    #[test]
+    fn c07_live_auth_publication_restores_only_the_selected_binding() {
+        let directory = TestDirectory::new();
+        let source = directory.path().join("auth.json");
+        fs::write(&source, b"synthetic-live-auth-canary").unwrap();
+        let configuration = ConfigurationDocument::from_yaml_bytes(
+            &serde_json::to_vec(&json!({
+                "schema_version": "1", "project": {"name": "live-auth-test"},
+                "workspace": {"mode": "local-only"},
+                "authentication": {"codex": {"file": source}}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let prepared = prepare(&configuration, directory.path());
+        let binding = prepared.mounts[0].clone();
+        assert!(binding.writable());
+        assert_eq!(binding.target_path(), "/home/developer/.codex/auth.json");
+        let captured = capture(&configuration, prepared);
+        assert!(captured.objects.values().all(|(object, bytes)| {
+            object.consumer.as_str() != "codex"
+                && bytes.expose(|bytes| {
+                    !bytes
+                        .windows(b"synthetic-live-auth-canary".len())
+                        .any(|value| value == b"synthetic-live-auth-canary")
+                })
+        }));
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            Id::new("runtime").unwrap(),
+            quota(),
+        )
+        .unwrap();
+        let receipt = publish(&captured, &mut controller, "live-auth");
+        let restored = controller
+            .load_prepared_project_inputs(
+                &receipt.runtime_id,
+                &receipt.project_id,
+                &receipt.publication_id,
+                &runtime_plan(&captured.definition),
+            )
+            .unwrap();
+        assert!(restored.authentication.is_none());
+        assert_eq!(restored.projections.mounts, vec![binding]);
+        assert!(
+            !restored
+                .projections
+                .files
+                .iter()
+                .any(|file| file.target_path().ends_with("/auth.json"))
+        );
+        fs::remove_file(&source).unwrap();
+        let plan = compile_test_plan_with_claims(
+            &configuration,
+            &projection_target_claims(&configuration).unwrap(),
+        );
+        assert!(
+            prepare_projection_set(
+                compile_projection_manifest(&configuration, &plan).unwrap(),
+                directory.path()
+            )
+            .is_err()
+        );
+        assert!(!source.exists());
     }
 
     fn configuration() -> ConfigurationDocument {
