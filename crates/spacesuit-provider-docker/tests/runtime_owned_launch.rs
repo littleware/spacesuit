@@ -273,6 +273,14 @@ fn live_controller_stop_restart_preserves_workspace_and_codex_home() {
     verify_controller_native_launch(LiveLaunch::RetainedLifecycle);
 }
 
+// I08 provider component: creation uses the Controller; removal calls the
+// worker's provider entry point directly. This does not prove Delete admission.
+#[test]
+#[ignore = "requires a fresh socket-mounted task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_runtime_removal_deletes_exact_compute_and_volumes() {
+    verify_controller_native_launch(LiveLaunch::RuntimeRemoval);
+}
+
 // TC-INT-HOST-CONTROL-001 I05/I11: use a disposable base_image with the
 // packaged Codex binary's executable permission removed. Workspace setup must
 // succeed before service inspection fails; cancellation retains those files.
@@ -294,6 +302,7 @@ fn live_controller_retry_preserves_edited_workspace_after_service_failure() {
 enum LiveLaunch {
     Ready,
     RetainedLifecycle,
+    RuntimeRemoval,
     CancelFailed,
     RetryFailed,
 }
@@ -327,11 +336,14 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
         let mut file = std::fs::File::create_new(&copied).unwrap();
         file.write_all(b"retained-launch-canary").unwrap();
     }
-    let config = json!({
+    let mut config = json!({
         "schema_version":"1", "project":{"name":fixture.installation_id},
         "workspace":{"mode":"local-only"},
         "seed":{"files":[{"source":"launch-copy","target":"/workspace/canary"}]}
     });
+    if scenario == LiveLaunch::RuntimeRemoval {
+        config["storage"] = json!({"workspace":"volume", "codex_home":"volume"});
+    }
     let configuration =
         ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&config).unwrap()).unwrap();
     let prepared = prepare_projection_set(
@@ -667,6 +679,52 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
     );
     if scenario == LiveLaunch::RetainedLifecycle {
         verify_retained_lifecycle(&fixture, &resources, &completed.environment_id, &projects);
+    }
+    if scenario == LiveLaunch::RuntimeRemoval {
+        assert!(resources.volume_name.is_some());
+        assert!(resources.codex_session_volume_name.is_some());
+        let journal_path = root.join("removal.jsonl");
+        let execute = |provider: &mut DockerFoundationProvider,
+                       journal: &mut spacesuit_core::host_control::Journal| {
+            provider
+                .remove_runtime_environment(
+                    &resources,
+                    &Id::new("fixture-remove-authority").unwrap(),
+                    &Id::new("fixture-remove").unwrap(),
+                    journal,
+                    &mut || jiff::Timestamp::now().to_string(),
+                )
+                .unwrap()
+        };
+        let mut journal = spacesuit_core::host_control::Journal::open(&journal_path).unwrap();
+        let removed = execute(&mut provider, &mut journal);
+        assert_eq!(removed.environment_id, completed.environment_id);
+        assert_eq!(removed.removed_resources.len(), 4);
+        drop(journal);
+        let mut reopened = spacesuit_core::host_control::Journal::open(&journal_path).unwrap();
+        assert_eq!(execute(&mut provider, &mut reopened), removed);
+        drop(reopened);
+        for kind in ["container", "volume", "network"] {
+            let filter = format!("label=dev.spacesuit.owner={}", fixture.installation_id);
+            let mut args = vec![kind, "ls", "-q", "--filter", &filter];
+            if kind == "container" {
+                args.push("--all");
+            }
+            let actual = fixture.docker(&args, None);
+            assert_success(&actual);
+            assert!(
+                actual.stdout.is_empty(),
+                "owned {kind} remains after removal"
+            );
+        }
+        assert_eq!(
+            std::fs::read(&fixture.engine_canary_source).unwrap(),
+            fixture.installation_id.as_bytes()
+        );
+        std::fs::remove_file(journal_path).unwrap();
+        eprintln!(
+            "Runtime removal stopped and removed exact compute, network and both volumes; replay accepted absence and preserved the host canary"
+        );
     }
     eprintln!(
         "Controller-owned launch and restart preserve file edits, process and official project; no Hub or Desktop enrollment"

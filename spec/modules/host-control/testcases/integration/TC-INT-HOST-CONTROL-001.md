@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_runtime_removal_deletes_exact_compute_and_volumes
+  - crates/spacesuit-provider-docker/src/provider.rs::tests::runtime_removal_preserves_scope_and_recovers_lost_acknowledgements
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_stop_restart_preserves_workspace_and_codex_home
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_executor_collects_released_inputs_and_recovers_failed_acknowledgement
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::cancelled_launch_inputs_are_collected_without_restart_or_blocking_status

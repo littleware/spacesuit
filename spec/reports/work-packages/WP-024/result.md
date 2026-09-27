@@ -29,6 +29,51 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 removal effects, tested as amendments to `32cf923`: native cleanup and
+the runtime worker's provider entry point share one recorded removal effect
+and exact receipt/ownership verification. Runtime removal observes the frozen
+resource ledger, stops only running owned compute, settles an interrupted stop
+from observation, and removes the selected environment's full resource graph.
+Missing resources stay missing; no task state, current configuration or host
+paths choose the removal scope. Native strong-mode cleanup remains unchanged;
+the runtime entry point rejects strong-mode resources.
+
+- Windows provider library: 224 passed, one existing live case ignored (5.89 s).
+  The new recording-engine test covers running/stopped/absent compute,
+  foreign ownership, rejected stop intent, lost stop/removal observations and
+  lost removal terminal acknowledgement. Reopening preserves scope; replay
+  performs no repeated Docker mutation after observed absence.
+  Final focused rerun passed (0.95 s) after normalizing the observed running
+  flag out of the removal intent; replay with refreshed stopped metadata keeps
+  the same authority and performs no further mutation.
+- The first running fixture failed because its simulated stop retained active
+  network endpoints. The fixture now models Docker's stopped endpoint/member
+  state; both the new case and the existing shared native cleanup regression
+  pass.
+- Linux cached builder provider library: 226 passed, one existing live case
+  ignored (11.56 s). Windows provider/CLI all-target/all-feature Clippy passed
+  (35.26 s); Linux provider all-target/all-feature Clippy passed (39.85 s).
+  Final Windows provider all-target/all-feature Clippy passed (25.16 s).
+  Focused schema/traces/interfaces/code-linkage/tasks/front-door checks pass.
+- Windows Docker `cargo test --locked -p spacesuit-provider-docker --test
+  runtime_owned_launch live_runtime_removal_deletes_exact_compute_and_volumes
+  -- --ignored --exact --nocapture`: passed (33.91 s). The fixture launches
+  through the Controller with two independent volumes, then calls the worker's
+  provider entry point. It removes exactly the compute/network/workspace/Codex
+  resources; replay accepts absence and preserves the host canary. Final owner
+  queries include stopped containers and find no resources. The Controller's
+  anonymous state volume, source/descriptor and journal files were removed.
+  Uses the cached images and Controller binary identified in the retained
+  stop/restart result below; the removal provider runs this checkout's Windows
+  code.
+- Failed test journals were removed by exact file paths after ownership checks;
+  the final fixture-directory query is empty. No user workload, credential,
+  installed runtime or paid service was used.
+
+This is I03/I08 provider-component evidence. Controller deletion admission,
+worker dispatch, metadata/input-reference completion and actual Hub cleanup
+remain unfinished; Delete is not yet available without the native worker.
+
 T004 retained stop/restart, tested as amendments to `7842368`: an opt-in live
 case uses the existing isolated no-Hub fixture and the real Controller control
 socket. It proves intentional stop remains stopped after Controller reopening;
@@ -1423,7 +1468,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | partial | Live Controller stop/restart preserves exact compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Active/archived/approval-waiting tasks and independent-environment scope remain. |
-| I08 | unverified | Exact cleanup and interrupted deletion |
+| I08 | partial | Shared removal effect and runtime provider entry point pass exact-scope/absence/acknowledgement faults and real Docker removal of compute/network/both volumes. Controller Delete admission/dispatch/finalization and full user journey remain. |
 | I09 | unverified | Hub/session enrollment and recovery |
 | I10 | unverified | External removal without resurrection |
 | I11 | unverified | Exact image/input absence and recovery passed through Windows/Linux clients; deterministic helper ownership/engine-loss cases pass; full lifecycle faults pending |

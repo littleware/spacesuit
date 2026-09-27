@@ -17024,7 +17024,18 @@ mod tests {
                 let mut observed: serde_json::Value =
                     serde_json::from_slice(&self.container_output).map_err(|_| ())?;
                 observed["State"]["Running"] = json!(false);
+                if let Some(networks) = observed["NetworkSettings"]["Networks"].as_object_mut() {
+                    for endpoint in networks.values_mut() {
+                        for field in ["EndpointID", "IPAddress", "GlobalIPv6Address"] {
+                            endpoint[field] = json!("");
+                        }
+                    }
+                }
                 self.container_output = serde_json::to_vec(&observed).map_err(|_| ())?;
+                let mut network: serde_json::Value =
+                    serde_json::from_slice(&self.network_output).map_err(|_| ())?;
+                network["Containers"] = json!({});
+                self.network_output = serde_json::to_vec(&network).map_err(|_| ())?;
                 Vec::new()
             } else if arguments.windows(2).any(|pair| pair == ["container", "rm"]) {
                 self.container_present = false;
@@ -20395,6 +20406,189 @@ mod tests {
             drop(reopened);
             std::fs::remove_file(&journal_path).unwrap();
             std::fs::remove_dir(&directory).unwrap();
+        }
+    }
+
+    // I03/I08: the runtime worker uses the native removal graph, including
+    // interrupted stop/removal and exact ownership rejection before mutation.
+    #[test]
+    fn runtime_removal_preserves_scope_and_recovers_lost_acknowledgements() {
+        use spacesuit_core::{
+            backend::OperationJournal,
+            host_control::{HostControlError, Journal, JournalEvent, JournalRecord},
+        };
+        struct FaultJournal {
+            journal: Journal,
+            fault: Option<&'static str>,
+        }
+        impl OperationJournal for FaultJournal {
+            fn records(&self) -> &[JournalRecord] {
+                self.journal.records()
+            }
+            fn append(
+                &mut self,
+                timestamp: &str,
+                event: JournalEvent,
+            ) -> Result<(), HostControlError> {
+                let boundary = match &event {
+                    JournalEvent::Intent { operation_id, .. }
+                        if operation_id.as_str().ends_with("-stop") =>
+                    {
+                        "before-stop"
+                    }
+                    JournalEvent::ProviderObserved { operation_id, .. }
+                        if operation_id.as_str().ends_with("-stop") =>
+                    {
+                        "after-stop"
+                    }
+                    JournalEvent::ProviderObserved { operation_id, .. }
+                        if operation_id.as_str().ends_with("-remove") =>
+                    {
+                        "after-remove"
+                    }
+                    JournalEvent::Terminal { operation_id, .. }
+                        if operation_id.as_str().ends_with("-remove") =>
+                    {
+                        "remove-terminal"
+                    }
+                    _ => "none",
+                };
+                if self.fault == Some(boundary) {
+                    self.fault = None;
+                    return Err(HostControlError::invalid("fixture lost acknowledgement"));
+                }
+                self.journal.append(timestamp, event).map(|_| ())
+            }
+        }
+        for scenario in [
+            "running",
+            "stopped",
+            "compute-absent",
+            "absent",
+            "foreign",
+            "before-stop",
+            "after-stop",
+            "after-remove",
+            "remove-terminal",
+        ] {
+            let (resources, mut volume, codex_volume, container, network) =
+                if scenario == "stopped" || scenario == "compute-absent" || scenario == "absent" {
+                    stopped_recorded_resources()
+                } else {
+                    recorded_resources()
+                };
+            if scenario == "foreign" {
+                let mut observed: serde_json::Value = serde_json::from_slice(&volume).unwrap();
+                observed["Labels"][super::LABEL_NONCE] = json!("foreign-nonce");
+                volume = serde_json::to_vec(&observed).unwrap();
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(CleanupRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output: volume,
+                    codex_session_volume_output: codex_volume,
+                    container_output: container,
+                    network_output: network,
+                    volume_present: scenario != "absent",
+                    container_present: !matches!(scenario, "compute-absent" | "absent"),
+                    network_present: scenario != "absent",
+                }),
+            );
+            let serial = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let directory = std::env::temp_dir().join(format!(
+                "spacesuit-runtime-removal-{}-{serial}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let journal_path = directory.join("journal.jsonl");
+            let fault = matches!(
+                scenario,
+                "before-stop" | "after-stop" | "after-remove" | "remove-terminal"
+            )
+            .then_some(scenario);
+            let mut journal = FaultJournal {
+                journal: Journal::open(&journal_path).unwrap(),
+                fault,
+            };
+            let execute = |provider: &mut DockerFoundationProvider, journal: &mut FaultJournal| {
+                provider.remove_runtime_environment(
+                    &resources,
+                    &Id::new("remove-authority").unwrap(),
+                    &Id::new("runtime-remove").unwrap(),
+                    journal,
+                    &mut || "2026-09-27T00:00:00Z".into(),
+                )
+            };
+            let result = execute(&mut provider, &mut journal);
+            if scenario == "foreign" || scenario == "before-stop" {
+                assert!(result.is_err(), "{scenario}");
+                assert!(
+                    !calls
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|call| call.iter().any(|arg| arg == "stop" || arg == "rm"))
+                );
+            }
+            if fault.is_some() {
+                assert!(result.is_err(), "{scenario}");
+            }
+            if scenario != "foreign" {
+                if fault.is_none() {
+                    result.unwrap_or_else(|error| panic!("{scenario}: {error}"));
+                }
+                drop(journal);
+                let mut reopened = FaultJournal {
+                    journal: Journal::open(&journal_path).unwrap(),
+                    fault: None,
+                };
+                let receipt = execute(&mut provider, &mut reopened)
+                    .unwrap_or_else(|error| panic!("{scenario}: {error}"));
+                assert_eq!(receipt.owner_id, resources.owner_id);
+                assert_eq!(receipt.creation_nonce, resources.creation_nonce);
+                assert_eq!(receipt.removed_resources.len(), 4);
+                let mutation_count = || {
+                    calls
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|call| call.iter().any(|arg| arg == "stop" || arg == "rm"))
+                        .count()
+                };
+                let after = mutation_count();
+                assert_eq!(execute(&mut provider, &mut reopened).unwrap(), receipt);
+                let mut observed_stopped = resources.clone();
+                observed_stopped.running = false;
+                assert_eq!(
+                    provider
+                        .remove_runtime_environment(
+                            &observed_stopped,
+                            &Id::new("remove-authority").unwrap(),
+                            &Id::new("runtime-remove").unwrap(),
+                            &mut reopened,
+                            &mut || "2026-09-27T00:00:00Z".into()
+                        )
+                        .unwrap(),
+                    receipt
+                );
+                assert_eq!(mutation_count(), after);
+                // No start, create, exec or task inspection is part of removal.
+                assert!(!calls.lock().unwrap().iter().any(|call| {
+                    call.iter()
+                        .any(|arg| matches!(arg.as_str(), "start" | "create" | "exec"))
+                }));
+                drop(reopened);
+            } else {
+                assert!(journal.records().is_empty());
+                drop(journal);
+            }
+            std::fs::remove_file(journal_path).unwrap();
+            std::fs::remove_dir(directory).unwrap();
         }
     }
 

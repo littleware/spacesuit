@@ -1021,37 +1021,186 @@ impl DockerCleanupOperation {
         operation_id: Id,
         clock: &mut impl FnMut() -> String,
     ) -> Result<(EnvironmentStateRecord, DockerCleanupReceipt), HostControlError> {
-        let response = invoke_recorded_operation(
+        let receipt = execute_workspace_removal(
             provider,
             journal,
             ProviderRequest {
                 idempotency_key: Id::new(format!("{operation_id}-key"))?,
                 operation_id,
                 intent_digest: self.preview.preview_digest.clone(),
-                payload: DockerFoundationRequest::Remove(self.request.clone()),
+                payload: self.request,
             },
             clock,
         )?;
-        let response = accept_foundation_response(response)?;
-        let DockerFoundationResponse::Cleanup(receipt) = response.payload else {
-            return Err(HostControlError::provider_contract_mismatch());
-        };
-        if receipt.destructive_authorization_id != self.request.destructive_authorization_id
-            || receipt.authorized_scopes != self.request.authorized_scopes
-            || receipt.target_fingerprint != self.request.resources.target_fingerprint
-            || receipt.owner_id != self.state.project_id
-            || receipt.environment_id != self.state.environment_id
-            || receipt.workspace_id != self.request.resources.workspace_id
-            || receipt.creation_nonce != self.request.resources.creation_nonce
-        {
-            return Err(HostControlError::provider_contract_mismatch());
-        }
         let next = self.preview.complete_environment_cleanup(
             &self.state,
             &receipt.removed_resources,
             clock(),
         )?;
         Ok((next, receipt))
+    }
+}
+
+/// One removal effect shared by native cleanup and the Controller executor.
+/// The caller has already admitted the exact request and owns state commits.
+fn execute_workspace_removal(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    journal: &mut impl OperationJournal,
+    request: ProviderRequest<RemoveWorkspaceRequest>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<DockerCleanupReceipt, HostControlError> {
+    request.payload.validate()?;
+    let expected = request.payload;
+    let response = invoke_recorded_operation(
+        provider,
+        journal,
+        ProviderRequest {
+            operation_id: request.operation_id,
+            idempotency_key: request.idempotency_key,
+            intent_digest: request.intent_digest,
+            payload: DockerFoundationRequest::Remove(expected.clone()),
+        },
+        clock,
+    )?;
+    let DockerFoundationResponse::Cleanup(receipt) = accept_foundation_response(response)?.payload
+    else {
+        return Err(HostControlError::provider_contract_mismatch());
+    };
+    if receipt.destructive_authorization_id != expected.destructive_authorization_id
+        || receipt.authorized_scopes != expected.authorized_scopes
+        || receipt.target_fingerprint != expected.resources.target_fingerprint
+        || receipt.owner_id != expected.resources.owner_id
+        || receipt.environment_id != expected.resources.environment_id
+        || receipt.workspace_id != expected.resources.workspace_id
+        || receipt.creation_nonce != expected.resources.creation_nonce
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let expected_ownership = resource_observations(&expected.resources)?
+        .into_iter()
+        .filter(|resource| {
+            let scope = match resource.durability.scope {
+                DurabilityScope::Compute => DockerCleanupScope::Compute,
+                DurabilityScope::Workspace => DockerCleanupScope::Workspace,
+                DurabilityScope::CodexSession => DockerCleanupScope::CodexSession,
+                DurabilityScope::Engine => DockerCleanupScope::Engine,
+                _ => return false,
+            };
+            expected.authorized_scopes.contains(&scope)
+        })
+        .map(|resource| resource.recorded_ownership)
+        .collect::<Vec<_>>();
+    if receipt.removed_resources.len() != expected_ownership.len()
+        || expected_ownership.iter().any(|ownership| {
+            receipt
+                .removed_resources
+                .iter()
+                .filter(|actual| *actual == ownership)
+                .count()
+                != 1
+        })
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    Ok(receipt)
+}
+
+impl DockerFoundationProvider {
+    /// Execute an already admitted full-environment removal from frozen handles.
+    /// No native state, host files, task state or current configuration is read.
+    /// The caller durably acknowledges journal events and commits the result.
+    pub fn remove_runtime_environment(
+        &mut self,
+        recorded: &DockerResourceSet,
+        authorization: &Id,
+        operation: &Id,
+        journal: &mut impl OperationJournal,
+        clock: &mut impl FnMut() -> String,
+    ) -> Result<DockerCleanupReceipt, HostControlError> {
+        if recorded.network_access != DockerNetworkAccess::Unrestricted {
+            return Err(HostControlError::backend_unsupported());
+        }
+        let mut scopes = vec![
+            DockerCleanupScope::Compute,
+            DockerCleanupScope::Workspace,
+            DockerCleanupScope::CodexSession,
+        ];
+        if recorded.private_engine.is_some() {
+            scopes.push(DockerCleanupScope::Engine);
+        }
+        // Freeze the ownership ledger, including already absent components.
+        // Running is an observation, not a change to removal authority.
+        let mut expected = recorded.clone();
+        expected.running = false;
+        if let Some(engine) = &mut expected.private_engine {
+            engine.running = false;
+        }
+        let intent = Digest::of_json(
+            &json!({"resources": expected, "authorization": authorization, "scopes": scopes}),
+        )
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let mut resources = self
+            .observe_cleanup_resources(recorded)
+            .map_err(|failure| {
+                if failure.may_have_mutated {
+                    HostControlError::partial_state()
+                } else {
+                    HostControlError::backend_failure(failure.retryable)
+                }
+            })?;
+        let stop_request = ProviderRequest {
+            operation_id: Id::new(format!("{operation}-stop"))?,
+            idempotency_key: Id::new(format!("{operation}-stop-key"))?,
+            intent_digest: intent.clone(),
+            payload: (),
+        };
+        if resources.running
+            || resources
+                .private_engine
+                .as_ref()
+                .is_some_and(|engine| engine.running)
+        {
+            let response = invoke_recorded_operation(
+                self,
+                journal,
+                ProviderRequest {
+                    operation_id: stop_request.operation_id.clone(),
+                    idempotency_key: stop_request.idempotency_key.clone(),
+                    intent_digest: stop_request.intent_digest.clone(),
+                    payload: DockerFoundationRequest::Stop(resources),
+                },
+                clock,
+            )?;
+            let DockerFoundationResponse::Workspace(stopped) =
+                accept_foundation_response(response)?.payload
+            else {
+                return Err(HostControlError::provider_contract_mismatch());
+            };
+            resources = *stopped;
+        }
+        if resources != expected {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if launch_effect_needs_inspection(journal, &stop_request.operation_id) {
+            let receipt = Digest::of_json(&json!(resources))
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            if !completed_launch_effect(journal, &stop_request, &receipt, clock)? {
+                // The exact owned compute is already stopped/absent. Settle a
+                // lost stop acknowledgement before admitting the removal effect.
+                record_launch_effect(journal, stop_request, clock, || Ok(((), receipt)))?;
+            }
+        }
+        execute_workspace_removal(
+            self,
+            journal,
+            ProviderRequest {
+                operation_id: Id::new(format!("{operation}-remove"))?,
+                idempotency_key: Id::new(format!("{operation}-remove-key"))?,
+                intent_digest: intent,
+                payload: RemoveWorkspaceRequest::new(resources, authorization.clone(), scopes)?,
+            },
+            clock,
+        )
     }
 }
 

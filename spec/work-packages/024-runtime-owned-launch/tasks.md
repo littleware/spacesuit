@@ -308,6 +308,18 @@ and replaying the old stop after restart does not stop the new process. This
 is partial I07 evidence; active/archived/approval-waiting task cases, scoped
 removal and the Hub/client journey remain unverified.
 
+The provider now has a runtime removal entry point using the same recorded
+removal effect as native cleanup. It observes frozen ownership before stopping,
+settles a lost stop acknowledgement, and removes the exact compute/storage
+graph without reading task state or host configuration. Recording-engine cases
+cover running/stopped/absent compute, foreign ownership and lost journal
+acknowledgements. A real Docker component test launches through the Controller,
+then invokes this worker removal path: exact container, network and both volumes
+are removed, replay accepts absence and the host source file survives.
+Controller deletion admission, worker dispatch and metadata/
+input-reference finalization still need wiring and real-engine qualification;
+this component evidence does not establish Controller-owned Delete.
+
 - Depends on: [T003]
 - Impacts:
   - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
