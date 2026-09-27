@@ -62,6 +62,37 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 optional client attachment, verified at `71468d2` plus this amendment:
+
+- Private Controller administration retains the selected public key before SSH
+  effects and commits inspected connection facts through the existing state
+  owner. The same lifecycle worker performs the provider work. It cannot create
+  compute, restart the app-server, replace the Hub key or change publication.
+  Existing environment state holds the pending intent; no new store, process,
+  module, crate or dependency. This bounded step adds 321 production Rust lines
+  and 210 test lines, including formatting, to connect headless readiness to the
+  accepted optional client setup. Full orchestration consolidation remains open.
+- `cargo test --locked -p spacesuit-provider-docker --lib client_attachment_retains_intent -- --nocapture`:
+  passes on Windows (0.60 s) and Linux (0.77 s). Scope/key rejection, failed state
+  replacement, reopening, exact retry and crossed worker facts preserve the
+  environment and confirmed readiness. Private requests reject public framing.
+- `./target/debug/deps/spacesuit_provider_docker-9354a19b3cd9a056.exe runtime_control::tests --test-threads=2`:
+  64 passed (10.88 s). Linux `cargo test --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet`:
+  20 passed (1.44 s). The live test target compiles on Windows; provider and CLI
+  all-target/all-feature Clippy pass on Windows, and provider Clippy passes on
+  Linux, all with warnings denied.
+- `./target/debug/deps/runtime_owned_launch-c0a11c930543af34.exe live_controller_native_launch_consumes_retained_inputs_without_hub --exact --ignored --nocapture --test-threads=1`:
+  passed on Windows Docker (34.90 s). The environment starts without SSH credentials;
+  private attachment then authenticates using a synthetic client key and a pinned
+  host key, reads the edited workspace file, and retries after Controller restart
+  with the same process, resources and SSH identity. No Hub or Desktop enrollment.
+  Controller SHA-256: `6cced044f15a4909b65b0e14dbf3a9fd36f3d7a2776a2789648aa4fa60d56c98`.
+- Exact fixture containers, network, anonymous volume, synthetic files and derived
+  image were removed. Build caches remain disposable. No installed binary, real
+  runtime, credential or Desktop registration changed. The earlier manual journal
+  cleanup remains unchanged. CLI routing, Hub enrollment, migration and full-case
+  acceptance are still unproven; this evidence does not complete T005.
+
 T005 shared service recovery, verified at `2c93784` plus this amendment:
 
 - Native and Controller calls now use one provider recovery entry point. It

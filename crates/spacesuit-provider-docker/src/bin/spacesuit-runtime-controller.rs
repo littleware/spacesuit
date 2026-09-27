@@ -238,6 +238,22 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::AttachRuntimeClient { request } => service
+            .prepare_client_attachment(&request)
+            .and_then(|job| {
+                let connection =
+                    spacesuit_provider_docker::DockerFoundationProvider::new_for_mounted_engine(
+                        service.runtime_target().clone(),
+                    )
+                    .attach_runtime_client(&job)?;
+                service.complete_client_attachment(&job, connection)
+            })
+            .map(|connection| DockerControllerAdminResponse::RuntimeClient {
+                connection: Box::new(connection),
+            })
+            .unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            }),
         DockerControllerAdminRequest::LaunchRuntime { request } => {
             let now_ms = match u64::try_from(jiff::Timestamp::now().as_millisecond()) {
                 Ok(now) => now,

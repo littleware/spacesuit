@@ -41,8 +41,8 @@ use spacesuit_core::{
 };
 
 use crate::{
-    AppServerProcess, AppServerRequest, DockerCleanupReceipt, DockerCleanupScope,
-    DockerDesktopSshEndpoint, DockerDesktopSshReady, DockerFoundationProvider,
+    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, DockerCleanupReceipt,
+    DockerCleanupScope, DockerDesktopSshEndpoint, DockerDesktopSshReady, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerResourceSet, DockerTarget,
     RemoveWorkspaceRequest, provider::normalize_ed25519_public_key,
 };
@@ -1543,7 +1543,33 @@ struct DockerEnvironmentState {
     realization_digest: Digest,
     environment_generation: u64,
     readiness: DockerEnvironmentReadinessRegistration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_desktop_public_key: Option<String>,
     resources: DockerResourceSet,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerRuntimeClientRequest {
+    pub contract_version: String,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub environment_id: Id,
+    pub public_key: String,
+}
+
+/// Inspected connection facts. This snapshot grants no lifecycle ownership.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerRuntimeClientConnection {
+    pub runtime_id: Id,
+    pub environment_generation: u64,
+    pub plan_fingerprint: Digest,
+    pub public_key: String,
+    pub resources: DockerResourceSet,
+    pub runtime: CodexRuntimeIdentity,
+    pub process: AppServerProcess,
+    pub ssh: DockerDesktopSshReady,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1896,6 +1922,13 @@ fn validate_environment_state(
     let resources = &environment.resources;
     let realization = state.realizations.get(&environment.realization_digest);
     environment.readiness.validate_for_resources(resources)?;
+    if let Some(key) = &environment.pending_desktop_public_key
+        && (normalize_ed25519_public_key(key.as_bytes()).as_ref() != Some(key)
+            || Some(key) == environment.readiness.radio_authorized_public_key.as_ref()
+            || Some(key) == environment.readiness.ssh_host_public_key.as_ref())
+    {
+        return Err(HostControlError::invalid("pending client key is invalid"));
+    }
     if environment.environment_generation == 0
         || environment_id != &resources.environment_id
         || resources.target_fingerprint != *state.target.fingerprint()
@@ -2333,6 +2366,11 @@ impl DockerRuntimeBackend {
             realization_digest: digest.clone(),
             environment_generation,
             readiness,
+            pending_desktop_public_key: self
+                .state
+                .environments
+                .get(&observed.environment_id)
+                .and_then(|current| current.pending_desktop_public_key.clone()),
             resources: observed,
         };
         let previous_realization = self
@@ -2539,6 +2577,11 @@ impl DockerRuntimeBackend {
             realization_digest: pending.realization_digest,
             environment_generation,
             readiness,
+            pending_desktop_public_key: self
+                .state
+                .environments
+                .get(&resources.environment_id)
+                .and_then(|current| current.pending_desktop_public_key.clone()),
             resources,
         };
         let mut next = self.state.clone();
@@ -3051,6 +3094,65 @@ enum RetainedCheckpoint {
 }
 
 impl DockerFoundationProvider {
+    pub fn attach_runtime_client(
+        &mut self,
+        job: &DockerRetainedExecution,
+    ) -> Result<DockerRuntimeClientConnection, HostControlError> {
+        let public_key = job
+            .environment
+            .pending_desktop_public_key
+            .as_ref()
+            .ok_or_else(HostControlError::partial_state)?;
+        let resources = RetainedDockerEffects { provider: self }
+            .inspect(&job.core.request, job.environment.resources.clone())
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if !resources.running || !job.realization.accepts_resources(&resources) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let runtime = crate::inspect_codex_for_launch(self, &resources)?;
+        let process = self
+            .discover_app_server(
+                &resources,
+                &job.environment.readiness.app_server_instance_id,
+                &runtime.runtime_digest,
+            )
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+            .ok_or_else(HostControlError::partial_state)?;
+        let readiness = &job.environment.readiness;
+        let radio_key = readiness
+            .radio_authorized_public_key
+            .as_ref()
+            .map(|key| key.as_bytes());
+        let ssh = if let Some(host_key) = &readiness.ssh_host_public_key {
+            self.restore_environment_ssh(
+                &resources,
+                &process,
+                Some(public_key.as_bytes()),
+                radio_key,
+                job.environment.environment_generation,
+                host_key,
+            )
+        } else {
+            self.start_environment_ssh(
+                &resources,
+                &process,
+                public_key.as_bytes(),
+                radio_key.map(|key| (key, job.environment.environment_generation)),
+            )
+        }
+        .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        Ok(DockerRuntimeClientConnection {
+            runtime_id: job.core.profile.runtime_id.clone(),
+            environment_generation: job.environment.environment_generation,
+            plan_fingerprint: job.realization.plan_fingerprint.clone(),
+            public_key: public_key.clone(),
+            resources,
+            runtime,
+            process,
+            ssh,
+        })
+    }
+
     pub fn inspect_native_absence(
         &mut self,
         check: &DockerAbsenceCheck,
@@ -4860,6 +4962,124 @@ impl DockerRuntimeControllerService {
         })
     }
 
+    /// Persist the selected key before the existing lifecycle worker touches
+    /// SSH. A failed attachment leaves its intent available for an exact retry.
+    pub fn prepare_client_attachment(
+        &mut self,
+        request: &DockerRuntimeClientRequest,
+    ) -> Result<DockerRetainedExecution, HostControlError> {
+        self.backend.store.ensure_writable()?;
+        if request.contract_version != "5.0.0"
+            || normalize_ed25519_public_key(request.public_key.as_bytes()).as_ref()
+                != Some(&request.public_key)
+            || !self
+                .controller
+                .runtime_manages_environment(&request.environment_id)
+        {
+            return Err(HostControlError::invalid(
+                "client attachment scope or key is invalid",
+            ));
+        }
+        let environment = self
+            .controller
+            .environment(&request.environment_id)
+            .ok_or_else(HostControlError::partial_state)?;
+        let profile = self
+            .controller
+            .profile(&environment.profile_id)
+            .ok_or_else(HostControlError::partial_state)?;
+        if profile.runtime_id != request.runtime_id || profile.project_id != request.project_id {
+            return Err(HostControlError::invalid(
+                "client attachment scope does not match",
+            ));
+        }
+        let observation = observation_request(profile, &request.environment_id)
+            .map_err(|_| HostControlError::partial_state())?;
+        let mut job = self
+            .prepare_environment_observation(&observation)
+            .map_err(|_| HostControlError::partial_state())?;
+        self.commit_environment_inspection(&job, None)?;
+        if !job.environment.resources.running
+            || job.environment.resources.network_access == crate::DockerNetworkAccess::Isolated
+            || Some(&request.public_key)
+                == job
+                    .environment
+                    .readiness
+                    .radio_authorized_public_key
+                    .as_ref()
+            || Some(&request.public_key) == job.environment.readiness.ssh_host_public_key.as_ref()
+            || job
+                .environment
+                .pending_desktop_public_key
+                .as_ref()
+                .is_some_and(|key| key != &request.public_key)
+        {
+            return Err(HostControlError::invalid(
+                "environment cannot accept this client key",
+            ));
+        }
+        if job.environment.pending_desktop_public_key.as_ref() != Some(&request.public_key) {
+            job.environment.pending_desktop_public_key = Some(request.public_key.clone());
+            let mut next = self.backend.state.clone();
+            next.environments
+                .insert(request.environment_id.clone(), job.environment.clone());
+            self.backend.store.save(&next)?;
+            self.backend.state = next;
+        }
+        Ok(job)
+    }
+
+    pub fn complete_client_attachment(
+        &mut self,
+        job: &DockerRetainedExecution,
+        connection: DockerRuntimeClientConnection,
+    ) -> Result<DockerRuntimeClientConnection, HostControlError> {
+        if connection.runtime_id != job.core.profile.runtime_id
+            || connection.environment_generation != job.environment.environment_generation
+            || connection.plan_fingerprint != job.realization.plan_fingerprint
+            || Some(&connection.public_key) != job.environment.pending_desktop_public_key.as_ref()
+            || !connection.resources.running
+            || !connection.process.running
+            || connection.process.primary_container_id
+                != connection.resources.container_ownership.resource_id
+            || connection.runtime.primary_container_id != connection.process.primary_container_id
+            || connection.process.app_server_instance_id
+                != job.environment.readiness.app_server_instance_id
+            || job
+                .environment
+                .readiness
+                .ssh_host_public_key
+                .as_ref()
+                .is_some_and(|key| key != &connection.ssh.host_public_key)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let mut environment = job.environment.clone();
+        environment.readiness = DockerEnvironmentReadinessRegistration::for_clients(
+            &connection.process,
+            &connection.ssh,
+            connection.public_key.as_bytes(),
+            environment
+                .readiness
+                .radio_authorized_public_key
+                .as_ref()
+                .map(|key| key.as_bytes()),
+        )?;
+        environment.resources = connection.resources.clone();
+        environment.pending_desktop_public_key = None;
+        let receipt = self.complete_service_inspection(
+            job,
+            DockerServiceObservation {
+                environment,
+                needs_recovery: false,
+            },
+        )?;
+        if receipt.is_some_and(|receipt| receipt.error_code.is_some()) {
+            return Err(HostControlError::partial_state());
+        }
+        Ok(connection)
+    }
+
     pub fn complete_environment_observation(
         &mut self,
         job: &DockerRetainedExecution,
@@ -5371,6 +5591,9 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    AttachRuntimeClient {
+        request: DockerRuntimeClientRequest,
+    },
     LaunchRuntime {
         request: RuntimeLaunchRequest,
     },
@@ -5527,6 +5750,9 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    RuntimeClient {
+        connection: Box<DockerRuntimeClientConnection>,
+    },
     RuntimeLaunch {
         receipt: RuntimeLaunchReceipt,
     },
@@ -6025,6 +6251,121 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.root).unwrap();
         }
+    }
+
+    // C11/I03/S09: attachment persists authority before effects, survives
+    // reopening, and cannot cross the selected environment or client identity.
+    #[test]
+    fn client_attachment_retains_intent_and_commits_only_matching_connection_facts() {
+        let fixture = LaunchCheckpointFixture::new();
+        let mut service = fixture.open();
+        let launch = fixture.services_with_session(&mut service, false);
+        service
+            .complete_runtime_launch(&launch.receipt.operation_id, 1, 110)
+            .unwrap();
+        let request = DockerRuntimeClientRequest {
+            contract_version: "5.0.0".into(),
+            runtime_id: launch.request.runtime_id.clone(),
+            project_id: launch.request.project_id.clone(),
+            environment_id: launch.receipt.environment_id.clone(),
+            public_key: public_key(41),
+        };
+        for scope in 0..4 {
+            let mut invalid = request.clone();
+            match scope {
+                0 => invalid.runtime_id = Id::new("another-runtime").unwrap(),
+                1 => invalid.project_id = Id::new("another-project").unwrap(),
+                2 => invalid.environment_id = Id::new("another-environment").unwrap(),
+                _ => invalid.public_key = "not-a-public-key".into(),
+            }
+            assert!(service.prepare_client_attachment(&invalid).is_err());
+        }
+        let stage = fixture.root.join("docker/docker-runtime-state.json.new");
+        fs::create_dir(&stage).unwrap();
+        assert!(service.prepare_client_attachment(&request).is_err());
+        fs::remove_dir(&stage).unwrap();
+        drop(service);
+        service = fixture.open();
+        let job = service.prepare_client_attachment(&request).unwrap();
+        assert!(job.environment.readiness.ssh_endpoint.is_none());
+        drop(service);
+        service = fixture.open();
+        let resumed = service.prepare_client_attachment(&request).unwrap();
+        assert_eq!(resumed.environment, job.environment);
+        let resources = job.environment.resources.clone();
+        let connection = DockerRuntimeClientConnection {
+            runtime_id: request.runtime_id.clone(),
+            environment_generation: job.environment.environment_generation,
+            plan_fingerprint: job.realization.plan_fingerprint.clone(),
+            public_key: request.public_key.clone(),
+            runtime: CodexRuntimeIdentity {
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                installed_path: "/opt/codex".into(),
+                release: "test".into(),
+                architecture: crate::DockerHostArchitecture::Amd64,
+                runtime_digest: job.environment.readiness.app_server_runtime_digest.clone(),
+            },
+            process: AppServerProcess {
+                app_server_instance_id: job.environment.readiness.app_server_instance_id.clone(),
+                process_generation: 1,
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                socket_path: "/tmp/app-server.sock".into(),
+                pid: Some(42),
+                running: true,
+                runtime_digest: job.environment.readiness.app_server_runtime_digest.clone(),
+            },
+            ssh: DockerDesktopSshReady {
+                endpoint: DockerDesktopSshEndpoint {
+                    host_address: "127.0.0.1".into(),
+                    host_port: 22022,
+                    runtime_user: resources.runtime_user.clone(),
+                },
+                host_public_key: public_key(42),
+                radio_endpoint: None,
+            },
+            resources,
+        };
+        for crossed in 0..3 {
+            let mut invalid = connection.clone();
+            match crossed {
+                0 => invalid.public_key = public_key(43),
+                1 => {
+                    invalid.resources.container_ownership.resource_id =
+                        Id::new("foreign-container").unwrap()
+                }
+                _ => invalid.process.app_server_instance_id = Id::new("foreign-process").unwrap(),
+            }
+            assert!(
+                service
+                    .complete_client_attachment(&resumed, invalid)
+                    .is_err()
+            );
+            assert_eq!(
+                service.backend.state.environments[&request.environment_id],
+                resumed.environment
+            );
+        }
+        service
+            .complete_client_attachment(&resumed, connection)
+            .unwrap();
+        drop(service);
+        service = fixture.open();
+        let retained = &service.backend.state.environments[&request.environment_id];
+        assert!(retained.pending_desktop_public_key.is_none());
+        assert_eq!(
+            retained.readiness.desktop_authorized_public_key.as_ref(),
+            Some(&request.public_key)
+        );
+        assert_eq!(retained.resources, job.environment.resources);
+        let wire =
+            serde_json::to_value(DockerControllerAdminRequest::AttachRuntimeClient { request })
+                .unwrap();
+        assert!(
+            serde_json::from_value::<
+                spacesuit_core::runtime_control::RuntimeControllerControlRequest,
+            >(wire)
+            .is_err()
+        );
     }
 
     // I05/I11: every failed query and every possible partial resource retains

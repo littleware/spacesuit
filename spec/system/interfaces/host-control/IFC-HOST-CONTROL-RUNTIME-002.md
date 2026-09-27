@@ -130,6 +130,26 @@ Public creation still requires a Hub key and cannot name a publication. Public
 observation cannot expose a native operation with no Hub session. None of these
 private request/response envelopes belong to the public control unions.
 
+The existing private administration path also handles `kind: attach-runtime-client`.
+Its nested `request` contains `contractVersion: 5.0.0`, `runtimeId`, `projectId`,
+`environmentId` and one normalized Ed25519 `publicKey`. It selects an existing
+Controller-owned environment; it cannot create compute, change publication or
+policy, restart the app-server, select a network/path, or replace the Hub key.
+Before provider work, the owner retains that public key in the existing
+environment record. Retrying after interruption uses that retained intent;
+readiness is committed only after exact ownership, process and SSH inspection.
+Failure preserves the environment and prior readiness. An unfinished attachment
+is not a precondition for a later Stop/Delete of the selected owned state.
+
+The Docker adapter's private `kind: runtime-client` reply contains `connection`:
+the existing typed resource, Codex identity, running process and SSH readiness
+records, plus runtime ID, environment generation, plan fingerprint and the
+authorized public key. These are connection facts, not delegated lifecycle
+authority. Native callers validate the requested scope/key and keep lifecycle
+writes on the Controller. The existing bounded private admin framing applies;
+neither this request nor its provider-private reply enters the public unions.
+Existing authorized connections require no attachment request to keep running.
+
 Retry acknowledgements are immutable and reuse the original creation/environment
 identity. A retry does not reset the total deadline or the maximum of three
 attempts. Retained work keeps its applied publication, provider effect identities

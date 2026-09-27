@@ -23,8 +23,9 @@ use spacesuit_core::runtime_control::{
 use spacesuit_provider_docker::{
     DockerAbsenceCheck, DockerCleanupReceipt, DockerFoundationProvider,
     DockerFreshEnvironmentImport, DockerFreshHostResult, DockerResourceSet,
-    DockerRetainedCheckpoint, DockerRetainedExecution, DockerRuntimeLaunchCheckpoint,
-    DockerServiceObservation, RuntimeExecutionJournal, RuntimeJournalAppend,
+    DockerRetainedCheckpoint, DockerRetainedExecution, DockerRuntimeClientConnection,
+    DockerRuntimeClientRequest, DockerRuntimeLaunchCheckpoint, DockerServiceObservation,
+    RuntimeExecutionJournal, RuntimeJournalAppend,
 };
 
 use super::*;
@@ -54,7 +55,8 @@ impl Work {
             ),
             Self::Admin(request, _) => matches!(
                 request.as_ref(),
-                DockerControllerAdminRequest::ReconcileEnvironment { .. }
+                DockerControllerAdminRequest::AttachRuntimeClient { .. }
+                    | DockerControllerAdminRequest::ReconcileEnvironment { .. }
                     | DockerControllerAdminRequest::ImportEnvironment { .. }
                     | DockerControllerAdminRequest::ReleaseEnvironment { .. }
                     | DockerControllerAdminRequest::UnregisterEnvironment { .. }
@@ -149,6 +151,11 @@ struct Owner {
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    AttachClient {
+        job: Box<DockerRetainedExecution>,
+        reply: SyncSender<AdminReply>,
+        worker: thread::JoinHandle<Result<DockerRuntimeClientConnection, HostControlError>>,
+    },
     NativeAbsence {
         check: Box<DockerAbsenceCheck>,
         request: Box<DockerControllerAdminRequest>,
@@ -272,6 +279,38 @@ impl Owner {
         });
         let _ = reply.send(AdminReply::Complete(Box::new(response)));
         self.complete_wait()
+    }
+
+    fn start_client_attachment(
+        &mut self,
+        request: &DockerRuntimeClientRequest,
+        reply: SyncSender<AdminReply>,
+    ) -> io::Result<()> {
+        let job = match self.service.prepare_client_attachment(request) {
+            Ok(job) => job,
+            Err(error) => {
+                let _ = reply.send(AdminReply::Complete(Box::new(
+                    DockerControllerAdminResponse::Failed {
+                        failure: classify_error(&error),
+                    },
+                )));
+                return Ok(());
+            }
+        };
+        let target = self.service.runtime_target().clone();
+        let execution = job.clone();
+        let worker = thread::Builder::new()
+            .name("controller-lifecycle".into())
+            .spawn(move || {
+                DockerFoundationProvider::new_for_mounted_engine(target)
+                    .attach_runtime_client(&execution)
+            })?;
+        self.lifecycle = Some(ActiveLifecycle::AttachClient {
+            job: Box::new(job),
+            reply,
+            worker,
+        });
+        self.publish()
     }
 
     fn start_registration(
@@ -428,6 +467,27 @@ impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::AttachClient { worker, .. }) = &self.lifecycle {
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::AttachClient { job, reply, worker }) = self.lifecycle.take()
+            else {
+                unreachable!()
+            };
+            let response = worker
+                .join()
+                .unwrap_or_else(|_| Err(HostControlError::backend_failure(true)))
+                .and_then(|connection| self.service.complete_client_attachment(&job, connection))
+                .map(|connection| DockerControllerAdminResponse::RuntimeClient {
+                    connection: Box::new(connection),
+                })
+                .unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                });
+            let _ = reply.send(AdminReply::Complete(Box::new(response)));
+            return self.publish();
+        }
         if let Some(ActiveLifecycle::NativeAbsence { worker, .. }) = &self.lifecycle {
             if !worker.is_finished() {
                 return Ok(());
@@ -1006,6 +1066,11 @@ impl Owner {
                 let _ = reply.send(response);
             }
             Work::Admin(request, reply) => {
+                if let DockerControllerAdminRequest::AttachRuntimeClient { request } =
+                    request.as_ref()
+                {
+                    return self.start_client_attachment(request, reply);
+                }
                 if matches!(
                     request.as_ref(),
                     DockerControllerAdminRequest::ReleaseEnvironment { .. }

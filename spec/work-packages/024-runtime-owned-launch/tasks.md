@@ -205,6 +205,12 @@ after Codex updates and preserves an earlier live process after a conflicting
 start attempt. Removed generation-selection helpers and tests that no longer
 serve a production caller. Managed/local CLI orchestration, Hub capability/key
 enrollment and the actual Slack/Remote journey remain; this task is not complete.
+The accepted optional client-attachment step uses private Controller
+administration: retain the authorized public key before SSH preparation and
+return inspected connection facts without giving the CLI lifecycle authority.
+That Controller path now passes scoped persistence/retry tests and a real
+headless-launch/SSH/restart check preserving process, host key and edited files.
+The CLI consumer and Hub routing remain unimplemented; this is component evidence.
 
 - Depends on: [T004]
 - Impacts:

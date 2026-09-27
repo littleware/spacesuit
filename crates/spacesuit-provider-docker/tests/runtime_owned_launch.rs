@@ -1727,6 +1727,98 @@ fn live_controller_storage_modes_preserve_only_owned_volumes_after_external_remo
     }
 }
 
+fn verify_client_attachment(
+    fixture: &Fixture,
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+    process: &spacesuit_provider_docker::AppServerProcess,
+) {
+    use spacesuit_provider_docker::{
+        DockerControllerAdminRequest, DockerControllerAdminResponse, DockerRuntimeClientRequest,
+    };
+    let container = resources.container_ownership.resource_id.as_str();
+    let key = fixture.docker(&["exec", "--user", resources.runtime_user.as_str(), container,
+        "sh", "-c", "umask 077; mkdir /tmp/wp024-client; ssh-keygen -q -t ed25519 -N '' -C '' -f /tmp/wp024-client/key && cat /tmp/wp024-client/key.pub"], None);
+    assert_success(&key);
+    let public_key = String::from_utf8(key.stdout)
+        .unwrap()
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let request = DockerControllerAdminRequest::AttachRuntimeClient {
+        request: DockerRuntimeClientRequest {
+            contract_version: "5.0.0".into(),
+            runtime_id: Id::new(&fixture.installation_id).unwrap(),
+            project_id: resources.owner_id.clone(),
+            environment_id: resources.environment_id.clone(),
+            public_key,
+        },
+    };
+    let DockerControllerAdminResponse::RuntimeClient { connection } = fixture.admin(&request)
+    else {
+        panic!("client attachment did not complete")
+    };
+    assert_eq!(connection.resources, *resources);
+    assert_eq!(connection.process, *process);
+    let pinned = format!("[127.0.0.1]:2222 {}\n", connection.ssh.host_public_key);
+    assert_success(&fixture.docker(
+        &[
+            "exec",
+            "-i",
+            "--user",
+            resources.runtime_user.as_str(),
+            container,
+            "tee",
+            "/tmp/wp024-client/known_hosts",
+        ],
+        Some(pinned.into_bytes()),
+    ));
+    let read_workspace = || {
+        let read = fixture.docker(
+            &[
+                "exec",
+                "--user",
+                resources.runtime_user.as_str(),
+                container,
+                "ssh",
+                "-F",
+                "/dev/null",
+                "-i",
+                "/tmp/wp024-client/key",
+                "-p",
+                "2222",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "UserKnownHostsFile=/tmp/wp024-client/known_hosts",
+                "-o",
+                "ConnectTimeout=5",
+                "127.0.0.1",
+                "cat /workspace/canary",
+            ],
+            None,
+        );
+        assert_success(&read);
+        assert_eq!(read.stdout, b"edited-after-launch");
+    };
+    read_workspace();
+    fixture.restart_controller();
+    let DockerControllerAdminResponse::RuntimeClient {
+        connection: retried,
+    } = fixture.admin(&request)
+    else {
+        panic!("client attachment retry did not complete")
+    };
+    assert_eq!(retried.ssh, connection.ssh);
+    assert_eq!(retried.process, *process);
+    assert_eq!(retried.resources, *resources);
+    read_workspace();
+}
+
 fn verify_controller_native_launch(scenario: LiveLaunch) {
     use spacesuit_core::{
         backend::{Provider, ProviderRequest},
@@ -2131,6 +2223,9 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
     }
     if scenario == LiveLaunch::EnvironmentRegistration {
         verify_environment_registration(&fixture, &resources);
+    }
+    if scenario == LiveLaunch::Ready {
+        verify_client_attachment(&fixture, &resources, &resumed);
     }
     if matches!(
         scenario,

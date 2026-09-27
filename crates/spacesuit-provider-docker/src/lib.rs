@@ -53,9 +53,10 @@ pub use runtime_control::{
     DockerControllerAdminRequest, DockerControllerAdminResponse, DockerControllerEnvironmentFence,
     DockerControllerUnregistrationFences, DockerEnvironmentReadinessRegistration,
     DockerFreshEnvironmentImport, DockerFreshHostResult, DockerRetainedCheckpoint,
-    DockerRetainedExecution, DockerRuntimeControllerService, DockerRuntimeLaunchCheckpoint,
-    DockerRuntimeLaunchPreparation, DockerRuntimeRealization, DockerServiceObservation,
-    RuntimeExecutionJournal, RuntimeJournalAppend,
+    DockerRetainedExecution, DockerRuntimeClientConnection, DockerRuntimeClientRequest,
+    DockerRuntimeControllerService, DockerRuntimeLaunchCheckpoint, DockerRuntimeLaunchPreparation,
+    DockerRuntimeRealization, DockerServiceObservation, RuntimeExecutionJournal,
+    RuntimeJournalAppend,
 };
 pub use tunnel::{
     REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests,

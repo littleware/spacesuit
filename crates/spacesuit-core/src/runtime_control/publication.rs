@@ -902,6 +902,18 @@ pub(super) fn validate_publications(
 }
 
 impl RuntimeController {
+    /// Applied input ownership distinguishes runtime-created or adopted
+    /// environments from registrations still owned by a native launcher.
+    pub fn runtime_manages_environment(&self, environment: &Id) -> bool {
+        let owner = AppliedDefinitionOwner::Environment(environment.clone());
+        self.state.environments.contains_key(environment)
+            && self
+                .state
+                .publications
+                .values()
+                .any(|publication| publication.applied.contains(&owner))
+    }
+
     /// The lifecycle owner persists this reference before effects. During
     /// operation-to-environment handoff, retain the environment first, then
     /// release the operation so interrupted handoff cannot lose inputs.
