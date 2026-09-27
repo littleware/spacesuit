@@ -270,8 +270,16 @@ effects. After joining that worker, it queues read-only Docker inspection;
 unknown/partial resources retain uncertainty. Queries have bounded execution.
 Socket/reopen and query-failure tests pass. A real service-failure fixture proves
 that cancellation retains the running workspace and edited file across Controller
-restart and replay. Normal-running deferred input collection, retries and the
-remaining interruption/removal boundaries are still unfinished.
+restart and replay.
+
+Explicit public/private retry now preserves the original environment, effect
+history and total deadline, with at most three attempts. Retained work keeps its
+inputs; proven no-effect retries reacquire quota and may select latest, while
+explicit private selections stay exact. Atomic-save, scope, restart, immutable
+acknowledgement and exhausted-attempt tests pass. A real failed launch succeeds
+after Codex repair, retaining the same resources and edited file through retry
+and Controller restart. Normal-running deferred input collection and remaining
+interruption/removal boundaries are still unfinished.
 
 - Depends on: [T003]
 - Impacts:

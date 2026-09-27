@@ -584,7 +584,11 @@ impl RuntimeControllerRemoteReceipt {
             (Self::Launch(receipt), RuntimeControllerRemoteRequest::CreateRuntime(request)) => {
                 receipt.operation == super::RuntimeLaunchOperation::CreateRuntimeEnvironment
                     && receipt.project_id == request.project_id
-                    && receipt.definition_revision == request.definition_revision
+                    // Creation replay returns current progress. A clean retry
+                    // may select a newer publication under the same identity.
+                    && (receipt.definition_revision == request.definition_revision
+                        || (receipt.attempt > 1
+                            && receipt.definition_revision > request.definition_revision))
             }
             (Self::Launch(receipt), RuntimeControllerRemoteRequest::RuntimeOperation(request)) => {
                 let operation = match request.operation {
@@ -593,6 +597,9 @@ impl RuntimeControllerRemoteReceipt {
                     }
                     super::RuntimeOperationKind::CancelRuntimeEnvironment => {
                         super::RuntimeLaunchOperation::CancelRuntimeEnvironment
+                    }
+                    super::RuntimeOperationKind::RetryRuntimeEnvironment => {
+                        super::RuntimeLaunchOperation::RetryRuntimeEnvironment
                     }
                 };
                 receipt.operation == operation

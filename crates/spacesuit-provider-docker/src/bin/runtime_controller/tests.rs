@@ -265,6 +265,103 @@ fn runtime_public_cancellation_before_effect_replays_without_launching() {
     assert!(owner.launch.is_none());
 }
 
+// C08/C09: both actual socket paths retry one creation and preserve replay.
+// Public requests cannot retry a private operation; status cannot mutate it.
+#[test]
+fn runtime_retry_socket_scope_and_replay_survive_reopening() {
+    use spacesuit_core::runtime_control::{RuntimeControllerRemoteReceipt, RuntimeLaunchRequest};
+    for has_session in [true, false] {
+        let directory = Directory::new();
+        let (mut owner, connections, requests) = fixture(&directory);
+        let mut create = RuntimeLaunchRequest::from(publish_runtime(&mut owner));
+        if !has_session {
+            create.session_public_key = None;
+        }
+        let now = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap();
+        let admitted = owner
+            .service
+            .admit_native_runtime_launch(create, now)
+            .unwrap();
+        owner
+            .service
+            .fail_runtime_launch(
+                &admitted.operation_id,
+                1,
+                RuntimeLaunchReason::RuntimeUnavailable,
+            )
+            .unwrap();
+        let retry = serde_json::json!({
+            "contractVersion":"5.0.0", "operation":"retry-runtime-environment", "runtimeId":admitted.runtime_id,
+            "projectId":admitted.project_id, "operationId":admitted.operation_id,"idempotencyKey":"retry"
+        });
+        let exchange = |owner: &mut Owner, connections: &Connections, requests: &Receiver<Work>| {
+            if has_session {
+                let RuntimeControllerControlResponse::Runtime { receipt } = runtime_exchange(
+                    owner,
+                    connections,
+                    requests,
+                    serde_json::from_value(retry.clone()).unwrap(),
+                ) else {
+                    panic!("public retry failed")
+                };
+                let RuntimeControllerRemoteReceipt::Launch(receipt) = *receipt else {
+                    panic!("wrong retry receipt")
+                };
+                receipt
+            } else {
+                let mut client = connection(connections, true, &Arc::new(AtomicUsize::new(0)));
+                write_runtime_controller_frame(
+                    &mut client,
+                    &serde_json::json!({"kind":"retry-runtime-launch", "request":retry}),
+                )
+                .unwrap();
+                owner
+                    .handle(requests.recv_timeout(Duration::from_secs(2)).unwrap())
+                    .unwrap();
+                let DockerControllerAdminResponse::RuntimeLaunch { receipt } =
+                    read_runtime_controller_frame(&mut client).unwrap()
+                else {
+                    panic!("private retry failed")
+                };
+                receipt
+            }
+        };
+        let state = directory.0.join("controller/controller-state.json");
+        let before = std::fs::read(&state).unwrap();
+        assert!(
+            owner
+                .service
+                .native_runtime_launch_status(&serde_json::from_value(retry.clone()).unwrap())
+                .is_err()
+        );
+        if !has_session {
+            assert!(matches!(
+                runtime_exchange(
+                    &mut owner,
+                    &connections,
+                    &requests,
+                    serde_json::from_value(retry.clone()).unwrap()
+                ),
+                RuntimeControllerControlResponse::Failed { .. }
+            ));
+        }
+        assert_eq!(std::fs::read(&state).unwrap(), before);
+        let accepted = exchange(&mut owner, &connections, &requests);
+        assert_eq!(accepted.attempt, 2);
+        assert_eq!(accepted.environment_id, admitted.environment_id);
+        drop(owner);
+        let (mut owner, connections, requests) = fixture(&directory);
+        assert_eq!(exchange(&mut owner, &connections, &requests), accepted);
+        let (job, _) = owner
+            .service
+            .next_runtime_launch_execution(now + 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.receipt.attempt, 2);
+        assert_eq!(job.receipt.environment_id, admitted.environment_id);
+    }
+}
+
 // C09/I03: private native admission is transported through the existing admin
 // socket and survives reopening; the public socket cannot admit or observe it.
 #[test]

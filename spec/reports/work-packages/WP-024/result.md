@@ -29,6 +29,45 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 explicit retry, tested as amendments to `440a725`: public/private requests
+reuse the original environment and operation. Retained work preserves inputs,
+effect identities and journal history; proven no-effect retry readmits quota and
+may select latest. Exact private selections never silently switch. Retry keeps
+the original 30-minute deadline, stops at three attempts, and saves immutable
+acknowledgements under the existing receipt budget. Cancelled work cannot retry.
+Creation replay accepts a newer applied revision only after an explicit retry.
+
+- Windows `cargo test --locked -p spacesuit-core --lib --test
+  runtime_launch_contract --quiet`: 291 library / 51 contract tests passed;
+  final replay-validation amendment passed all 51 contract tests (7.30 s).
+  `cargo test --locked -p spacesuit-provider-docker --lib --test
+  runtime_owned_launch --quiet`: 222 library / one descriptor test passed,
+  with one existing library ignore and six opt-in live cases.
+- Linux `cargo test --locked -p spacesuit-provider-docker --lib --bin
+  spacesuit-runtime-controller --quiet`: 224 provider / 18 Controller tests
+  passed (11.34 / 1.12 s), including real public/private retry socket replay.
+  An initial missing timestamp in private dispatch failed compilation; corrected
+  before these passes. Windows core/provider/Radio/CLI and Linux provider
+  all-target/all-feature Clippy passed (40.97 / 45.54 s).
+- Windows Docker `cargo test --locked -p spacesuit-provider-docker --test
+  runtime_owned_launch live_controller_retry_preserves_edited_workspace_after_service_failure
+  -- --ignored --exact --nocapture --test-threads=1`: passed (26.58 s).
+  Repairing Codex after materialization failure lets attempt two finish without
+  replacing resources or rewriting the edited canary. Authenticated project/list,
+  retry replay and Controller restart preserve the project/process/file.
+  Controller binary: `sha256:fe3f3bc009c92256d232934f62a058f1e9a80391bf810ac7677a956081338cd1`;
+  Controller base unchanged from the cancellation result below. Fault image
+  `sha256:f314ba28d40e9d1b290d5ac34c00e720223734c8641b3e6284b9d54733bb0ff0`
+  used the same non-executable-Codex change and original image startup settings.
+  Exact workload/network, Controller/state volume, image-preparation container,
+  fault image and synthetic source root were removed; owner queries are empty.
+- Formatting, diff and focused schema/traces/interfaces/code-linkage/tasks/
+  front-door checks passed.
+
+This adds partial C03/C08/C09/I05 evidence. Remaining ambiguous effect recovery,
+normal-running input collection, complete Hub/client/removal and migration
+journeys remain unverified. No user runtime or online model was used.
+
 T004 cancellation dispatch/inspection, tested as amendments to `559ae3e`:
 public/private requests durably fence further effects without waiting for the
 worker. After that worker joins, read-only inspection settles absence, retained
@@ -1233,8 +1272,8 @@ does not complete a case that also depends on runtime execution or migration.
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
-| C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion and core cancellation settlement pass; full production execution, retries and cancellation integration remain |
-| C09 | unverified | Public create/status/cancel framing, private native cancellation isolation and restart replay pass; complete v5 capability/client boundary checks pending |
+| C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion, cancellation and scoped three-attempt retry pass; remaining effect boundaries and full lifecycle integration remain |
+| C09 | unverified | Public create/status/cancel/retry framing, private native isolation and restart replay pass; complete v5 capability/client boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
@@ -1242,7 +1281,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults and start settlement pass; real no-Hub Controller restart retains the same process/project and edited file. Remaining creation/service interruption boundaries remain |
 | I04 | unverified | Actual server health/status and public cancellation remain responsive during a held executor intent; live engine-stall verification remains |
-| I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation retains the failed launch's workspace and edited file across restart/replay; retry and remaining acquisition boundaries remain |
+| I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | unverified | Exact retained stop/start |
 | I08 | unverified | Exact cleanup and interrupted deletion |

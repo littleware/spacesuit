@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_preserves_environment_work_and_three_attempt_limit
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_is_atomic_scoped_and_keeps_the_total_deadline
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_readmits_quota_and_preserves_private_selection
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_retry_preserves_edited_workspace_after_service_failure
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_cancellation_retains_workspace_after_service_failure
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_native_launch_consumes_retained_inputs_without_hub
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i05_cancellation_inspects_partial_resources_and_input_probes_without_effects
@@ -69,8 +73,11 @@ Reopening preserves the pending inspection. Read-only provider fixtures cover
 every absence query failing or finding a partial resource, including input
 probes. A real Docker service failure (a disposable image with non-executable
 Codex) retains the running workspace and its edited canary through cancellation,
-Controller restart and replay. Retry and the remaining effect boundaries are
-still unverified; these results do not close the whole I05 case.
+Controller restart and replay. A second live fixture repairs Codex, explicitly
+retries and reaches the official app-server project with the same resources and
+edited file; replay and restart preserve them. Real-store tests enforce scoped
+retry, three attempts, the original deadline, quota and input selection. The
+remaining effect boundaries are unverified; this does not close all of I05.
 
 The runtime preparation fixture publishes native-captured files and engine live
 bindings, removes the copied source, reopens the Controller, and builds the

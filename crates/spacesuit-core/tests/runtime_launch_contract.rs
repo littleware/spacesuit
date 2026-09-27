@@ -235,6 +235,15 @@ fn c09_runtime_wire_binds_requests_receipts_and_rejects_private_fields() {
     ] {
         let original = RuntimeControllerRemoteReceipt::Launch(receipt.clone());
         original.validate_for_request(&request).unwrap();
+        if matches!(request, RuntimeControllerRemoteRequest::CreateRuntime(_)) {
+            let mut wrong_revision = receipt.clone();
+            wrong_revision.definition_revision += 1;
+            assert!(
+                RuntimeControllerRemoteReceipt::Launch(wrong_revision)
+                    .validate_for_request(&request)
+                    .is_err()
+            );
+        }
         let envelope = RuntimeControllerControlRequest::Runtime {
             request: Box::new(request.clone()),
         };
@@ -474,6 +483,535 @@ fn c08_runtime_failure_preserves_effect_uncertainty_and_releases_only_absence() 
             );
         }
     }
+}
+
+// TC-CON-HOST-CONTROL-003 C03/C08, TC-INT-HOST-CONTROL-001 I05:
+// retries retain allocation and all realized intent, including unfinished and
+// completed effects. A proven no-effect retry may consume the latest publication.
+#[test]
+fn c08_retry_preserves_environment_work_and_three_attempt_limit() {
+    for phase in 0..3 {
+        let fixture = Fixture::new();
+        let quota = RuntimeControllerQuota {
+            max_environments: 1,
+            max_running_environments: 1,
+        };
+        let open = || RuntimeController::open(&fixture.0, id("runtime"), quota).unwrap();
+        let mut controller = open();
+        let mut definition = prepared_definition("project");
+        definition.project_quota = quota;
+        let (_, commit) = stage_definition(&mut controller, &definition, "first", None, b"old");
+        controller.commit_project_publication(&commit).unwrap();
+        let create = runtime_create("create", 1);
+        let admitted = controller
+            .admit_runtime_launch(create.clone(), 100)
+            .unwrap();
+        let initial = controller
+            .runtime_launch_execution(&admitted.operation_id)
+            .unwrap();
+        let original_definition =
+            serde_json::to_value(initial.inputs.load_definition().unwrap()).unwrap();
+        if phase != 0 {
+            controller
+                .checkpoint_runtime_launch(
+                    &admitted.operation_id,
+                    1,
+                    launch_checkpoint(RuntimeLaunchStage::InputsReady),
+                    101,
+                )
+                .unwrap();
+            controller
+                .append_runtime_launch_event(
+                    &admitted.operation_id,
+                    1,
+                    launch_effect(&initial, "ensure"),
+                    102,
+                )
+                .unwrap();
+        }
+        if phase == 2 {
+            settle_effect(&mut controller, &initial, "ensure", 103);
+            controller
+                .checkpoint_runtime_launch(
+                    &admitted.operation_id,
+                    1,
+                    launch_checkpoint(RuntimeLaunchStage::ResourcesReady),
+                    104,
+                )
+                .unwrap();
+        }
+        let prior = controller
+            .runtime_launch_execution(&admitted.operation_id)
+            .unwrap();
+        let failed = controller
+            .fail_runtime_launch(
+                &admitted.operation_id,
+                1,
+                RuntimeLaunchReason::RuntimeUnavailable,
+            )
+            .unwrap();
+        assert!(failed.retryable);
+        definition.image_identity = Digest::of_text("updated-prepared-image");
+        let (_, next) = stage_definition(&mut controller, &definition, "latest", Some(1), b"new");
+        controller.commit_project_publication(&next).unwrap();
+        let retry = controller
+            .retry_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("retry-2"),
+                105,
+            )
+            .unwrap();
+        assert_eq!(retry.attempt, 2);
+        assert_eq!(retry.environment_id, admitted.environment_id);
+        assert_eq!(retry.operation_id, admitted.operation_id);
+        assert_eq!(retry.definition_revision, if phase == 0 { 2 } else { 1 });
+        let job = controller
+            .runtime_launch_execution(&admitted.operation_id)
+            .unwrap();
+        assert_eq!(job.deadline_ms, initial.deadline_ms);
+        assert_eq!(job.environment_instance_id, initial.environment_instance_id);
+        assert_eq!(job.request.definition_revision, retry.definition_revision);
+        assert_eq!(job.journal, prior.journal);
+        if phase == 0 {
+            assert_ne!(
+                serde_json::to_value(job.inputs.load_definition().unwrap()).unwrap(),
+                original_definition
+            );
+            assert_ne!(
+                job.effect_id("ensure").unwrap(),
+                initial.effect_id("ensure").unwrap()
+            );
+        } else {
+            assert_eq!(
+                serde_json::to_value(job.inputs.load_definition().unwrap()).unwrap(),
+                original_definition
+            );
+            assert_eq!(job.checkpoint, prior.checkpoint);
+            assert_eq!(
+                job.effect_id("ensure").unwrap(),
+                initial.effect_id("ensure").unwrap()
+            );
+        }
+        let before = fixture.state();
+        assert_eq!(
+            controller.append_runtime_launch_event(
+                &admitted.operation_id,
+                1,
+                launch_effect(&initial, "late-worker"),
+                106
+            ),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        assert_eq!(fixture.state(), before);
+        if phase == 1 {
+            assert_eq!(
+                controller.append_runtime_launch_event(
+                    &admitted.operation_id,
+                    2,
+                    launch_effect(&job, "next"),
+                    106
+                ),
+                Err(RuntimeLaunchReason::OperationConflict)
+            );
+            settle_effect(&mut controller, &job, "ensure", 107);
+        }
+        let mut conflicting = create.clone();
+        conflicting.definition_revision = 2;
+        assert_eq!(
+            controller.admit_runtime_launch(conflicting, 107),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        let replay = controller
+            .admit_runtime_launch(create.clone(), 107)
+            .unwrap();
+        assert_eq!(replay.attempt, 2);
+        assert_eq!(replay.operation_id, admitted.operation_id);
+        assert_eq!(replay.environment_id, admitted.environment_id);
+        let replay =
+            spacesuit_core::runtime_control::RuntimeControllerRemoteReceipt::Launch(replay);
+        replay
+            .validate_for_request(&RuntimeControllerRemoteRequest::CreateRuntime(
+                create.clone(),
+            ))
+            .unwrap();
+        let mut newer_request = create.clone();
+        newer_request.definition_revision = 3;
+        assert!(
+            replay
+                .validate_for_request(&RuntimeControllerRemoteRequest::CreateRuntime(
+                    newer_request
+                ))
+                .is_err()
+        );
+        controller
+            .fail_runtime_launch(
+                &admitted.operation_id,
+                2,
+                RuntimeLaunchReason::RuntimeUnavailable,
+            )
+            .unwrap();
+        drop(controller);
+        let mut controller = open();
+        assert_eq!(
+            controller
+                .retry_runtime_launch(
+                    &id("runtime"),
+                    &id("project"),
+                    &admitted.operation_id,
+                    id("retry-2"),
+                    108
+                )
+                .unwrap(),
+            retry
+        );
+        let third = controller
+            .retry_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("retry-3"),
+                109,
+            )
+            .unwrap();
+        assert_eq!(third.attempt, 3);
+        assert_eq!(third.environment_id, admitted.environment_id);
+        let failed = controller
+            .fail_runtime_launch(
+                &admitted.operation_id,
+                3,
+                RuntimeLaunchReason::RuntimeUnavailable,
+            )
+            .unwrap();
+        assert!(!failed.retryable);
+        let before = fixture.state();
+        assert_eq!(
+            controller.retry_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("retry-4"),
+                110
+            ),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        assert_eq!(
+            controller.cancel_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("retry-2")
+            ),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        assert_eq!(fixture.state(), before);
+        drop(controller);
+        let mut controller = open();
+        assert_eq!(
+            controller
+                .retry_runtime_launch(
+                    &id("runtime"),
+                    &id("project"),
+                    &admitted.operation_id,
+                    id("retry-2"),
+                    111
+                )
+                .unwrap(),
+            retry
+        );
+        assert_eq!(
+            controller.admit_runtime_launch(create, 111).unwrap(),
+            failed
+        );
+    }
+}
+
+// C05/C08/C09: retry acknowledgement is atomic, keeps private/public scope,
+// and cannot reset the original operation deadline or bypass cancellation.
+#[test]
+fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
+    for has_session in [true, false] {
+        let fixture = Fixture::new();
+        let mut controller = fixture.open();
+        let definition = prepared_definition("project");
+        let (_, commit) = stage_definition(&mut controller, &definition, "initial", None, b"input");
+        controller.commit_project_publication(&commit).unwrap();
+        let mut create = spacesuit_core::runtime_control::RuntimeLaunchRequest::from(
+            runtime_create("create", 1),
+        );
+        if !has_session {
+            create.session_public_key = None;
+        }
+        let admitted = controller
+            .admit_native_runtime_launch(create.clone(), 100)
+            .unwrap();
+        let deadline = controller
+            .runtime_launch_execution(&admitted.operation_id)
+            .unwrap()
+            .deadline_ms;
+        let failed = controller
+            .fail_runtime_launch(
+                &admitted.operation_id,
+                1,
+                RuntimeLaunchReason::RuntimeUnavailable,
+            )
+            .unwrap();
+        let before = fixture.state();
+        for (runtime, project, operation, key, now) in [
+            (
+                id("foreign"),
+                id("project"),
+                admitted.operation_id.clone(),
+                id("retry"),
+                101,
+            ),
+            (
+                id("runtime"),
+                id("foreign"),
+                admitted.operation_id.clone(),
+                id("retry"),
+                101,
+            ),
+            (
+                id("runtime"),
+                id("project"),
+                id("foreign"),
+                id("retry"),
+                101,
+            ),
+            (
+                id("runtime"),
+                id("project"),
+                admitted.operation_id.clone(),
+                id("create"),
+                101,
+            ),
+            (
+                id("runtime"),
+                id("project"),
+                admitted.operation_id.clone(),
+                commit.idempotency_key.clone(),
+                101,
+            ),
+            (
+                id("runtime"),
+                id("project"),
+                admitted.operation_id.clone(),
+                id("retry"),
+                99,
+            ),
+            (
+                id("runtime"),
+                id("project"),
+                admitted.operation_id.clone(),
+                id("retry"),
+                deadline,
+            ),
+        ] {
+            assert!(
+                controller
+                    .retry_native_runtime_launch(&runtime, &project, &operation, key, now)
+                    .is_err()
+            );
+            assert_eq!(fixture.state(), before);
+        }
+        if !has_session {
+            assert_eq!(
+                controller.retry_runtime_launch(
+                    &id("runtime"),
+                    &id("project"),
+                    &admitted.operation_id,
+                    id("retry"),
+                    101
+                ),
+                Err(RuntimeLaunchReason::OwnershipMismatch)
+            );
+            assert_eq!(fixture.state(), before);
+        }
+        let fault = fixture.0.join("controller-state.json.new");
+        fs::create_dir(&fault).unwrap();
+        assert_eq!(
+            controller.retry_native_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("retry"),
+                101
+            ),
+            Err(RuntimeLaunchReason::RuntimeUnavailable)
+        );
+        assert_eq!(fixture.state(), before);
+        fs::remove_dir(fault).unwrap();
+        drop(controller);
+        let mut controller = fixture.open();
+        assert_eq!(
+            controller
+                .admit_native_runtime_launch(create.clone(), 102)
+                .unwrap(),
+            failed
+        );
+        let retried = controller
+            .retry_native_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("retry"),
+                103,
+            )
+            .unwrap();
+        assert_eq!(retried.attempt, 2);
+        assert_eq!(
+            controller
+                .runtime_launch_execution(&admitted.operation_id)
+                .unwrap()
+                .deadline_ms,
+            deadline
+        );
+        controller
+            .cancel_native_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("cancel"),
+            )
+            .unwrap();
+        let before = fixture.state();
+        assert_eq!(
+            controller.retry_native_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("after-cancel"),
+                104
+            ),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        assert_eq!(fixture.state(), before);
+        drop(controller);
+        let mut controller = fixture.open();
+        assert_eq!(
+            controller
+                .retry_native_runtime_launch(
+                    &id("runtime"),
+                    &id("project"),
+                    &admitted.operation_id,
+                    id("retry"),
+                    deadline
+                )
+                .unwrap(),
+            retried
+        );
+        assert!(
+            controller
+                .next_runtime_launch_execution()
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+// C04/C08/I05: a released reservation must win quota again. A private
+// launch-only input must never silently become the registered latest input.
+#[test]
+fn c08_retry_readmits_quota_and_preserves_private_selection() {
+    let fixture = Fixture::new();
+    let quota = RuntimeControllerQuota {
+        max_environments: 1,
+        max_running_environments: 1,
+    };
+    let mut controller = RuntimeController::open(&fixture.0, id("runtime"), quota).unwrap();
+    let mut definition = prepared_definition("project");
+    definition.project_quota = quota;
+    let (_, commit) =
+        stage_definition(&mut controller, &definition, "initial", None, b"registered");
+    controller.commit_project_publication(&commit).unwrap();
+    let first = controller
+        .admit_runtime_launch(runtime_create("first", 1), 100)
+        .unwrap();
+    controller
+        .fail_runtime_launch(
+            &first.operation_id,
+            1,
+            RuntimeLaunchReason::RuntimeUnavailable,
+        )
+        .unwrap();
+    let occupant = controller
+        .admit_runtime_launch(runtime_create("occupant", 2), 101)
+        .unwrap();
+    let before = fixture.state();
+    assert_eq!(
+        controller.retry_runtime_launch(
+            &id("runtime"),
+            &id("project"),
+            &first.operation_id,
+            id("retry"),
+            102
+        ),
+        Err(RuntimeLaunchReason::QuotaExceeded)
+    );
+    assert_eq!(fixture.state(), before);
+    controller
+        .cancel_runtime_launch(
+            &id("runtime"),
+            &id("project"),
+            &occupant.operation_id,
+            id("cancel-occupant"),
+        )
+        .unwrap();
+    let retried = controller
+        .retry_runtime_launch(
+            &id("runtime"),
+            &id("project"),
+            &first.operation_id,
+            id("retry"),
+            103,
+        )
+        .unwrap();
+    assert_eq!(retried.environment_id, first.environment_id);
+    controller
+        .cancel_runtime_launch(
+            &id("runtime"),
+            &id("project"),
+            &first.operation_id,
+            id("cancel-first"),
+        )
+        .unwrap();
+
+    let (staged, mut local) =
+        stage_definition(&mut controller, &definition, "local", Some(1), b"private");
+    local.mode = PublicationMode::LaunchOnly;
+    controller.commit_project_publication(&local).unwrap();
+    let mut create =
+        spacesuit_core::runtime_control::RuntimeLaunchRequest::from(runtime_create("native", 3));
+    create.session_public_key = None;
+    create.definition_revision = 2;
+    create.publication_id = Some(staged.publication_id.clone());
+    let native = controller.admit_native_runtime_launch(create, 104).unwrap();
+    controller
+        .fail_runtime_launch(
+            &native.operation_id,
+            1,
+            RuntimeLaunchReason::RuntimeUnavailable,
+        )
+        .unwrap();
+    assert!(!fixture.directory(&staged).exists());
+    let before = fixture.state();
+    assert_eq!(
+        controller.retry_native_runtime_launch(
+            &id("runtime"),
+            &id("project"),
+            &native.operation_id,
+            id("retry-native"),
+            105
+        ),
+        Err(RuntimeLaunchReason::InputUnavailable)
+    );
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    assert_eq!(fixture.state(), before);
 }
 
 fn settle_effect(

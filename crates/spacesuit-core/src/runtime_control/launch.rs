@@ -84,6 +84,7 @@ impl From<CreateRuntimeRequest> for RuntimeLaunchRequest {
 pub enum RuntimeOperationKind {
     ObserveOperation,
     CancelRuntimeEnvironment,
+    RetryRuntimeEnvironment,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -356,6 +357,7 @@ pub struct RuntimeLaunchExecution {
     pub effects_started: bool,
     pub inputs: super::PreparedProjectInputReader,
     pub journal: Vec<JournalRecord>,
+    effect_attempt: u8,
 }
 
 /// One accepted creation, kept in the existing protected Controller state.
@@ -382,6 +384,17 @@ pub(super) struct RuntimeLaunchRecord {
     /// possible effects. A request by itself never proves resource absence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancellation_observation: Option<RuntimeLaunchDisposition>,
+    /// Retained work keeps its provider identities and completed journal steps
+    /// across explicit retries. Only a retry with no effects starts a new set.
+    #[serde(default = "first_attempt")]
+    pub effect_attempt: u8,
+    /// At most two immutable retry acknowledgements, sharing the receipt budget.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retry_receipts: BTreeMap<Id, RuntimeLaunchReceipt>,
+}
+
+fn first_attempt() -> u8 {
+    1
 }
 
 impl RuntimeController {
@@ -427,9 +440,11 @@ impl RuntimeController {
             .get(operation)
             .filter(|record| record.requires_executor())
             .ok_or(RuntimeLaunchReason::OperationConflict)?;
-        let prefix = effect_prefix(operation, record.receipt.attempt);
+        let prefix = effect_prefix(operation, record.effect_attempt);
+        let mut request = record.request.clone();
+        request.definition_revision = record.receipt.definition_revision;
         Ok(RuntimeLaunchExecution {
-            request: record.request.clone(),
+            request,
             receipt: record.receipt.clone(),
             environment_instance_id: record.environment_instance_id.clone(),
             deadline_ms: record.deadline_ms,
@@ -443,6 +458,7 @@ impl RuntimeController {
                 .filter(|record| event_operation(&record.event).as_str().starts_with(&prefix))
                 .cloned()
                 .collect(),
+            effect_attempt: record.effect_attempt,
         })
     }
 
@@ -466,7 +482,7 @@ impl RuntimeController {
         let effect = event_operation(&event);
         if !effect
             .as_str()
-            .starts_with(&effect_prefix(operation, attempt))
+            .starts_with(&effect_prefix(operation, record.effect_attempt))
             || Id::new(effect.as_str()).is_err()
             || matches!(event, JournalEvent::AdmissionNonceConsumed { .. })
         {
@@ -491,14 +507,14 @@ impl RuntimeController {
                 return Err(RuntimeUnavailable);
             }
             if self
-                .unsettled_launch_effects(operation, attempt)
+                .unsettled_launch_effects(operation)
                 .iter()
                 .any(|pending| *pending != effect)
             {
                 return Err(OperationConflict);
             }
             if Id::new(idempotency_key.as_str()).is_err()
-                || !idempotency_key.as_str().starts_with(&effect_prefix(operation, attempt))
+                || !idempotency_key.as_str().starts_with(&effect_prefix(operation, record.effect_attempt))
                 || self.store.journal_records().iter().any(|record| {
                     matches!(&record.event, JournalEvent::Intent {
                         operation_id, idempotency_key: recorded_key, intent_digest: recorded_digest,
@@ -616,7 +632,7 @@ impl RuntimeController {
             return Ok(());
         }
         if record.receipt.cancellation_requested
-            || !self.unsettled_launch_effects(operation, attempt).is_empty()
+            || !self.unsettled_launch_effects(operation).is_empty()
             || !matches!(
                 (record.receipt.stage, checkpoint.stage),
                 (Admitted, InputsReady)
@@ -656,8 +672,11 @@ impl RuntimeController {
         Ok(())
     }
 
-    fn unsettled_launch_effects(&self, operation: &Id, attempt: u8) -> Vec<&Id> {
-        let prefix = effect_prefix(operation, attempt);
+    fn unsettled_launch_effects(&self, operation: &Id) -> Vec<&Id> {
+        let prefix = effect_prefix(
+            operation,
+            self.state.runtime_launches[operation].effect_attempt,
+        );
         let mut latest = BTreeMap::new();
         for record in self.store.journal_records() {
             let effect = event_operation(&record.event);
@@ -729,11 +748,12 @@ impl RuntimeController {
                 Err(OperationConflict)
             };
         }
-        if self.state.runtime_launches.values().any(|record| {
-            record.cancellation_keys.contains(&request.idempotency_key)
-                || request.session_public_key.is_some()
+        if key_used(&self.state, &request.idempotency_key)
+            || self.state.runtime_launches.values().any(|record| {
+                request.session_public_key.is_some()
                     && record.request.session_public_key == request.session_public_key
-        }) || self.state.receipts.contains_key(&request.idempotency_key)
+            })
+            || self.state.receipts.contains_key(&request.idempotency_key)
             || super::publication::publication_key_used(&self.state, &request.idempotency_key)
             || self
                 .state
@@ -858,6 +878,8 @@ impl RuntimeController {
                 effects_started: false,
                 cancellation_keys: BTreeSet::new(),
                 cancellation_observation: None,
+                effect_attempt: 1,
+                retry_receipts: BTreeMap::new(),
             },
         );
         // A failed replacement can have committed. The existing store prevents
@@ -910,6 +932,156 @@ impl RuntimeController {
         Ok(receipt)
     }
 
+    /// Retry is explicit, scoped and metadata-only. It never allocates another
+    /// environment or changes the original creation request used for replay.
+    pub fn retry_runtime_launch(
+        &mut self,
+        runtime: &Id,
+        project: &Id,
+        operation: &Id,
+        request_key: Id,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        self.runtime_launch_status(runtime, project, operation, request_key.clone())?;
+        self.retry_native_runtime_launch(runtime, project, operation, request_key, now_ms)
+    }
+
+    pub fn retry_native_runtime_launch(
+        &mut self,
+        runtime: &Id,
+        project: &Id,
+        operation: &Id,
+        request_key: Id,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        use RuntimeLaunchReason::*;
+        self.native_runtime_launch_status(runtime, project, operation, request_key.clone())?;
+        let record = &self.state.runtime_launches[operation];
+        if let Some(receipt) = record.retry_receipts.get(&request_key) {
+            return Ok(receipt.clone());
+        }
+        if !record.can_retry() {
+            return Err(OperationConflict);
+        }
+        if now_ms < record.admitted_at_ms || now_ms >= record.deadline_ms {
+            return Err(RuntimeUnavailable);
+        }
+        self.validate_launch_request_key(&request_key)?;
+
+        let mut publication = record.publication_id.clone();
+        let mut revision = record.receipt.definition_revision;
+        if !record.reserves() {
+            // Proven no-effect failures have released their quota and applied
+            // inputs. Re-admit atomically; only latest-based creation may follow
+            // the new latest definition. An explicit private selection stays exact.
+            if record.request.publication_id.is_none() {
+                let latest = self
+                    .state
+                    .projects
+                    .get(project)
+                    .ok_or(ProjectUnregistered)?;
+                publication = latest.publication_id.clone();
+                revision = latest.revision;
+            }
+            let definition = self
+                .load_launch_definition(runtime, project, &publication)
+                .map_err(|_| InputUnavailable)?;
+            let configuration = definition
+                .configuration
+                .into_document()
+                .map_err(|_| InputUnavailable)?;
+            if configuration.network_control_enabled()
+                || configuration.private_engine_access() != "deny"
+                || definition
+                    .live_bindings
+                    .iter()
+                    .any(|binding| !binding.source().starts_with('/'))
+            {
+                return Err(HostDependent);
+            }
+            if record.request.source_ref.is_some() && !configuration.workspace_is_remote() {
+                return Err(OperationConflict);
+            }
+            check_admission_quota(&self.state, project, definition.project_quota)?;
+            if self
+                .state
+                .runtime_launches
+                .values()
+                .filter(|record| record.reserves())
+                .count()
+                >= MAX_QUEUE
+            {
+                return Err(QuotaExceeded);
+            }
+        }
+
+        let mut next = self.state.clone();
+        let retried = next
+            .runtime_launches
+            .get_mut(operation)
+            .expect("selected launch");
+        retried.receipt.attempt += 1;
+        if !record.reserves() {
+            retried.effect_attempt = retried.receipt.attempt;
+            retried.effects_started = false;
+            retried.checkpoint = None;
+            retried.receipt.session_endpoint = None;
+        }
+        retried.publication_id = publication.clone();
+        retried.receipt.definition_revision = revision;
+        retried.receipt.stage = retried
+            .checkpoint
+            .as_ref()
+            .map_or(RuntimeLaunchStage::Admitted, |checkpoint| checkpoint.stage);
+        retried.receipt.disposition = if matches!(
+            retried.receipt.stage,
+            RuntimeLaunchStage::ResourcesReady | RuntimeLaunchStage::ServicesReady
+        ) {
+            RuntimeLaunchDisposition::Retained
+        } else {
+            RuntimeLaunchDisposition::Reserved
+        };
+        retried.receipt.reason = None;
+        retried.receipt.retryable = false;
+        let mut receipt = retried.receipt.clone();
+        receipt.operation = RuntimeLaunchOperation::RetryRuntimeEnvironment;
+        receipt.idempotency_key = request_key.clone();
+        retried.retry_receipts.insert(request_key, receipt.clone());
+        retain_publication_in_state(
+            &mut next,
+            runtime,
+            project,
+            &publication,
+            AppliedDefinitionOwner::Operation(operation.clone()),
+        )
+        .map_err(|_| InputUnavailable)?;
+        // Keep the original total deadline. An interrupted save is reconciled
+        // through the existing store; it cannot allocate a fourth attempt.
+        self.store.save(&next).map_err(|_| RuntimeUnavailable)?;
+        self.state = next;
+        Ok(receipt)
+    }
+
+    fn validate_launch_request_key(&self, key: &Id) -> Result<(), RuntimeLaunchReason> {
+        if key_used(&self.state, key)
+            || super::publication::publication_key_used(&self.state, key)
+            || self.state.receipts.contains_key(key)
+            || self.state.fresh_receipts.contains_key(key)
+            || self.state.fresh_creations.contains_key(key)
+            || self
+                .state
+                .pending
+                .as_ref()
+                .is_some_and(|pending| &pending.request.idempotency_key == key)
+        {
+            return Err(RuntimeLaunchReason::OperationConflict);
+        }
+        if !self.state.has_capacity_for_receipt(key) {
+            return Err(RuntimeLaunchReason::QuotaExceeded);
+        }
+        Ok(())
+    }
+
     /// Public cancellation has the same scope as public observation. The
     /// private owner entry point additionally supports creations without Hub.
     pub fn cancel_runtime_launch(
@@ -939,22 +1111,7 @@ impl RuntimeController {
         if record.cancellation_keys.contains(&request_key) {
             return Ok(record.cancellation_receipt(request_key));
         }
-        if key_used(&self.state, &request_key)
-            || super::publication::publication_key_used(&self.state, &request_key)
-            || self.state.receipts.contains_key(&request_key)
-            || self.state.fresh_receipts.contains_key(&request_key)
-            || self.state.fresh_creations.contains_key(&request_key)
-            || self
-                .state
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.request.idempotency_key == request_key)
-        {
-            return Err(OperationConflict);
-        }
-        if !self.state.has_capacity_for_receipt(&request_key) {
-            return Err(QuotaExceeded);
-        }
+        self.validate_launch_request_key(&request_key)?;
         let mut next = self.state.clone();
         let cancelled = next
             .runtime_launches
@@ -1131,6 +1288,7 @@ impl RuntimeController {
         failed.receipt.stage = stage;
         failed.receipt.disposition = disposition;
         failed.receipt.reason = Some(reason);
+        failed.receipt.retryable = failed.can_retry();
         let receipt = failed.receipt.clone();
         let collecting = if no_effect {
             super::publication::release_absent_launch_publication(
@@ -1155,6 +1313,17 @@ impl RuntimeController {
 }
 
 impl RuntimeLaunchRecord {
+    fn can_retry(&self) -> bool {
+        self.receipt.attempt < 3
+            && !self.receipt.cancellation_requested
+            && matches!(
+                self.receipt.stage,
+                RuntimeLaunchStage::FailedNoEffect
+                    | RuntimeLaunchStage::FailedRetained
+                    | RuntimeLaunchStage::Uncertain
+            )
+    }
+
     fn cancellation_receipt(&self, key: Id) -> RuntimeLaunchReceipt {
         let mut receipt = self.receipt.clone();
         receipt.operation = RuntimeLaunchOperation::CancelRuntimeEnvironment;
@@ -1180,10 +1349,16 @@ impl RuntimeLaunchRecord {
 }
 
 impl RuntimeLaunchExecution {
+    /// The provider identity stays with retained work, while receipt.attempt
+    /// counts explicit retries. This prevents replaying completed setup writes.
+    pub fn effect_attempt(&self) -> u8 {
+        self.effect_attempt
+    }
+
     pub fn effect_id(&self, step: &str) -> Result<Id, HostControlError> {
         Id::new(format!(
             "{}{step}",
-            effect_prefix(&self.receipt.operation_id, self.receipt.attempt)
+            effect_prefix(&self.receipt.operation_id, self.effect_attempt)
         ))
     }
 }
@@ -1206,7 +1381,7 @@ pub(super) fn owns_journal_tail(state: &DurableControllerState, event: &JournalE
         return false;
     }
     state.runtime_launches.values().any(|record| {
-        let prefix = effect_prefix(&record.receipt.operation_id, record.receipt.attempt);
+        let prefix = effect_prefix(&record.receipt.operation_id, record.effect_attempt);
         record.effects_started
             && event_operation(event).as_str().starts_with(&prefix)
             && match event {
@@ -1227,7 +1402,9 @@ pub(super) fn owns_journal_tail(state: &DurableControllerState, event: &JournalE
 
 pub(super) fn key_used(state: &DurableControllerState, key: &Id) -> bool {
     state.runtime_launches.values().any(|record| {
-        &record.request.idempotency_key == key || record.cancellation_keys.contains(key)
+        &record.request.idempotency_key == key
+            || record.cancellation_keys.contains(key)
+            || record.retry_receipts.contains_key(key)
     })
 }
 
@@ -1303,7 +1480,9 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             || receipt.runtime_id != record.request.runtime_id
             || receipt.project_id != record.request.project_id
             || receipt.idempotency_key != record.request.idempotency_key
-            || receipt.definition_revision != record.request.definition_revision
+            || receipt.definition_revision < record.request.definition_revision
+            || (record.effect_attempt == 1
+                && receipt.definition_revision != record.request.definition_revision)
             || receipt.contract_version != VERSION
             || record.deadline_ms.checked_sub(record.admitted_at_ms) != Some(OPERATION_TIMEOUT_MS)
             || derive_environment_id(
@@ -1334,8 +1513,9 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             })
             || !valid_progress(record)
             || receipt.operation != RuntimeLaunchOperation::CreateRuntimeEnvironment
-            || receipt.attempt != 1
-            || receipt.retryable
+            || !(1..=receipt.attempt).contains(&record.effect_attempt)
+            || record.retry_receipts.len() != usize::from(receipt.attempt.saturating_sub(1))
+            || (receipt.retryable && !record.can_retry())
         {
             return Err(invalid());
         }
@@ -1356,7 +1536,40 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
         {
             return Err(invalid());
         }
-        for key in &record.cancellation_keys {
+        let mut retry_attempts = BTreeSet::new();
+        for (key, prior) in &record.retry_receipts {
+            if prior
+                .validate_for_session(record.request.session_public_key.is_some())
+                .is_err()
+                || prior.operation != RuntimeLaunchOperation::RetryRuntimeEnvironment
+                || &prior.idempotency_key != key
+                || prior.operation_id != *operation
+                || prior.environment_id != receipt.environment_id
+                || prior.project_id != receipt.project_id
+                || prior.runtime_id != receipt.runtime_id
+                || !(2..=receipt.attempt).contains(&prior.attempt)
+                || !retry_attempts.insert(prior.attempt)
+                || prior.definition_revision < record.request.definition_revision
+                || prior.definition_revision > receipt.definition_revision
+                || prior.cancellation_requested
+                || prior.reason.is_some()
+                || prior.retryable
+                || !matches!(
+                    prior.stage,
+                    RuntimeLaunchStage::Admitted
+                        | RuntimeLaunchStage::InputsReady
+                        | RuntimeLaunchStage::ResourcesReady
+                        | RuntimeLaunchStage::ServicesReady
+                )
+            {
+                return Err(invalid());
+            }
+        }
+        for key in record
+            .cancellation_keys
+            .iter()
+            .chain(record.retry_receipts.keys())
+        {
             Id::new(key.as_str()).map_err(|_| invalid())?;
             if !keys.insert(key)
                 || state.receipts.contains_key(key)

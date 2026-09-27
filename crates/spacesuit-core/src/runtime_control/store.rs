@@ -449,7 +449,7 @@ impl DurableControllerState {
             .saturating_add(
                 self.runtime_launches
                     .values()
-                    .map(|record| record.cancellation_keys.len())
+                    .map(|record| record.cancellation_keys.len() + record.retry_receipts.len())
                     .sum::<usize>(),
             )
             // Private administration cannot consume an admitted mutation's

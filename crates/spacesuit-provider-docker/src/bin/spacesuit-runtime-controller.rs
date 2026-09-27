@@ -265,6 +265,21 @@ fn admin_response(
                 Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
             }
         }
+        DockerControllerAdminRequest::RetryRuntimeLaunch { request } => {
+            let now_ms = match u64::try_from(jiff::Timestamp::now().as_millisecond()) {
+                Ok(now) => now,
+                Err(_) => {
+                    return DockerControllerAdminResponse::RuntimeLaunchFailed {
+                        reason:
+                            spacesuit_core::runtime_control::RuntimeLaunchReason::RuntimeUnavailable,
+                    };
+                }
+            };
+            match service.retry_native_runtime_launch(&request, now_ms) {
+                Ok(receipt) => DockerControllerAdminResponse::RuntimeLaunch { receipt },
+                Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
+            }
+        }
         DockerControllerAdminRequest::ProjectStatus(request) => {
             match service.project_status(&request) {
                 Ok(status) => DockerControllerAdminResponse::ProjectStatus(status),

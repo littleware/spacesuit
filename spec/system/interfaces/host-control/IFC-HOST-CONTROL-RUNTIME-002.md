@@ -114,11 +114,11 @@ selects the exact committed, same-project definition/revision, including a
 Selection never changes the latest pointer. Both paths share durable admission,
 quotas, execution and recovery. The nested request retains the 16 KiB bound.
 Private `kind: runtime-launch-status` carries the existing observe-operation
-request and returns metadata only. Private `kind: cancel-runtime-launch`
-carries the existing cancel-runtime-environment request for the same exact
-creation, including native creations without a Hub session. A status envelope
-cannot carry a cancellation, and a cancellation cannot grant public access to
-a private operation. These requests reply with `kind: runtime-launch` and
+request and returns metadata only. Private `kind: cancel-runtime-launch` and
+`kind: retry-runtime-launch` carry the corresponding cancel/retry-runtime-environment
+request for the same exact creation, including native creations without a Hub
+session. Each envelope accepts only its corresponding operation; retry and
+cancellation cannot grant public access to a private operation. These requests reply with `kind: runtime-launch` and
 `receipt`, or `kind: runtime-launch-failed` and the safe `reason`. Private
 receipts use the same progress fields; ServicesReady/Completed require a session
 endpoint only when the admitted request selected a Hub key. Native readiness
@@ -129,6 +129,14 @@ client attachment prepares them, and recovery preserves this distinction.
 Public creation still requires a Hub key and cannot name a publication. Public
 observation cannot expose a native operation with no Hub session. None of these
 private request/response envelopes belong to the public control unions.
+
+Retry acknowledgements are immutable and reuse the original creation/environment
+identity. A retry does not reset the total deadline or the maximum of three
+attempts. Retained work keeps its applied publication, provider effect identities
+and completed journal steps. A proven no-effect retry reclaims quota and, for a
+latest-based creation, selects the latest published definition. An explicit private
+publication remains exact; if its released inputs were collected, retry reports
+input-unavailable rather than substituting the registered definition.
 
 Credentials are separately provisioned with project/environment and consumer
 scope. Definition objects contain references only. Default auto-update cannot

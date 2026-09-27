@@ -1546,6 +1546,7 @@ struct DockerRuntimeBackendState {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerRuntimeLaunchCheckpoint {
     operation_id: Id,
+    // Provider identities stay with retained work across explicit retries.
     attempt: u8,
     project_id: Id,
     environment_id: Id,
@@ -1577,7 +1578,7 @@ impl DockerRuntimeLaunchCheckpoint {
     ) -> Self {
         Self {
             operation_id: execution.receipt.operation_id.clone(),
-            attempt: execution.receipt.attempt,
+            attempt: execution.effect_attempt(),
             project_id: execution.request.project_id.clone(),
             environment_id: execution.receipt.environment_id.clone(),
             environment_instance_id: execution.environment_instance_id.clone(),
@@ -1704,7 +1705,7 @@ impl DockerRuntimeLaunchCheckpoint {
         self.validate(target)
             .map_err(|_| RuntimeLaunchReason::OwnershipMismatch)?;
         if self.operation_id != execution.receipt.operation_id
-            || self.attempt != execution.receipt.attempt
+            || self.attempt != execution.effect_attempt()
             || self.project_id != execution.request.project_id
             || self.environment_id != execution.receipt.environment_id
             || self.environment_instance_id != execution.environment_instance_id
@@ -3185,6 +3186,30 @@ impl DockerRuntimeControllerService {
         )
     }
 
+    pub fn retry_native_runtime_launch(
+        &mut self,
+        request: &RuntimeOperationRequest,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        request.validate()?;
+        if request.operation
+            != spacesuit_core::runtime_control::RuntimeOperationKind::RetryRuntimeEnvironment
+        {
+            return Err(RuntimeLaunchReason::OperationConflict);
+        }
+        self.backend
+            .store
+            .ensure_writable()
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.controller.retry_native_runtime_launch(
+            &request.runtime_id,
+            &request.project_id,
+            &request.operation_id,
+            request.idempotency_key.clone(),
+            now_ms,
+        )
+    }
+
     /// Reconcile the backend-first write before dispatching an immutable job.
     /// No Docker calls or input payload reads run on this owner path.
     pub fn next_runtime_launch_execution(
@@ -3218,6 +3243,7 @@ impl DockerRuntimeControllerService {
                 .launches
                 .get(&execution.receipt.operation_id)
                 && checkpoint.readiness.is_some()
+                && (checkpoint.attempt == execution.receipt.attempt || checkpoint.completed)
             {
                 self.backend
                     .store
@@ -3227,7 +3253,7 @@ impl DockerRuntimeControllerService {
                 let result = if checkpoint.completed {
                     self.controller.checkpoint_runtime_launch(
                         &execution.receipt.operation_id,
-                        checkpoint.attempt,
+                        execution.receipt.attempt,
                         checkpoint.core_checkpoint()?,
                         now_ms,
                     )
@@ -3237,7 +3263,7 @@ impl DockerRuntimeControllerService {
                     // materialization or service startup to recover metadata.
                     self.complete_runtime_launch(
                         &execution.receipt.operation_id,
-                        checkpoint.attempt,
+                        execution.receipt.attempt,
                         now_ms,
                     )
                 };
@@ -3298,7 +3324,7 @@ impl DockerRuntimeControllerService {
             checkpoint.validate_for(&execution, &self.backend.state.target)?;
             self.controller.checkpoint_runtime_launch(
                 operation,
-                checkpoint.attempt,
+                execution.receipt.attempt,
                 checkpoint.core_checkpoint()?,
                 now_ms,
             )?;
@@ -3326,7 +3352,7 @@ impl DockerRuntimeControllerService {
         let core = checkpoint.core_checkpoint()?;
         self.controller.validate_runtime_launch_checkpoint(
             operation,
-            checkpoint.attempt,
+            execution.receipt.attempt,
             &core,
             now_ms,
         )?;
@@ -3348,8 +3374,12 @@ impl DockerRuntimeControllerService {
                 .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
             self.backend.state = next;
         }
-        self.controller
-            .checkpoint_runtime_launch(operation, checkpoint.attempt, core, now_ms)
+        self.controller.checkpoint_runtime_launch(
+            operation,
+            execution.receipt.attempt,
+            core,
+            now_ms,
+        )
     }
 
     pub fn project_status(
@@ -3837,6 +3867,16 @@ impl DockerRuntimeControllerService {
                         request.idempotency_key,
                     )
                 }
+                RuntimeOperationKind::RetryRuntimeEnvironment => {
+                    self.backend.store.ensure_writable()?;
+                    self.controller.retry_runtime_launch(
+                        &request.runtime_id,
+                        &request.project_id,
+                        &request.operation_id,
+                        request.idempotency_key,
+                        now_ms,
+                    )
+                }
             },
             request => return self.controller.handle_remote(request, &mut self.backend),
         };
@@ -4217,6 +4257,9 @@ pub enum DockerControllerAdminRequest {
         request: RuntimeOperationRequest,
     },
     CancelRuntimeLaunch {
+        request: RuntimeOperationRequest,
+    },
+    RetryRuntimeLaunch {
         request: RuntimeOperationRequest,
     },
     RegisterFreshHost {
