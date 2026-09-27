@@ -9,6 +9,8 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"SPCTX01\0";
+// An older helper must reject inspection input rather than apply it.
+const INSPECT_MAGIC: &[u8; 8] = b"SPCTXR1\0";
 const MAX_FILES: usize = 64;
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
@@ -59,14 +61,25 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
-    let workspace = env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .ok_or_else(invalid)?;
+    let mut args = env::args_os().skip(1);
+    let first = args.next().ok_or_else(invalid)?;
+    let inspect_only = first == "--inspect";
+    let workspace = PathBuf::from(if inspect_only {
+        args.next().ok_or_else(invalid)?
+    } else {
+        first
+    });
+    if args.next().is_some() {
+        return Err(invalid());
+    }
     let workspace = fs::canonicalize(workspace)?;
     require_directory(&workspace)?;
     let git_dir = discover_git_dir(&workspace)?;
     let info = git_dir.join("info");
+    if inspect_only {
+        let input = read_input(io::stdin().lock(), INSPECT_MAGIC)?;
+        return inspect(&workspace, &info, &input);
+    }
     if info.exists() {
         require_directory(&info)?;
     } else {
@@ -74,8 +87,68 @@ fn run() -> io::Result<()> {
         fs::set_permissions(&info, fs::Permissions::from_mode(0o700))?;
     }
     let _lock = acquire_lock(&info)?;
-    let input = read_input(io::stdin().lock())?;
+    let input = read_input(io::stdin().lock(), MAGIC)?;
     apply(&workspace, &info, input)
+}
+
+/// Observe the existing transaction state and its exact outputs without a lock,
+/// staging file, Git index update or republishing generated content.
+fn inspect(workspace: &Path, info: &Path, input: &[InputFile]) -> io::Result<()> {
+    if !info.exists() {
+        reject_link(info)?;
+        return if input.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid())
+        };
+    }
+    require_directory(info)?;
+    let lock = info.join(LOCK_NAME);
+    reject_link(&lock)?;
+    if lock.exists() {
+        return Err(io::Error::new(io::ErrorKind::WouldBlock, "busy"));
+    }
+    let state_path = info.join(STATE_NAME);
+    if !state_path.exists() {
+        reject_link(&state_path)?;
+        return if input.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid())
+        };
+    }
+    let bytes = read_bounded_or_empty(&state_path, 64 * 1024)?;
+    let state = parse_state(std::str::from_utf8(&bytes).map_err(|_| invalid())?)?;
+    if input.len() != state.files.len() {
+        return Err(invalid());
+    }
+    validate_old_targets(workspace, &state)?;
+    let mut keys = BTreeSet::new();
+    for (selected, recorded) in input.iter().zip(&state.files) {
+        if !keys.insert(&selected.key)
+            || selected.key != recorded.key
+            || git_hash_bytes(workspace, &selected.content)? != recorded.content_hash
+            || fs::symlink_metadata(workspace.join(&recorded.target))?
+                .permissions()
+                .mode()
+                & 0o777
+                != 0o600
+        {
+            return Err(invalid());
+        }
+    }
+    let agents = read_bounded_or_empty(&workspace.join("AGENTS.md"), MAX_AGENTS_BYTES)?;
+    if !agents.starts_with(&reference_prefix(&state.files))
+        || (state.agents_tracked && !git_path_is_skip_worktree(workspace, "AGENTS.md")?)
+    {
+        return Err(invalid());
+    }
+    let exclude = read_bounded_or_empty(&info.join("exclude"), 1024 * 1024)?;
+    find_once(&exclude, &append_exclude_block(Vec::new(), &state))?;
+    for file in &state.files {
+        println!("{}\t{}\t{}", file.key, file.target, file.content_hash);
+    }
+    Ok(())
 }
 
 fn apply(workspace: &Path, info: &Path, input: Vec<InputFile>) -> io::Result<()> {
@@ -297,10 +370,10 @@ fn acquire_lock(info: &Path) -> io::Result<LockGuard> {
     Err(io::Error::new(io::ErrorKind::WouldBlock, "busy"))
 }
 
-fn read_input(mut reader: impl Read) -> io::Result<Vec<InputFile>> {
+fn read_input(mut reader: impl Read, expected_magic: &[u8; 8]) -> io::Result<Vec<InputFile>> {
     let mut magic = [0_u8; 8];
     reader.read_exact(&mut magic)?;
-    if &magic != MAGIC {
+    if &magic != expected_magic {
         return Err(invalid());
     }
     let count = read_u32(&mut reader)? as usize;
@@ -766,4 +839,93 @@ fn field(line: Option<&str>, name: &str) -> io::Result<String> {
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid context state")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    // TC-INT-HOST-CONTROL-001 I03: inspection cannot become another write when
+    // the prior provider result was lost or the user subsequently edited files.
+    #[test]
+    fn inspection_preserves_outputs_and_rejects_incomplete_or_changed_state() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = env::temp_dir().join(format!(
+            "spacesuit-context-inspect-{}",
+            random_hex(16).unwrap()
+        ));
+        fs::create_dir(&root).unwrap();
+        let fixture = Fixture(root);
+        let workspace = &fixture.0;
+        git(workspace, &["init", "--quiet"], None).unwrap();
+        fs::write(workspace.join("AGENTS.md"), b"Authored instructions\n").unwrap();
+        git(workspace, &["add", "AGENTS.md"], None).unwrap();
+        let info = workspace.join(".git/info");
+        let input = || {
+            vec![InputFile {
+                key: "a".repeat(64),
+                preferred_name: "context.md".into(),
+                content: b"Selected context\n".to_vec(),
+            }]
+        };
+        let absent = info.join("not-created");
+        assert!(inspect(workspace, &absent, &[]).is_ok());
+        assert!(!absent.exists());
+        assert!(inspect(workspace, &info, &input()).is_err());
+        apply(workspace, &info, input()).unwrap();
+        let state_path = info.join(STATE_NAME);
+        let state = parse_state(&fs::read_to_string(&state_path).unwrap()).unwrap();
+        let target = workspace.join(&state.files[0].target);
+        let agents_path = workspace.join("AGENTS.md");
+        let mut authored = fs::read(&agents_path).unwrap();
+        authored.extend_from_slice(b"Later authored edit\n");
+        fs::write(&agents_path, &authored).unwrap();
+        let paths = [&state_path, &target, &agents_path, &info.join("exclude")];
+        let snapshot = || {
+            paths
+                .iter()
+                .map(|path| (fs::read(path).unwrap(), fs::metadata(path).unwrap().ino()))
+                .collect::<Vec<_>>()
+        };
+        let before = snapshot();
+        inspect(workspace, &info, &input()).unwrap();
+        assert_eq!(snapshot(), before);
+        let mut changed = input();
+        changed[0].content = b"Different publication".to_vec();
+        assert!(inspect(workspace, &info, &changed).is_err());
+        assert_eq!(snapshot(), before);
+
+        fs::write(&target, b"User edit").unwrap();
+        let edited = snapshot();
+        assert!(inspect(workspace, &info, &input()).is_err());
+        assert_eq!(snapshot(), edited);
+        fs::write(&target, b"Selected context\n").unwrap();
+        let saved_state = info.join("saved-state");
+        fs::rename(&state_path, &saved_state).unwrap();
+        assert!(inspect(workspace, &info, &input()).is_err());
+        assert!(!state_path.exists());
+        fs::write(&state_path, b"").unwrap();
+        assert!(inspect(workspace, &info, &[]).is_err());
+        fs::remove_file(&state_path).unwrap();
+        fs::rename(saved_state, &state_path).unwrap();
+        fs::create_dir(info.join(LOCK_NAME)).unwrap();
+        assert!(inspect(workspace, &info, &input()).is_err());
+        assert!(info.join(LOCK_NAME).exists());
+    }
+
+    #[test]
+    fn inspection_input_cannot_be_accepted_as_publication() {
+        let mut input = INSPECT_MAGIC.to_vec();
+        input.extend_from_slice(&0_u32.to_be_bytes());
+        assert!(read_input(input.as_slice(), INSPECT_MAGIC)
+            .unwrap()
+            .is_empty());
+        assert!(read_input(input.as_slice(), MAGIC).is_err());
+    }
 }

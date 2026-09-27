@@ -772,6 +772,11 @@ pub struct PreparedManagedCodexRequirements {
 
 impl PreparedManagedCodexRequirements {
     #[must_use]
+    pub fn integrity_digest(&self) -> &Digest {
+        &self.integrity_digest
+    }
+
+    #[must_use]
     pub fn content_len(&self) -> usize {
         self.content.len()
     }

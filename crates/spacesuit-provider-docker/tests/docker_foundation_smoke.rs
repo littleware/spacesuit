@@ -2847,17 +2847,19 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
 
     // Save an effect intent but lose its result and terminal record, as if
     // the Controller exited immediately after the provider completed the work.
-    struct LostEffectResult<'a>(&'a mut Journal);
+    struct LostEffectResult<'a>(&'a mut Journal, &'static str);
     impl OperationJournal for LostEffectResult<'_> {
         fn records(&self) -> &[JournalRecord] {
             self.0.records()
         }
         fn append(&mut self, timestamp: &str, event: JournalEvent) -> Result<(), HostControlError> {
-            if matches!(event, JournalEvent::Intent { .. }) {
-                self.0.append(timestamp, event).map(|_| ())
-            } else {
-                Err(HostControlError::backend_failure(false))
+            if let JournalEvent::ProviderObserved { operation_id, .. }
+            | JournalEvent::Terminal { operation_id, .. } = &event
+                && operation_id.as_str().ends_with(self.1)
+            {
+                return Err(HostControlError::backend_failure(false));
             }
+            self.0.append(timestamp, event).map(|_| ())
         }
     }
 
@@ -2907,9 +2909,13 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     cleanup.track(&resources);
     let source = temporary.join("launch-canary.txt");
     fs::write(&source, b"initial-launch-input").unwrap();
+    let context_source = temporary.join("launch-context.md");
+    fs::write(&context_source, b"Selected project context\n").unwrap();
     let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
         "schema_version": "1", "project": {"name": "service-recovery"},
         "workspace": {"mode": "local-only"},
+        "spacesuit_context": {"injection":{"files":["launch-context.md"]}},
+        "agents": {"codex":{"commit_attribution":"Fixture Author <fixture@example.test>"}},
         "seed": {"files": [{"source": "launch-canary.txt", "target": "/workspace/launch-canary.txt", "permissions": "0644"}]}
     })).unwrap()).unwrap();
     let capture = || {
@@ -2930,13 +2936,17 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     };
     let initial_inputs = capture();
     let retry_inputs = capture();
+    let context_retry_inputs = capture();
+    let policy_retry_inputs = capture();
+    let policy_uncertain_inputs = capture();
     let uncertain_inputs = capture();
     let recovery_inputs = capture();
     fs::remove_file(source).unwrap();
+    fs::remove_file(context_source).unwrap();
     let mut setup_identity = |kind: &str, _sequence| Id::new(format!("service-setup-{kind}"));
     let lost_files_result = provider
         .materialize_launch_inputs(
-            &mut LostEffectResult(&mut journal),
+            &mut LostEffectResult(&mut journal, "materialize-files"),
             &resources,
             &[],
             initial_inputs,
@@ -2958,16 +2968,155 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         ["stat", "-c", "%i", "/workspace/launch-canary.txt"],
     );
     assert_eq!(original_inode.exit_code, Some(0));
-    let initial_files = provider
+    let lost_context_result = provider
         .materialize_launch_inputs(
-            &mut journal,
+            &mut LostEffectResult(&mut journal, "materialize-context"),
             &resources,
             &[],
             retry_inputs,
             &mut setup_identity,
             &mut clock,
         )
+        .unwrap_err();
+    assert_eq!(
+        lost_context_result.code,
+        HostControlError::partial_state().code
+    );
+    let context_inodes = exec(
+        &mut provider,
+        &mut journal,
+        "inspect-written-context",
+        resources.clone(),
+        [
+            "sh",
+            "-c",
+            "stat -c '%i' -- /workspace/AGENTS.md /workspace/.git/info/spacesuit-context.state /workspace/launch-context-*.md",
+        ],
+    );
+    assert_eq!(context_inodes.exit_code, Some(0));
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "edit-authored-context",
+            resources.clone(),
+            [
+                "sh",
+                "-c",
+                "printf 'Later authored instructions\\n' >> /workspace/AGENTS.md"
+            ],
+        )
+        .exit_code,
+        Some(0)
+    );
+    drop(journal);
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let lost_policy_result = provider
+        .materialize_launch_inputs(
+            &mut LostEffectResult(&mut journal, "materialize-policy"),
+            &resources,
+            &[],
+            context_retry_inputs,
+            &mut setup_identity,
+            &mut clock,
+        )
+        .unwrap_err();
+    assert_eq!(
+        lost_policy_result.code,
+        HostControlError::partial_state().code
+    );
+    assert_eq!(exec(
+        &mut provider, &mut journal, "inspect-recovered-context", resources.clone(),
+        ["sh", "-c", "stat -c '%i' -- /workspace/AGENTS.md /workspace/.git/info/spacesuit-context.state /workspace/launch-context-*.md"],
+    ).stdout, context_inodes.stdout);
+    assert!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "read-authored-context",
+            resources.clone(),
+            ["cat", "/workspace/AGENTS.md"],
+        )
+        .stdout
+        .ends_with(b"Later authored instructions\n")
+    );
+    let policy_inode = exec(
+        &mut provider,
+        &mut journal,
+        "inspect-written-policy",
+        resources.clone(),
+        ["stat", "-c", "%i", "/etc/codex/requirements.toml"],
+    );
+    assert_eq!(policy_inode.exit_code, Some(0));
+    drop(journal);
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let policy_command = |script: &str| {
+        let output = Command::new("docker")
+            .args([
+                "--context",
+                target.context(),
+                "exec",
+                "--user",
+                "root",
+                &resources.container_name,
+                "sh",
+                "-ec",
+                script,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "fixture policy command failed");
+        output.stdout
+    };
+    policy_command(
+        "cp /etc/codex/requirements.toml /tmp/wp024-policy-backup; chmod u+w /etc/codex/requirements.toml; printf '\n# later edit\n' >> /etc/codex/requirements.toml; chmod 444 /etc/codex/requirements.toml",
+    );
+    let policy_snapshot = "sha256sum /etc/codex/requirements.toml /var/lib/spacesuit/codex-requirements.sha256; stat -c '%i:%a' /etc/codex/requirements.toml /var/lib/spacesuit/codex-requirements.sha256";
+    let changed_policy = policy_command(policy_snapshot);
+    let pending_journal = fs::read(temporary.join("operations.jsonl")).unwrap();
+    assert_eq!(
+        provider
+            .materialize_launch_inputs(
+                &mut journal,
+                &resources,
+                &[],
+                policy_uncertain_inputs,
+                &mut setup_identity,
+                &mut clock,
+            )
+            .unwrap_err()
+            .code,
+        HostControlError::partial_state().code
+    );
+    assert_eq!(policy_command(policy_snapshot), changed_policy);
+    assert_eq!(
+        fs::read(temporary.join("operations.jsonl")).unwrap(),
+        pending_journal
+    );
+    policy_command(
+        "chmod u+w /etc/codex/requirements.toml; cat /tmp/wp024-policy-backup > /etc/codex/requirements.toml; chmod 444 /etc/codex/requirements.toml; rm /tmp/wp024-policy-backup",
+    );
+    let initial_files = provider
+        .materialize_launch_inputs(
+            &mut journal,
+            &resources,
+            &[],
+            policy_retry_inputs,
+            &mut setup_identity,
+            &mut clock,
+        )
         .unwrap();
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "inspect-recovered-policy",
+            resources.clone(),
+            ["stat", "-c", "%i", "/etc/codex/requirements.toml"],
+        )
+        .stdout,
+        policy_inode.stdout
+    );
     assert_eq!(
         exec(
             &mut provider,
@@ -3024,7 +3173,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
             assert!(prepared.get(), "lifecycle preparation precedes start");
             start_app_server_for_launch(
                 *provider,
-                &mut LostEffectResult(journal),
+                &mut LostEffectResult(journal, "start-app-server-generation-1"),
                 &resources,
                 &runtime_digest,
                 generation,

@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/provider.rs::tests::interrupted_runtime_authentication_inspects_without_republishing
+  - images/base/context-injector.rs::tests::inspection_preserves_outputs_and_rejects_incomplete_or_changed_state
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_preserves_environment_work_and_three_attempt_limit
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_is_atomic_scoped_and_keeps_the_total_deadline
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_readmits_quota_and_preserves_private_selection
@@ -105,8 +107,14 @@ retains the running process. The fixture now also loses the file-write receipt
 after Docker succeeds and proves recovery preserves the file inode. Exact owned
 targets are inspected before settling that step; changed or missing bytes stay
 uncertain without replaying writes. A changed-file fixture preserves both the
-edit and its pending journal. Context, policy and copied-auth outcome recovery
-still require separate reconciliation.
+edit and its pending journal. Context and managed policy use the same boundary:
+inspect the helper's existing state/outputs or the exact policy bytes/modes
+before settling an unfinished write. Context inspection preserves later authored
+instructions and rejects incomplete or changed generated output without writing
+files or the Git index. Copied-auth recovery compares only the selected file;
+different bytes or a failed comparison preserve the pending journal. Once a copy
+has completed, reopening performs no credential comparison or publication.
+These cases do not establish the remaining acquisition/SSH interruption paths.
 
 Service-start recovery also reopens real Controller stores at missing/partial/
 successful provider-observation boundaries. Simulated read-only inspections

@@ -520,20 +520,14 @@ impl DockerFoundationProvider {
                 intent_digest: intent.clone(),
                 payload: (),
             };
-            if !crate::lifecycle::completed_launch_effect(
+            self.materialize_runtime_authentication(
                 journal,
-                &request,
-                &intent,
+                resources,
+                authentication,
+                request,
                 &mut timestamp,
             )
-            .map_err(runtime_launch_effect_error)?
-            {
-                crate::lifecycle::record_launch_effect(journal, request, &mut timestamp, || {
-                    self.seed_codex_authentication(resources, authentication, None)?;
-                    Ok(((), intent))
-                })
-                .map_err(runtime_launch_effect_error)?;
-            }
+            .map_err(runtime_launch_effect_error)?;
         }
         let runtime = crate::inspect_codex_for_launch(self, resources)
             .map_err(runtime_launch_effect_error)?;
@@ -689,6 +683,37 @@ impl DockerFoundationProvider {
         let ready = checkpoint.clone().with_services(readiness);
         ready.validate_for(execution, self.target())?;
         Ok(ready)
+    }
+}
+
+impl DockerFoundationProvider {
+    pub(crate) fn materialize_runtime_authentication(
+        &mut self,
+        journal: &mut impl OperationJournal,
+        resources: &DockerResourceSet,
+        authentication: spacesuit_core::projections::AuthenticationSnapshot,
+        request: ProviderRequest<()>,
+        clock: &mut impl FnMut() -> String,
+    ) -> Result<(), HostControlError> {
+        let receipt = request.intent_digest.clone();
+        if crate::lifecycle::completed_launch_effect(journal, &request, &receipt, clock)? {
+            return Ok(());
+        }
+        let inspected =
+            crate::lifecycle::launch_effect_needs_inspection(journal, &request.operation_id);
+        if inspected
+            && !self
+                .codex_authentication_matches(resources, &authentication)
+                .map_err(|_| HostControlError::partial_state())?
+        {
+            return Err(HostControlError::partial_state());
+        }
+        crate::lifecycle::record_launch_effect(journal, request, clock, || {
+            if !inspected {
+                self.seed_codex_authentication(resources, authentication, None)?;
+            }
+            Ok(((), receipt))
+        })
     }
 }
 

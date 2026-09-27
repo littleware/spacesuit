@@ -285,7 +285,14 @@ Ambiguous projection writes now inspect exact owned target bytes/modes and
 removed paths before settlement. The live lost-receipt fixture recovers without
 replacing the file; later edits remain untouched with visible uncertainty.
 Completed setup still preserves edits without rereading content. Context,
-policy and copied-auth ambiguous effects remain to be qualified.
+policy and copied-auth ambiguous effects now inspect exact output before
+settlement. The context helper's read-only mode validates existing transaction
+state while preserving later authored instructions. Credential-copy recovery
+tests reject changed/unavailable bytes without republishing; completed copies
+skip later comparisons. The live fixture loses context/policy receipts, reopens
+and settles without replacing outputs. Edited policy remains uncertain with its
+bytes and journal untouched. Other resource/service interruptions and
+normal-running input collection remain.
 
 - Depends on: [T003]
 - Impacts:

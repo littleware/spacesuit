@@ -29,6 +29,48 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 context/policy/copied-auth recovery, tested as amendments to `44ad5ed`:
+unfinished writes now inspect their exact output before settling the existing
+effect. Context inspection uses the existing helper's state/parser, never creates
+a lock, and has a distinct input header so an older helper cannot publish instead.
+Policy inspection checks owned bytes and modes. Copied-auth inspection reuses the
+existing stdin-only comparator. Failed inspection leaves the pending journal
+unchanged; completed setup still skips comparison and preserves later edits.
+No service, store, crate or runtime dependency was added.
+
+- Windows `cargo test --locked -p spacesuit-provider-docker --lib --quiet`:
+  223 passed, one existing live test ignored (5.85 s). The added credential
+  recovery test reopens a real journal, checks matching/different/unavailable
+  results, and verifies no publication; completed recovery makes no provider calls.
+- Linux cached builder: `rustc --edition 2024 --test -D warnings
+  images/base/context-injector.rs -o /build/context-injector-tests` followed by
+  `/build/context-injector-tests --quiet`: two passed (0.07 s). Real Git/filesystem
+  checks preserve bytes/inodes and later authored instructions; changed targets,
+  missing/empty transaction state and an existing lock are rejected without writes.
+  Production helper compiled with `rustc --edition 2024 -D warnings -C opt-level=2`;
+  SHA-256 `b158f3f39464155fc1f36e4826b2c253b8ca806944e518247d0663d58d963cc8`.
+- Windows Docker `cargo test --locked -p spacesuit-provider-docker --test
+  docker_foundation_smoke native_docker_runs_one_verified_app_server_through_authenticated_loopback
+  -- --ignored --exact --nocapture --test-threads=1`: passed (76.38 s). Lost
+  file/context/policy receipts recover after journal reopening without inode
+  replacement. A changed policy preserves its content, modes, inodes and pending
+  journal; restoring the expected bytes permits recovery. Existing authenticated
+  connections, process reuse and edited workspace preservation also pass.
+  Image `sha256:6b510842170410db9bfcc753a8cc38c49997a786b7fead1cea8ffbaeabda378f`
+  replaces only the helper in development base
+  `sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`,
+  preserving its user/entrypoint/command. This is component-image qualification,
+  not the final T008 image build. The workload, volumes, network, preparation
+  container, both derived test images and synthetic source/journal/descriptor
+  roots were removed; exact owner queries are empty.
+- Windows core/provider/Radio/CLI all-target/all-feature Clippy passed (48.78 s).
+  Formatting, diff and focused schema/traces/interfaces/code-linkage/tasks/
+  front-door checks passed.
+
+This adds partial I03 evidence; acquisition/SSH interruption, complete Controller/
+Hub launch, retained lifecycle/removal and remaining acceptance stay unverified.
+No installed runtime, real credential or online model was used.
+
 T004 ambiguous projection-write recovery, tested as amendments to `5895e99`:
 after a missing/partial provider receipt, compare the exact owned targets and
 required removals before any write. Matching state settles the original effect
@@ -1306,7 +1348,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion faults and start settlement pass; real lost file-write receipt settles without replacement, later edits remain untouched; no-Hub restart retains process/project. Remaining context/policy/auth/creation/service interruption boundaries remain |
+| I03 | unverified | Journal/checkpoint/completion faults, start settlement and lost file/context/policy/auth recovery pass; changed outputs remain untouched; no-Hub restart retains process/project. Remaining creation/SSH interruption boundaries remain |
 | I04 | unverified | Actual server health/status and public cancellation remain responsive during a held executor intent; live engine-stall verification remains |
 | I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation and successful repaired retry preserve exact resources and edited files across restart/replay; remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |

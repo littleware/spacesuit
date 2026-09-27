@@ -252,7 +252,10 @@ pub(crate) fn completed_launch_effect(
 /// After excluding a completed step, only a recorded no-effect failure permits
 /// replay without inspection. A missing acknowledgement says nothing about the
 /// target bytes, even if the caller recorded a failed/partial terminal result.
-fn launch_effect_needs_inspection(journal: &impl OperationJournal, operation: &Id) -> bool {
+pub(crate) fn launch_effect_needs_inspection(
+    journal: &impl OperationJournal,
+    operation: &Id,
+) -> bool {
     let mut intended = false;
     let mut failed_without_effect = false;
     for record in journal.records() {
@@ -458,16 +461,29 @@ impl DockerFoundationProvider {
         let context = request("materialize-context", journal.records().len())?;
         let context_digest = context.intent_digest.clone();
         if !completed_launch_effect(journal, &context, &context_digest, clock)? {
-            record_launch_effect(journal, context, clock, || {
-                self.publish_context_injection(resources, content.context)?;
-                Ok(((), context_digest))
-            })?;
+            if launch_effect_needs_inspection(journal, &context.operation_id) {
+                self.inspect_context_injection(resources, content.context)
+                    .map_err(|_| HostControlError::partial_state())?;
+                record_launch_effect(journal, context, clock, || Ok(((), context_digest)))?;
+            } else {
+                record_launch_effect(journal, context, clock, || {
+                    self.publish_context_injection(resources, content.context)?;
+                    Ok(((), context_digest))
+                })?;
+            }
         }
         let requirements = request("materialize-policy", journal.records().len())?;
         let requirements_digest = requirements.intent_digest.clone();
         if !completed_launch_effect(journal, &requirements, &requirements_digest, clock)? {
+            let inspected = launch_effect_needs_inspection(journal, &requirements.operation_id);
+            if inspected {
+                self.inspect_codex_managed_requirements(resources, content.requirements.as_ref())
+                    .map_err(|_| HostControlError::partial_state())?;
+            }
             record_launch_effect(journal, requirements, clock, || {
-                self.reconcile_codex_managed_requirements(resources, content.requirements)?;
+                if !inspected {
+                    self.reconcile_codex_managed_requirements(resources, content.requirements)?;
+                }
                 Ok(((), requirements_digest))
             })?;
         }

@@ -198,6 +198,25 @@ valid_digest() {
 }
 
 case "$action" in
+inspect)
+    for parent in /etc /etc/codex /var /var/lib /var/lib/spacesuit; do
+        test ! -L "$parent"
+        if exists "$parent"; then test -d "$parent"; fi
+    done
+    if test "$expected" = -; then
+        ! exists "$state"
+        exit
+    fi
+    valid_digest "$expected"
+    root_regular "$target"
+    root_regular "$state"
+    test "$(stat -c %a -- "$target")" = 444
+    test "$(stat -c %a -- "$state")" = 400
+    test "$(wc -c < "$state")" -le 65
+    test "$(cat -- "$state")" = "$expected"
+    current=$(sha256sum -- "$target")
+    test "${current%% *}" = "$expected"
+    ;;
 present)
     valid_digest "$expected"
     test -d /etc
@@ -3621,6 +3640,23 @@ done
         recorded: &DockerResourceSet,
         files: Vec<ContextInjectionFile>,
     ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+        self.context_injection(recorded, files, false)
+    }
+
+    pub(crate) fn inspect_context_injection(
+        &mut self,
+        recorded: &DockerResourceSet,
+        files: Vec<ContextInjectionFile>,
+    ) -> Result<(), ProviderFailure> {
+        self.context_injection(recorded, files, true).map(|_| ())
+    }
+
+    fn context_injection(
+        &mut self,
+        recorded: &DockerResourceSet,
+        files: Vec<ContextInjectionFile>,
+        inspect_only: bool,
+    ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
         if files.len() > 64
             || files
                 .iter()
@@ -3636,7 +3672,11 @@ done
         }
 
         let mut input = Zeroizing::new(Vec::new());
-        input.extend_from_slice(b"SPCTX01\0");
+        input.extend_from_slice(if inspect_only {
+            b"SPCTXR1\0"
+        } else {
+            b"SPCTX01\0"
+        });
         append_context_u32(&mut input, files.len())?;
         let mut pending = Vec::with_capacity(files.len());
         for file in files {
@@ -3672,7 +3712,7 @@ done
             });
         }
 
-        let arguments = strings([
+        let mut arguments = strings([
             "container",
             "exec",
             "--interactive",
@@ -3682,8 +3722,11 @@ done
             WORKSPACE_PATH,
             resources.container_name.as_str(),
             CONTEXT_INJECTOR_PATH,
-            WORKSPACE_PATH,
         ]);
+        if inspect_only {
+            arguments.push("--inspect".into());
+        }
+        arguments.push(WORKSPACE_PATH.into());
         let secret = SecretBytes::new_zeroizing(input).map_err(|_| provider_contract())?;
         let output = self.successful_docker_with_secret(arguments, secret)?;
         let assigned = parse_context_assignments(&output.stdout, pending.len())?;
@@ -3708,6 +3751,41 @@ done
                 )
             })
             .collect()
+    }
+
+    /// Inspect an interrupted policy publication without changing either file.
+    pub(crate) fn inspect_codex_managed_requirements(
+        &mut self,
+        recorded: &DockerResourceSet,
+        requirements: Option<&PreparedManagedCodexRequirements>,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+        let expected = requirements.map_or("-", |value| &value.integrity_digest().as_str()[7..]);
+        self.successful_docker(
+            strings([
+                "container",
+                "exec",
+                "--user",
+                "0:0",
+                "--workdir",
+                "/",
+                resources.container_name.as_str(),
+                "/bin/sh",
+                "-c",
+                CODEX_MANAGED_REQUIREMENTS_SCRIPT,
+                "spacesuit-codex-requirements-inspect",
+                "inspect",
+                expected,
+                "-",
+                CODEX_MANAGED_REQUIREMENTS_PATH,
+                CODEX_MANAGED_REQUIREMENTS_STATE,
+            ]),
+            false,
+        )?;
+        Ok(())
     }
 
     /// Reconcile the optional root-owned Codex requirements policy before any
@@ -21537,6 +21615,112 @@ mod tests {
                 assert!(!argument.contains(std::str::from_utf8(canary).unwrap()));
                 assert!(!argument.contains(&digest.as_str()[7..]));
                 assert_ne!(argument, "spacesuit-authentication-publisher");
+            }
+        }
+    }
+
+    #[test]
+    // TC-INT-HOST-CONTROL-001 I03: an interrupted copy can settle only from
+    // matching bytes; completed seeding never overwrites a later credential.
+    fn interrupted_runtime_authentication_inspects_without_republishing() {
+        use spacesuit_core::host_control::{HostControlError, Journal, JournalEvent};
+
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-auth-recovery-{}",
+            super::random_suffix().unwrap()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let fixture = Fixture(root);
+        for (name, output, failed, matches) in [
+            ("same", b"same\n".as_slice(), false, true),
+            ("changed", b"different\n".as_slice(), false, false),
+            ("unavailable", b"".as_slice(), true, false),
+        ] {
+            let (resources, volume, session, container, network) = recorded_resources();
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let canary = b"synthetic-auth-recovery";
+            let mut runner = authentication_runner(
+                canary,
+                Arc::clone(&calls),
+                Arc::new(Mutex::new(false)),
+                volume,
+                session,
+                container,
+                network,
+            );
+            runner.comparison_stdout = output.to_vec();
+            if failed {
+                runner.fail_command = Some("spacesuit-authentication-compare");
+            }
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            let request = || ProviderRequest {
+                operation_id: Id::new("runtime-1-seed-authentication").unwrap(),
+                idempotency_key: Id::new("runtime-1-seed-authentication-key").unwrap(),
+                intent_digest: Digest::of_text("retained-auth-and-resources"),
+                payload: (),
+            };
+            let mut clock = || "2026-09-27T00:00:00Z".to_owned();
+            let path = fixture.0.join(format!("{name}.jsonl"));
+            let mut journal = Journal::open(&path).unwrap();
+            journal
+                .append(
+                    clock(),
+                    JournalEvent::Intent {
+                        operation_id: request().operation_id,
+                        idempotency_key: request().idempotency_key,
+                        intent_digest: request().intent_digest,
+                    },
+                )
+                .unwrap();
+            drop(journal);
+            let mut journal = Journal::open(&path).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            let result = provider.materialize_runtime_authentication(
+                &mut journal,
+                &resources,
+                authentication_snapshot(canary),
+                request(),
+                &mut clock,
+            );
+            assert!(calls.lock().unwrap().iter().any(|call| {
+                call.iter()
+                    .any(|arg| arg == "spacesuit-authentication-compare")
+            }));
+            assert!(!calls.lock().unwrap().iter().any(|call| {
+                call.iter()
+                    .any(|arg| arg == "spacesuit-authentication-publisher")
+            }));
+            if matches {
+                result.unwrap();
+                drop(journal);
+                let mut reopened = Journal::open(&path).unwrap();
+                let completed = std::fs::read(&path).unwrap();
+                calls.lock().unwrap().clear();
+                // Reopening after completion must not inspect even if the
+                // active credential has changed since its original seeding.
+                provider
+                    .materialize_runtime_authentication(
+                        &mut reopened,
+                        &resources,
+                        authentication_snapshot(b"later-auth"),
+                        request(),
+                        &mut clock,
+                    )
+                    .unwrap();
+                assert!(calls.lock().unwrap().is_empty());
+                assert_eq!(std::fs::read(&path).unwrap(), completed);
+            } else {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    HostControlError::partial_state().code
+                );
+                assert_eq!(std::fs::read(&path).unwrap(), before);
             }
         }
     }
