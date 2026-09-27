@@ -28,7 +28,7 @@ pub enum CreateRuntimeOperation {
 }
 
 /// Public creation can select only a registered project and typed workspace ref.
-/// Native launch without Radio will use private owner admission, not a fake key.
+/// Native launch without Radio uses private owner admission, not a fake key.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRuntimeRequest {
@@ -41,6 +41,42 @@ pub struct CreateRuntimeRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<WorkspaceRef>,
     pub session_public_key: String,
+}
+
+/// Private owner admission and the immutable executor input. Public callers
+/// must use CreateRuntimeRequest, which cannot choose a retained publication or
+/// omit the Hub key. Both admissions use the same reservation and lifecycle.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeLaunchRequest {
+    pub contract_version: String,
+    pub operation: CreateRuntimeOperation,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub definition_revision: u64,
+    pub idempotency_key: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<WorkspaceRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_public_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_id: Option<Id>,
+}
+
+impl From<CreateRuntimeRequest> for RuntimeLaunchRequest {
+    fn from(request: CreateRuntimeRequest) -> Self {
+        Self {
+            contract_version: request.contract_version,
+            operation: request.operation,
+            runtime_id: request.runtime_id,
+            project_id: request.project_id,
+            definition_revision: request.definition_revision,
+            idempotency_key: request.idempotency_key,
+            source_ref: request.source_ref,
+            session_public_key: Some(request.session_public_key),
+            publication_id: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -174,6 +210,12 @@ fn required_reason<'de, D: serde::Deserializer<'de>>(
 
 impl RuntimeLaunchReceipt {
     pub fn validate(&self) -> Result<(), HostControlError> {
+        self.validate_for_session(true)
+    }
+
+    /// Private clients bind this choice to their admitted request. Public
+    /// receipts always require the Hub endpoint through validate().
+    pub fn validate_for_session(&self, has_session: bool) -> Result<(), HostControlError> {
         use RuntimeLaunchStage::*;
         let invalid = || HostControlError::invalid("runtime launch receipt is invalid");
         for id in [
@@ -200,7 +242,10 @@ impl RuntimeLaunchReceipt {
             || self.disposition != disposition
             || self.reason.is_some() != failed
             || (self.retryable && (!failed || self.attempt == 3 || self.cancellation_requested))
-            || (matches!(self.stage, ServicesReady | Completed) && self.session_endpoint.is_none())
+            || (has_session
+                && matches!(self.stage, ServicesReady | Completed)
+                && self.session_endpoint.is_none())
+            || (!has_session && self.session_endpoint.is_some())
             || (matches!(
                 self.stage,
                 Admitted | InputsReady | ResourcesReady | FailedNoEffect
@@ -221,6 +266,12 @@ impl RuntimeLaunchReceipt {
 
 impl CreateRuntimeRequest {
     pub fn validate(&self) -> Result<(), RuntimeLaunchReason> {
+        RuntimeLaunchRequest::from(self.clone()).validate()
+    }
+}
+
+impl RuntimeLaunchRequest {
+    pub fn validate(&self) -> Result<(), RuntimeLaunchReason> {
         if self.contract_version != VERSION {
             return Err(RuntimeLaunchReason::UnsupportedVersion);
         }
@@ -228,7 +279,14 @@ impl CreateRuntimeRequest {
             Id::new(id.as_str()).map_err(|_| RuntimeLaunchReason::OperationConflict)?;
         }
         if !(1..=9_007_199_254_740_991).contains(&self.definition_revision)
-            || !valid_key(&self.session_public_key)
+            || self
+                .session_public_key
+                .as_deref()
+                .is_some_and(|key| !valid_key(key))
+            || self
+                .publication_id
+                .as_ref()
+                .is_some_and(|id| Id::new(id.as_str()).is_err())
             || self
                 .source_ref
                 .as_ref()
@@ -265,9 +323,9 @@ pub struct RuntimeLaunchCheckpoint {
 }
 
 impl RuntimeLaunchCheckpoint {
-    fn validate(&self) -> Result<(), RuntimeLaunchReason> {
+    fn validate(&self, has_session: bool) -> Result<(), RuntimeLaunchReason> {
         use RuntimeLaunchStage::*;
-        let endpoint_required = matches!(self.stage, ServicesReady | Completed);
+        let endpoint_required = has_session && matches!(self.stage, ServicesReady | Completed);
         if !matches!(
             self.stage,
             InputsReady | ResourcesReady | ServicesReady | Completed
@@ -289,7 +347,7 @@ impl RuntimeLaunchCheckpoint {
 /// request or a store handle. The server dispatches at most one at a time.
 #[derive(Debug)]
 pub struct RuntimeLaunchExecution {
-    pub request: CreateRuntimeRequest,
+    pub request: RuntimeLaunchRequest,
     pub receipt: RuntimeLaunchReceipt,
     pub environment_instance_id: EnvironmentInstanceId,
     pub deadline_ms: u64,
@@ -304,7 +362,7 @@ pub struct RuntimeLaunchExecution {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RuntimeLaunchRecord {
-    pub request: CreateRuntimeRequest,
+    pub request: RuntimeLaunchRequest,
     pub request_digest: Digest,
     pub publication_id: Id,
     pub environment_instance_id: EnvironmentInstanceId,
@@ -523,13 +581,13 @@ impl RuntimeController {
     ) -> Result<(), RuntimeLaunchReason> {
         use RuntimeLaunchReason::*;
         use RuntimeLaunchStage::*;
-        checkpoint.validate()?;
         let record = self
             .state
             .runtime_launches
             .get(operation)
             .filter(|record| record.receipt.attempt == attempt)
             .ok_or(OperationConflict)?;
+        checkpoint.validate(record.request.session_public_key.is_some())?;
         if record.checkpoint.as_ref() == Some(checkpoint) {
             return Ok(());
         }
@@ -550,11 +608,7 @@ impl RuntimeController {
             if now_ms >= record.deadline_ms {
                 return Err(RuntimeUnavailable);
             }
-            let endpoint = checkpoint
-                .session_endpoint
-                .as_ref()
-                .expect("checkpoint validated");
-            if record.receipt.session_endpoint.as_ref() != Some(endpoint)
+            if record.receipt.session_endpoint != checkpoint.session_endpoint
                 || self
                     .state
                     .environments
@@ -562,7 +616,14 @@ impl RuntimeController {
                     .is_none_or(|environment| {
                         environment.project_id != record.request.project_id
                             || !environment.running
-                            || environment.ownership.resource_id != endpoint.container_id
+                            || environment.ownership.owner_id != record.request.project_id
+                            || environment.ownership.creation_nonce != *operation
+                            || checkpoint
+                                .session_endpoint
+                                .as_ref()
+                                .is_some_and(|endpoint| {
+                                    environment.ownership.resource_id != endpoint.container_id
+                                })
                     })
             {
                 return Err(OwnershipMismatch);
@@ -616,6 +677,16 @@ impl RuntimeController {
         request: CreateRuntimeRequest,
         now_ms: u64,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        request.validate()?;
+        self.admit_native_runtime_launch(request.into(), now_ms)
+    }
+
+    /// Private owner entry point, unavailable to the public control transport.
+    pub fn admit_native_runtime_launch(
+        &mut self,
+        request: RuntimeLaunchRequest,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         use RuntimeLaunchReason::*;
         request.validate()?;
         if request.runtime_id != self.state.runtime_id {
@@ -634,12 +705,10 @@ impl RuntimeController {
                 Err(OperationConflict)
             };
         }
-        if self
-            .state
-            .runtime_launches
-            .values()
-            .any(|record| record.request.session_public_key == request.session_public_key)
-            || self.state.receipts.contains_key(&request.idempotency_key)
+        if self.state.runtime_launches.values().any(|record| {
+            request.session_public_key.is_some()
+                && record.request.session_public_key == request.session_public_key
+        }) || self.state.receipts.contains_key(&request.idempotency_key)
             || super::publication::publication_key_used(&self.state, &request.idempotency_key)
             || self
                 .state
@@ -666,15 +735,27 @@ impl RuntimeController {
         {
             return Err(QuotaExceeded);
         }
-        let selected = self
-            .state
-            .projects
-            .get(&request.project_id)
-            .ok_or(ProjectUnregistered)?;
-        if selected.revision != request.definition_revision {
-            return Err(DefinitionConflict);
-        }
-        let publication_id = selected.publication_id.clone();
+        let publication_id = if let Some(publication) = &request.publication_id {
+            super::publication::validate_launch_selection(
+                &self.state,
+                &request.runtime_id,
+                &request.project_id,
+                publication,
+                request.definition_revision,
+            )
+            .map_err(|_| DefinitionConflict)?;
+            publication.clone()
+        } else {
+            let selected = self
+                .state
+                .projects
+                .get(&request.project_id)
+                .ok_or(ProjectUnregistered)?;
+            if selected.revision != request.definition_revision {
+                return Err(DefinitionConflict);
+            }
+            selected.publication_id.clone()
+        };
         let definition = self
             .load_launch_definition(&request.runtime_id, &request.project_id, &publication_id)
             .map_err(|_| InputUnavailable)?;
@@ -761,6 +842,24 @@ impl RuntimeController {
 
     /// Metadata-only observation does not load input objects or retain a receipt.
     pub fn runtime_launch_status(
+        &self,
+        runtime: &Id,
+        project: &Id,
+        operation: &Id,
+        request_key: Id,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        if self
+            .state
+            .runtime_launches
+            .get(operation)
+            .is_none_or(|record| record.request.session_public_key.is_none())
+        {
+            return Err(RuntimeLaunchReason::OwnershipMismatch);
+        }
+        self.native_runtime_launch_status(runtime, project, operation, request_key)
+    }
+
+    pub fn native_runtime_launch_status(
         &self,
         runtime: &Id,
         project: &Id,
@@ -1007,7 +1106,16 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             .as_deref()
                 != Some(receipt.environment_id.as_str())
             || !keys.insert(&record.request.idempotency_key)
-            || !sessions.insert(&record.request.session_public_key)
+            || record
+                .request
+                .session_public_key
+                .as_ref()
+                .is_some_and(|key| !sessions.insert(key))
+            || record
+                .request
+                .publication_id
+                .as_ref()
+                .is_some_and(|id| id != &record.publication_id)
             || !environments.insert(&receipt.environment_id)
             || state.receipts.contains_key(&record.request.idempotency_key)
             || state
@@ -1053,6 +1161,10 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
 fn valid_progress(record: &RuntimeLaunchRecord) -> bool {
     use RuntimeLaunchStage::*;
     let receipt = &record.receipt;
+    let has_session = record.request.session_public_key.is_some();
+    if receipt.validate_for_session(has_session).is_err() {
+        return false;
+    }
     if matches!(receipt.stage, FailedNoEffect | FailedRetained | Uncertain) {
         let retained = record
             .checkpoint
@@ -1079,7 +1191,7 @@ fn valid_progress(record: &RuntimeLaunchRecord) -> bool {
             && match &record.checkpoint {
                 None => receipt.session_endpoint.is_none(),
                 Some(checkpoint) => {
-                    checkpoint.validate().is_ok()
+                    checkpoint.validate(has_session).is_ok()
                         && checkpoint.stage != Completed
                         && checkpoint.session_endpoint == receipt.session_endpoint
                 }
@@ -1097,7 +1209,7 @@ fn valid_progress(record: &RuntimeLaunchRecord) -> bool {
         && match &record.checkpoint {
             None => receipt.stage == Admitted && receipt.session_endpoint.is_none(),
             Some(checkpoint) => {
-                checkpoint.validate().is_ok()
+                checkpoint.validate(has_session).is_ok()
                     && checkpoint.stage == receipt.stage
                     && checkpoint.session_endpoint == receipt.session_endpoint
             }

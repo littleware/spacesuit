@@ -244,9 +244,19 @@ the observed process before new effects. Completed project registration is not
 repeated ahead of a later pending SSH step. Real-store fault cases cover running,
 absent and unready processes; the live service fixture loses its start receipt
 and inspects the surviving process. Other ambiguous effects and the complete
-Controller-owned launch/SSH journey remain unverified.
-The state tests do not establish real provider readiness or runtime launch, and
-no installed rollout follows from them.
+Hub launch/SSH journey remain unverified.
+
+Private native admission now selects a scoped committed publication or latest
+definition without requiring a Hub key. It uses the same queue/executor and
+keeps launch-only selection separate from publication. Public creation still
+requires its key and rejects private authority. No-client readiness retains the
+registered app-server without SSH endpoints/credentials; recovery skips SSH
+until a client is authorized. The real local Docker Controller now launches a
+local-only project from captured inputs after source removal. Authenticated
+project/list confirms the official workspace project; Controller restart and
+admission replay retain the same process, project and edited file. Exact fixture
+cleanup is verified. This establishes that native no-Hub path, not the remaining
+Git/Hub, retry/cancel, removal or migration journeys. No installed rollout follows.
 
 - Depends on: [T003]
 - Impacts:

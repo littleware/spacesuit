@@ -32,7 +32,8 @@ use spacesuit_core::{
         RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
         RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
         RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchExecution,
-        RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchStage, UnregisterProjectRequest,
+        RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest, RuntimeLaunchStage,
+        RuntimeOperationRequest, UnregisterProjectRequest,
     },
     workspace::WorkspacePlan,
 };
@@ -184,10 +185,6 @@ impl DockerFoundationProvider {
         .with_unrestricted_network()
         .with_projections(mounts, environment_values)
         .map_err(|_| InputUnavailable)?
-        .with_private_control_ingress(
-            PrivateControlIngress::radio_hub_ssh().map_err(|_| InputUnavailable)?,
-        )
-        .map_err(|_| InputUnavailable)?
         .with_runtime_security(
             crate::configured_runtime_security(&configuration, self.target())
                 .map_err(|_| HostDependent)?,
@@ -195,6 +192,13 @@ impl DockerFoundationProvider {
         .map_err(|_| HostDependent)?
         .with_gpus(crate::configured_gpus(&configuration).map_err(|_| HostDependent)?)
         .map_err(|_| HostDependent)?;
+        if execution.request.session_public_key.is_some() {
+            request = request
+                .with_private_control_ingress(
+                    PrivateControlIngress::radio_hub_ssh().map_err(|_| InputUnavailable)?,
+                )
+                .map_err(|_| InputUnavailable)?;
+        }
         if let Some(resources) = environment.resources() {
             request = request
                 .with_runtime_resources(resources.clone())
@@ -417,8 +421,8 @@ impl DockerFoundationProvider {
     }
 
     /// Finish a newly realized workspace using the shared native service steps.
-    /// Readiness is returned only after the app-server project and restricted
-    /// Hub SSH route exist. The owner must persist this result before enrollment.
+    /// Readiness requires the registered app-server project and, when selected,
+    /// the restricted Hub SSH route. The owner persists it before enrollment.
     pub fn realize_runtime_services(
         &mut self,
         execution: &RuntimeLaunchExecution,
@@ -569,6 +573,14 @@ impl DockerFoundationProvider {
             )
             .map_err(runtime_launch_effect_error)?;
         }
+        if execution.request.session_public_key.is_none() {
+            let ready = checkpoint.clone().with_services(
+                DockerEnvironmentReadinessRegistration::for_runtime(&process, None, None)
+                    .map_err(runtime_launch_effect_error)?,
+            );
+            ready.validate_for(execution, self.target())?;
+            return Ok(ready);
+        }
         let ssh_intent = Digest::of_json(&serde_json::json!({
             "resources": resources, "sessionKey": execution.request.session_public_key,
         }))
@@ -590,7 +602,11 @@ impl DockerFoundationProvider {
                 let ssh = self.start_runtime_ssh(
                     resources,
                     &process,
-                    Some((execution.request.session_public_key.as_bytes(), 1)),
+                    execution
+                        .request
+                        .session_public_key
+                        .as_deref()
+                        .map(|key| (key.as_bytes(), 1)),
                 )?;
                 let receipt = Digest::of_json(&serde_json::json!({
                     "intent": ssh_intent, "hostKey": ssh.host_public_key,
@@ -605,8 +621,12 @@ impl DockerFoundationProvider {
         .map_err(runtime_launch_effect_error)?;
         let readiness = DockerEnvironmentReadinessRegistration::for_runtime(
             &process,
-            &ssh,
-            Some(execution.request.session_public_key.as_bytes()),
+            Some(&ssh),
+            execution
+                .request
+                .session_public_key
+                .as_deref()
+                .map(str::as_bytes),
         )
         .map_err(runtime_launch_effect_error)?;
         let ready = checkpoint.clone().with_services(readiness);
@@ -1211,8 +1231,10 @@ pub struct DockerEnvironmentReadinessRegistration {
     pub app_server_instance_id: Id,
     pub app_server_process_generation: u64,
     pub app_server_runtime_digest: Digest,
-    pub ssh_endpoint: DockerDesktopSshEndpoint,
-    pub ssh_host_public_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_endpoint: Option<DockerDesktopSshEndpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_host_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop_authorized_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1242,7 +1264,7 @@ impl DockerEnvironmentReadinessRegistration {
     ) -> Result<Self, HostControlError> {
         Self::for_authorized_clients(
             process,
-            ssh,
+            Some(ssh),
             Some(desktop_authorized_public_key),
             radio_authorized_public_key,
         )
@@ -1250,7 +1272,7 @@ impl DockerEnvironmentReadinessRegistration {
 
     pub fn for_runtime(
         process: &AppServerProcess,
-        ssh: &DockerDesktopSshReady,
+        ssh: Option<&DockerDesktopSshReady>,
         radio_authorized_public_key: Option<&[u8]>,
     ) -> Result<Self, HostControlError> {
         Self::for_authorized_clients(process, ssh, None, radio_authorized_public_key)
@@ -1258,7 +1280,7 @@ impl DockerEnvironmentReadinessRegistration {
 
     fn for_authorized_clients(
         process: &AppServerProcess,
-        ssh: &DockerDesktopSshReady,
+        ssh: Option<&DockerDesktopSshReady>,
         desktop_authorized_public_key: Option<&[u8]>,
         radio_authorized_public_key: Option<&[u8]>,
     ) -> Result<Self, HostControlError> {
@@ -1280,8 +1302,8 @@ impl DockerEnvironmentReadinessRegistration {
             app_server_instance_id: process.app_server_instance_id.clone(),
             app_server_process_generation: process.process_generation,
             app_server_runtime_digest: process.runtime_digest.clone(),
-            ssh_endpoint: ssh.endpoint.clone(),
-            ssh_host_public_key: ssh.host_public_key.clone(),
+            ssh_endpoint: ssh.map(|ssh| ssh.endpoint.clone()),
+            ssh_host_public_key: ssh.map(|ssh| ssh.host_public_key.clone()),
             desktop_authorized_public_key,
             radio_authorized_public_key,
         };
@@ -1295,14 +1317,17 @@ impl DockerEnvironmentReadinessRegistration {
     }
 
     pub fn validate(&self) -> Result<(), HostControlError> {
-        let host_address_is_loopback = self
-            .ssh_endpoint
-            .host_address
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback());
-        let exact_host_key = normalize_ed25519_public_key(self.ssh_host_public_key.as_bytes())
-            .as_deref()
-            == Some(self.ssh_host_public_key.as_str());
+        let endpoint_valid = self.ssh_endpoint.as_ref().is_none_or(|endpoint| {
+            endpoint.host_port != 0
+                && endpoint
+                    .host_address
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|address| address.is_loopback())
+        });
+        let exact_host_key = self
+            .ssh_host_public_key
+            .as_ref()
+            .is_none_or(|key| normalize_ed25519_public_key(key.as_bytes()).as_ref() == Some(key));
         let exact_desktop_key = self
             .desktop_authorized_public_key
             .as_ref()
@@ -1313,8 +1338,11 @@ impl DockerEnvironmentReadinessRegistration {
             normalize_ed25519_public_key(key.as_bytes()).as_deref() == Some(key.as_str())
         });
         if self.app_server_process_generation == 0
-            || self.ssh_endpoint.host_port == 0
-            || !host_address_is_loopback
+            || !endpoint_valid
+            || self.ssh_endpoint.is_some() != self.ssh_host_public_key.is_some()
+            || self.ssh_endpoint.is_some()
+                != (self.desktop_authorized_public_key.is_some()
+                    || self.radio_authorized_public_key.is_some())
             || !exact_host_key
             || !exact_desktop_key
             || !exact_radio_key
@@ -1322,8 +1350,10 @@ impl DockerEnvironmentReadinessRegistration {
                 .radio_authorized_public_key
                 .as_ref()
                 .is_some_and(|key| self.desktop_authorized_public_key.as_ref() == Some(key))
-            || self.desktop_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
-            || self.radio_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
+            || self.ssh_host_public_key.as_ref().is_some_and(|key| {
+                self.desktop_authorized_public_key.as_ref() == Some(key)
+                    || self.radio_authorized_public_key.as_ref() == Some(key)
+            })
         {
             return Err(HostControlError::invalid(
                 "Docker environment readiness registration is invalid",
@@ -1347,7 +1377,12 @@ impl DockerEnvironmentReadinessRegistration {
             None => resources.private_control_ingress.is_none(),
         } && resources.network_name.is_some()
             && resources.network_ownership.is_some();
-        if self.ssh_endpoint.runtime_user != resources.runtime_user || !network_topology_is_valid {
+        if self
+            .ssh_endpoint
+            .as_ref()
+            .is_some_and(|endpoint| endpoint.runtime_user != resources.runtime_user)
+            || !network_topology_is_valid
+        {
             return Err(HostControlError::invalid(
                 "Docker lifecycle readiness does not match the environment network topology",
             ));
@@ -1395,14 +1430,14 @@ impl DockerEnvironmentReadinessRegistration {
         process_generation: u64,
         ssh: &DockerDesktopSshReady,
     ) -> Result<Self, HostControlError> {
-        if ssh.host_public_key != self.ssh_host_public_key {
+        if Some(&ssh.host_public_key) != self.ssh_host_public_key.as_ref() {
             return Err(HostControlError::invalid(
                 "restored Docker SSH host identity changed",
             ));
         }
         let mut restored = self.clone();
         restored.app_server_process_generation = process_generation;
-        restored.ssh_endpoint = ssh.endpoint.clone();
+        restored.ssh_endpoint = Some(ssh.endpoint.clone());
         restored.validate_for_resources(resources)?;
         Ok(restored)
     }
@@ -1534,14 +1569,14 @@ impl DockerRuntimeLaunchCheckpoint {
             },
             backend_state_digest: Digest::of_json(&value)
                 .map_err(|_| RuntimeLaunchReason::OperationConflict)?,
-            session_endpoint: self.readiness.as_ref().map(|readiness| {
+            session_endpoint: self.readiness.as_ref().filter(|ready| ready.radio_authorized_public_key.is_some()).map(|readiness| {
                 let resources = self.resources.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?;
                 Ok(spacesuit_core::runtime_control::RuntimeSessionEndpoint {
                     kind: spacesuit_core::runtime_control::RuntimeSessionKind::DockerPrivateSession,
                     container_id: resources.container_ownership.resource_id.clone(),
                     network_id: resources.network_ownership.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?.resource_id.clone(),
                     port: resources.private_control_ingress.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?.environment_port,
-                    host_public_key: readiness.ssh_host_public_key.clone(),
+                    host_public_key: readiness.ssh_host_public_key.clone().ok_or(RuntimeLaunchReason::OwnershipMismatch)?,
                 })
             }).transpose()?,
         })
@@ -1617,10 +1652,13 @@ impl DockerRuntimeLaunchCheckpoint {
             || self.environment_id != execution.receipt.environment_id
             || self.environment_instance_id != execution.environment_instance_id
             || self.definition_revision != execution.receipt.definition_revision
+            || self.resources.as_ref().is_some_and(|resources| {
+                resources.private_control_ingress.is_some()
+                    != execution.request.session_public_key.is_some()
+            })
             || self.readiness.as_ref().is_some_and(|ready| {
                 ready.desktop_authorized_public_key.is_some()
-                    || ready.radio_authorized_public_key.as_ref()
-                        != Some(&execution.request.session_public_key)
+                    || ready.radio_authorized_public_key != execution.request.session_public_key
             })
         {
             return Err(RuntimeLaunchReason::OwnershipMismatch);
@@ -1999,7 +2037,13 @@ impl DockerLifecycle for DockerFoundationProvider {
                 .as_deref()
                 .map(str::as_bytes),
             environment_generation,
-            &readiness.ssh_host_public_key,
+            readiness
+                .ssh_host_public_key
+                .as_deref()
+                .ok_or(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                })?,
         )
     }
 }
@@ -2576,6 +2620,14 @@ impl DockerRuntimeBackend {
                 }
             }
         };
+        if readiness.ssh_endpoint.is_none() {
+            let mut restored = readiness.clone();
+            restored.app_server_process_generation = process.process_generation;
+            restored
+                .validate_for_resources(resources)
+                .map_err(|_| uncertain_failure())?;
+            return Ok(restored);
+        }
         let ssh = self
             .provider
             .restore_environment_ssh(resources, &process, readiness, environment_generation)
@@ -2999,6 +3051,31 @@ impl DockerRuntimeControllerService {
             .ensure_writable()
             .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
         self.controller.admit_runtime_launch(request, now_ms)
+    }
+
+    pub fn admit_native_runtime_launch(
+        &mut self,
+        request: RuntimeLaunchRequest,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        self.backend
+            .store
+            .ensure_writable()
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.controller.admit_native_runtime_launch(request, now_ms)
+    }
+
+    pub fn native_runtime_launch_status(
+        &self,
+        request: &RuntimeOperationRequest,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        request.validate()?;
+        self.controller.native_runtime_launch_status(
+            &request.runtime_id,
+            &request.project_id,
+            &request.operation_id,
+            request.idempotency_key.clone(),
+        )
     }
 
     /// Reconcile the backend-first write before dispatching an immutable job.
@@ -4006,6 +4083,12 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    LaunchRuntime {
+        request: RuntimeLaunchRequest,
+    },
+    RuntimeLaunchStatus {
+        request: RuntimeOperationRequest,
+    },
     RegisterFreshHost {
         registration: FreshHostRegistration,
     },
@@ -4150,6 +4233,12 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    RuntimeLaunch {
+        receipt: RuntimeLaunchReceipt,
+    },
+    RuntimeLaunchFailed {
+        reason: RuntimeLaunchReason,
+    },
     Released {
         runtime_id: Id,
         project_id: Id,
@@ -4467,6 +4556,14 @@ mod tests {
         }
 
         fn admit(&self, service: &mut DockerRuntimeControllerService) -> RuntimeLaunchExecution {
+            self.admit_with_session(service, true)
+        }
+
+        fn admit_with_session(
+            &self,
+            service: &mut DockerRuntimeControllerService,
+            has_session: bool,
+        ) -> RuntimeLaunchExecution {
             use spacesuit_core::{
                 configuration::ConfigurationDocument, projections::SecretBytes, runtime_control::*,
             };
@@ -4531,8 +4628,8 @@ mod tests {
                 })
                 .unwrap();
             let receipt = service
-                .admit_runtime_launch(
-                    CreateRuntimeRequest {
+                .admit_native_runtime_launch(
+                    RuntimeLaunchRequest {
                         contract_version: "5.0.0".into(),
                         operation: CreateRuntimeOperation::Create,
                         runtime_id: begin.runtime_id,
@@ -4540,7 +4637,8 @@ mod tests {
                         definition_revision: 1,
                         idempotency_key: Id::new("runtime-create").unwrap(),
                         source_ref: None,
-                        session_public_key: public_key(23),
+                        session_public_key: has_session.then(|| public_key(23)),
+                        publication_id: None,
                     },
                     100,
                 )
@@ -4580,8 +4678,12 @@ mod tests {
             resources
         }
 
-        fn services(&self, service: &mut DockerRuntimeControllerService) -> RuntimeLaunchExecution {
-            let job = self.admit(service);
+        fn services_with_session(
+            &self,
+            service: &mut DockerRuntimeControllerService,
+            has_session: bool,
+        ) -> RuntimeLaunchExecution {
+            let job = self.admit_with_session(service, has_session);
             let input = self.inputs(&job);
             service
                 .commit_runtime_launch_checkpoint(input.clone(), 102)
@@ -4603,10 +4705,17 @@ mod tests {
                     .append_runtime_launch_event(&job.receipt.operation_id, 1, event, 103)
                     .unwrap();
             }
-            let resources = self.resources(&input);
+            let mut resources = self.resources(&input);
+            if !has_session {
+                resources.private_control_ingress = None;
+            }
             let mut readiness = readiness(&resources, 1);
             readiness.desktop_authorized_public_key = None;
-            readiness.radio_authorized_public_key = Some(job.request.session_public_key.clone());
+            readiness.radio_authorized_public_key = job.request.session_public_key.clone();
+            if !has_session {
+                readiness.ssh_endpoint = None;
+                readiness.ssh_host_public_key = None;
+            }
             let resources = input.with_resources(resources);
             service
                 .commit_runtime_launch_checkpoint(resources.clone(), 104)
@@ -4661,7 +4770,8 @@ mod tests {
                 CreateRuntimeOperation, PreparedProjectPublication, PublicationMode,
             },
         };
-        for copy_auth in [false, true] {
+        for (copy_auth, has_session) in [(false, false), (false, true), (true, false), (true, true)]
+        {
             let fixture = LaunchCheckpointFixture::new();
             let native = fixture.root.join("native");
             fs::create_dir(&native).unwrap();
@@ -4757,8 +4867,8 @@ mod tests {
             )
             .unwrap();
             let receipt = service
-                .admit_runtime_launch(
-                    CreateRuntimeRequest {
+                .admit_native_runtime_launch(
+                    RuntimeLaunchRequest {
                         contract_version: "5.0.0".into(),
                         operation: CreateRuntimeOperation::Create,
                         runtime_id: Id::new("runtime-1").unwrap(),
@@ -4766,7 +4876,8 @@ mod tests {
                         definition_revision: 1,
                         idempotency_key: Id::new("launch").unwrap(),
                         source_ref: Some(reference.clone()),
-                        session_public_key: public_key(23),
+                        session_public_key: has_session.then(|| public_key(23)),
+                        publication_id: None,
                     },
                     100,
                 )
@@ -4814,6 +4925,10 @@ mod tests {
                 DockerNetworkAccess::Unrestricted
             );
             assert!(prepared.request.dev_container_attach.is_none());
+            assert_eq!(
+                prepared.request.private_control_ingress.is_some(),
+                has_session
+            );
             let files = &prepared.content.files;
             let seed = files
                 .iter()
@@ -5392,7 +5507,7 @@ mod tests {
         assert_eq!(selected.0.receipt, reopened.receipt);
         let mut readiness = readiness(&resources, 1);
         readiness.desktop_authorized_public_key = None;
-        readiness.radio_authorized_public_key = Some(job.request.session_public_key.clone());
+        readiness.radio_authorized_public_key = job.request.session_public_key.clone();
         let services = selected.1.unwrap().with_services(readiness);
         let before_services = fs::read(&service.backend.store.state_path).unwrap();
         for mutation in 0..3 {
@@ -5440,8 +5555,14 @@ mod tests {
                 .environment_port
         );
         assert_eq!(
-            endpoint.host_public_key,
-            services.readiness.as_ref().unwrap().ssh_host_public_key
+            &endpoint.host_public_key,
+            services
+                .readiness
+                .as_ref()
+                .unwrap()
+                .ssh_host_public_key
+                .as_ref()
+                .unwrap()
         );
         // Missing backend identity cannot be guessed from the core stage.
         let mut missing = service.backend.state.clone();
@@ -5459,7 +5580,9 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let failed = service.admit_runtime_launch(job.request, 116).unwrap();
+        let failed = service
+            .admit_native_runtime_launch(job.request, 116)
+            .unwrap();
         assert_eq!(failed.stage, RuntimeLaunchStage::Uncertain);
         assert_eq!(failed.reason, Some(RuntimeLaunchReason::OwnershipMismatch));
         assert!(fixture.fake.lock().unwrap().calls.is_empty());
@@ -5470,10 +5593,12 @@ mod tests {
     // when either cross-store write loses its acknowledgement.
     #[test]
     fn i03_launch_completion_reopens_without_engine_calls_or_duplicate_registration() {
-        for boundary in 0..4 {
+        for (boundary, has_session) in
+            (0..4).flat_map(|boundary| [true, false].map(|has_session| (boundary, has_session)))
+        {
             let fixture = LaunchCheckpointFixture::new();
             let mut service = fixture.open();
-            let job = fixture.services(&mut service);
+            let job = fixture.services_with_session(&mut service, has_session);
             let operation = &job.receipt.operation_id;
             let core_path = fixture.root.join("controller/controller-state.json");
             let before: serde_json::Value =
@@ -5503,12 +5628,14 @@ mod tests {
                         .is_none()
                 );
                 service
-                    .admit_runtime_launch(job.request.clone(), 108)
+                    .admit_native_runtime_launch(job.request.clone(), 108)
                     .unwrap()
             } else {
                 service.complete_runtime_launch(operation, 1, 108).unwrap()
             };
             assert_eq!(completed.stage, RuntimeLaunchStage::Completed);
+            completed.validate_for_session(has_session).unwrap();
+            assert_eq!(completed.session_endpoint.is_some(), has_session);
             assert_eq!(completed.environment_id, job.receipt.environment_id);
             assert_eq!(service.backend.state.environments.len(), 1);
             assert_eq!(service.backend.state.realizations.len(), 1);
@@ -5535,7 +5662,7 @@ mod tests {
                     .is_none()
             );
             let recovered = service
-                .admit_runtime_launch(job.request.clone(), now)
+                .admit_native_runtime_launch(job.request.clone(), now)
                 .unwrap();
             if boundary == 3 {
                 assert_eq!(recovered.stage, RuntimeLaunchStage::FailedRetained);
@@ -5546,7 +5673,9 @@ mod tests {
                 drop(service);
                 service = fixture.open();
                 assert_eq!(
-                    service.admit_runtime_launch(job.request, now + 1).unwrap(),
+                    service
+                        .admit_native_runtime_launch(job.request, now + 1)
+                        .unwrap(),
                     recovered
                 );
                 assert!(
@@ -5727,15 +5856,15 @@ mod tests {
         let resources = fake_resources(&target, true);
         let original = readiness(&resources, 4);
         let mut ssh = DockerDesktopSshReady {
-            endpoint: original.ssh_endpoint.clone(),
+            endpoint: original.ssh_endpoint.clone().unwrap(),
             radio_endpoint: None,
-            host_public_key: original.ssh_host_public_key.clone(),
+            host_public_key: original.ssh_host_public_key.clone().unwrap(),
         };
-        ssh.endpoint.host_port = original.ssh_endpoint.host_port + 1;
+        ssh.endpoint.host_port = original.ssh_endpoint.as_ref().unwrap().host_port + 1;
 
         let restored = original.restored(&resources, 5, &ssh).unwrap();
         assert_eq!(restored.app_server_process_generation, 5);
-        assert_eq!(restored.ssh_endpoint, ssh.endpoint);
+        assert_eq!(restored.ssh_endpoint.as_ref(), Some(&ssh.endpoint));
         assert_eq!(restored.ssh_host_public_key, original.ssh_host_public_key);
 
         let mut widened = ssh.clone();
@@ -5745,6 +5874,62 @@ mod tests {
         let mut changed_identity = ssh;
         changed_identity.host_public_key = public_key(9);
         assert!(original.restored(&resources, 5, &changed_identity).is_err());
+    }
+
+    // I01/I07: readiness without an attached client preserves a running
+    // app-server across reconciliation without creating SSH credentials/routes.
+    #[test]
+    fn i01_native_readiness_recovers_without_unrequested_ssh() {
+        let fixture = LaunchCheckpointFixture::new();
+        let mut service = fixture.open();
+        let mut resources = fake_resources(&target(), true);
+        resources.private_control_ingress = None;
+        let existing = readiness(&resources, 1);
+        let process = fake_app_server(
+            &existing.app_server_request(resources.clone(), 1).unwrap(),
+            true,
+        );
+        let ready =
+            DockerEnvironmentReadinessRegistration::for_runtime(&process, None, None).unwrap();
+        ready.validate_for_resources(&resources).unwrap();
+        let encoded = serde_json::to_value(&ready).unwrap();
+        assert!(encoded.get("sshEndpoint").is_none());
+        assert!(encoded.get("sshHostPublicKey").is_none());
+        assert_eq!(
+            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(encoded).unwrap(),
+            ready
+        );
+        for mutation in 0..4 {
+            let mut crossed = ready.clone();
+            match mutation {
+                0 => crossed.ssh_endpoint = existing.ssh_endpoint.clone(),
+                1 => crossed.ssh_host_public_key = existing.ssh_host_public_key.clone(),
+                2 => {
+                    crossed.radio_authorized_public_key =
+                        existing.radio_authorized_public_key.clone()
+                }
+                _ => {
+                    crossed.desktop_authorized_public_key =
+                        existing.desktop_authorized_public_key.clone()
+                }
+            }
+            assert!(crossed.validate().is_err());
+        }
+        {
+            let mut fake = fixture.fake.lock().unwrap();
+            fake.environments
+                .insert(resources.environment_id.clone(), resources.clone());
+            fake.app_servers
+                .insert(resources.environment_id.clone(), process.clone());
+        }
+        let profile = profile(&target(), &resources);
+        let observation = observation_request(&profile, &resources.environment_id).unwrap();
+        let restored = service
+            .backend
+            .restore_registered_readiness(&observation, &resources, &ready, 1, 1)
+            .unwrap();
+        assert_eq!(restored, ready);
+        assert_eq!(fixture.fake.lock().unwrap().calls, ["inspect-app"]);
     }
 
     #[test]
@@ -6108,9 +6293,9 @@ mod tests {
                 });
             }
             Ok(DockerDesktopSshReady {
-                endpoint: readiness.ssh_endpoint.clone(),
+                endpoint: readiness.ssh_endpoint.clone().unwrap(),
                 radio_endpoint: None,
-                host_public_key: readiness.ssh_host_public_key.clone(),
+                host_public_key: readiness.ssh_host_public_key.clone().unwrap(),
             })
         }
     }
@@ -6591,7 +6776,7 @@ mod tests {
         let mut repaired = import.readiness.clone();
         repaired.desktop_authorized_public_key = Some(public_key(8));
         repaired.radio_authorized_public_key = Some(public_key(9));
-        repaired.ssh_host_public_key = public_key(10);
+        repaired.ssh_host_public_key = Some(public_key(10));
         let result = fixture
             .service
             .reconcile_environment(
@@ -6918,7 +7103,7 @@ mod tests {
                 "realization" => {
                     import.realization.plan_fingerprint = Digest::of_text("other-plan")
                 }
-                "readiness" => import.readiness.ssh_host_public_key = "invalid".to_owned(),
+                "readiness" => import.readiness.ssh_host_public_key = Some("invalid".to_owned()),
                 _ => unreachable!(),
             }
             assert!(fixture.finish(import).is_err(), "{crossing}");
@@ -6999,7 +7184,7 @@ mod tests {
         crossed.realization.plan_fingerprint = Digest::of_text("other-realization");
         assert!(fixture.finish(crossed).is_err());
         let mut crossed = import.clone();
-        crossed.readiness.ssh_host_public_key = "invalid".to_owned();
+        crossed.readiness.ssh_host_public_key = Some("invalid".to_owned());
         assert!(fixture.finish(crossed).is_err());
         assert_eq!(fixture.finish(import).unwrap(), created);
         assert_eq!(fixture.fake.lock().unwrap().calls, calls);
@@ -7401,12 +7586,12 @@ mod tests {
                 .unwrap(),
             app_server_process_generation: process_generation,
             app_server_runtime_digest: Digest::of_text("codex-runtime-1"),
-            ssh_endpoint: DockerDesktopSshEndpoint {
+            ssh_endpoint: Some(DockerDesktopSshEndpoint {
                 host_address: "127.0.0.1".to_owned(),
                 host_port: port,
                 runtime_user: resources.runtime_user.clone(),
-            },
-            ssh_host_public_key: public_key(key_seed),
+            }),
+            ssh_host_public_key: Some(public_key(key_seed)),
             desktop_authorized_public_key: Some(public_key(key_seed.saturating_add(1))),
             radio_authorized_public_key: Some(public_key(key_seed.saturating_add(2))),
         }
@@ -7845,7 +8030,7 @@ mod tests {
         );
         for key in [
             original.desktop_authorized_public_key.unwrap(),
-            original.ssh_host_public_key,
+            original.ssh_host_public_key.unwrap(),
             "invalid".to_owned(),
         ] {
             remote_only.radio_authorized_public_key = Some(key);
@@ -8399,7 +8584,7 @@ mod tests {
         let mut successor_readiness = first_readiness;
         successor_readiness.app_server_process_generation = 2;
         successor_readiness.app_server_runtime_digest = Digest::of_text("codex-runtime-2");
-        successor_readiness.ssh_endpoint.host_port = 22023;
+        successor_readiness.ssh_endpoint.as_mut().unwrap().host_port = 22023;
         successor_readiness.radio_authorized_public_key = Some(public_key(9));
 
         let successor_contract = |resources: &DockerResourceSet, generation| {
@@ -9055,7 +9240,7 @@ mod tests {
             .unwrap();
         let persisted = fs::read_to_string(root.join("docker/docker-runtime-state.json")).unwrap();
         assert!(persisted.contains("\"appServerProcessGeneration\":7"));
-        assert!(persisted.contains(&readiness.ssh_host_public_key));
+        assert!(persisted.contains(readiness.ssh_host_public_key.as_ref().unwrap()));
         assert!(persisted.contains(readiness.desktop_authorized_public_key.as_deref().unwrap()));
         assert!(persisted.contains(readiness.radio_authorized_public_key.as_deref().unwrap()));
         assert!(!persisted.contains("\"pid\""));

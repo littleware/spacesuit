@@ -51,6 +51,108 @@ fn runtime_create(key: &str, session: u8) -> CreateRuntimeRequest {
     }
 }
 
+// C04/C09: native owner selection can consume launch-only inputs without a Hub;
+// neither omission of the public session key nor private selection crosses the
+// public request boundary. Exact admission survives pointer updates and restart.
+#[test]
+fn c04_native_launch_selects_private_inputs_without_publishing_or_hub_authority() {
+    use spacesuit_core::runtime_control::RuntimeLaunchRequest;
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let definition = prepared_definition("project");
+    let (_, first) = stage_definition(&mut controller, &definition, "first", None, b"first");
+    controller.commit_project_publication(&first).unwrap();
+    let (publication, mut local) =
+        stage_definition(&mut controller, &definition, "local", Some(1), b"local");
+    local.mode = PublicationMode::LaunchOnly;
+    controller.commit_project_publication(&local).unwrap();
+    let mut request = RuntimeLaunchRequest::from(runtime_create("native", 1));
+    request.session_public_key = None;
+    request.publication_id = Some(publication.publication_id.clone());
+    request.definition_revision = 2;
+    let value = serde_json::to_value(&request).unwrap();
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(validator.is_valid(&json!({"kind":"launch-runtime","request":value})));
+    assert!(!validator.is_valid(&json!({"kind":"runtime","request":value})));
+    assert!(serde_json::from_value::<RuntimeControllerRemoteRequest>(value.clone()).is_err());
+    assert!(serde_json::from_value::<CreateRuntimeRequest>(value).is_err());
+    let before = fixture.state();
+    for changed in ["project", "revision", "publication", "key"] {
+        let mut invalid = request.clone();
+        match changed {
+            "project" => invalid.project_id = id("foreign"),
+            "revision" => invalid.definition_revision = 1,
+            "publication" => invalid.publication_id = Some(id("unknown")),
+            _ => invalid.session_public_key = Some("invalid".into()),
+        }
+        assert!(
+            controller
+                .admit_native_runtime_launch(invalid, 100)
+                .is_err()
+        );
+        assert_eq!(fixture.state(), before);
+    }
+    let admitted = controller
+        .admit_native_runtime_launch(request.clone(), 100)
+        .unwrap();
+    assert_eq!(
+        controller.published_project_revision(&id("project")),
+        Some(1)
+    );
+    assert!(
+        controller
+            .runtime_launch_status(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("public-status")
+            )
+            .is_err()
+    );
+    // Multiple native creations need no synthetic keys and remain independent.
+    let mut second = request.clone();
+    second.idempotency_key = id("second-native");
+    let independent = controller.admit_native_runtime_launch(second, 101).unwrap();
+    assert_ne!(admitted.environment_id, independent.environment_id);
+    let (_, newer) = stage_definition(&mut controller, &definition, "newer", Some(1), b"newer");
+    controller.commit_project_publication(&newer).unwrap();
+    drop(controller);
+    let mut controller = fixture.open();
+    let before = fixture.state();
+    assert_eq!(
+        controller
+            .admit_native_runtime_launch(request.clone(), 105)
+            .unwrap(),
+        admitted
+    );
+    let execution = controller
+        .runtime_launch_execution(&admitted.operation_id)
+        .unwrap();
+    assert_eq!(execution.request, request);
+    assert!(execution.inputs.load_definition().is_ok());
+    let observed = controller
+        .native_runtime_launch_status(
+            &id("runtime"),
+            &id("project"),
+            &admitted.operation_id,
+            id("private-status"),
+        )
+        .unwrap();
+    assert_eq!(observed.environment_id, admitted.environment_id);
+    assert_eq!(fixture.state(), before);
+    let mut changed = request;
+    changed.publication_id = None;
+    assert_eq!(
+        controller.admit_native_runtime_launch(changed, 106),
+        Err(RuntimeLaunchReason::OperationConflict)
+    );
+    assert_eq!(fixture.state(), before);
+}
+
 fn launch_checkpoint(stage: RuntimeLaunchStage) -> RuntimeLaunchCheckpoint {
     RuntimeLaunchCheckpoint {
         stage,
@@ -402,6 +504,19 @@ fn settle_effect(
 // Backend observations here are synthetic; live provider execution remains separate.
 #[test]
 fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
+    for has_session in [true, false] {
+        verify_launch_checkpoint_recovery(has_session);
+    }
+}
+
+fn verify_launch_checkpoint_recovery(has_session: bool) {
+    let launch_checkpoint = |stage| {
+        let mut checkpoint = launch_checkpoint(stage);
+        if !has_session {
+            checkpoint.session_endpoint = None;
+        }
+        checkpoint
+    };
     let fixture = Fixture::new();
     let quota = RuntimeControllerQuota {
         max_environments: 1,
@@ -414,9 +529,13 @@ fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
     let (publication, commit) =
         stage_definition(&mut controller, &definition, "publish", None, b"old");
     controller.commit_project_publication(&commit).unwrap();
-    let request = runtime_create("create", 1);
+    let mut request =
+        spacesuit_core::runtime_control::RuntimeLaunchRequest::from(runtime_create("create", 1));
+    if !has_session {
+        request.session_public_key = None;
+    }
     let admitted = controller
-        .admit_runtime_launch(request.clone(), 1_000)
+        .admit_native_runtime_launch(request.clone(), 1_000)
         .unwrap();
     let job = controller.next_runtime_launch_execution().unwrap().unwrap();
     assert_eq!(job.receipt, admitted);
@@ -510,17 +629,27 @@ fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
                     owner_id: id("project"),
                     resource_id: id("owned-container"),
                     provider_id: id("fixture"),
-                    creation_nonce: id("nonce"),
+                    creation_nonce: admitted.operation_id.clone(),
                     receipt_digest: Digest::of_text("fixture"),
                 },
             },
         )
         .unwrap();
     let mut crossed = launch_checkpoint(RuntimeLaunchStage::Completed);
-    crossed.session_endpoint.as_mut().unwrap().container_id = id("foreign-container");
+    crossed.session_endpoint = Some(RuntimeSessionEndpoint {
+        kind: RuntimeSessionKind::DockerPrivateSession,
+        container_id: id("foreign-container"),
+        network_id: id("owned-network"),
+        port: 22,
+        host_public_key: runtime_create("host-key", 90).session_public_key,
+    });
     assert_eq!(
         controller.checkpoint_runtime_launch(&admitted.operation_id, 1, crossed, 2_000),
-        Err(RuntimeLaunchReason::OwnershipMismatch)
+        Err(if has_session {
+            RuntimeLaunchReason::OwnershipMismatch
+        } else {
+            RuntimeLaunchReason::OperationConflict
+        })
     );
     assert_eq!(
         controller.checkpoint_runtime_launch(
@@ -540,6 +669,18 @@ fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
         )
         .unwrap();
     assert_eq!(completed.stage, RuntimeLaunchStage::Completed);
+    completed.validate_for_session(has_session).unwrap();
+    assert_eq!(completed.validate().is_ok(), has_session);
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(validator.is_valid(&json!({"kind":"runtime-launch","receipt":completed})));
+    assert_eq!(
+        validator.is_valid(&json!({"kind":"runtime","receipt":completed})),
+        has_session
+    );
     assert!(
         controller
             .next_runtime_launch_execution()
@@ -547,7 +688,9 @@ fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
             .is_none()
     );
     assert_eq!(
-        controller.admit_runtime_launch(request, 3_000).unwrap(),
+        controller
+            .admit_native_runtime_launch(request, 3_000)
+            .unwrap(),
         completed
     );
     let (_, replacement) =
@@ -579,7 +722,7 @@ fn c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs() {
     let mut controller = open();
     assert_eq!(
         controller
-            .runtime_launch_status(
+            .native_runtime_launch_status(
                 &id("runtime"),
                 &id("project"),
                 &admitted.operation_id,

@@ -225,6 +225,78 @@ fn observe_runtime(
     })).unwrap()
 }
 
+// C09/I03: private native admission is transported through the existing admin
+// socket and survives reopening; the public socket cannot admit or observe it.
+#[test]
+fn native_runtime_admission_and_observation_are_private_and_durable() {
+    use spacesuit_core::runtime_control::{RuntimeLaunchRequest, RuntimeLaunchStage};
+    let directory = Directory::new();
+    let (mut owner, connections, requests) = fixture(&directory);
+    let mut request = RuntimeLaunchRequest::from(publish_runtime(&mut owner));
+    request.session_public_key = None;
+    let admission = serde_json::json!({"kind":"launch-runtime","request":request});
+    let exchange = |owner: &mut Owner,
+                    connections: &Connections,
+                    requests: &Receiver<Work>,
+                    value: &serde_json::Value| {
+        let mut client = connection(connections, true, &Arc::new(AtomicUsize::new(0)));
+        write_runtime_controller_frame(&mut client, value).unwrap();
+        owner
+            .handle(requests.recv_timeout(Duration::from_secs(2)).unwrap())
+            .unwrap();
+        read_runtime_controller_frame::<DockerControllerAdminResponse>(&mut client).unwrap()
+    };
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: admitted } =
+        exchange(&mut owner, &connections, &requests, &admission)
+    else {
+        panic!("private admission must return a durable receipt")
+    };
+    assert_eq!(admitted.stage, RuntimeLaunchStage::Admitted);
+    assert!(owner.launch.is_none());
+    let state_path = directory.0.join("controller/controller-state.json");
+    let before = std::fs::read(&state_path).unwrap();
+    // Deserialize on the real public socket, not through the owner admin API.
+    for value in [
+        admission.clone(),
+        serde_json::json!({"kind":"runtime", "request":request}),
+    ] {
+        let mut client = connection(&connections, false, &Arc::new(AtomicUsize::new(0)));
+        write_runtime_controller_frame(&mut client, &value).unwrap();
+        assert!(matches!(
+            read_runtime_controller_frame::<RuntimeControllerControlResponse>(&mut client).unwrap(),
+            RuntimeControllerControlResponse::Failed { .. }
+        ));
+        assert!(requests.try_recv().is_err());
+    }
+    assert!(matches!(
+        runtime_exchange(
+            &mut owner,
+            &connections,
+            &requests,
+            observe_runtime(&admitted)
+        ),
+        RuntimeControllerControlResponse::Failed { .. }
+    ));
+    let status =
+        serde_json::json!({"kind":"runtime-launch-status", "request":observe_runtime(&admitted)});
+    assert!(
+        matches!(exchange(&mut owner, &connections, &requests, &status), DockerControllerAdminResponse::RuntimeLaunch { receipt } if receipt.operation_id == admitted.operation_id)
+    );
+    assert_eq!(std::fs::read(&state_path).unwrap(), before);
+    drop(owner);
+    let (mut owner, connections, requests) = fixture(&directory);
+    assert!(
+        matches!(exchange(&mut owner, &connections, &requests, &admission), DockerControllerAdminResponse::RuntimeLaunch { receipt } if receipt == admitted)
+    );
+    let mut changed = admission;
+    changed["request"]["definitionRevision"] = serde_json::json!(2);
+    assert!(matches!(
+        exchange(&mut owner, &connections, &requests, &changed),
+        DockerControllerAdminResponse::RuntimeLaunchFailed { .. }
+    ));
+    assert_eq!(std::fs::read(&state_path).unwrap(), before);
+}
+
 // TC-CON-HOST-CONTROL-003 C08/C09: the existing public frame admits a creation
 // durably before engine work, then observes/replays it without changing state.
 #[test]

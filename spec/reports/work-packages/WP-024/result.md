@@ -29,6 +29,47 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 native Controller launch, tested as amendments to `16bfa5c`: private
+admission/observation share the public lifecycle while allowing no Hub key and
+exact committed launch-only selection. Public framing still requires a key and
+rejects private selection/observation. Completion requires exact owned running
+resources; optional SSH metadata is present only for an authorized client.
+
+- Core library: 291 passed; `cargo test --locked -p spacesuit-core --test
+  runtime_launch_contract --quiet`: 46 passed on Windows (3.24 s) and Linux
+  (5.78 s). Native selection/replay preserves latest/applied separation; native
+  and Hub checkpoints both reopen and transfer exact input ownership.
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: Windows
+  221 passed/one ignored (5.46 s); Linux 223 passed/one ignored (10.51 s).
+  Linux Controller binary tests: 15 passed (0.87 s), including real private/public
+  socket isolation and admission replay. No-client reconciliation inspects the
+  app-server without restoring SSH; malformed optional SSH pairs are rejected.
+- Windows local Docker: `cargo test --locked -p spacesuit-provider-docker
+  --test runtime_owned_launch live_controller_native_launch_consumes_retained_inputs_without_hub
+  -- --ignored --exact --nocapture --test-threads=1`: passed (23.76 s).
+  Captured source is deleted before admission. The actual Controller worker
+  creates the workspace, restores the canary and registers the official project,
+  verified by authenticated `project/list`. Controller restart preserves the
+  same process/project and a later file edit; admission replays the same identity.
+  An initial run exposed unconditional SSH setup without any client key. The
+  readiness correction removes that dependency; it grants no SSH access.
+- Used cached development image `sha256:37188272a80d4063690d1aeede2969d6a61f95a55c2c8fcbb6dc41d9c7e73946`
+  and Controller image `sha256:0fe74c224d063907351a1122f7aa55a2316b008efb128971bf75cf52c86b55d3`,
+  with this checkout's Linux binary `sha256:d304715b5724b570330bf00f152d30299f364e1410d5a9d55daf2bc43f31a2cb`.
+  The disposable Controller mounted only its anonymous state volume and engine
+  socket, using the selected `desktop-linux`/`windows-named-pipe` host identity.
+- Windows core/provider/Radio/CLI all-target/all-feature Clippy passed, as did
+  Linux provider Clippy and the final amended live-test target. Windows CLI:
+  160 command and eight setup tests passed (42.98/0.28 s), four live tests ignored.
+  Formatting, diff and focused specification checks passed.
+
+Owned workload/container/network, Controller/state volume and synthetic fixture
+files were removed; exact queries are empty. A combined cleanup command was
+policy-blocked; separate scoped Docker cleanup and literal-file deletion passed.
+No user installation, workload, credential, Hub/Desktop registration, paid job
+or model call changed or ran. Full Git/Hub launch, effect recovery, retry/cancel,
+removal, migration and CLI/Slack/Remote acceptance remain unverified.
+
 T004 interrupted app-server start, tested as amendments to `2e387bc`: shared
 Codex/process inspections no longer append mutation intents. The Controller
 can inspect an unsettled start, recognize its scoped process-generation identity
@@ -1113,7 +1154,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C01 | unverified | Registration/auth parsing, live default and retained normalized copy passed; applied adoption pending |
 | C02 | passed | Native capture and core identical-publication checks preserve one revision with zero environments; real private-socket publication/restart passes without engine authority |
 | C03 | unverified | Admission now pins and retains the exact publication across later updates/restart; provider consumption and running-environment preservation remain |
-| C04 | unverified | Core and native publisher opt-out/initial/explicit registration passed; applied environment and full CLI journey pending |
+| C04 | unverified | Publisher opt-out/initial/explicit registration and private admission of exact launch-only inputs preserve latest; full CLI/remote journey pending |
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
@@ -1122,9 +1163,9 @@ does not complete a case that also depends on runtime execution or migration.
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
-| I01 | unverified | Actual runtime request preparation after deleting native copied source passes; Controller launch without a native process remains |
+| I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
-| I03 | unverified | Journal/checkpoint/completion faults, completed-input recovery and interrupted app-server observation preserve identity and edits; real-store start settlement passes. Full Controller creation/service interruption and reconciliation remain |
+| I03 | unverified | Journal/checkpoint/completion faults and start settlement pass; real no-Hub Controller restart retains the same process/project and edited file. Remaining creation/service interruption boundaries remain |
 | I04 | unverified | Actual server health, project status and public operation status remain responsive during a held executor intent; cancel and live provider stall remain |
 | I05 | unverified | Retry and cancellation with retained identity |
 | I06 | unverified | Independent environments and explicit auth sharing |

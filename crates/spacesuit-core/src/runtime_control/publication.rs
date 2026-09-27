@@ -1967,6 +1967,30 @@ pub(super) fn publication_key_used(state: &DurableControllerState, key: &Id) -> 
         })
 }
 
+pub(super) fn validate_launch_selection(
+    state: &DurableControllerState,
+    runtime: &Id,
+    project: &Id,
+    publication: &Id,
+    revision: u64,
+) -> Result<(), HostControlError> {
+    if state.publications.get(publication).is_some_and(|stored| {
+        stored.state == UploadState::Committed
+            && &stored.request.runtime_id == runtime
+            && &stored.request.project_id == project
+            && stored
+                .commit
+                .as_ref()
+                .is_some_and(|commit| commit.revision == revision)
+    }) {
+        Ok(())
+    } else {
+        Err(invalid(
+            "launch selection does not match a committed publication",
+        ))
+    }
+}
+
 pub(super) fn validate_launch_publication(
     state: &DurableControllerState,
     launch: &super::launch::RuntimeLaunchRecord,

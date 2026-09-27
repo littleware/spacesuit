@@ -3,6 +3,10 @@
   "$id": "urn:spacesuit:runtime-controller:5.0.0",
   "title": "Bounded Runtime Controller contract",
   "oneOf": [
+    { "$ref": "#/$defs/nativeLaunchAdministration" },
+    { "$ref": "#/$defs/nativeLaunchObservation" },
+    { "$ref": "#/$defs/nativeLaunchResponse" },
+    { "$ref": "#/$defs/nativeLaunchFailure" },
     {
       "$ref": "#/$defs/request"
     },
@@ -62,6 +66,117 @@
     }
   ],
   "$defs": {
+    "nativeLaunchRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "operation",
+        "runtimeId",
+        "projectId",
+        "definitionRevision",
+        "idempotencyKey"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "operation": {
+          "const": "create-runtime-environment"
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "definitionRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceRef": {
+          "$ref": "#/$defs/sourceRef"
+        },
+        "sessionPublicKey": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 256,
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$"
+        },
+        "publicationId": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "nativeLaunchAdministration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "request"
+      ],
+      "properties": {
+        "kind": {
+          "const": "launch-runtime"
+        },
+        "request": {
+          "$ref": "#/$defs/nativeLaunchRequest"
+        }
+      }
+    },
+    "nativeLaunchObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "request"
+      ],
+      "properties": {
+        "kind": {
+          "const": "runtime-launch-status"
+        },
+        "request": {
+          "allOf": [
+            { "$ref": "#/$defs/operation" },
+            { "properties": { "operation": { "const": "observe-operation" } } }
+          ]
+        }
+      }
+    },
+    "nativeLaunchResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "receipt"
+      ],
+      "properties": {
+        "kind": {
+          "const": "runtime-launch"
+        },
+        "receipt": {
+          "$ref": "#/$defs/launchProgress"
+        }
+      }
+    },
+    "nativeLaunchFailure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "properties": {
+        "kind": {
+          "const": "runtime-launch-failed"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        }
+      }
+    },
     "id": {
       "type": "string",
       "minLength": 1,
@@ -1744,6 +1859,15 @@
       }
     },
     "launchReceipt": {
+      "allOf": [
+        { "$ref": "#/$defs/launchProgress" },
+        {
+          "if": { "properties": { "stage": { "enum": ["ServicesReady", "Completed"] } } },
+          "then": { "required": ["sessionEndpoint"] }
+        }
+      ]
+    },
+    "launchProgress": {
       "type": "object",
       "additionalProperties": false,
       "required": [

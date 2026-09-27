@@ -105,6 +105,27 @@ An unfinished publication must be committed or explicitly aborted first.
 `adopt-environment` is private migration with exact ownership facts, not a new
 remote import capability. Existing native authority stays in place until commit.
 
+Native managed creation uses private `kind: launch-runtime` with a nested
+`request` containing the create identities, revision and optional typed source
+ref. Its optional `sessionPublicKey` enables the same restricted Hub route;
+omitting it creates no Hub route or session endpoint. Optional `publicationId`
+selects the exact committed, same-project definition/revision, including a
+`launch-only` publication. Omission selects the current published revision.
+Selection never changes the latest pointer. Both paths share durable admission,
+quotas, execution and recovery. The nested request retains the 16 KiB bound.
+Private `kind: runtime-launch-status` carries the existing observe-operation
+request and returns metadata only. Both reply with `kind: runtime-launch` and
+`receipt`, or `kind: runtime-launch-failed` and the safe `reason`. Private
+receipts use the same progress fields; ServicesReady/Completed require a session
+endpoint only when the admitted request selected a Hub key. Native readiness
+still requires the running, registered app-server and exact owned resources.
+Without an authorized SSH client, retained readiness omits the SSH endpoint and
+host key together; no SSH service or credentials are prepared. Later authorized
+client attachment prepares them, and recovery preserves this distinction.
+Public creation still requires a Hub key and cannot name a publication. Public
+observation cannot expose a native operation with no Hub session. None of these
+private request/response envelopes belong to the public control unions.
+
 Credentials are separately provisioned with project/environment and consumer
 scope. Definition objects contain references only. Default auto-update cannot
 grant secret retention or rotate running environment authentication. Revocation

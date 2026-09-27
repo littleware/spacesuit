@@ -16,6 +16,10 @@
 //! is an anonymous state volume; the fixture runner removes container and volume
 //! by exact ID even if this test fails. No engine socket or host input mount is
 //! needed for this publication-only test. image is its exact cached image ID.
+//! The live_controller_native_launch case instead needs the engine socket in
+//! that disposable Controller and matching host context/endpoint arguments.
+//! Its runner must remove exact owner+creation-nonce workload resources and the
+//! Controller/state volume even on failure; no Hub network is involved.
 use std::{io::Read as _, time::Duration};
 
 use serde::Deserialize;
@@ -198,6 +202,267 @@ fn assert_success(result: &SupervisedProcessOutcome) {
         NativeProcessTermination::Exit { exit_code: 0 },
         "fixture Docker command failed: {}",
         String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+// TC-INT-HOST-CONTROL-001 I01/I02: the real Controller worker launches from
+// retained inputs with no Hub/native worker, and registers the official project.
+#[test]
+#[ignore = "requires a fresh socket-mounted task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_controller_native_launch_consumes_retained_inputs_without_hub() {
+    use spacesuit_core::{
+        backend::{Provider, ProviderRequest},
+        environment::Platform,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+        runtime_control::{
+            PreparedProjectPublication, PublicationMode, PublicationReceipt,
+            RuntimeControllerQuota, RuntimeLaunchStage,
+        },
+    };
+    use spacesuit_provider_docker::{
+        AppServerRequest, DockerControllerAdminResponse, DockerEnvironmentReadinessRegistration,
+        DockerFoundationRequest, DockerFoundationResponse, DockerResourceSet, app_server_requests,
+    };
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let root = std::path::Path::new(&fixture.engine_canary_source)
+        .parent()
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&fixture.engine_canary_source).unwrap(),
+        fixture.installation_id.as_bytes()
+    );
+    let copied = root.join("launch-copy");
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create_new(&copied).unwrap();
+        file.write_all(b"retained-launch-canary").unwrap();
+    }
+    let configuration = ConfigurationDocument::from_yaml_bytes(
+        &serde_json::to_vec(&json!({
+            "schema_version":"1", "project":{"name":fixture.installation_id},
+            "workspace":{"mode":"local-only"},
+            "seed":{"files":[{"source":"launch-copy","target":"/workspace/canary"}]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let prepared = prepare_projection_set(
+        compile_recorded_projection_manifest(
+            &configuration,
+            Digest::of_text("fixture-plan"),
+            configuration.configuration_digest(),
+        )
+        .unwrap(),
+        root,
+    )
+    .unwrap();
+    std::fs::remove_file(&copied).unwrap();
+    let captured = PreparedProjectPublication::capture(
+        Id::new(&fixture.installation_id).unwrap(),
+        &configuration,
+        fixture.base_image.clone(),
+        Platform::LinuxAmd64,
+        RuntimeControllerQuota {
+            max_environments: 2,
+            max_running_environments: 2,
+        },
+        &prepared,
+        None,
+    )
+    .unwrap();
+    let staged: PublicationReceipt = fixture.admin(
+        &captured
+            .begin_request(Id::new("launch-begin").unwrap(), None)
+            .unwrap(),
+    );
+    captured
+        .write_chunks(&staged, |chunk| Ok(fixture.admin(&chunk)))
+        .unwrap();
+    let published: PublicationReceipt = fixture.admin(
+        &captured
+            .commit_request(
+                &staged,
+                Id::new("launch-publish").unwrap(),
+                None,
+                PublicationMode::PublishLatest,
+            )
+            .unwrap(),
+    );
+    let create = json!({"kind":"launch-runtime", "request":{
+        "contractVersion":"5.0.0", "operation":"create-runtime-environment",
+        "runtimeId":fixture.installation_id, "projectId":configuration.project_id(),
+        "definitionRevision":published.definition_revision, "idempotencyKey":"fixture-create"
+    }});
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: admitted } = fixture.admin(&create)
+    else {
+        panic!("expected admitted native launch")
+    };
+    let status = json!({"kind":"runtime-launch-status", "request":{
+        "contractVersion":"5.0.0", "operation":"observe-operation", "runtimeId":fixture.installation_id,
+        "projectId":configuration.project_id(), "operationId":admitted.operation_id, "idempotencyKey":"fixture-observe"
+    }});
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let completed = loop {
+        let DockerControllerAdminResponse::RuntimeLaunch { receipt } = fixture.admin(&status)
+        else {
+            panic!("expected private launch observation")
+        };
+        receipt.validate_for_session(false).unwrap();
+        assert!(
+            receipt.reason.is_none(),
+            "Controller launch failed at {:?}: {:?}",
+            receipt.stage,
+            receipt.reason
+        );
+        if receipt.stage == RuntimeLaunchStage::Completed {
+            break receipt;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Controller launch did not complete: {:?}",
+            receipt.stage
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert_eq!(completed.environment_id, admitted.environment_id);
+    assert!(!copied.exists());
+    // Read only this disposable Controller's bounded provider record, then use
+    // the existing read-only provider inspection and authenticated RPC client.
+    let state_file = format!(
+        "{}:/var/lib/spacesuit/runtime-controller/docker/docker-runtime-state.json",
+        fixture.controller_id()
+    );
+    let state = fixture.docker(&["cp", &state_file, "-"], None);
+    assert_success(&state);
+    let mut archive = tar::Archive::new(state.stdout.as_slice());
+    let mut entries = archive.entries().unwrap();
+    let mut bytes = Vec::new();
+    entries
+        .next()
+        .unwrap()
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let state: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let record = &state["environments"][completed.environment_id.as_str()];
+    let resources: DockerResourceSet = serde_json::from_value(record["resources"].clone()).unwrap();
+    let readiness: DockerEnvironmentReadinessRegistration =
+        serde_json::from_value(record["readiness"].clone()).unwrap();
+    assert_eq!(resources.owner_id.as_str(), configuration.project_id());
+    assert_eq!(resources.creation_nonce, completed.operation_id);
+    assert!(resources.private_control_ingress.is_none());
+    assert!(readiness.desktop_authorized_public_key.is_none());
+    assert!(readiness.radio_authorized_public_key.is_none());
+    assert!(readiness.ssh_endpoint.is_none());
+    assert!(readiness.ssh_host_public_key.is_none());
+    let container = resources.container_ownership.resource_id.as_str();
+    let canary = fixture.docker(&["exec", container, "cat", "/workspace/canary"], None);
+    assert_success(&canary);
+    assert_eq!(canary.stdout, b"retained-launch-canary");
+    let mut provider = DockerFoundationProvider::new(
+        DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap(),
+    );
+    let inspection = AppServerRequest::new(
+        resources.clone(),
+        readiness.app_server_instance_id,
+        readiness.app_server_process_generation,
+        readiness.app_server_runtime_digest,
+    )
+    .unwrap();
+    let inspect_request = || ProviderRequest {
+        operation_id: Id::new("fixture-inspect").unwrap(),
+        idempotency_key: Id::new("fixture-inspect-key").unwrap(),
+        intent_digest: Digest::of_text("fixture-inspect"),
+        payload: DockerFoundationRequest::InspectAppServer(inspection.clone()),
+    };
+    let response = provider.invoke(inspect_request()).unwrap();
+    let DockerFoundationResponse::AppServer(process) = response.payload else {
+        panic!("expected app-server observation")
+    };
+    assert!(process.running);
+    let projects = app_server_requests(
+        &mut provider,
+        &resources,
+        &process,
+        &[("project/list", json!({"limit":100,"cursor":null}))],
+    )
+    .unwrap();
+    assert_eq!(
+        projects[0]["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|project| project["roots"]
+                .as_array()
+                .is_some_and(|roots| roots.iter().any(|root| root["path"] == "/workspace")))
+            .count(),
+        1
+    );
+    assert_success(&fixture.docker(
+        &[
+            "exec",
+            "-i",
+            "--user",
+            resources.runtime_user.as_str(),
+            container,
+            "tee",
+            "/workspace/canary",
+        ],
+        Some(b"edited-after-launch".to_vec()),
+    ));
+    assert_success(&fixture.docker(
+        &["restart", "--timeout", "1", fixture.controller_id()],
+        None,
+    ));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let health = fixture.docker(
+            &[
+                "exec",
+                fixture.controller_id(),
+                "/usr/local/bin/spacesuit-runtime-controller",
+                "health",
+            ],
+            None,
+        );
+        if health.process == (NativeProcessTermination::Exit { exit_code: 0 }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Controller did not reopen"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let DockerControllerAdminResponse::RuntimeLaunch { receipt: replayed } = fixture.admin(&create)
+    else {
+        panic!("expected replayed admission")
+    };
+    assert_eq!(replayed.stage, RuntimeLaunchStage::Completed);
+    assert_eq!(replayed.operation_id, completed.operation_id);
+    assert_eq!(replayed.environment_id, completed.environment_id);
+    let response = provider.invoke(inspect_request()).unwrap();
+    let DockerFoundationResponse::AppServer(resumed) = response.payload else {
+        panic!("expected resumed process")
+    };
+    assert!(resumed.running);
+    assert_eq!(resumed.pid, process.pid);
+    let edited = fixture.docker(&["exec", container, "cat", "/workspace/canary"], None);
+    assert_success(&edited);
+    assert_eq!(edited.stdout, b"edited-after-launch");
+    assert_eq!(
+        app_server_requests(
+            &mut provider,
+            &resources,
+            &resumed,
+            &[("project/list", json!({"limit":100,"cursor":null}))]
+        )
+        .unwrap(),
+        projects
+    );
+    eprintln!(
+        "Controller-owned launch and restart preserve file edits, process and official project; no Hub or Desktop enrollment"
     );
 }
 
