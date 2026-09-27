@@ -115,6 +115,20 @@ registration has been changed by this implementation work.
   volumes or network; the temporary directory was absent. No login/model call
   or Hub/Desktop registration occurred. This does not prove a real Slack task,
   Controller placement or complete input-materialization coverage.
+- T002 native preparation boundary, tested as amendments to
+  `47224132731f7335cd75b11a4b31e013b3f5b8d5`: host discovery, selected projection
+  and authentication capture, workspace credential binding and workspace intent
+  preparation now return a private `PreparedNativeDockerLaunch`. Image selection
+  and build remain native in `prepare_native_project_image`, called at the same
+  point after retained-state inspection/transfer. No serialization, host watcher,
+  new module, store or dependency was added. This separates native preparation
+  for the remaining shared launch composition; it does not implement publication.
+- `cargo test --locked -p spacesuit-cli --all-targets --all-features`:
+  159 command tests passed, 4 existing live fixtures ignored (43.21 s);
+  8 setup tests passed (0.28 s). `cargo clippy --locked -p spacesuit-cli
+  --all-targets --all-features -- -D warnings`, formatting and diff checks pass.
+  Existing tests use their own fixtures; no real Hub/Desktop registration,
+  credential, installed runtime or live user workload was modified.
 
 ## Required case ledger
 

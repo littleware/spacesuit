@@ -63,6 +63,10 @@ and ordered projection/context/managed-policy materialization. The local Docker 
 through shared creation and exact removal, including stop/restart persistence.
 The app-server Docker regression also passes shared service startup and reuse
 after journal reopening, preserving the same PID across authenticated connects.
+Host projection/auth capture now returns one private prepared input result;
+native image preparation is separate and still runs at its original point in
+activation. The full CLI suite passes (159 command tests and 8 setup tests,
+4 existing live fixtures ignored). This does not yet move lifecycle ownership.
 Complete launch composition and local/Controller equivalence remain pending;
 this is not T002 completion.
 

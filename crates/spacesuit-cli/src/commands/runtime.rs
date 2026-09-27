@@ -2437,42 +2437,43 @@ fn projection_sources_digest(
     }))?)
 }
 
-fn activate_for_project_with_configuration(
-    store: OperationsStore,
+/// Selected host projections and credentials, captured before lifecycle effects.
+/// This native preparation result is private and is never a serialized definition.
+struct PreparedNativeDockerLaunch {
+    local_project_root: PathBuf,
+    target: DockerTarget,
+    provider: DockerFoundationProvider,
+    discovery: spacesuit_provider_docker::DockerDiscovery,
+    plan: ResolvedPlan,
+    projections: PreparedProjectionSet,
+    projection_sources_digest: Digest,
+    authentication: Option<AuthenticationSnapshot>,
+    workspace: PreparedWorkspace,
+    environment: spacesuit_core::environment::PreparedEnvironment,
+    runtime_security: DockerRuntimeSecurityIntent,
+    private_engine_plan: Option<DockerPrivateEnginePlan>,
+}
+
+fn prepare_native_docker_launch(
     project_root: &Path,
-    configuration: ConfigurationDocument,
+    configuration: &ConfigurationDocument,
     environment_instance: &EnvironmentInstanceId,
-    rebuild: bool,
-    private_control_ingress: Option<PrivateControlIngress>,
-    mut fresh: Option<super::fresh::FreshOperation>,
-) -> Result<ActiveDockerEnvironment, CommandError> {
-    validate_activation_configuration(&configuration, rebuild)?;
-    let strong_network_control = configuration.network_control_enabled();
-    let codex_auto_update = configuration.codex_auto_update_enabled();
-    let compose_build = configuration.compose_build_enabled();
-    let target = selected_target(&configuration)?;
-    let mut runtime_security = configured_runtime_security(&configuration, &target)?;
-    let private_engine_plan = configured_private_engine_plan(&configuration)?;
+    source_ref: Option<&spacesuit_core::workspace::WorkspaceRef>,
+) -> Result<PreparedNativeDockerLaunch, CommandError> {
+    let target = selected_target(configuration)?;
+    let runtime_security = configured_runtime_security(configuration, &target)?;
+    let private_engine_plan = configured_private_engine_plan(configuration)?;
     let local_project_root = fs::canonicalize(project_root)
         .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
     let mut provider = DockerFoundationProvider::new(target.clone());
     let PreparedRuntimeProjections {
         plan,
-        projections,
+        mut projections,
         git_context_credential_ids,
         discovery,
-    } = prepare_runtime_projections(&mut provider, &target, &configuration, &local_project_root)?;
-    let projection_sources_digest = projection_sources_digest(&configuration, &projections)?;
-    let PreparedProjectionSet {
-        mounts: projection_mounts,
-        environment: projection_environment,
-        files: projection_files,
-        context_injection,
-        mut forwarded_secrets,
-        authentication,
-        managed_codex_requirements,
-    } = projections;
-    let authentication = match authentication {
+    } = prepare_runtime_projections(&mut provider, &target, configuration, &local_project_root)?;
+    let projection_sources_digest = projection_sources_digest(configuration, &projections)?;
+    let authentication = match projections.authentication.take() {
         Some(intent) => match capture_authentication(intent, None) {
             AuthenticationCapture::Available(snapshot) => Some(snapshot),
             AuthenticationCapture::Unavailable(_) => {
@@ -2481,11 +2482,8 @@ fn activate_for_project_with_configuration(
         },
         None => None,
     };
-    let mut workspace = prepare_workspace(&configuration, &plan)?;
-    if let Some(reference) = fresh
-        .as_ref()
-        .and_then(|operation| operation.claim.source_ref.as_ref())
-    {
+    let mut workspace = prepare_workspace(configuration, &plan)?;
+    if let Some(reference) = source_ref {
         let PreparedWorkspace::Remote(intent) = &workspace else {
             return Err(HostControlError::provider_contract_mismatch().into());
         };
@@ -2505,7 +2503,8 @@ fn activate_for_project_with_configuration(
         match intent.repository().canonical_remote().kind() {
             GitRemoteKind::Https => {
                 if let Some(handle) = intent.repository().credential_handle() {
-                    let position = forwarded_secrets
+                    let position = projections
+                        .forwarded_secrets
                         .iter()
                         .position(|secret| secret.projection_id().as_str() == handle)
                         .ok_or_else(|| {
@@ -2514,7 +2513,7 @@ fn activate_for_project_with_configuration(
                             )
                         })?;
                     let (projection_id, _claim, consumer, value) =
-                        forwarded_secrets.remove(position).into_parts();
+                        projections.forwarded_secrets.remove(position).into_parts();
                     provider.configure_workspace_https_credential(
                         projection_id,
                         consumer,
@@ -2529,7 +2528,7 @@ fn activate_for_project_with_configuration(
                     )
                 })?;
                 let (private_key, known_hosts) =
-                    selected_workspace_ssh_material(&projection_files, handle)?;
+                    selected_workspace_ssh_material(&projections.files, handle)?;
                 let host = ssh_remote_authority_text(intent.repository().canonical_remote().url())
                     .ok_or_else(|| {
                         ProjectionError::contract("an SSH workspace remote is invalid")
@@ -2544,20 +2543,112 @@ fn activate_for_project_with_configuration(
         }
     }
     for credential_id in git_context_credential_ids {
-        if let Some(position) = forwarded_secrets
+        if let Some(position) = projections
+            .forwarded_secrets
             .iter()
             .position(|secret| secret.projection_id().as_str() == credential_id)
         {
-            let _ = forwarded_secrets.remove(position);
+            let _ = projections.forwarded_secrets.remove(position);
         }
     }
-    if !forwarded_secrets.is_empty() {
+    if !projections.forwarded_secrets.is_empty() {
         return Err(ProjectionError::contract(
             "an opaque forwarded secret has no selected runtime consumer",
         )
         .into());
     }
-    let environment = prepare_environment_instance(&configuration, &plan, environment_instance)?;
+    let environment = prepare_environment_instance(configuration, &plan, environment_instance)?;
+    Ok(PreparedNativeDockerLaunch {
+        local_project_root,
+        target,
+        provider,
+        discovery,
+        plan,
+        projections,
+        projection_sources_digest,
+        authentication,
+        workspace,
+        environment,
+        runtime_security,
+        private_engine_plan,
+    })
+}
+
+/// Host-side image preparation. Remote execution consumes the resulting exact image.
+fn prepare_native_project_image(
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+    project_root: &Path,
+    platform: Platform,
+    rebuild: bool,
+) -> Result<ContainerImage, CommandError> {
+    if configuration.compose_build_enabled() {
+        let reference = compose_project_image_reference(configuration.project_id());
+        let local = if rebuild {
+            None
+        } else {
+            DockerImageResolver::new(target.clone()).resolve_local(
+                project_root,
+                &reference,
+                platform,
+            )?
+        };
+        if let Some(image) = local {
+            Ok(image)
+        } else {
+            DockerComposeProjectImageBuilder::new(target.clone())
+                .build(project_root, &reference, platform)
+                .map_err(Into::into)
+        }
+    } else {
+        let reference = compose_default_image_reference(project_root)?;
+        DockerImageResolver::new(target.clone())
+            .resolve_with_refresh(project_root, &reference, platform, false)
+            .map_err(Into::into)
+    }
+}
+
+fn activate_for_project_with_configuration(
+    store: OperationsStore,
+    project_root: &Path,
+    configuration: ConfigurationDocument,
+    environment_instance: &EnvironmentInstanceId,
+    rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
+    mut fresh: Option<super::fresh::FreshOperation>,
+) -> Result<ActiveDockerEnvironment, CommandError> {
+    validate_activation_configuration(&configuration, rebuild)?;
+    let strong_network_control = configuration.network_control_enabled();
+    let codex_auto_update = configuration.codex_auto_update_enabled();
+    let PreparedNativeDockerLaunch {
+        local_project_root,
+        target,
+        mut provider,
+        discovery,
+        plan,
+        projections,
+        projection_sources_digest,
+        authentication,
+        workspace,
+        environment,
+        mut runtime_security,
+        private_engine_plan,
+    } = prepare_native_docker_launch(
+        project_root,
+        &configuration,
+        environment_instance,
+        fresh
+            .as_ref()
+            .and_then(|operation| operation.claim.source_ref.as_ref()),
+    )?;
+    let PreparedProjectionSet {
+        mounts: projection_mounts,
+        environment: projection_environment,
+        files: projection_files,
+        context_injection,
+        managed_codex_requirements,
+        ..
+    } = projections;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
@@ -2624,35 +2715,13 @@ fn activate_for_project_with_configuration(
         DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
-    let image = if compose_build {
-        let reference = compose_project_image_reference(configuration.project_id());
-        let local = if rebuild {
-            None
-        } else {
-            DockerImageResolver::new(target.clone()).resolve_local(
-                &local_project_root,
-                &reference,
-                platform,
-            )?
-        };
-        if let Some(image) = local {
-            image
-        } else {
-            DockerComposeProjectImageBuilder::new(target.clone()).build(
-                &local_project_root,
-                &reference,
-                platform,
-            )?
-        }
-    } else {
-        let reference = compose_default_image_reference(&local_project_root)?;
-        DockerImageResolver::new(target.clone()).resolve_with_refresh(
-            &local_project_root,
-            &reference,
-            platform,
-            false,
-        )?
-    };
+    let image = prepare_native_project_image(
+        &configuration,
+        &target,
+        &local_project_root,
+        platform,
+        rebuild,
+    )?;
     // A CLI upgrade does not recreate an unchanged retained container solely
     // to install the newly qualified default policy. Rebuilds opt into it.
     if !rebuild
