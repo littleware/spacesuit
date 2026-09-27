@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -32,8 +33,9 @@ use super::{
 };
 
 pub struct RuntimeController {
-    store: RuntimeControllerStore,
-    state: DurableControllerState,
+    pub(super) store: RuntimeControllerStore,
+    pub(super) state: DurableControllerState,
+    pub(super) publication_recovery_failures: BTreeMap<Id, HostControlError>,
     fresh_wait: Option<(Id, u64, Arc<AtomicBool>, bool)>,
     #[cfg(test)]
     fault_point: Option<RuntimeControllerFaultPoint>,
@@ -67,13 +69,16 @@ impl RuntimeController {
         installation_quota: RuntimeControllerQuota,
     ) -> Result<Self, HostControlError> {
         let (store, state) = RuntimeControllerStore::open(root, runtime_id, installation_quota)?;
-        Ok(Self {
+        let mut controller = Self {
             store,
             state,
+            publication_recovery_failures: BTreeMap::new(),
             fresh_wait: None,
             #[cfg(test)]
             fault_point: None,
-        })
+        };
+        controller.recover_publications();
+        Ok(controller)
     }
 
     pub fn validate_imported_environment_registration(

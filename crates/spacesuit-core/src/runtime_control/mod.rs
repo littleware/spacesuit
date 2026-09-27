@@ -1,5 +1,6 @@
 mod contract;
 mod controller;
+mod publication;
 mod store;
 mod wire;
 
@@ -18,6 +19,11 @@ pub use contract::{
     RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
 };
 pub use controller::{FreshWaitLease, RuntimeController};
+pub use publication::{
+    AbortPublicationOperation, AbortPublicationRequest, BeginPublicationOperation,
+    BeginPublicationRequest, PublicationChunk, PublicationObject, PublicationObjectKind,
+    PublicationOutcome, PublicationReceipt, PublicationReceiptKind, WritePublicationOperation,
+};
 pub use wire::{
     MAX_RUNTIME_CONTROLLER_FRAME_BYTES, read_bounded_runtime_controller_json,
     read_runtime_controller_frame, write_runtime_controller_frame,

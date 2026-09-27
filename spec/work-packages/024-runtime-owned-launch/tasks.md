@@ -101,8 +101,13 @@ Coverage: R04,R05,R07,R08,R11; SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH; IFC-BACKEND
 Progress: the default-on registration preference now survives public parsing and
 internal normalization, with a typed consumer accessor. The first two C01 tests
 in `runtime_launch_contract` check defaults, explicit false, invalid types and
-unchanged Radio/auth enablement. Publication, commands and live/copy delivery
-remain pending; parsing alone does not establish remote launch capability.
+unchanged Radio/auth enablement. Private begin/write/abort publication now uses
+the existing Controller store and ownership-scoped input directories. It reserves
+bounded storage, verifies completed object digests, rejects changed duplicate
+chunks and crossed scopes, and recovers partial uploads and interrupted aborts.
+Cleanup failures remain visible for that publication without blocking unrelated
+Controller work. Definition validation/atomic commit, commands and live/copy
+delivery remain pending; staged inputs do not establish remote launch capability.
 
 - Depends on: [T002]
 - Impacts:

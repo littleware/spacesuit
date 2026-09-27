@@ -114,6 +114,8 @@ pub(crate) struct DurableControllerState {
     pub fresh_receipts: BTreeMap<Id, StoredFreshReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fresh_pending: Option<Id>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub publications: BTreeMap<Id, super::publication::StoredPublication>,
 }
 
 impl DurableControllerState {
@@ -132,11 +134,13 @@ impl DurableControllerState {
             fresh_creations: BTreeMap::new(),
             fresh_receipts: BTreeMap::new(),
             fresh_pending: None,
+            publications: BTreeMap::new(),
         }
     }
 
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.installation_quota.validate()?;
+        super::publication::validate_publications(self)?;
         if !retained_version(&self.contract_version)
             || self.profiles.len() > MAX_PROFILES
             || self.environments.len() > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
@@ -144,6 +148,7 @@ impl DurableControllerState {
                 .receipts
                 .len()
                 .saturating_add(self.fresh_receipts.len())
+                .saturating_add(self.publications.len().saturating_mul(2))
                 > MAX_RECEIPTS
             || self.fresh_creations.len() > self.fresh_receipts.len()
             || (self.pending.is_some() && self.fresh_pending.is_some())
@@ -429,6 +434,7 @@ impl DurableControllerState {
                 .receipts
                 .len()
                 .saturating_add(self.fresh_receipts.len())
+                .saturating_add(self.publications.len().saturating_mul(2))
                 < MAX_RECEIPTS
     }
 
@@ -445,6 +451,10 @@ pub(crate) struct RuntimeControllerStore {
 }
 
 impl RuntimeControllerStore {
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn open(
         root: impl Into<PathBuf>,
         runtime_id: Id,
@@ -919,9 +929,9 @@ fn read_state(path: &Path) -> Result<DurableControllerState, HostControlError> {
         .map_err(|_| HostControlError::invalid("runtime-controller state is corrupt"))
 }
 
-fn ensure_directory(path: &Path) -> Result<(), HostControlError> {
+pub(super) fn ensure_directory(path: &Path) -> Result<(), HostControlError> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => Err(
+        Ok(metadata) if is_link_or_reparse(&metadata) || !metadata.is_dir() => Err(
             HostControlError::invalid("runtime-controller root is not a regular directory"),
         ),
         Ok(_) => Ok(()),
@@ -948,9 +958,7 @@ fn ensure_directory(path: &Path) -> Result<(), HostControlError> {
 fn reject_bounded_file(path: &Path, maximum: u64) -> Result<(), HostControlError> {
     match fs::symlink_metadata(path) {
         Ok(metadata)
-            if metadata.file_type().is_symlink()
-                || !metadata.is_file()
-                || metadata.len() > maximum =>
+            if is_link_or_reparse(&metadata) || !metadata.is_file() || metadata.len() > maximum =>
         {
             Err(HostControlError::invalid(
                 "runtime-controller file is not a bounded regular file",
@@ -1027,15 +1035,27 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), HostControlError> {
 }
 
 #[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), HostControlError> {
+pub(super) fn sync_directory(path: &Path) -> Result<(), HostControlError> {
     File::open(path)
         .and_then(|directory| directory.sync_all())
         .map_err(|error| HostControlError::io("runtime-controller directory sync", &error))
 }
 
 #[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), HostControlError> {
+pub(super) fn sync_directory(_path: &Path) -> Result<(), HostControlError> {
     Ok(())
+}
+
+pub(super) fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
 }
 
 #[cfg(test)]

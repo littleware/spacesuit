@@ -174,6 +174,36 @@ registration has been changed by this implementation work.
   These are C01 registration assertions only; auth modes/adoption, publication and
   Controller execution remain unverified. No runtime resources were used.
 
+T003 private upload staging, tested as amendments to `2035bdf`: one core module
+adds typed v5 begin/write/abort messages, separate from the public Hub union.
+The existing Controller state reserves bounded manifests/storage; owned object
+files stay below that root, with no new service, crate, dependency or database.
+Incomplete objects are discarded on recovery; complete non-secret objects have
+verified length/digest, and duplicate chunks must agree byte-for-byte. Opaque credentials
+have no public digest and chunk diagnostics redact content. Aborts retain intent
+until exact cleanup completes. A failed staging cleanup is reported for that
+publication and does not prevent the Controller or unrelated projects from working.
+
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract`:
+  13 passed (1.42 s), including 11 new private staging tests. These exercise real
+  temporary Controller storage/reopening, admission failure, chunk/count/size
+  bounds, per-project/aggregate reservations without allocating large payloads, Windows
+  symlink/reparse rejection, crossed scopes, secret redaction, canonical begin
+  schema agreement, and interrupted abort with an unrelated successful upload.
+- `cargo test --locked -p spacesuit-core --lib`: 269 passed (2.25 s).
+- `cargo clippy --locked -p spacesuit-core --all-targets --all-features -- -D warnings`:
+  passed. Formatting, diff checks and focused schema/trace/code-linkage/task/
+  front-door checks passed. Initial compiler errors in the new module were fixed
+  before these final runs; no checks were weakened.
+- Unique `spacesuit-wp024-publication-*` temporary fixture roots were removed;
+  the post-test directory query returned none. No Docker/Hub/Desktop resources,
+  account credentials, installed binaries or paid services were used.
+
+This is partial C05-C07/C09 evidence. Definition validation and atomic commit,
+publication races, publisher capture, private transport wiring and live bindings
+remain pending. Staged bytes are not a registered or launchable project, and
+neither the existing public protocol nor any running installation was upgraded.
+
 ## Required case ledger
 
 The four owning testcase artifacts define the exact assertions. All cases
@@ -185,11 +215,11 @@ remain unverified until their required automated and live evidence is present.
 | C02 | unverified | Zero-environment publication and identical retry |
 | C03 | unverified | Latest versus applied definition |
 | C04 | unverified | Auto-update false and explicit registration |
-| C05 | unverified | Publication race and durable-write faults |
-| C06 | unverified | Input bounds and unsafe capture rejection |
-| C07 | unverified | Scoped input availability and live bindings |
+| C05 | unverified | Commit/CAS race and remaining durable-write faults; staging admission/reopen passed |
+| C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
+| C07 | unverified | Published reference availability and live bindings; upload scope and exact abort passed |
 | C08 | unverified | Creation identity, retries, cancellation and bounds |
-| C09 | unverified | Schema and Rust public/admin authority boundary |
+| C09 | unverified | Complete v5 types and authenticated transport boundary; private staging types and public-union rejection passed |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
