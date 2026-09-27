@@ -45,7 +45,7 @@ use super::{CommandError, runtime};
 
 const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
 const DEFAULT_SLACK_CREDENTIAL_REF: &str = "slack-primary";
-const LOCAL_RUNTIME_ID: &str = "local-runtime";
+pub(super) const LOCAL_RUNTIME_ID: &str = "local-runtime";
 const MAX_ADMIN_RESPONSE_BYTES: usize = 1024 * 1024;
 const LIFECYCLE_RECONCILIATION_ATTEMPTS: usize = 3;
 const LIFECYCLE_RETRY_DELAY: Duration = Duration::from_millis(25);

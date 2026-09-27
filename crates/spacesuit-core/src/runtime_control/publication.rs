@@ -26,7 +26,7 @@ use super::{
 const PUBLICATION_VERSION: &str = "5.0.0";
 const MAX_METADATA_BYTES: usize = 1024 * 1024;
 const MAX_OBJECTS: usize = 4097;
-const MAX_PUBLICATION_BYTES: u64 = 256 * 1024 * 1024;
+pub(super) const MAX_PUBLICATION_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_INPUT_STORAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_CREDENTIAL_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_CHUNK_BYTES: usize = 64 * 1024;
@@ -336,6 +336,93 @@ pub struct ProjectUnregistrationReceipt {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ProjectStatusOperation {
+    #[serde(rename = "project-status")]
+    Status,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectStatusRequest {
+    pub contract_version: String,
+    pub operation: ProjectStatusOperation,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub idempotency_key: Id,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ProjectStatusKind {
+    #[serde(rename = "project-status")]
+    Status,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ProjectCapabilityKind {
+    #[serde(rename = "project-launch-capability")]
+    Capability,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectExecution {
+    #[default]
+    Runtime,
+    NativeStrong,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectUnavailableReason {
+    InputUnavailable,
+    CredentialUnavailable,
+    AuthenticationRequired,
+    ImageUnavailable,
+    HostDependent,
+    QuotaExceeded,
+    MigrationRequired,
+    RuntimeUnavailable,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectLaunchOperation {
+    CreateRuntimeEnvironment,
+    CreateFreshEnvironment,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectCapability {
+    pub kind: ProjectCapabilityKind,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub definition_revision: u64,
+    pub execution: ProjectExecution,
+    pub launchable: bool,
+    pub reason: Option<ProjectUnavailableReason>,
+    pub operations: Vec<ProjectLaunchOperation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectStatus {
+    pub contract_version: String,
+    pub kind: ProjectStatusKind,
+    pub runtime_id: Id,
+    pub project_id: Id,
+    pub idempotency_key: Id,
+    #[serde(deserialize_with = "required_capability")]
+    pub capability: Option<ProjectCapability>,
+}
+
+fn required_capability<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ProjectCapability>, D::Error> {
+    Option::<ProjectCapability>::deserialize(deserializer)
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum UploadState {
     Staged,
@@ -358,6 +445,8 @@ struct StoredCommit {
 pub(super) struct StoredProjectDefinition {
     publication_id: Id,
     revision: u64,
+    #[serde(default)]
+    execution: ProjectExecution,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -742,6 +831,17 @@ impl RuntimeController {
                 StoredProjectDefinition {
                     publication_id: request.publication_id.clone(),
                     revision,
+                    execution: if definition
+                        .configuration
+                        .clone()
+                        .into_document()
+                        .map_err(|_| invalid("prepared configuration is invalid"))?
+                        .network_control_enabled()
+                    {
+                        ProjectExecution::NativeStrong
+                    } else {
+                        ProjectExecution::Runtime
+                    },
                 },
             );
         }
@@ -756,6 +856,47 @@ impl RuntimeController {
             .projects
             .get(project)
             .map(|definition| definition.revision)
+    }
+
+    /// Safe registration metadata. Publication alone never proves execution
+    /// readiness; the provider must establish that before advertising launch.
+    /// No receipt is retained for this read-only operation.
+    pub fn project_status(
+        &self,
+        request: &ProjectStatusRequest,
+    ) -> Result<ProjectStatus, HostControlError> {
+        validate_scope(
+            &request.contract_version,
+            &request.runtime_id,
+            &request.project_id,
+        )?;
+        validate_id(&request.idempotency_key)?;
+        if request.runtime_id != self.state.runtime_id {
+            return Err(invalid("project status runtime differs"));
+        }
+        Ok(ProjectStatus {
+            contract_version: PUBLICATION_VERSION.to_owned(),
+            kind: ProjectStatusKind::Status,
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
+            idempotency_key: request.idempotency_key.clone(),
+            capability: self.state.projects.get(&request.project_id).map(|project| {
+                ProjectCapability {
+                    kind: ProjectCapabilityKind::Capability,
+                    runtime_id: request.runtime_id.clone(),
+                    project_id: request.project_id.clone(),
+                    definition_revision: project.revision,
+                    execution: project.execution,
+                    launchable: false,
+                    reason: Some(if project.execution == ProjectExecution::NativeStrong {
+                        ProjectUnavailableReason::HostDependent
+                    } else {
+                        ProjectUnavailableReason::RuntimeUnavailable
+                    }),
+                    operations: Vec::new(),
+                }
+            }),
+        })
     }
 
     /// Private owner/backend access, never a public project status payload.

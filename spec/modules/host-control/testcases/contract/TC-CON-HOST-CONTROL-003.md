@@ -12,6 +12,13 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-cli/src/commands/project.rs::tests::publication_preserves_opt_out_and_explicit_registration_replaces_latest
+- crates/spacesuit-cli/src/commands/project.rs::tests::lost_commit_acknowledgement_does_not_publish_a_second_revision
+- crates/spacesuit-cli/src/commands/project.rs::tests::failed_upload_is_collected_and_keeps_existing_registration
+- crates/spacesuit-cli/src/commands/project.rs::tests::crossed_staging_receipt_stops_before_upload_or_cleanup
+- crates/spacesuit-cli/src/commands/project.rs::tests::command_registry_and_disabled_runtime_are_explicit
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_project_status_preserves_state_and_reports_the_registered_revision
+- crates/spacesuit-core/src/runtime_control/publisher.rs::tests::host_fetch_only_token_is_omitted_but_shared_workspace_token_is_retained
 - crates/spacesuit-core/src/runtime_control/controller.rs::tests::project_unregister_preserves_pending_mutations_terminal_receipt_capacity
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_unregister_is_private_scoped_idempotent_and_rejects_active_publications
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c01_auth_delivery_defaults_live_and_retained_copy_stays_copy
@@ -58,7 +65,13 @@ Staging recovery failures are isolated from unrelated Controller work.
 Private unregister schema/replay checks cover its scoped acknowledgement,
 operation-key conflicts and rejection of incomplete publications. The existing
 Controller executable framing fixture also checks unregister dispatch, restart
-replay and rejection on both public transports. CLI registration remains pending.
+replay and rejection on both public transports. Private status now reports a
+revision or explicit absence without creating a receipt or reading payloads.
+Native command publisher fixtures cover zero-environment registration, identical
+republication, opt-out/latest semantics, lost commit acknowledgement, scoped
+upload abort and crossed staging rejection through the actual private JSON
+forms and temporary Controller storage. These are deterministic command-flow
+checks, not live Docker administration or Controller launch qualification.
 A private normalized-configuration round trip also preserves policy/claims after
 host files are removed, with resolved secret values absent. Live-binding tests
 validate scope and exact declared target/access while preserving Unix, drive and
@@ -76,7 +89,8 @@ newer publication, including empty content, copied auth, context variables and
 portable mount identity. Staged, crossed or unavailable inputs and unrelated
 plans fail before materializer inputs are returned. This does not yet prove
 actual Controller execution or provider live-source availability.
-Native command integration, remaining delivery integration, live transport
+Initial native command/publication wiring exists. Post-init registration,
+applied-reference integration, remaining delivery integration, live transport
 authorization/delivery and auth-mode/adoption assertions remain
 pending; these cases are not complete.
 The linked core facade tests cover C08's shared journal boundary during T002

@@ -12,6 +12,9 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-cli/src/commands/project.rs::tests::crossed_staging_receipt_stops_before_upload_or_cleanup
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_project_status_preserves_state_and_reports_the_registered_revision
+  - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::host_fetch_only_token_is_omitted_but_shared_workspace_token_is_retained
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_unregister_collects_exact_inputs_and_replay_preserves_new_registration
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::i16_unregister_recovers_exact_cleanup_and_preserves_unexpected_files
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_unregister_is_private_scoped_idempotent_and_rejects_active_publications

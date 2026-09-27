@@ -137,8 +137,8 @@ publication into the existing materializer types, independent of later latest
 pointer changes or copied host sources. Restoration preserves scoped auth,
 context/environment identities, empty captures and portable live-source identity;
 staged, crossed, missing inputs and unrelated plans are rejected. Provider
-execution integration, native command wiring and replacement-time input collection
-remain pending. Public auth expansion now selects live by default, with explicit
+execution integration and replacement-time input collection remain pending;
+native command publication is described below. Public auth expansion now selects live by default, with explicit
 copy and retained normalized copy grants preserved. Native preparation binds
 only the live auth file; publication stores its binding without credential bytes.
 Launch/refresh check the selected live file without copying over it; the binding
@@ -153,8 +153,24 @@ guards prevent implicit purge. Terminal history does not block unregister.
 Three fixture cycles preserve live source bytes, other projects and unexpected
 files. Collected payloads release quota while immutable receipts remain bounded;
 an admitted lifecycle mutation retains its terminal receipt slot. Private admin
-dispatch and public-transport rejection pass. CLI wiring and applied-reference
-release in runtime execution still remain pending.
+dispatch and public-transport rejection pass. Applied-reference release in
+runtime execution still remains pending.
+Native `project register/status/unregister` commands now use the same private
+admin transport. Register prepares the project/image without allocating an
+environment; native launch publishes the same captured inputs before handing
+credentials to its provider. The selected engine is passed explicitly throughout.
+A disabled Controller remains local-only, and an unavailable enabled Controller
+is not implicitly started. Failed publication does not prevent connecting to
+proven healthy retained work; it remains required before lifecycle mutation.
+The command-flow fixtures verify initial and identical publication, opt-out and
+explicit update, failed-upload cleanup, lost commit acknowledgement and crossed
+receipt rejection. Status is metadata-only and retains no operation receipt.
+Host-fetch-only forwarded credentials are omitted after context capture while
+separately selected runtime consumers remain intact. Publication borrows bounded
+native capture; no second host read or persistent helper is added.
+Post-init registration, provider availability, applied-reference tracking and
+superseded-input collection remain T003 work. Actual private Docker transport
+and native launch behavior are still awaiting live integration qualification.
 Private publication and restoration alone do
 not establish remote launch capability.
 

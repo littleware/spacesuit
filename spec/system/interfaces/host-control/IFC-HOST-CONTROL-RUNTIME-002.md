@@ -88,6 +88,11 @@ bindings with exact engine source/target/access; only opaque references enter
 public metadata. Hub requests never accept raw mount paths. Live source bytes
 are neither uploaded nor deleted by object cleanup.
 `project-status` returns safe revision, eligibility and reason metadata.
+Its private `project-status` reply echoes the contract version, runtime/project
+IDs and request key, with the existing project capability or null when no
+definition is registered. Observation never captures inputs, creates a project
+or retains an idempotency receipt; the key correlates this read-only reply.
+Registration success does not by itself establish provider launch capability.
 `unregister-project` is a separate explicit administration action; it refuses
 references from existing environments/operations and cannot purge them.
 Its private `project-unregistered` receipt contains the contract version,

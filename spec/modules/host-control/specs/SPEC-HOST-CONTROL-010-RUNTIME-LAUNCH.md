@@ -87,6 +87,9 @@ when a successfully read source selects no files; this is distinct from an
 absent source and creates no directory. A missing output is otherwise accepted
 only for an explicitly non-required declaration. Neither representation permits
 empty authentication/opaque secrets or omission of generated configuration.
+A credential selected only for a completed host Git-context fetch has no
+runtime-forward delivery. Derive that omission from the configured fetch scope;
+retain any separately selected workspace or environment credential consumer.
 Apply the existing per-file and environment limits and UTF-8/no-NUL environment
 validation before commit, including for bytes received through private upload.
 

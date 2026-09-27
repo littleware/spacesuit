@@ -14,13 +14,14 @@ use spacesuit_core::{
     runtime_control::{
         AbortPublicationRequest, BeginPublicationRequest, CommitPublicationRequest, DeleteClaim,
         DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence, FreshHostRegistration,
-        FreshReceipt, ProjectUnregistrationReceipt, PublicationChunk, PublicationReceipt,
-        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
-        RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
-        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
-        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord, UnregisterProjectRequest,
+        FreshReceipt, ProjectStatus, ProjectStatusRequest, ProjectUnregistrationReceipt,
+        PublicationChunk, PublicationReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
+        RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
+        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+        UnregisterProjectRequest,
     },
 };
 
@@ -1507,6 +1508,13 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    pub fn project_status(
+        &self,
+        request: &ProjectStatusRequest,
+    ) -> Result<ProjectStatus, HostControlError> {
+        self.controller.project_status(request)
+    }
+
     pub fn begin_project_publication(
         &mut self,
         request: BeginPublicationRequest,
@@ -2400,6 +2408,8 @@ pub enum DockerControllerAdminRequest {
     AbortProjectPublication(AbortPublicationRequest),
     #[serde(untagged)]
     UnregisterProject(UnregisterProjectRequest),
+    #[serde(untagged)]
+    ProjectStatus(ProjectStatusRequest),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2524,6 +2534,8 @@ pub enum DockerControllerAdminResponse {
     ProjectPublication(PublicationReceipt),
     #[serde(untagged)]
     ProjectUnregistered(ProjectUnregistrationReceipt),
+    #[serde(untagged)]
+    ProjectStatus(ProjectStatus),
 }
 
 fn observation(

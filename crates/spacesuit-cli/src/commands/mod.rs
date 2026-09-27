@@ -6,6 +6,7 @@ mod foundation;
 mod fresh;
 mod headless;
 mod native_path;
+mod project;
 mod radio;
 mod remote;
 mod runtime;
@@ -48,6 +49,8 @@ enum Command {
     NetworkController(foundation::NetworkControllerCommand),
     /// Create the minimal Spacesuit configuration and Dev Containers adapter.
     Init(foundation::InitCommand),
+    /// Publish or inspect project launch definitions on the selected runtime.
+    Project(project::ProjectCommand),
     /// Launch or reuse the project environment, Codex app-server, and durable thread.
     Launch(foundation::LaunchCommand),
     /// Inspect the frozen Spacesuit configuration contract.
@@ -107,6 +110,7 @@ impl Cli {
             Command::SshPrepare(command) => command.run(),
             Command::NetworkController(command) => command.run(),
             Command::Init(command) => command.run().map_err(Into::into),
+            Command::Project(command) => command.run(),
             Command::Launch(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),

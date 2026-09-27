@@ -39,9 +39,49 @@ impl PreparedProjectPublication {
         image_identity: Digest,
         platform: Platform,
         project_quota: RuntimeControllerQuota,
-        projections: PreparedProjectionSet,
-        authentication: Option<AuthenticationSnapshot>,
+        projections: &PreparedProjectionSet,
+        authentication: Option<&AuthenticationSnapshot>,
     ) -> Result<Self, HostControlError> {
+        // Strong native policy may inspect live auth in memory. Publication
+        // retains only its live binding, never that inspection snapshot.
+        let authentication = authentication.filter(|_| {
+            !projections.authentication.as_ref().is_some_and(|intent| {
+                intent.delivery() == crate::projections::AuthenticationDelivery::Live
+            })
+        });
+        let host_fetch_only =
+            crate::projections::runtime_host_fetch_only_credentials(configuration);
+        // Native activation still owns these captured inputs. Bound the
+        // temporary publication copy before duplicating any private bytes.
+        let bytes = projections
+            .files
+            .iter()
+            .map(|file| file.content.len())
+            .chain(
+                projections
+                    .context_injection
+                    .iter()
+                    .map(|file| file.content.len()),
+            )
+            .chain(
+                projections
+                    .forwarded_secrets
+                    .iter()
+                    .filter(|secret| !host_fetch_only.contains(secret.projection_id.as_str()))
+                    .map(|secret| secret.value.len()),
+            )
+            .chain(
+                projections
+                    .environment
+                    .iter()
+                    .map(|value| value.value.len()),
+            )
+            .chain(authentication.map(|snapshot| snapshot.secret.len()))
+            .try_fold(0_usize, usize::checked_add)
+            .ok_or_else(|| invalid("captured publication byte count overflow"))?;
+        if bytes as u64 > super::publication::MAX_PUBLICATION_BYTES {
+            return Err(invalid("captured publication exceeds its byte bound"));
+        }
         let (descriptors, claims) = runtime_projection_contract(configuration)
             .map_err(|_| invalid("captured projection contract is invalid"))?;
         let mut captured = Self {
@@ -92,11 +132,12 @@ impl PreparedProjectPublication {
                 .definition
                 .projections
                 .iter_mut()
-                .find(|projection| projection.projection_id == tree)
+                .find(|projection| &projection.projection_id == tree)
                 .ok_or_else(|| invalid("captured empty tree is not configured"))?
                 .empty_tree = true;
         }
         if let Some(intent) = intent
+            .as_ref()
             .filter(|intent| intent.delivery() == crate::projections::AuthenticationDelivery::Copy)
         {
             let snapshot = authentication
@@ -147,7 +188,7 @@ impl PreparedProjectPublication {
                     captured.definition.project_id.clone(),
                     object_id.clone(),
                     source.to_owned(),
-                    mount.target_path,
+                    mount.target_path.clone(),
                     if mount.writable {
                         TargetAccess::ReadWrite
                     } else {
@@ -169,13 +210,13 @@ impl PreparedProjectPublication {
                 claim_id(&file.target_claim_id_digest)?,
                 &file.target_path,
                 "workspace",
-                file.content,
+                copy_captured_bytes(&file.content)?,
             )?;
             captured.output(
                 &file.projection_id,
                 PreparedRuntimeOutput::File {
                     reference,
-                    target: file.target_path,
+                    target: file.target_path.clone(),
                     permissions: file.permissions,
                     source_version: file.source_version.as_str().to_owned(),
                 },
@@ -216,17 +257,20 @@ impl PreparedProjectPublication {
                 &owner,
                 PreparedRuntimeOutput::Environment {
                     reference,
-                    name: value.name,
+                    name: value.name.clone(),
                 },
             )?;
         }
         for secret in forwarded_secrets {
+            if host_fetch_only.contains(secret.projection_id.as_str()) {
+                continue;
+            }
             let reference = captured.credential(
                 &secret.projection_id,
                 claim_id(&secret.target_claim_id_digest)?,
                 &secret.consumer,
                 &secret.consumer,
-                secret.value,
+                copy_captured_bytes(&secret.value)?,
             )?;
             captured.output(
                 &secret.projection_id,
@@ -239,14 +283,14 @@ impl PreparedProjectPublication {
                 object_id.clone(),
                 PublicationObjectKind::Input,
                 "workspace",
-                context.content,
+                copy_captured_bytes(&context.content)?,
             )?;
             captured.output(
                 &context.projection_id,
                 PreparedRuntimeOutput::Context {
                     object_id,
-                    source_identity: context.source_identity,
-                    preferred_name: context.preferred_name,
+                    source_identity: context.source_identity.clone(),
+                    preferred_name: context.preferred_name.clone(),
                     source_version: context.source_version.as_str().to_owned(),
                 },
             )?;
@@ -257,13 +301,13 @@ impl PreparedProjectPublication {
                 claim_id(&snapshot.target_claim_id_digest)?,
                 &snapshot.target_path,
                 "codex",
-                snapshot.secret,
+                copy_captured_bytes(&snapshot.secret)?,
             )?;
             captured.output(
                 &snapshot.projection_id,
                 PreparedRuntimeOutput::File {
                     reference,
-                    target: snapshot.target_path,
+                    target: snapshot.target_path.clone(),
                     permissions: 0o600,
                     source_version: snapshot.source_version.as_str().to_owned(),
                 },
@@ -320,13 +364,13 @@ impl PreparedProjectPublication {
     pub fn write_chunks(
         &self,
         staged: &PublicationReceipt,
-        mut write: impl FnMut(&PublicationChunk) -> Result<PublicationReceipt, HostControlError>,
+        mut write: impl FnMut(PublicationChunk) -> Result<PublicationReceipt, HostControlError>,
     ) -> Result<(), HostControlError> {
         self.validate_receipt(staged)?;
         for (id, (_, bytes)) in &self.objects {
             bytes.expose(|bytes| -> Result<(), HostControlError> {
                 for (index, part) in bytes.chunks(64 * 1024).enumerate() {
-                    let receipt = write(&PublicationChunk {
+                    let receipt = write(PublicationChunk {
                         contract_version: "5.0.0".into(),
                         operation: WritePublicationOperation::Write,
                         runtime_id: staged.runtime_id.clone(),
@@ -483,6 +527,12 @@ impl PreparedProjectPublication {
     }
 }
 
+fn copy_captured_bytes(bytes: &SecretBytes) -> Result<SecretBytes, HostControlError> {
+    bytes
+        .try_clone()
+        .map_err(|_| invalid("captured publication input exceeds its bound"))
+}
+
 impl PreparedProjectDefinition {
     /// Deterministic policy is regenerated from the retained configuration,
     /// through the same renderer as native preparation, with no host reads.
@@ -556,7 +606,24 @@ mod tests {
         let binding = prepared.mounts[0].clone();
         assert!(binding.writable());
         assert_eq!(binding.target_path(), "/home/developer/.codex/auth.json");
-        let captured = capture(&configuration, prepared);
+        let crate::projections::AuthenticationCapture::Available(snapshot) =
+            crate::projections::capture_authentication(
+                prepared.authentication.clone().unwrap(),
+                None,
+            )
+        else {
+            panic!("the synthetic live source is readable");
+        };
+        let captured = PreparedProjectPublication::capture(
+            Id::new("runtime").unwrap(),
+            &configuration,
+            Digest::of_text("fixture-image"),
+            Platform::LinuxAmd64,
+            quota(),
+            &prepared,
+            Some(&snapshot),
+        )
+        .unwrap();
         assert!(captured.objects.values().all(|(object, bytes)| {
             object.consumer.as_str() != "codex"
                 && bytes.expose(|bytes| {
@@ -604,6 +671,131 @@ mod tests {
         assert!(!source.exists());
     }
 
+    // C07/S04: captured Git skills need their bytes, not a credential that was
+    // selected solely for the completed host fetch. A shared workspace token
+    // still has an explicit runtime consumer and must remain available.
+    #[test]
+    fn host_fetch_only_token_is_omitted_but_shared_workspace_token_is_retained() {
+        use crate::projections::{ForwardedSecret, runtime_host_fetch_only_credentials};
+        let directory = TestDirectory::new();
+        for shared in [false, true] {
+            let base = json!({"schema_version":"1", "project":{"name":"skill-publication"},
+                "workspace":{"mode":"local-only"}});
+            let base_configuration =
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&base).unwrap())
+                    .unwrap();
+            let mut prepared = prepare(&base_configuration, directory.path());
+            let mut value = base;
+            if shared {
+                value["workspace"] =
+                    json!({"mode":"remote","repository":{"url":"https://example.test/work.git"}});
+            }
+            value["skills"] = json!({"sources":[{"url":"https://example.test/skills.git", "ref":"branch:main", "authentication_host":"example.test"}]});
+            value["authentication"] =
+                json!({"hosts":{"example.test":{"token":"host-fetch-token-canary"}}});
+            let configuration =
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap())
+                    .unwrap();
+            // The public host shorthand also selects GH_TOKEN. This fixture
+            // selects only the normalized forward grant so no other runtime
+            // consumer needs these bytes in the host-only case.
+            let mut normalized =
+                serde_json::to_value(configuration.runtime_configuration().unwrap()).unwrap();
+            normalized["capabilities"]["credentials"]["secrets"]["items"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|secret| secret["target"]["channel"] == "runtime-forward");
+            let configuration =
+                serde_json::from_value::<crate::configuration::RuntimeConfiguration>(normalized)
+                    .unwrap()
+                    .into_document()
+                    .unwrap();
+            let (descriptors, claims) = runtime_projection_contract(&configuration).unwrap();
+            let credential = descriptors
+                .iter()
+                .find(|descriptor| {
+                    descriptor.mechanism()
+                        == crate::projections::ProjectionTargetMechanism::OpaqueSecret
+                })
+                .unwrap();
+            assert_eq!(
+                runtime_host_fetch_only_credentials(&configuration).contains(credential.id()),
+                !shared
+            );
+            let skill = descriptors
+                .iter()
+                .find(|descriptor| descriptor.id() == "git-skills-0")
+                .unwrap();
+            // Synthetic completed native capture of an empty selected skill tree.
+            prepared.empty_trees.insert(Id::new(skill.id()).unwrap());
+            prepared.forwarded_secrets.push(ForwardedSecret {
+                projection_id: Id::new(credential.id()).unwrap(),
+                target_claim_id_digest: credential.target_claim_id_digests()[0].clone(),
+                consumer: "example.test".into(),
+                value: SecretBytes::new(b"host-fetch-token-canary".to_vec()).unwrap(),
+            });
+            let captured = capture(&configuration, prepared);
+            let has_token = captured
+                .objects
+                .values()
+                .any(|(_, bytes)| bytes.expose(|bytes| bytes == b"host-fetch-token-canary"));
+            assert_eq!(has_token, shared);
+            let projection = captured
+                .definition
+                .projections
+                .iter()
+                .find(|projection| projection.projection_id.as_str() == credential.id())
+                .unwrap();
+            assert_eq!(projection.outputs.is_empty(), !shared);
+            let mut controller = RuntimeController::open(
+                directory
+                    .path()
+                    .join(if shared { "shared" } else { "host-only" }),
+                Id::new("runtime").unwrap(),
+                quota(),
+            )
+            .unwrap();
+            publish(&captured, &mut controller, "skills");
+            if !shared {
+                let mut forged = captured.definition.clone();
+                let claim = claims
+                    .iter()
+                    .find(|claim| {
+                        Digest::of_text(&claim.claim_id) == credential.target_claim_id_digests()[0]
+                    })
+                    .unwrap();
+                forged
+                    .projections
+                    .iter_mut()
+                    .find(|projection| projection.projection_id.as_str() == credential.id())
+                    .unwrap()
+                    .outputs
+                    .push(PreparedRuntimeOutput::Forward {
+                        reference: captured
+                            .reference(
+                                Id::new("forged").unwrap(),
+                                Id::new(&claim.claim_id).unwrap(),
+                                "example.test",
+                                RuntimeInputKind::Credential,
+                            )
+                            .unwrap(),
+                    });
+                assert!(
+                    forged
+                        .validate(
+                            &Id::new("runtime").unwrap(),
+                            &captured.definition.project_id,
+                            &captured
+                                .begin_request(Id::new("validate").unwrap(), None)
+                                .unwrap()
+                                .objects
+                        )
+                        .is_err()
+                );
+            }
+        }
+    }
+
     fn configuration() -> ConfigurationDocument {
         ConfigurationDocument::from_yaml_bytes(
             &serde_json::to_vec(&json!({
@@ -639,7 +831,7 @@ mod tests {
             Digest::of_text("fixture-image"),
             Platform::LinuxAmd64,
             quota(),
-            prepared,
+            &prepared,
             None,
         )
         .unwrap()
@@ -654,7 +846,9 @@ mod tests {
             .begin_project_publication(captured.begin_request(Id::new(key).unwrap(), None).unwrap())
             .unwrap();
         captured
-            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .write_chunks(&staged, |chunk| {
+                controller.write_project_publication(&chunk)
+            })
             .unwrap();
         controller
             .commit_project_publication(
@@ -787,7 +981,7 @@ mod tests {
             captured
                 .write_chunks(&staged, |chunk| {
                     writes += 1;
-                    let _ = controller.write_project_publication(chunk)?;
+                    let _ = controller.write_project_publication(&chunk)?;
                     Err(invalid("synthetic lost acknowledgement"))
                 })
                 .is_err()
@@ -798,7 +992,9 @@ mod tests {
             None
         );
         captured
-            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .write_chunks(&staged, |chunk| {
+                controller.write_project_publication(&chunk)
+            })
             .unwrap();
         let committed = controller
             .commit_project_publication(
@@ -839,7 +1035,7 @@ mod tests {
                     Digest::of_text("image"),
                     Platform::LinuxAmd64,
                     quota(),
-                    prepared,
+                    &prepared,
                     None
                 )
                 .is_err()
@@ -911,8 +1107,8 @@ mod tests {
             Digest::of_text("fixture-image"),
             Platform::LinuxAmd64,
             quota(),
-            prepared,
-            Some(authentication),
+            &prepared,
+            Some(&authentication),
         )
         .unwrap();
         let definition = serde_json::to_string(captured.definition()).unwrap();
@@ -1282,7 +1478,9 @@ mod tests {
                 )
                 .unwrap();
             captured
-                .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+                .write_chunks(&staged, |chunk| {
+                    controller.write_project_publication(&chunk)
+                })
                 .unwrap();
             let request = captured
                 .commit_request(
@@ -1326,7 +1524,9 @@ mod tests {
             )
             .unwrap();
         second
-            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .write_chunks(&staged, |chunk| {
+                controller.write_project_publication(&chunk)
+            })
             .unwrap();
         let newer = controller
             .commit_project_publication(
@@ -1402,7 +1602,9 @@ mod tests {
             )
             .unwrap();
         captured
-            .write_chunks(&staged, |chunk| controller.write_project_publication(chunk))
+            .write_chunks(&staged, |chunk| {
+                controller.write_project_publication(&chunk)
+            })
             .unwrap();
         assert!(
             controller

@@ -249,6 +249,93 @@ fn c02_complete_publication_is_atomic_idempotent_and_survives_controller_restart
     assert!(controller.commit_project_publication(&conflict).is_err());
 }
 
+// C09: status is private, scoped and read-only, and registration does not
+// imply that a runtime executor has established launch availability.
+#[test]
+fn c09_project_status_preserves_state_and_reports_the_registered_revision() {
+    use spacesuit_core::runtime_control::{
+        ProjectStatus, ProjectStatusOperation, ProjectStatusRequest, ProjectUnavailableReason,
+        RuntimeControllerControlRequest,
+    };
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let request = ProjectStatusRequest {
+        contract_version: "5.0.0".into(),
+        operation: ProjectStatusOperation::Status,
+        runtime_id: id("runtime"),
+        project_id: id("project"),
+        idempotency_key: id("status"),
+    };
+    let initial = fs::read(fixture.0.join("controller-state.json")).ok();
+    assert!(
+        controller
+            .project_status(&request)
+            .unwrap()
+            .capability
+            .is_none()
+    );
+    assert_eq!(
+        fs::read(fixture.0.join("controller-state.json")).ok(),
+        initial
+    );
+    let (staged, commit) = stage_definition(
+        &mut controller,
+        &prepared_definition("project"),
+        "first",
+        None,
+        b"private-input",
+    );
+    assert!(
+        controller
+            .project_status(&request)
+            .unwrap()
+            .capability
+            .is_none()
+    );
+    controller.commit_project_publication(&commit).unwrap();
+    let saved = fixture.state();
+    let observed = controller.project_status(&request).unwrap();
+    let capability = observed.capability.as_ref().unwrap();
+    assert_eq!(capability.definition_revision, 1);
+    assert!(!capability.launchable);
+    assert_eq!(
+        capability.reason,
+        Some(ProjectUnavailableReason::RuntimeUnavailable)
+    );
+    assert!(capability.operations.is_empty());
+    assert_eq!(fixture.state(), saved);
+    // A missing payload must not hide the revision needed for explicit repair.
+    fs::remove_file(fixture.object(&staged, "input", "object")).unwrap();
+    drop(controller);
+    let controller = fixture.open();
+    assert_eq!(controller.project_status(&request).unwrap(), observed);
+    assert_eq!(fixture.state(), saved);
+    let mut crossed = request.clone();
+    crossed.runtime_id = id("other");
+    assert!(controller.project_status(&crossed).is_err());
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/system/interfaces/host-control/runtime-controller.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let value = serde_json::to_value(&request).unwrap();
+    let reply = serde_json::to_value(&observed).unwrap();
+    assert!(validator.is_valid(&value));
+    assert!(validator.is_valid(&reply));
+    assert!(serde_json::from_value::<RuntimeControllerRemoteRequest>(value.clone()).is_err());
+    assert!(serde_json::from_value::<RuntimeControllerControlRequest>(value.clone()).is_err());
+    let text = serde_json::to_string(&reply).unwrap();
+    assert!(!text.contains("private-input"));
+    assert!(!text.contains("configuration"));
+    let mut missing = reply;
+    missing.as_object_mut().unwrap().remove("capability");
+    assert!(serde_json::from_value::<ProjectStatus>(missing.clone()).is_err());
+    assert!(!validator.is_valid(&missing));
+    let mut extra = value;
+    extra["captureInputs"] = json!(true);
+    assert!(serde_json::from_value::<ProjectStatusRequest>(extra).is_err());
+}
+
 fn unregister(project: &str, key: &str) -> UnregisterProjectRequest {
     UnregisterProjectRequest {
         contract_version: "5.0.0".into(),

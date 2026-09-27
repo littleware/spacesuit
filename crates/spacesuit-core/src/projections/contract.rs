@@ -826,6 +826,7 @@ impl fmt::Debug for ForwardedSecret {
 
 /// A selected official Codex authentication source. The host path is private
 /// and deliberately absent from Debug and serialized contracts.
+#[derive(Clone)]
 pub struct AuthenticationIntent {
     pub(crate) delivery: AuthenticationDelivery,
     pub(crate) projection_id: Id,

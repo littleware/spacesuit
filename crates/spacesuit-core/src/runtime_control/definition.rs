@@ -16,7 +16,8 @@ use crate::{
         AuthenticationSnapshot, ContextInjectionFile, ForwardedSecret, PreparedProjectionSet,
         ProjectionEnvironment, ProjectionFile, ProjectionMount, ProjectionSourceKind,
         ProjectionTargetMechanism, RuntimeInputKind, RuntimeInputReference, RuntimeLiveBinding,
-        SecretBytes, SourceVersion, runtime_projection_contract, runtime_projection_omissions,
+        SecretBytes, SourceVersion, runtime_host_fetch_only_credentials,
+        runtime_projection_contract, runtime_projection_omissions,
     },
 };
 
@@ -140,6 +141,7 @@ impl PreparedProjectDefinition {
             .map_err(|_| invalid("prepared projection targets conflict"))?;
         let (optional, trees) = runtime_projection_omissions(&document)
             .map_err(|_| invalid("prepared projection omissions are invalid"))?;
+        let host_fetch_only = runtime_host_fetch_only_credentials(&document);
         if self.projections.len() != descriptors.len()
             || self.live_bindings.len() > 4096
             || self.empty_inputs.len() > 4096
@@ -185,6 +187,14 @@ impl PreparedProjectDefinition {
                 .ok_or_else(|| invalid("prepared projection is not configured"))?;
             if !seen_projections.insert(index) {
                 return Err(invalid("prepared projection is repeated"));
+            }
+            if host_fetch_only.contains(projection.projection_id.as_str()) {
+                if !projection.outputs.is_empty() || projection.empty_tree {
+                    return Err(invalid(
+                        "host-fetch-only credential has no runtime delivery",
+                    ));
+                }
+                continue;
             }
             if projection.empty_tree {
                 if !projection.outputs.is_empty()

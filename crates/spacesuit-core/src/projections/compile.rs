@@ -54,6 +54,43 @@ pub(crate) fn runtime_projection_contract(
     Ok((derived.descriptors, derived.target_claims))
 }
 
+/// A Git-context fetch is finished before publication. Its HTTPS credential
+/// has no runtime consumer unless the workspace explicitly selects it too.
+pub(crate) fn runtime_host_fetch_only_credentials(
+    configuration: &ConfigurationDocument,
+) -> BTreeSet<String> {
+    let value = configuration.resolved_value();
+    let workspace_credential = value
+        .pointer("/workspace/repository/credential/id")
+        .and_then(Value::as_str);
+    let Some(secrets) = value
+        .pointer("/capabilities/credentials/secrets")
+        .filter(|subtree| enabled(Some(subtree)))
+    else {
+        return BTreeSet::new();
+    };
+    let Some(secrets) = secrets.get("items").and_then(Value::as_array) else {
+        return BTreeSet::new();
+    };
+    super::configured_git_context_declarations(configuration)
+        .iter()
+        .filter_map(|context| {
+            let authentication = context.get("hostFetchAuthentication")?;
+            if authentication.get("scope").and_then(Value::as_str) != Some("host-fetch-only") {
+                return None;
+            }
+            let id = authentication.pointer("/credential/id")?.as_str()?;
+            (Some(id) != workspace_credential
+                && secrets.iter().any(|secret| {
+                    secret.get("id").and_then(Value::as_str) == Some(id)
+                        && secret.pointer("/target/channel").and_then(Value::as_str)
+                            == Some("runtime-forward")
+                }))
+            .then(|| id.to_owned())
+        })
+        .collect()
+}
+
 /// Omission is determined by the same validated declarations as native
 /// capture. Only an explicitly non-required source can be absent.
 pub(crate) fn runtime_projection_omissions(

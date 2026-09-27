@@ -28,6 +28,53 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T003 native project commands and publication, tested as amendments to
+`137bc36`: `project register/status/unregister` now use existing private admin
+messages. Registration prepares inputs and an exact image without creating an
+environment. Native launch publishes the same borrowed capture before provider
+credential consumption, preserves the selected Docker target, and does not
+implicitly enable a Controller. A failed publication is reported without
+blocking reconnection to verified healthy work; lifecycle changes still require
+publication success. CLI status exposes only revision/capability metadata, does
+not read payloads and retains no receipt. Provider execution capability remains
+unavailable until the Controller executor establishes it in T004.
+
+Borrowed capture is bounded before private bytes are copied. It omits forwarded
+credentials used solely for completed host context fetching, retains separate
+runtime consumers, and never publishes a live-auth inspection snapshot as copied
+authentication. The closed private status shape matches the canonical schema.
+
+- `cargo test --locked -p spacesuit-cli --bin spacesuit commands:: --quiet`:
+  164 passed, 4 existing live fixtures ignored (44.05 s). Five new tests traverse
+  the real private JSON forms and temporary Controller storage: zero-environment
+  publication after copied source removal, identical retry, opt-out/latest and
+  explicit registration, lost commit acknowledgement, failed-upload abort and
+  crossed staging rejection. This is deterministic command-flow evidence, not
+  live Docker administration or a runtime-owned launch verdict.
+- Core library: 285 passed (4.10 s); `runtime_launch_contract`: 30 passed
+  (2.29 s), including read-only status across restart, absence, missing payloads,
+  public-transport rejection and canonical request/reply validation.
+- Controller executable: 5 passed (0.45 s), including framed status before/after
+  publication, reopen and unregister. Provider library: 194 passed, 1 existing
+  live fixture ignored (5.45 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (26.89 s).
+  Formatting and diff checks passed.
+- Trusted full bootstrap for the private status acknowledgement amendment:
+  passed on `137bc36` (348523 ms). Enforcement tooling/policy unchanged.
+  Focused schema/traces/interfaces/code-linkage/tasks/front-door checks passed.
+- Initial new fixture failures were corrected: the public host credential also
+  grants GH_TOKEN, and an untouched Controller need not have a state file yet.
+  Final checks above pass without weakening either boundary.
+- Temporary CLI publication, core publication and private-admin fixture queries
+  were empty. No Docker resource, user registration, real credential, installed
+  binary, paid Actions job or API-model call was used by this slice.
+
+Post-init registration, provider input availability, applied-reference tracking
+and superseded-input collection remain T003 work. T004-T008 and full-case verdicts
+remain incomplete. Native launch/reconnect behavior still needs live integration
+qualification; these tests do not authorize rollout to an existing environment.
+
 T003 explicit unregister, tested as amendments to `813b7f8`: the existing private
 admin channel now dispatches the accepted operation. Its documented identity-only
 acknowledgement follows exact input cleanup. The Controller atomically freezes
@@ -489,9 +536,9 @@ remain unverified until their required automated and live evidence is present.
 | Case | Result | Evidence still required |
 |---|---|---|
 | C01 | unverified | Registration/auth parsing, live default and retained normalized copy passed; applied adoption pending |
-| C02 | unverified | Capture/commit/identical retry/reopen and private dispatch passed; command integration and full input support pending |
+| C02 | unverified | Capture/commit/reopen, private dispatch and deterministic command publication passed; live command integration and full input support pending |
 | C03 | unverified | Latest pointer preservation and exact committed input restoration passed; applied environment selection pending |
-| C04 | unverified | Core launch-only/initial registration passed; CLI preference and explicit commands pending |
+| C04 | unverified | Core and native publisher opt-out/initial/explicit registration passed; applied environment and full CLI journey pending |
 | C05 | unverified | Core CAS/failed-write/reopen and uncertain-store guard passed; remaining durable-boundary faults pending |
 | C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
 | C07 | unverified | Core object closure, scoped restoration, live binding identity and exact abort passed; provider availability/delivery pending |

@@ -230,6 +230,14 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::ProjectStatus(request) => {
+            match service.project_status(&request) {
+                Ok(status) => DockerControllerAdminResponse::ProjectStatus(status),
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
         DockerControllerAdminRequest::BeginProjectPublication(request) => {
             publication_response(service.begin_project_publication(request))
         }
@@ -668,6 +676,9 @@ mod tests {
 
         let fixture = PublicationFixture::new();
         let mut service = fixture.open();
+        let status = json!({"contractVersion":"5.0.0", "operation":"project-status",
+            "runtimeId":"runtime", "projectId":"project", "idempotencyKey":"observe"});
+        assert!(publication_exchange(&mut service, &status)["capability"].is_null());
         let document = ConfigurationDocument::from_yaml_bytes(br#"{"schema_version":"1","project":{"name":"project"},"workspace":{"mode":"local-only"}}"#).unwrap();
         let claim = projection_target_claims(&document).unwrap().remove(0);
         let input = b"approval_policy = 'never'\n";
@@ -707,6 +718,10 @@ mod tests {
         drop(service);
         let mut service = fixture.open();
         assert_eq!(publication_exchange(&mut service, &commit), committed);
+        let observed = publication_exchange(&mut service, &status);
+        assert_eq!(observed["kind"], "project-status");
+        assert_eq!(observed["capability"]["definitionRevision"], 1);
+        assert_eq!(observed["capability"]["launchable"], false);
         assert!(
             service
                 .capability_snapshot()
@@ -753,6 +768,7 @@ mod tests {
         let mut service = fixture.open();
         assert_eq!(publication_exchange(&mut service, &unregister), receipt);
         assert_eq!(publication_exchange(&mut service, &commit), committed);
+        assert!(publication_exchange(&mut service, &status)["capability"].is_null());
         let state: serde_json::Value = serde_json::from_slice(
             &std::fs::read(fixture.0.join("controller/controller-state.json")).unwrap(),
         )

@@ -2442,28 +2442,27 @@ fn projection_sources_digest(
 
 /// Selected host projections and credentials, captured before lifecycle effects.
 /// This native preparation result is private and is never a serialized definition.
-struct PreparedNativeDockerLaunch {
-    local_project_root: PathBuf,
-    target: DockerTarget,
+pub(super) struct PreparedNativeProject {
+    pub(super) local_project_root: PathBuf,
+    pub(super) target: DockerTarget,
     provider: DockerFoundationProvider,
-    discovery: spacesuit_provider_docker::DockerDiscovery,
+    pub(super) discovery: spacesuit_provider_docker::DockerDiscovery,
     plan: ResolvedPlan,
-    projections: PreparedProjectionSet,
+    pub(super) projections: PreparedProjectionSet,
     projection_sources_digest: Digest,
-    authentication: Option<AuthenticationSnapshot>,
+    pub(super) authentication: Option<AuthenticationSnapshot>,
     workspace: PreparedWorkspace,
-    environment: spacesuit_core::environment::PreparedEnvironment,
+    git_context_credential_ids: BTreeSet<String>,
     runtime_security: DockerRuntimeSecurityIntent,
     private_engine_plan: Option<DockerPrivateEnginePlan>,
 }
 
-fn prepare_native_docker_launch(
+pub(super) fn prepare_native_project(
+    target: DockerTarget,
     project_root: &Path,
     configuration: &ConfigurationDocument,
-    environment_instance: &EnvironmentInstanceId,
     source_ref: Option<&spacesuit_core::workspace::WorkspaceRef>,
-) -> Result<PreparedNativeDockerLaunch, CommandError> {
-    let target = selected_target(configuration)?;
+) -> Result<PreparedNativeProject, CommandError> {
     let runtime_security = configured_runtime_security(configuration, &target)?;
     let private_engine_plan = configured_private_engine_plan(configuration)?;
     let local_project_root = fs::canonicalize(project_root)
@@ -2471,19 +2470,19 @@ fn prepare_native_docker_launch(
     let mut provider = DockerFoundationProvider::new(target.clone());
     let PreparedRuntimeProjections {
         plan,
-        mut projections,
+        projections,
         git_context_credential_ids,
         discovery,
     } = prepare_runtime_projections(&mut provider, &target, configuration, &local_project_root)?;
     let projection_sources_digest = projection_sources_digest(configuration, &projections)?;
-    let authentication = match projections.authentication.take() {
+    let authentication = match projections.authentication.as_ref() {
         Some(intent)
             if intent.delivery() == spacesuit_core::projections::AuthenticationDelivery::Live
                 && !configuration.network_control_enabled() =>
         {
             None
         }
-        Some(intent) => match capture_authentication(intent, None) {
+        Some(intent) => match capture_authentication(intent.clone(), None) {
             AuthenticationCapture::Available(snapshot) => Some(snapshot),
             AuthenticationCapture::Unavailable(_) => {
                 return Err(ProjectionError::authentication_unavailable().into());
@@ -2508,6 +2507,60 @@ fn prepare_native_docker_launch(
             .with_clone_depth(intent.shallow(), intent.depth())?,
         );
     }
+    let workspace_credential = workspace
+        .remote_intent()
+        .and_then(|intent| intent.repository().credential_handle());
+    if let Some(intent) = workspace.remote_intent()
+        && intent.repository().canonical_remote().kind() == GitRemoteKind::Https
+        && let Some(handle) = workspace_credential
+    {
+        let secret = projections
+            .forwarded_secrets
+            .iter()
+            .find(|secret| secret.projection_id().as_str() == handle)
+            .ok_or_else(|| {
+                ProjectionError::source("the selected workspace credential is unavailable")
+            })?;
+        if !https_remote_authority(intent.repository().canonical_remote().url())
+            .is_some_and(|authority| secret.consumer().eq_ignore_ascii_case(authority))
+        {
+            return Err(ProjectionError::contract(
+                "the selected workspace credential is scoped to another host",
+            )
+            .into());
+        }
+    }
+    if projections.forwarded_secrets.iter().any(|secret| {
+        Some(secret.projection_id().as_str()) != workspace_credential
+            && !git_context_credential_ids.contains(secret.projection_id().as_str())
+    }) {
+        return Err(ProjectionError::contract(
+            "an opaque forwarded secret has no selected runtime consumer",
+        )
+        .into());
+    }
+    Ok(PreparedNativeProject {
+        local_project_root,
+        target,
+        provider,
+        discovery,
+        plan,
+        projections,
+        projection_sources_digest,
+        authentication,
+        workspace,
+        git_context_credential_ids,
+        runtime_security,
+        private_engine_plan,
+    })
+}
+
+fn configure_native_workspace_credentials(
+    provider: &mut DockerFoundationProvider,
+    workspace: &PreparedWorkspace,
+    projections: &mut PreparedProjectionSet,
+    git_context_credential_ids: BTreeSet<String>,
+) -> Result<(), CommandError> {
     if let Some(intent) = workspace.remote_intent() {
         match intent.repository().canonical_remote().kind() {
             GitRemoteKind::Https => {
@@ -2566,25 +2619,11 @@ fn prepare_native_docker_launch(
         )
         .into());
     }
-    let environment = prepare_environment_instance(configuration, &plan, environment_instance)?;
-    Ok(PreparedNativeDockerLaunch {
-        local_project_root,
-        target,
-        provider,
-        discovery,
-        plan,
-        projections,
-        projection_sources_digest,
-        authentication,
-        workspace,
-        environment,
-        runtime_security,
-        private_engine_plan,
-    })
+    Ok(())
 }
 
 /// Host-side image preparation. Remote execution consumes the resulting exact image.
-fn prepare_native_project_image(
+pub(super) fn prepare_native_project_image(
     configuration: &ConfigurationDocument,
     target: &DockerTarget,
     project_root: &Path,
@@ -2629,40 +2668,28 @@ fn activate_for_project_with_configuration(
     validate_activation_configuration(&configuration, rebuild)?;
     let strong_network_control = configuration.network_control_enabled();
     let codex_auto_update = configuration.codex_auto_update_enabled();
-    let PreparedNativeDockerLaunch {
+    let PreparedNativeProject {
         local_project_root,
         target,
         mut provider,
         discovery,
         plan,
-        projections,
+        mut projections,
         projection_sources_digest,
         authentication,
         workspace,
-        environment,
+        git_context_credential_ids,
         mut runtime_security,
         private_engine_plan,
-    } = prepare_native_docker_launch(
+    } = prepare_native_project(
+        selected_target(&configuration)?,
         project_root,
         &configuration,
-        environment_instance,
         fresh
             .as_ref()
             .and_then(|operation| operation.claim.source_ref.as_ref()),
     )?;
-    let PreparedProjectionSet {
-        mounts: projection_mounts,
-        environment: projection_environment,
-        files: projection_files,
-        context_injection,
-        managed_codex_requirements,
-        ..
-    } = projections;
-    let auth_target = format!("/home/{}/.codex/auth.json", configuration.runtime_user());
-    let live_authentication_mount = projection_mounts
-        .iter()
-        .find(|mount| mount.target_path() == auth_target)
-        .cloned();
+    let environment = prepare_environment_instance(&configuration, &plan, environment_instance)?;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
@@ -2736,6 +2763,35 @@ fn activate_for_project_with_configuration(
         platform,
         rebuild,
     )?;
+    // Publication borrows the same native capture before credential consumers
+    // take ownership. It does not re-read host files or enable the Controller.
+    let publication = super::project::publish_native_launch(
+        &configuration,
+        &target,
+        &image,
+        platform,
+        &projections,
+        authentication.as_ref(),
+    );
+    configure_native_workspace_credentials(
+        &mut provider,
+        &workspace,
+        &mut projections,
+        git_context_credential_ids,
+    )?;
+    let PreparedProjectionSet {
+        mounts: projection_mounts,
+        environment: projection_environment,
+        files: projection_files,
+        context_injection,
+        managed_codex_requirements,
+        ..
+    } = projections;
+    let auth_target = format!("/home/{}/.codex/auth.json", configuration.runtime_user());
+    let live_authentication_mount = projection_mounts
+        .iter()
+        .find(|mount| mount.target_path() == auth_target)
+        .cloned();
     // A CLI upgrade does not recreate an unchanged retained container solely
     // to install the newly qualified default policy. Rebuilds opt into it.
     if !rebuild
@@ -2836,9 +2892,15 @@ fn activate_for_project_with_configuration(
             active.authentication = authentication;
             active.codex_auto_update = codex_auto_update;
             active.codex_update_checked = false;
+            if let Err(error) = publication {
+                eprintln!("Project registration was not updated: {error}");
+            }
             return Ok(active);
         }
     }
+    // Connecting to proven healthy work is independent of publication. A
+    // lifecycle mutation still requires the selected publication to succeed.
+    publication?;
     if fresh.is_none()
         && let Some(record) = prior_operation_record.as_ref()
     {
@@ -4137,7 +4199,9 @@ fn private_engine_mechanism(
     }
 }
 
-fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
+pub(super) fn selected_target(
+    _configuration: &ConfigurationDocument,
+) -> Result<DockerTarget, CommandError> {
     selected_docker_target()
 }
 
@@ -4242,7 +4306,7 @@ fn discover(
     }
 }
 
-fn backend_observations(
+pub(super) fn backend_observations(
     configuration: &ConfigurationDocument,
     discovery: &spacesuit_provider_docker::DockerDiscovery,
     observed_at: &str,
