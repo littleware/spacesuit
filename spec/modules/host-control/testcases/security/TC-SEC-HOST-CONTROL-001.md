@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::s05_runtime_preparation_rejects_crossed_scope_and_expired_work
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_admission_is_idempotent_durable_and_pins_its_applied_inputs
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_runtime_creation_rejects_crossed_invalid_and_conflicting_requests
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_private_publication_survives_restart_and_unregisters_exact_inputs

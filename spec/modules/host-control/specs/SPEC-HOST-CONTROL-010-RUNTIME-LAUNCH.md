@@ -116,6 +116,10 @@ still need the definition; it is not implicit environment purge.
 
 Image pruning must yield `image-unavailable`, not silently pull an unrelated
 latest tag or rebuild. Authorized registration may prepare a newer image.
+Retain the existing Git-context resolution metadata with its captured files in
+the private definition, including a successfully selected empty tree. Recompile
+against those exact repository/ref/commit/content bindings without fetching the
+context again; validate each resolution against its configured declaration.
 Existing image-owned runtime checks remain semantic compatibility checks;
 updating Codex inside an environment must not trigger a container diff scan or
 refusal merely because the bundled Codex bytes changed.

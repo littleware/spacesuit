@@ -29,6 +29,48 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 retained-input preparation, tested as amendments to `813de86`: native and
+runtime callers now share policy, source-ref, engine/GPU/security and workspace
+credential preparation. The runtime constructs the actual provider request from
+the admitted publication and reserved environment; no native root, Desktop key
+or engine effect is needed for this preparation. Retained image/workspace scope
+is checked before use. Existing Git-context resolution metadata now travels
+with its captured files, allowing the production compiler to reconstruct its
+plan after the publisher checkout is gone.
+
+The new publisher test covers populated/empty Git contexts and rejects missing,
+duplicate or changed repository/ref/commit bindings. Two provider tests use the
+actual publication store and preparation method: delete copied source, reopen,
+restore exact bytes and requested ref, preserve RO/RW bindings and selected
+live/copy auth, and reject crossed scope, changed retained image and expiry.
+All credentials and paths are fixture canaries. Initial test API/schema mistakes
+were corrected to the existing contracts; no production validation was relaxed.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  290 library tests passed (4.03 s), 42 contract tests passed (2.91 s).
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`:
+  209 passed, one existing live fixture ignored (5.45 s).
+- `cargo test --locked -p spacesuit-provider-docker --lib runtime_preparation --quiet`:
+  both tests passed after adding the retained-image check (1.08 s).
+- `cargo test --locked -p spacesuit-cli --all-targets --quiet`:
+  165 command tests passed, four existing live fixtures ignored (43.35 s);
+  eight setup tests passed (0.27 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (25.34 s)
+  after moving the existing lifecycle test module after the extracted functions.
+  Formatting and diff checks passed.
+- Local cached Linux builder: `cargo test --locked -p spacesuit-provider-docker
+  --lib --quiet`: 211 passed, one existing live fixture ignored (7.65 s).
+  `cargo check --locked -p spacesuit-cli -p spacesuit-provider-docker
+  --all-targets --all-features --quiet` passed, including the Controller target.
+  The labelled two-CPU/4 GiB builder removed itself after exit. Test-owned host
+  roots were absent; the ordinary build cache remains.
+- Focused schema/traces/interfaces/code-linkage/tasks/front-door checks passed.
+
+Production dispatch, engine execution, service completion, retry/cancellation,
+removal and migration remain unverified. These input tests do not establish
+runtime launch readiness or change the full-case verdicts below.
+
 T004 Docker checkpoint persistence, tested as amendments to `2e6e829`: the
 existing backend store retains the resolved workspace, image and exact resource
 handles. The owner validates transitions before saving backend data, then
@@ -881,13 +923,13 @@ does not complete a case that also depends on runtime execution or migration.
 | C04 | unverified | Core and native publisher opt-out/initial/explicit registration passed; applied environment and full CLI journey pending |
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
-| C07 | unverified | Core closure/restoration, engine bindings and live provider availability passed; full Controller delivery pending |
+| C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
 | C08 | unverified | Durable identity/replay, quota bounds, scoped effects, backend input/resource persistence and sequential checkpoint/reference handoff pass; production execution, retries and cancellation remain |
 | C09 | unverified | Publication stdin/framing/dispatch, live private-socket/non-root denial and public-command rejection passed; complete v5 lifecycle boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
-| I01 | unverified | Runtime-owned launch without native inputs/process |
+| I01 | unverified | Actual runtime request preparation after deleting native copied source passes; Controller launch without a native process remains |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal acknowledgement faults and interrupted backend/core checkpoint writes preserve exact identity and uncertainty; live creation interruption and reconciliation remain |
 | I04 | unverified | Owner can reject next intent during a stalled effect; public status/cancel responsiveness remains |
@@ -901,7 +943,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I12 | unverified | In-place adoption with live work |
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
-| I15 | unverified | Windows live/copy canaries passed; runtime-owned delivery and applied-mode adoption pending |
+| I15 | unverified | Windows live/copy canaries and runtime preparation preserve the chosen delivery; real runtime delivery and applied-mode adoption pending |
 | I16 | unverified | Three real publication/restart/unregister cycles, atomic operation-to-environment reference handoff, release and interrupted collection pass; runtime executor integration remains |
 | S01 | unverified | Live non-root private administration denied; full Hub/workload engine/state denial and authorized runtime launch remain |
 | S02 | unverified | Hostile branch cannot change approved policy |

@@ -286,6 +286,10 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
             ));
         }
     }
+    let git_context_resolutions = bound_git_contexts
+        .values()
+        .map(|context| context.resolution.clone())
+        .collect();
     let mut git_contexts = bound_git_contexts;
     let mut mounts = Vec::new();
     let mut environment = Vec::new();
@@ -414,6 +418,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
     environment.sort_by(|left, right| left.name.cmp(&right.name));
     files.sort_by(|left, right| left.target_path.cmp(&right.target_path));
     Ok(PreparedProjectionSet {
+        git_context_resolutions,
         empty_trees,
         mounts,
         environment,

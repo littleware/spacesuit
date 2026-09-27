@@ -651,8 +651,8 @@ impl fmt::Debug for ProjectionFile {
 }
 
 /// One fully selected Git-backed context before it is bound to the accepted
-/// plan. Repository bytes and private resolution fields remain nonserializable
-/// and redacted.
+/// plan. Repository bytes remain private and redacted. Resolution metadata is
+/// retained only in the private runtime definition when inputs are published.
 pub struct PreparedGitContext {
     pub(crate) projection_id: Id,
     pub(crate) declaration_digest: Digest,
@@ -684,6 +684,7 @@ impl PreparedGitContext {
             projection_id: self.projection_id,
             declaration_digest: self.declaration_digest,
             selected_content_digest: self.selected_content_digest,
+            resolution: self.resolution,
             files: self.files,
         }
     }
@@ -710,6 +711,7 @@ pub struct BoundGitContext {
     pub(crate) projection_id: Id,
     pub(crate) declaration_digest: Digest,
     pub(crate) selected_content_digest: Digest,
+    pub(crate) resolution: GitContextResolution,
     pub(crate) files: Vec<PreparedGitContextFile>,
 }
 
@@ -728,6 +730,9 @@ impl fmt::Debug for BoundGitContext {
 }
 
 pub struct PreparedProjectionSet {
+    /// Exact native resolutions retained with their captured files, so private
+    /// runtime publication can reconstruct the accepted plan without refetching.
+    pub git_context_resolutions: Vec<GitContextResolution>,
     /// Successful tree capture with no selected files. This is not a missing
     /// source and requires no materialization, matching native delivery.
     pub empty_trees: std::collections::BTreeSet<Id>,

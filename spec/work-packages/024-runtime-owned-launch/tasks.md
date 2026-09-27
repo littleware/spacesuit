@@ -184,7 +184,16 @@ Reopening finishes an interrupted backend-first commit; missing/crossed handles
 fail without guessing or provider effects. Failed backend writes require reopen
 before another write. Deterministic store tests exercise both write boundaries.
 
-Public dispatch, production input preparation/execution, service checkpoints,
+Production input preparation now rebuilds the launch request from its retained
+publication, using the same policy/source/credential preparation as native launch.
+Git-context resolution metadata survives publication beside its captured files;
+the compiler validates those bindings without consulting the original checkout.
+Focused fixtures reopen the publication after deleting copied sources and check
+the reserved identity, image, requested source ref, RO/RW mounts and live/copy auth.
+Crossed scope, changed retained image and expired preparation are rejected.
+These checks do not perform engine effects or establish runtime readiness.
+
+Public dispatch, production execution, service checkpoints,
 retry/cancel settlement, provider launch/removal and abandoned launch-only cleanup remain.
 The state tests do not establish real provider readiness or runtime launch, and
 no installed rollout follows from them.

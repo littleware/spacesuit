@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i01_runtime_preparation_restores_captured_inputs_and_live_bindings
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_launch_checkpoints_reopen_exact_source_and_resources
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_backend_checkpoint_write_failure_requires_reopen
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs
@@ -43,6 +44,13 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+The runtime preparation fixture publishes native-captured files and engine live
+bindings, removes the copied source, reopens the Controller, and builds the
+actual provider launch request. It checks the reserved identities, selected
+source ref, retained image, file bytes, RO/RW access and live/copy auth delivery.
+It performs no engine effect and therefore establishes preparation only, not
+I01/I15 readiness or complete runtime delivery.
 
 The linked tests cover explicit preparation inputs, extracted creation/cleanup,
 deterministic provider failure boundaries and command equivalence portions of

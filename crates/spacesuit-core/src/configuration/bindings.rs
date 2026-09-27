@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, fmt};
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{ConfigurationDocument, ConfigurationError, Digest};
@@ -10,7 +11,8 @@ use crate::configuration::error::ErrorCode;
 ///
 /// The URL and exact ref remain private and are used only to prove that the
 /// result belongs to the authored declaration. Public plans receive a digest.
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GitContextResolution {
     projection_id: String,
     remote_url: String,
@@ -40,15 +42,31 @@ impl GitContextResolution {
             selected_content_digest,
             overlay_order,
         };
-        let valid_commit = matches!(result.resolved_commit.len(), 40 | 64)
-            && result
+        result.validate()?;
+        Ok(result)
+    }
+
+    pub(crate) fn projection_id(&self) -> &str {
+        &self.projection_id
+    }
+
+    pub(crate) fn validate_for_declaration(
+        &self,
+        declaration: &Value,
+    ) -> Result<(), ConfigurationError> {
+        validate_git_binding(declaration, self)
+    }
+
+    fn validate(&self) -> Result<(), ConfigurationError> {
+        let valid_commit = matches!(self.resolved_commit.len(), 40 | 64)
+            && self
                 .resolved_commit
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if result.projection_id.is_empty()
-            || result.remote_url.is_empty()
-            || result.exact_ref_value.is_empty()
-            || !matches!(result.exact_ref_kind.as_str(), "branch" | "tag" | "commit")
+        if self.projection_id.is_empty()
+            || self.remote_url.is_empty()
+            || self.exact_ref_value.is_empty()
+            || !matches!(self.exact_ref_kind.as_str(), "branch" | "tag" | "commit")
             || !valid_commit
         {
             return Err(ConfigurationError::schema(
@@ -56,7 +74,7 @@ impl GitContextResolution {
                 "Git context resolution is not a complete exact binding",
             ));
         }
-        Ok(result)
+        Ok(())
     }
 }
 
@@ -450,9 +468,11 @@ fn validate_git_binding(
     declaration: &Value,
     input: &GitContextResolution,
 ) -> Result<(), ConfigurationError> {
+    input.validate()?;
     let exact_ref = &declaration["exactRef"];
     let expected_overlays = overlay_order(declaration)?;
-    if declaration["remoteUrl"].as_str() != Some(&input.remote_url)
+    if declaration["id"].as_str() != Some(&input.projection_id)
+        || declaration["remoteUrl"].as_str() != Some(&input.remote_url)
         || exact_ref["kind"].as_str() != Some(&input.exact_ref_kind)
         || exact_ref["value"].as_str() != Some(&input.exact_ref_value)
         || expected_overlays != input.overlay_order

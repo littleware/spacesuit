@@ -8,7 +8,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     configuration::{
-        Digest, ResolvedPlan, RuntimeConfiguration, TargetAccess, TargetKind, compile_target_claims,
+        Digest, GitContextResolution, ResolvedPlan, RuntimeConfiguration, TargetAccess, TargetKind,
+        compile_target_claims,
     },
     environment::Platform,
     host_control::{HostControlError, Id},
@@ -36,6 +37,8 @@ pub struct PreparedProjectDefinition {
     pub project_quota: RuntimeControllerQuota,
     pub projections: Vec<PreparedRuntimeProjection>,
     pub live_bindings: Vec<RuntimeLiveBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub git_context_resolutions: Vec<GitContextResolution>,
     /// Zero-byte inputs live entirely in this private definition. No upload,
     /// file allocation or synthetic nonempty payload is needed for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -134,6 +137,27 @@ impl PreparedProjectDefinition {
             .map_err(|_| invalid("prepared configuration is invalid"))?;
         if document.project_id() != project.as_str() {
             return Err(invalid("prepared configuration project differs"));
+        }
+        let declarations = crate::projections::configured_git_context_declarations(&document);
+        if declarations.len() != self.git_context_resolutions.len() {
+            return Err(invalid("prepared Git context resolutions are incomplete"));
+        }
+        let mut context_ids = BTreeSet::new();
+        for resolution in &self.git_context_resolutions {
+            let declaration = declarations
+                .iter()
+                .find(|declaration| declaration["id"].as_str() == Some(resolution.projection_id()))
+                .ok_or_else(|| {
+                    invalid("prepared Git context resolution is outside its declaration")
+                })?;
+            if !context_ids.insert(resolution.projection_id()) {
+                return Err(invalid("prepared Git context resolution is repeated"));
+            }
+            resolution
+                .validate_for_declaration(declaration)
+                .map_err(|_| {
+                    invalid("prepared Git context resolution does not match its declaration")
+                })?;
         }
         let (descriptors, claims) = runtime_projection_contract(&document)
             .map_err(|_| invalid("prepared projection contract is invalid"))?;
@@ -447,6 +471,7 @@ impl PreparedProjectDefinition {
         }
         let mut inputs = PreparedProjectInputs {
             projections: PreparedProjectionSet {
+                git_context_resolutions: self.git_context_resolutions.clone(),
                 empty_trees: BTreeSet::new(),
                 mounts: Vec::new(),
                 environment: Vec::new(),

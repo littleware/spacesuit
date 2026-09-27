@@ -4,11 +4,21 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 use spacesuit_core::{
+    authority::{
+        DockerDaemonMode as AuthorityDockerDaemonMode, DockerPrivateEngineFacts, GpuSelectionKind,
+        HostEngineAccess, PrivateEngineMechanism, PrivateEngineRequirement,
+        ReferenceCapabilityFact, ReferenceMechanism, ReferenceProviderSnapshot, RuntimeControl,
+    },
     backend::{
         OperationJournal, Provider, ProviderFailure, ProviderRequest, ProviderResponse,
         ProviderStatus, invoke_recorded_operation,
     },
-    configuration::Digest,
+    configuration::{
+        ConfigurationDocument, ConfigurationError, Digest, GpuFunctionConfiguration,
+        GpuSelectionConfiguration, GpuVendorConfiguration, ObservationConsistency,
+        ObservationSupport, ProviderKind, RuntimeHostNamespace, RuntimeSeccompConfiguration,
+        RuntimeUserNamespaceConfiguration,
+    },
     host_control::{HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition},
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
@@ -16,16 +26,94 @@ use spacesuit_core::{
         EnvironmentStateRecord, ImageCompatibility, LifecycleState, ResolvedSchemaVersions,
         ResourceActivity, ResourceObservation, TargetArchitecture,
     },
-    projections::{ContextInjectionFile, PreparedManagedCodexRequirements, ProjectionFile},
+    projections::{
+        ContextInjectionFile, PreparedManagedCodexRequirements, PreparedProjectionSet,
+        ProjectionError, ProjectionFile, SecretBytes,
+    },
+    workspace::{
+        GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspaceError, WorkspaceRef,
+        prepare_workspace,
+    },
 };
 
 use crate::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, DockerCleanupReceipt,
-    DockerCleanupScope, DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerHostArchitecture, DockerNetworkAccess, DockerProduct,
-    DockerProjectionFileRecord, DockerResourceSet, EnsureWorkspaceRequest, FoundationRejectionCode,
-    RemoveWorkspaceRequest,
+    DockerCleanupScope, DockerEngineAuthorityRequest, DockerEngineDurability,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction,
+    DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture,
+    DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
+    DockerNetworkAccess, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
+    DockerProjectionFileRecord, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
+    FoundationRejectionCode, RemoveWorkspaceRequest,
 };
+
+/// Preserve the existing configuration and backend diagnostics across native
+/// and runtime preparation without coupling the provider to CLI error types.
+#[derive(Debug)]
+pub enum DockerPreparationError {
+    Configuration(ConfigurationError),
+    HostControl(HostControlError),
+    Projection(ProjectionError),
+    Workspace(WorkspaceError),
+}
+
+impl From<ConfigurationError> for DockerPreparationError {
+    fn from(error: ConfigurationError) -> Self {
+        Self::Configuration(error)
+    }
+}
+impl From<HostControlError> for DockerPreparationError {
+    fn from(error: HostControlError) -> Self {
+        Self::HostControl(error)
+    }
+}
+impl From<ProjectionError> for DockerPreparationError {
+    fn from(error: ProjectionError) -> Self {
+        Self::Projection(error)
+    }
+}
+impl From<WorkspaceError> for DockerPreparationError {
+    fn from(error: WorkspaceError) -> Self {
+        Self::Workspace(error)
+    }
+}
+impl std::fmt::Display for DockerPreparationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Configuration(error) => write!(formatter, "{error}"),
+            Self::HostControl(error) => write!(formatter, "{error}"),
+            Self::Projection(error) => write!(formatter, "{error}"),
+            Self::Workspace(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+impl std::error::Error for DockerPreparationError {}
+
+pub fn prepare_launch_workspace(
+    configuration: &ConfigurationDocument,
+    plan: &spacesuit_core::configuration::ResolvedPlan,
+    source_ref: Option<&WorkspaceRef>,
+) -> Result<PreparedWorkspace, DockerPreparationError> {
+    let mut workspace = prepare_workspace(configuration, plan)?;
+    if let Some(reference) = source_ref {
+        let PreparedWorkspace::Remote(intent) = &workspace else {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        };
+        workspace = PreparedWorkspace::Remote(
+            RemoteWorkspaceIntent::new(
+                intent.workspace_id(),
+                intent.repository().canonical_remote().clone(),
+                intent.repository().credential_handle().map(str::to_owned),
+                Some(reference.clone()),
+                intent.submodules(),
+                intent.lfs(),
+            )?
+            .with_clone_depth(intent.shallow(), intent.depth())?,
+        );
+    }
+    Ok(workspace)
+}
 
 /// Already captured launch content. No host path is resolved by reconciliation.
 pub struct DockerLaunchContent {
@@ -865,6 +953,461 @@ fn docker_cleanup_scopes(
             _ => Err(HostControlError::backend_unsupported()),
         })
         .collect()
+}
+
+pub const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
+pub const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
+
+pub fn configured_runtime_security(
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+) -> Result<DockerRuntimeSecurityIntent, DockerPreparationError> {
+    if configuration.private_engine_access() == "allow"
+        && target.product() != DockerProduct::DockerDesktop
+    {
+        return Err(HostControlError::backend_unsupported().into());
+    }
+    let runtime = configuration.runtime_security();
+    let seccomp = match runtime.seccomp {
+        RuntimeSeccompConfiguration::RuntimeDefault => {
+            DockerRuntimeSecurityIntent::development().seccomp
+        }
+        RuntimeSeccompConfiguration::Unconfined { acknowledged } => {
+            DockerSeccompIntent::Unconfined { acknowledged }
+        }
+        RuntimeSeccompConfiguration::Custom { .. } => {
+            return Err(HostControlError::backend_unsupported().into());
+        }
+    };
+    let user_namespace = match runtime.user_namespace {
+        RuntimeUserNamespaceConfiguration::RuntimeDefault => {
+            DockerUserNamespaceIntent::RuntimeDefault
+        }
+        RuntimeUserNamespaceConfiguration::Host => DockerUserNamespaceIntent::Host,
+        RuntimeUserNamespaceConfiguration::Private => {
+            return Err(HostControlError::backend_unsupported().into());
+        }
+    };
+    let host_namespaces = runtime
+        .host_namespaces
+        .into_iter()
+        .map(|namespace| match namespace {
+            RuntimeHostNamespace::Network => DockerHostNamespace::Network,
+            RuntimeHostNamespace::Pid => DockerHostNamespace::Pid,
+            RuntimeHostNamespace::Ipc => DockerHostNamespace::Ipc,
+            RuntimeHostNamespace::Uts => DockerHostNamespace::Uts,
+            RuntimeHostNamespace::Cgroup => DockerHostNamespace::Cgroup,
+        })
+        .collect();
+    let intent = DockerRuntimeSecurityIntent {
+        privileged: runtime.privileged,
+        no_new_privileges: runtime.no_new_privileges,
+        capability_add: runtime.linux_capabilities.add.into_iter().collect(),
+        capability_drop: runtime.linux_capabilities.drop.into_iter().collect(),
+        seccomp,
+        user_namespace,
+        host_namespaces,
+        sys_ptrace: runtime.debugging.sys_ptrace,
+    };
+    intent.validate()?;
+    Ok(intent)
+}
+
+pub fn configured_gpus(
+    configuration: &ConfigurationDocument,
+) -> Result<Vec<DockerGpuIntent>, DockerPreparationError> {
+    configuration
+        .gpu_grants()
+        .into_iter()
+        .map(|grant| {
+            let vendor = match grant.vendor {
+                GpuVendorConfiguration::Nvidia => DockerGpuVendor::Nvidia,
+                GpuVendorConfiguration::Amd => DockerGpuVendor::Amd,
+                GpuVendorConfiguration::Intel => DockerGpuVendor::Intel,
+            };
+            let selection = match grant.selection {
+                GpuSelectionConfiguration::All => DockerGpuSelection::All,
+                GpuSelectionConfiguration::Specific { device_ids } => {
+                    DockerGpuSelection::Specific {
+                        device_handles: device_ids,
+                    }
+                }
+            };
+            let functions = grant
+                .functions
+                .into_iter()
+                .map(|function| match function {
+                    GpuFunctionConfiguration::Compute => DockerGpuFunction::Compute,
+                    GpuFunctionConfiguration::Utility => DockerGpuFunction::Utility,
+                    GpuFunctionConfiguration::Graphics => DockerGpuFunction::Graphics,
+                    GpuFunctionConfiguration::Video => DockerGpuFunction::Video,
+                    GpuFunctionConfiguration::Display => DockerGpuFunction::Display,
+                })
+                .collect();
+            let gpu = DockerGpuIntent {
+                grant_id: Id::new(grant.id)?,
+                vendor,
+                selection,
+                functions,
+            };
+            gpu.validate()?;
+            Ok(gpu)
+        })
+        .collect()
+}
+
+pub fn configure_engine_authority(
+    ensure: EnsureWorkspaceRequest,
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+    private_engine_plan: Option<DockerPrivateEnginePlan>,
+) -> Result<EnsureWorkspaceRequest, DockerPreparationError> {
+    let host = match configuration.host_engine_access() {
+        "deny" => DockerHostEngineRequest::deny(),
+        "raw" => {
+            DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(target))
+        }
+        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+    };
+    match configuration.private_engine_access() {
+        "deny" => {
+            if private_engine_plan.is_some() {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            ensure
+                .with_engine_authority(
+                    target,
+                    DockerEngineAuthorityRequest::new(
+                        host,
+                        DockerPrivateEngineRequest::deny(),
+                        target,
+                    )?,
+                )
+                .map_err(Into::into)
+        }
+        "allow" => {
+            let durability = match configuration.private_engine_durability() {
+                "durable" => DockerEngineDurability::Durable,
+                "replaceable" => DockerEngineDurability::Replaceable,
+                "ephemeral" => DockerEngineDurability::Ephemeral,
+                _ => return Err(HostControlError::provider_contract_mismatch().into()),
+            };
+            let plan =
+                private_engine_plan.ok_or_else(HostControlError::provider_contract_mismatch)?;
+            ensure
+                .with_private_engine(target, host, durability, plan)
+                .map_err(Into::into)
+        }
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
+}
+
+fn private_engine_mechanism(
+    configuration: &ConfigurationDocument,
+) -> Result<PrivateEngineMechanism, DockerPreparationError> {
+    match configuration.private_engine_access() {
+        "deny" => Ok(PrivateEngineMechanism::Denied),
+        "allow" => Ok(PrivateEngineMechanism::Available(
+            DockerPrivateEngineFacts::new(
+                AuthorityDockerDaemonMode::Rootless,
+                PRIVATE_ENGINE_STORAGE_DRIVER,
+                Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
+                [
+                    PrivateEngineRequirement::Privileged,
+                    PrivateEngineRequirement::NoNewPrivilegesDisabled,
+                    PrivateEngineRequirement::SeccompUnconfined,
+                ],
+            )?,
+        )),
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
+}
+
+pub fn backend_observations(
+    configuration: &ConfigurationDocument,
+    discovery: &crate::DockerDiscovery,
+    observed_at: &str,
+    valid_until: &str,
+) -> Result<spacesuit_core::configuration::BackendCapabilityInput, DockerPreparationError> {
+    let evidence = Digest::of_json(
+        &serde_json::to_value(discovery)
+            .expect("a typed Docker discovery result always serializes"),
+    )?;
+    let host_access = match configuration.host_engine_access() {
+        "deny" => HostEngineAccess::Deny,
+        "raw" => HostEngineAccess::Raw,
+        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+    };
+    let configured_gpus = configured_gpus(configuration)?;
+    let gpu_selection = configured_gpu_selection_kind(&configured_gpus);
+    let gpu_support = if configured_gpus.is_empty()
+        || (discovery.runtime.nvidia_gpu_support
+            && configured_gpus
+                .iter()
+                .all(|gpu| gpu.vendor == DockerGpuVendor::Nvidia))
+    {
+        ObservationSupport::Supported
+    } else {
+        ObservationSupport::Unsupported
+    };
+    let mut facts = vec![
+        ReferenceCapabilityFact::new(
+            configuration,
+            "capabilities.engines.host",
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerHostEngine(host_access),
+            evidence.clone(),
+        )?,
+        ReferenceCapabilityFact::new(
+            configuration,
+            "capabilities.engines.private",
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerPrivateEngine(private_engine_mechanism(configuration)?),
+            evidence.clone(),
+        )?,
+        ReferenceCapabilityFact::new(
+            configuration,
+            "capabilities.devices.gpus",
+            gpu_support,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerGpu(gpu_selection),
+            Digest::of_json(&json!({
+                "discovery": discovery,
+                "mechanism": "docker-gpu",
+                "selection": gpu_selection,
+            }))?,
+        )?,
+    ];
+    for capability in [
+        "capabilities.hostInputs.copied",
+        "capabilities.hostInputs.generated",
+        "capabilities.hostInputs.liveReadOnly",
+        "capabilities.hostInputs.liveReadWrite",
+        "capabilities.hostInputs.environment",
+        "capabilities.hostInputs.contexts",
+        "capabilities.credentials.secrets",
+        "capabilities.network.dns",
+        "capabilities.network.egress",
+        "capabilities.network.ingress",
+    ] {
+        facts.push(ReferenceCapabilityFact::new(
+            configuration,
+            capability,
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerNative,
+            Digest::of_json(&json!({
+                "discovery": discovery,
+                "mechanism": "docker-native-projection",
+                "capability": capability,
+            }))?,
+        )?);
+    }
+    for (capability, control) in [
+        (
+            "capabilities.privilege.runtime.privileged",
+            RuntimeControl::Privileged,
+        ),
+        (
+            "capabilities.privilege.runtime.noNewPrivileges",
+            RuntimeControl::NoNewPrivileges,
+        ),
+        (
+            "capabilities.privilege.runtime.linuxCapabilities",
+            RuntimeControl::LinuxCapabilities,
+        ),
+        (
+            "capabilities.privilege.runtime.seccomp",
+            RuntimeControl::Seccomp,
+        ),
+        (
+            "capabilities.privilege.runtime.userNamespace",
+            RuntimeControl::UserNamespace,
+        ),
+        (
+            "capabilities.privilege.runtime.hostNamespaces",
+            RuntimeControl::HostNamespaces,
+        ),
+        (
+            "capabilities.privilege.runtime.debugging.sysPtrace",
+            RuntimeControl::SysPtrace,
+        ),
+    ] {
+        facts.push(ReferenceCapabilityFact::new(
+            configuration,
+            capability,
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerRuntime(control),
+            Digest::of_json(&json!({
+                "discovery": discovery,
+                "mechanism": "docker-runtime-security",
+                "capability": capability,
+            }))?,
+        )?);
+    }
+    ReferenceProviderSnapshot::new(ProviderKind::Docker, observed_at, valid_until, facts)?
+        .into_backend_input()
+        .map_err(Into::into)
+}
+
+fn configured_gpu_selection_kind(gpus: &[DockerGpuIntent]) -> GpuSelectionKind {
+    let all = gpus
+        .iter()
+        .any(|gpu| gpu.selection == DockerGpuSelection::All);
+    let specific = gpus
+        .iter()
+        .any(|gpu| matches!(gpu.selection, DockerGpuSelection::Specific { .. }));
+    match (all, specific) {
+        (true, true) => GpuSelectionKind::Mixed,
+        (true, false) => GpuSelectionKind::All,
+        (false, true) => GpuSelectionKind::Specific,
+        (false, false) => GpuSelectionKind::None,
+    }
+}
+
+pub fn ssh_remote_authority_text(remote_url: &str) -> Option<&str> {
+    if let Some(authority) = remote_url.strip_prefix("ssh://") {
+        let authority = authority.split_once('/')?.0;
+        let authority = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        return Some(
+            authority
+                .split_once(':')
+                .map_or(authority, |(host, _)| host),
+        );
+    }
+    let authority = remote_url.split_once(':')?.0;
+    Some(
+        authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host),
+    )
+}
+
+fn selected_workspace_ssh_material(
+    projection_files: &[spacesuit_core::projections::ProjectionFile],
+    handle: &str,
+) -> Result<(SecretBytes, SecretBytes), ProjectionError> {
+    let selected = projection_files
+        .iter()
+        .filter(|file| file.projection_id().as_str() == handle)
+        .collect::<Vec<_>>();
+    if selected.is_empty() || selected.iter().any(|file| file.permissions() != 0o400) {
+        return Err(ProjectionError::context(
+            "the selected SSH context must contain read-only files",
+        ));
+    }
+    let known_hosts = selected
+        .iter()
+        .copied()
+        .filter(|file| file.target_path().ends_with("/.ssh/known_hosts"))
+        .collect::<Vec<_>>();
+    let private_keys = selected
+        .iter()
+        .copied()
+        .filter(|file| {
+            let Some((parent, name)) = file.target_path().rsplit_once('/') else {
+                return false;
+            };
+            parent.ends_with("/.ssh")
+                && name != "known_hosts"
+                && name != "config"
+                && !name.ends_with(".pub")
+        })
+        .collect::<Vec<_>>();
+    if known_hosts.len() != 1 || private_keys.len() != 1 {
+        return Err(ProjectionError::context(
+            "the selected SSH context must contain one key and one known_hosts file",
+        ));
+    }
+    Ok((
+        private_keys[0].try_clone_content()?,
+        known_hosts[0].try_clone_content()?,
+    ))
+}
+
+pub fn projection_sources_digest(
+    configuration: &ConfigurationDocument,
+    projections: &PreparedProjectionSet,
+) -> Result<Digest, DockerPreparationError> {
+    Ok(Digest::of_json(&json!({
+        "configuration": configuration.configuration_digest(),
+        "files": projections.files.iter().map(DockerProjectionFileRecord::from).collect::<Vec<_>>(),
+        "context": projections.context_injection.iter().map(|file| (file.source_identity(), file.integrity_digest())).collect::<Vec<_>>(),
+        "mounts": projections.mounts.iter().map(crate::DockerProjectionMountRecord::from).collect::<Vec<_>>(),
+        "environment": projections.environment.iter().map(crate::DockerProjectionEnvironmentRecord::from).collect::<Vec<_>>(),
+    }))?)
+}
+
+pub fn configure_workspace_credentials(
+    provider: &mut DockerFoundationProvider,
+    workspace: &PreparedWorkspace,
+    projections: &mut PreparedProjectionSet,
+    git_context_credential_ids: BTreeSet<String>,
+) -> Result<(), DockerPreparationError> {
+    if let Some(intent) = workspace.remote_intent() {
+        match intent.repository().canonical_remote().kind() {
+            GitRemoteKind::Https => {
+                if let Some(handle) = intent.repository().credential_handle() {
+                    let position = projections
+                        .forwarded_secrets
+                        .iter()
+                        .position(|secret| secret.projection_id().as_str() == handle)
+                        .ok_or_else(|| {
+                            ProjectionError::source(
+                                "the selected workspace credential is unavailable",
+                            )
+                        })?;
+                    let (projection_id, _claim, consumer, value) =
+                        projections.forwarded_secrets.remove(position).into_parts();
+                    provider.configure_workspace_https_credential(
+                        projection_id,
+                        consumer,
+                        value,
+                    )?;
+                }
+            }
+            GitRemoteKind::Ssh => {
+                let handle = intent.repository().credential_handle().ok_or_else(|| {
+                    ProjectionError::contract(
+                        "an SSH workspace requires an explicit selected SSH context",
+                    )
+                })?;
+                let (private_key, known_hosts) =
+                    selected_workspace_ssh_material(&projections.files, handle)?;
+                let host = ssh_remote_authority_text(intent.repository().canonical_remote().url())
+                    .ok_or_else(|| {
+                        ProjectionError::contract("an SSH workspace remote is invalid")
+                    })?;
+                provider.configure_workspace_ssh_credential(
+                    Id::new(handle)?,
+                    host.to_owned(),
+                    private_key,
+                    known_hosts,
+                )?;
+            }
+        }
+    }
+    for credential_id in git_context_credential_ids {
+        if let Some(position) = projections
+            .forwarded_secrets
+            .iter()
+            .position(|secret| secret.projection_id().as_str() == credential_id)
+        {
+            let _ = projections.forwarded_secrets.remove(position);
+        }
+    }
+    if !projections.forwarded_secrets.is_empty() {
+        return Err(ProjectionError::contract(
+            "an opaque forwarded secret has no selected runtime consumer",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

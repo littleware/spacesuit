@@ -43,6 +43,184 @@ use crate::{
     DockerTarget, provider::normalize_ed25519_public_key,
 };
 
+/// Restored launch input, ready for the shared workspace/service lifecycle.
+/// Construction reads only retained publication objects and configures provider
+/// credential memory. Engine availability and source resolution still require
+/// recorded provider operations before an InputsReady checkpoint is committed.
+pub struct DockerRuntimeLaunchPreparation {
+    pub definition: spacesuit_core::runtime_control::PreparedProjectDefinition,
+    pub plan: spacesuit_core::configuration::ResolvedPlan,
+    pub request: crate::EnsureWorkspaceRequest,
+    pub content: crate::DockerLaunchContent,
+    pub authentication: Option<spacesuit_core::projections::AuthenticationSnapshot>,
+}
+
+impl std::fmt::Debug for DockerRuntimeLaunchPreparation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DockerRuntimeLaunchPreparation([PRIVATE])")
+    }
+}
+
+impl DockerFoundationProvider {
+    pub fn prepare_runtime_launch(
+        &mut self,
+        execution: &RuntimeLaunchExecution,
+        discovery: &crate::DockerDiscovery,
+        retained: Option<&DockerRuntimeLaunchCheckpoint>,
+        now: jiff::Timestamp,
+    ) -> Result<DockerRuntimeLaunchPreparation, RuntimeLaunchReason> {
+        use RuntimeLaunchReason::*;
+        use spacesuit_core::{
+            configuration::{CompilationInputs, OperationalSelector, compile_resolved_plan},
+            environment::prepare_environment_instance,
+            projections::{PreparedProjectionSet, projection_target_claims},
+        };
+        if now.as_millisecond() < 0 || now.as_millisecond() as u64 >= execution.deadline_ms {
+            return Err(RuntimeUnavailable);
+        }
+        if discovery.target != *self.target() {
+            return Err(OwnershipMismatch);
+        }
+        if let Some(retained) = retained {
+            retained.validate_for(execution, self.target())?;
+        }
+        let definition = execution
+            .inputs
+            .load_definition()
+            .map_err(|_| InputUnavailable)?;
+        if definition.runtime_id != execution.request.runtime_id
+            || definition.project_id != execution.request.project_id
+        {
+            return Err(OwnershipMismatch);
+        }
+        let configuration = definition
+            .configuration
+            .clone()
+            .into_document()
+            .map_err(|_| InputUnavailable)?;
+        if configuration.network_control_enabled()
+            || configuration.private_engine_access() != "deny"
+            || definition
+                .live_bindings
+                .iter()
+                .any(|binding| !binding.source().starts_with('/'))
+        {
+            return Err(HostDependent);
+        }
+        let observed_at = now.to_string();
+        let valid_until = (now + jiff::SignedDuration::from_mins(5)).to_string();
+        let backend =
+            crate::backend_observations(&configuration, discovery, &observed_at, &valid_until)
+                .map_err(|_| HostDependent)?;
+        let selector = OperationalSelector::policy_for_project(configuration.project_id())
+            .map_err(|_| InputUnavailable)?;
+        let claims = projection_target_claims(&configuration).map_err(|_| InputUnavailable)?;
+        let plan = compile_resolved_plan(
+            &configuration,
+            &CompilationInputs {
+                selector: &selector,
+                backend: &backend,
+                target_claims: &claims,
+                reserved_target_claims: &[],
+                observed_now: &observed_at,
+                git_context_resolutions: &definition.git_context_resolutions,
+                owner_command_bindings: &[],
+                owner_command_consents: &[],
+            },
+        )
+        .map_err(|_| InputUnavailable)?;
+        let mut inputs = execution
+            .inputs
+            .load_inputs(&plan)
+            .map_err(|_| InputUnavailable)?;
+        let workspace = crate::prepare_launch_workspace(
+            &configuration,
+            &plan,
+            execution.request.source_ref.as_ref(),
+        )
+        .map_err(|_| InputUnavailable)?;
+        let environment =
+            prepare_environment_instance(&configuration, &plan, &execution.environment_instance_id)
+                .map_err(|_| InputUnavailable)?;
+        if environment.environment_id() != execution.receipt.environment_id.as_str() {
+            return Err(OwnershipMismatch);
+        }
+        let source_digest = crate::projection_sources_digest(&configuration, &inputs.projections)
+            .map_err(|_| InputUnavailable)?;
+        crate::configure_workspace_credentials(
+            self,
+            &workspace,
+            &mut inputs.projections,
+            Default::default(),
+        )
+        .map_err(|_| CredentialUnavailable)?;
+        let PreparedProjectionSet {
+            mounts,
+            environment: environment_values,
+            files,
+            context_injection,
+            managed_codex_requirements,
+            ..
+        } = inputs.projections;
+        let image = crate::ContainerImage::new(definition.image_identity.as_str())
+            .map_err(|_| ImageUnavailable)?;
+        if retained.is_some_and(|checkpoint| {
+            checkpoint.image_identity != image.digest()
+                || checkpoint.workspace.workspace_id() != workspace.workspace_id()
+        }) {
+            return Err(OwnershipMismatch);
+        }
+        let mut request = crate::EnsureWorkspaceRequest::new(
+            definition.project_id.clone(),
+            execution.receipt.environment_id.clone(),
+            execution.receipt.operation_id.clone(),
+            image,
+            environment.runtime_user(),
+            workspace,
+        )
+        .map_err(|_| InputUnavailable)?
+        .with_environment_instance(execution.environment_instance_id.clone())
+        .with_storage(configuration.storage())
+        .with_unrestricted_network()
+        .with_projections(mounts, environment_values)
+        .map_err(|_| InputUnavailable)?
+        .with_private_control_ingress(
+            PrivateControlIngress::radio_hub_ssh().map_err(|_| InputUnavailable)?,
+        )
+        .map_err(|_| InputUnavailable)?
+        .with_runtime_security(
+            crate::configured_runtime_security(&configuration, self.target())
+                .map_err(|_| HostDependent)?,
+        )
+        .map_err(|_| HostDependent)?
+        .with_gpus(crate::configured_gpus(&configuration).map_err(|_| HostDependent)?)
+        .map_err(|_| HostDependent)?;
+        if let Some(resources) = environment.resources() {
+            request = request
+                .with_runtime_resources(resources.clone())
+                .map_err(|_| InputUnavailable)?;
+        }
+        request = crate::configure_engine_authority(request, &configuration, self.target(), None)
+            .map_err(|_| HostDependent)?;
+        if let Some(resources) = retained.and_then(DockerRuntimeLaunchCheckpoint::resources) {
+            request = request.with_prior_resources(resources.clone());
+        }
+        Ok(DockerRuntimeLaunchPreparation {
+            definition,
+            plan,
+            request,
+            content: crate::DockerLaunchContent {
+                configuration_digest: configuration.configuration_digest().clone(),
+                source_digest,
+                files,
+                context: context_injection,
+                requirements: managed_codex_requirements,
+            },
+            authentication: inputs.authentication,
+        })
+    }
+}
+
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";
 pub const DOCKER_RUNTIME_REALIZATION_VERSION: &str = "1.0.0";
 
@@ -3576,6 +3754,301 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.root).unwrap();
         }
+    }
+
+    fn launch_discovery() -> crate::DockerDiscovery {
+        let target = target();
+        crate::DockerDiscovery {
+            runtime: crate::DockerRuntimeIdentity {
+                target_fingerprint: target.fingerprint().clone(),
+                product: target.product(),
+                version: "fixture-engine".into(),
+                host_os: crate::DockerHostOperatingSystem::Windows,
+                host_architecture: crate::DockerHostArchitecture::Amd64,
+                context_id: Id::new(target.context()).unwrap(),
+                engine_api: "1.53".into(),
+                endpoint_kind: target.endpoint_kind(),
+                daemon_mode: crate::DockerDaemonMode::Rootful,
+                storage_driver: "overlayfs".into(),
+                snapshotter: None,
+                nvidia_gpu_support: false,
+            },
+            target,
+        }
+    }
+
+    // TC-INT-HOST-CONTROL-001 I01/I15, TC-CON-HOST-CONTROL-003 C07:
+    // production preparation consumes a reopened publication, with the native
+    // copied source gone. This proves input preparation, not Docker readiness.
+    #[test]
+    fn i01_runtime_preparation_restores_captured_inputs_and_live_bindings() {
+        use spacesuit_core::{
+            configuration::ConfigurationDocument,
+            environment::Platform,
+            projections::{
+                AuthenticationCapture, capture_authentication,
+                compile_recorded_projection_manifest, prepare_projection_set,
+            },
+            runtime_control::{
+                CreateRuntimeOperation, PreparedProjectPublication, PublicationMode,
+            },
+        };
+        for copy_auth in [false, true] {
+            let fixture = LaunchCheckpointFixture::new();
+            let native = fixture.root.join("native");
+            fs::create_dir(&native).unwrap();
+            fs::write(native.join("seed"), b"captured-file-canary").unwrap();
+            let live = fixture.root.join("live");
+            fs::create_dir(&live).unwrap();
+            let auth = live.join("auth.json");
+            fs::write(&auth, b"synthetic-auth-canary").unwrap();
+            let mut config = serde_json::json!({
+                "schema_version":"1", "project":{"name":"project-1"},
+                "workspace":{"mode":"remote", "repository":{"url":"https://example.test/project.git", "ref":"branch:main"}},
+                "seed":{"files":[{"source":"seed", "target":"/workspace/canary"}]},
+                "authentication":{"codex":{"file":auth}},
+                "mounts":{
+                    "read_only":[{"source":live, "target":"/workspace/reference"}],
+                    "read_write":[{"source":live, "target":"/workspace/shared"}]
+                }
+            });
+            if copy_auth {
+                config["authentication"]["codex"]["mode"] = "copy".into();
+            }
+            let configuration =
+                ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&config).unwrap())
+                    .unwrap();
+            let manifest = compile_recorded_projection_manifest(
+                &configuration,
+                Digest::of_text("native-capture"),
+                configuration.configuration_digest(),
+            )
+            .unwrap();
+            let mut projections = prepare_projection_set(manifest, &native).unwrap();
+            let authentication = if copy_auth {
+                let AuthenticationCapture::Available(snapshot) =
+                    capture_authentication(projections.authentication.take().unwrap(), None)
+                else {
+                    panic!("synthetic authentication source must be available");
+                };
+                Some(snapshot)
+            } else {
+                None
+            };
+            let mut publication = PreparedProjectPublication::capture(
+                Id::new("runtime-1").unwrap(),
+                &configuration,
+                Digest::of_text("prepared-fixture-image"),
+                Platform::LinuxAmd64,
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+                &projections,
+                authentication.as_ref(),
+            )
+            .unwrap();
+            // These synthetic engine paths are metadata only; no Docker call
+            // is made by preparation and source availability is a later effect.
+            publication
+                .resolve_live_sources(|source| {
+                    Ok(if source.ends_with("auth.json") {
+                        "/engine/live/auth.json".into()
+                    } else {
+                        "/engine/live".into()
+                    })
+                })
+                .unwrap();
+            fs::remove_dir_all(&native).unwrap();
+            let mut service = fixture.open();
+            let staged = service
+                .begin_project_publication(
+                    publication
+                        .begin_request(Id::new("capture").unwrap(), None)
+                        .unwrap(),
+                )
+                .unwrap();
+            publication
+                .write_chunks(&staged, |chunk| service.write_project_publication(&chunk))
+                .unwrap();
+            service
+                .commit_project_publication(
+                    &publication
+                        .commit_request(
+                            &staged,
+                            Id::new("publish").unwrap(),
+                            None,
+                            PublicationMode::PublishLatest,
+                        )
+                        .unwrap(),
+                )
+                .unwrap();
+            let reference = spacesuit_core::workspace::WorkspaceRef::new(
+                spacesuit_core::workspace::WorkspaceRefKind::Branch,
+                "topic",
+            )
+            .unwrap();
+            let receipt = service
+                .admit_runtime_launch(
+                    CreateRuntimeRequest {
+                        contract_version: "5.0.0".into(),
+                        operation: CreateRuntimeOperation::Create,
+                        runtime_id: Id::new("runtime-1").unwrap(),
+                        project_id: Id::new("project-1").unwrap(),
+                        definition_revision: 1,
+                        idempotency_key: Id::new("launch").unwrap(),
+                        source_ref: Some(reference.clone()),
+                        session_public_key: public_key(23),
+                    },
+                    100,
+                )
+                .unwrap();
+            drop(service);
+            let mut service = fixture.open();
+            let (job, _) = service
+                .runtime_launch_execution(&receipt.operation_id, 101)
+                .unwrap();
+            let prepared = DockerFoundationProvider::new_for_mounted_engine(target())
+                .prepare_runtime_launch(
+                    &job,
+                    &launch_discovery(),
+                    None,
+                    jiff::Timestamp::from_millisecond(102).unwrap(),
+                )
+                .unwrap();
+            assert!(!native.exists());
+            assert_eq!(prepared.request.owner_id, job.request.project_id);
+            assert_eq!(prepared.request.environment_id, receipt.environment_id);
+            assert_eq!(
+                prepared.request.environment_instance_id,
+                job.environment_instance_id
+            );
+            assert_eq!(prepared.request.creation_nonce, receipt.operation_id);
+            assert_eq!(
+                prepared.request.image.as_str(),
+                publication.definition().image_identity.as_str()
+            );
+            assert_eq!(
+                prepared
+                    .request
+                    .workspace
+                    .remote_intent()
+                    .unwrap()
+                    .requested_ref(),
+                Some(&reference)
+            );
+            assert_eq!(
+                prepared.request.runtime_security,
+                crate::configured_runtime_security(&configuration, &target()).unwrap()
+            );
+            assert_eq!(
+                prepared.request.network_access,
+                DockerNetworkAccess::Unrestricted
+            );
+            assert!(prepared.request.dev_container_attach.is_none());
+            let files = &prepared.content.files;
+            let seed = files
+                .iter()
+                .find(|file| file.target_path() == "/workspace/canary")
+                .unwrap();
+            seed.try_clone_content()
+                .unwrap()
+                .expose(|bytes| assert_eq!(bytes, b"captured-file-canary"));
+            for (target, writable) in [("/workspace/reference", false), ("/workspace/shared", true)]
+            {
+                let mount = prepared
+                    .request
+                    .projection_mounts
+                    .iter()
+                    .find(|mount| mount.target_path() == target)
+                    .unwrap();
+                assert_eq!(mount.source_path(), Path::new("/engine/live"));
+                assert_eq!(mount.writable(), writable);
+            }
+            if copy_auth {
+                prepared
+                    .authentication
+                    .as_ref()
+                    .unwrap()
+                    .try_clone_content()
+                    .unwrap()
+                    .expose(|bytes| assert_eq!(bytes, b"synthetic-auth-canary"));
+                assert_eq!(prepared.request.projection_mounts.len(), 2);
+            } else {
+                assert!(prepared.authentication.is_none());
+                let mount = prepared
+                    .request
+                    .projection_mounts
+                    .iter()
+                    .find(|mount| mount.source_path() == Path::new("/engine/live/auth.json"))
+                    .unwrap();
+                assert!(mount.writable());
+                assert_eq!(prepared.request.projection_mounts.len(), 3);
+            }
+            assert_eq!(
+                format!("{prepared:?}"),
+                "DockerRuntimeLaunchPreparation([PRIVATE])"
+            );
+            assert_eq!(fs::read(auth).unwrap(), b"synthetic-auth-canary");
+        }
+    }
+
+    // TC-SEC-HOST-CONTROL-001 S05; TC-CON-HOST-CONTROL-003 C09:
+    // preparation is scoped to the admitted
+    // project, target and deadline, before a provider operation is possible.
+    #[test]
+    fn s05_runtime_preparation_rejects_crossed_scope_and_expired_work() {
+        let fixture = LaunchCheckpointFixture::new();
+        let mut service = fixture.open();
+        let mut job = fixture.admit(&mut service);
+        let mut provider = DockerFoundationProvider::new_for_mounted_engine(target());
+        let now = jiff::Timestamp::from_millisecond(102).unwrap();
+        let prepared = provider
+            .prepare_runtime_launch(&job, &launch_discovery(), None, now)
+            .unwrap();
+        let mut retained = DockerRuntimeLaunchCheckpoint::inputs(
+            &job,
+            prepared.plan.fingerprint().clone(),
+            prepared.request.image.digest(),
+            prepared.request.workspace.local_plan().unwrap().clone(),
+        );
+        provider
+            .prepare_runtime_launch(&job, &launch_discovery(), Some(&retained), now)
+            .unwrap();
+        retained.image_identity = Digest::of_text("different-image");
+        assert_eq!(
+            provider
+                .prepare_runtime_launch(&job, &launch_discovery(), Some(&retained), now)
+                .unwrap_err(),
+            RuntimeLaunchReason::OwnershipMismatch,
+        );
+        let mut discovery = launch_discovery();
+        discovery.target =
+            DockerTarget::new(DockerProduct::DockerDesktop, "another-engine").unwrap();
+        assert_eq!(
+            provider
+                .prepare_runtime_launch(&job, &discovery, None, now)
+                .unwrap_err(),
+            RuntimeLaunchReason::OwnershipMismatch
+        );
+        assert_eq!(
+            provider
+                .prepare_runtime_launch(
+                    &job,
+                    &launch_discovery(),
+                    None,
+                    jiff::Timestamp::from_millisecond(job.deadline_ms as i64).unwrap()
+                )
+                .unwrap_err(),
+            RuntimeLaunchReason::RuntimeUnavailable
+        );
+        job.request.project_id = Id::new("different-project").unwrap();
+        assert_eq!(
+            provider
+                .prepare_runtime_launch(&job, &launch_discovery(), None, now)
+                .unwrap_err(),
+            RuntimeLaunchReason::OwnershipMismatch
+        );
     }
 
     // TC-INT-HOST-CONTROL-001 I03; TC-CON-HOST-CONTROL-003 C08:

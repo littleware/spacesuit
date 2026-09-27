@@ -106,6 +106,7 @@ impl PreparedProjectPublication {
                     })
                     .collect::<Result<_, HostControlError>>()?,
                 live_bindings: Vec::new(),
+                git_context_resolutions: projections.git_context_resolutions.clone(),
                 empty_inputs: Vec::new(),
             },
             objects: BTreeMap::new(),
@@ -118,6 +119,7 @@ impl PreparedProjectPublication {
                 .and_then(|claim| Id::new(&claim.claim_id))
         };
         let PreparedProjectionSet {
+            git_context_resolutions: _,
             empty_trees,
             mounts,
             environment,
@@ -313,6 +315,10 @@ impl PreparedProjectPublication {
                 },
             )?;
         }
+        captured
+            .definition
+            .git_context_resolutions
+            .sort_by(|left, right| left.projection_id().cmp(right.projection_id()));
         let bytes = Zeroizing::new(
             serde_json::to_vec(&captured.definition)
                 .map_err(|_| invalid("captured definition cannot serialize"))?,
@@ -688,7 +694,142 @@ mod tests {
     fn runtime_plan(definition: &PreparedProjectDefinition) -> crate::configuration::ResolvedPlan {
         let configuration = definition.configuration.clone().into_document().unwrap();
         let claims = projection_target_claims(&configuration).unwrap();
-        compile_test_plan_with_claims(&configuration, &claims)
+        crate::configuration::compile_test_plan_with_git_contexts(
+            &configuration,
+            &claims,
+            &definition.git_context_resolutions,
+        )
+    }
+
+    // TC-CON-HOST-CONTROL-003 C07; TC-INT-HOST-CONTROL-001 I01:
+    // captured Git context provenance and bytes survive publication without the
+    // original checkout. This is input reconstruction, not runtime readiness.
+    #[test]
+    fn c07_git_context_rebuilds_its_plan_and_files_without_the_host_checkout() {
+        use crate::projections::{
+            ConfiguredSecretManager, ProjectionError, configured_git_context_declarations,
+            prepare_git_context_checkout, prepare_projection_set_with_git_contexts_and_manager,
+        };
+        struct NoSecrets;
+        impl ConfiguredSecretManager for NoSecrets {
+            fn resolve(&mut self, _: &str, _: &str) -> Result<SecretBytes, ProjectionError> {
+                panic!("this fixture has no credential source")
+            }
+        }
+        for empty in [false, true] {
+            let directory = TestDirectory::new();
+            let native = directory.path().join("native");
+            let checkout = native.join("checkout");
+            fs::create_dir_all(&checkout).unwrap();
+            if !empty {
+                fs::write(checkout.join("SKILL.md"), b"captured-skill-canary").unwrap();
+            }
+            let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+                "schema_version":"1", "project":{"name":"git-context-publication"}, "workspace":{"mode":"local-only"},
+                "skills":{"sources":[{"url":"https://example.test/selected-skills.git", "ref":"branch:main"}]}
+            })).unwrap()).unwrap();
+            let declaration = configured_git_context_declarations(&configuration).remove(0);
+            let context =
+                prepare_git_context_checkout(&declaration, &checkout, &native, &"a".repeat(40))
+                    .unwrap();
+            let claims = projection_target_claims(&configuration).unwrap();
+            let plan = crate::configuration::compile_test_plan_with_git_contexts(
+                &configuration,
+                &claims,
+                &[context.resolution()],
+            );
+            let projections = prepare_projection_set_with_git_contexts_and_manager(
+                compile_projection_manifest(&configuration, &plan).unwrap(),
+                &native,
+                vec![context.bind(plan.fingerprint().clone())],
+                &mut NoSecrets,
+            )
+            .unwrap();
+            assert_eq!(projections.git_context_resolutions.len(), 1);
+            let captured = capture(&configuration, projections);
+            fs::remove_dir_all(&native).unwrap();
+            let state_root = directory.path().join("runtime");
+            let mut controller =
+                RuntimeController::open(&state_root, Id::new("runtime").unwrap(), quota()).unwrap();
+            let receipt = publish(&captured, &mut controller, "git-context");
+            drop(controller);
+            let controller =
+                RuntimeController::open(&state_root, Id::new("runtime").unwrap(), quota()).unwrap();
+            let retained = controller
+                .load_committed_project_definition(
+                    &receipt.runtime_id,
+                    &receipt.project_id,
+                    &receipt.publication_id,
+                )
+                .unwrap();
+            let plan = runtime_plan(&retained);
+            let restored = controller
+                .load_prepared_project_inputs(
+                    &receipt.runtime_id,
+                    &receipt.project_id,
+                    &receipt.publication_id,
+                    &plan,
+                )
+                .unwrap();
+            let skills = restored
+                .projections
+                .files
+                .iter()
+                .filter(|file| file.projection_id().as_str() == "git-skills-0")
+                .collect::<Vec<_>>();
+            assert_eq!(skills.len(), usize::from(!empty));
+            if !empty {
+                skills[0]
+                    .try_clone_content()
+                    .unwrap()
+                    .expose(|bytes| assert_eq!(bytes, b"captured-skill-canary"));
+            }
+            let definition_value = serde_json::to_value(&retained).unwrap();
+            assert_eq!(
+                definition_value["gitContextResolutions"][0]["resolvedCommit"],
+                "a".repeat(40)
+            );
+            assert!(!format!("{:?}", retained.git_context_resolutions).contains("example.test"));
+            let manifest = captured
+                .begin_request(Id::new("verify-context").unwrap(), None)
+                .unwrap();
+            for mutation in 0..5 {
+                let mut changed = definition_value.clone();
+                match mutation {
+                    0 => {
+                        changed["gitContextResolutions"][0]["resolvedCommit"] =
+                            json!("not-a-commit")
+                    }
+                    1 => {
+                        changed["gitContextResolutions"][0]["exactRefValue"] = json!("other-branch")
+                    }
+                    2 => {
+                        changed["gitContextResolutions"][0]["remoteUrl"] =
+                            json!("https://other.example.test/skills.git")
+                    }
+                    3 => {
+                        changed["gitContextResolutions"]
+                            .as_array_mut()
+                            .unwrap()
+                            .clear();
+                    }
+                    _ => {
+                        let duplicate = changed["gitContextResolutions"][0].clone();
+                        changed["gitContextResolutions"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(duplicate);
+                    }
+                }
+                let changed: PreparedProjectDefinition = serde_json::from_value(changed).unwrap();
+                assert!(
+                    changed
+                        .validate(&receipt.runtime_id, &receipt.project_id, &manifest.objects)
+                        .is_err()
+                );
+            }
+            assert!(!native.exists());
+        }
     }
 
     // TC-CON-HOST-CONTROL-003 C01/C07 and TC-SEC-HOST-CONTROL-001 S06:
@@ -833,6 +974,20 @@ mod tests {
                 .unwrap();
             // Synthetic completed native capture of an empty selected skill tree.
             prepared.empty_trees.insert(Id::new(skill.id()).unwrap());
+            let declaration =
+                crate::projections::configured_git_context_declarations(&configuration).remove(0);
+            prepared.git_context_resolutions.push(
+                crate::configuration::GitContextResolution::new(
+                    skill.id(),
+                    declaration["remoteUrl"].as_str().unwrap(),
+                    "branch",
+                    "main",
+                    "a".repeat(40),
+                    Digest::of_text("empty-selected-tree"),
+                    vec![],
+                )
+                .unwrap(),
+            );
             prepared.forwarded_secrets.push(ForwardedSecret {
                 projection_id: Id::new(credential.id()).unwrap(),
                 target_claim_id_digest: credential.target_claim_id_digests()[0].clone(),

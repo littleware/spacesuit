@@ -171,6 +171,25 @@ impl From<HostControlError> for CommandError {
     }
 }
 
+impl From<spacesuit_provider_docker::DockerPreparationError> for CommandError {
+    fn from(value: spacesuit_provider_docker::DockerPreparationError) -> Self {
+        match value {
+            spacesuit_provider_docker::DockerPreparationError::Configuration(error) => {
+                Self::Configuration(error)
+            }
+            spacesuit_provider_docker::DockerPreparationError::HostControl(error) => {
+                Self::HostControl(error)
+            }
+            spacesuit_provider_docker::DockerPreparationError::Projection(error) => {
+                Self::Projection(error)
+            }
+            spacesuit_provider_docker::DockerPreparationError::Workspace(error) => {
+                Self::Workspace(error)
+            }
+        }
+    }
+}
+
 impl From<CodexError> for CommandError {
     fn from(value: CodexError) -> Self {
         Self::Codex(value)

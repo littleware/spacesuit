@@ -1230,12 +1230,22 @@ pub(crate) fn compile_test_plan_with_claims(
     configuration: &ConfigurationDocument,
     target_claims: &[TargetClaim],
 ) -> ResolvedPlan {
+    compile_test_plan_with_git_contexts(configuration, target_claims, &[])
+}
+
+#[cfg(test)]
+pub(crate) fn compile_test_plan_with_git_contexts(
+    configuration: &ConfigurationDocument,
+    target_claims: &[TargetClaim],
+    git_context_resolutions: &[GitContextResolution],
+) -> ResolvedPlan {
     compile_test_plan_at_with_claims(
         configuration,
         target_claims,
         "2026-08-22T00:00:00Z",
         "2026-08-22T01:00:00Z",
         "2026-08-22T00:30:00Z",
+        git_context_resolutions,
     )
 }
 
@@ -1246,6 +1256,7 @@ fn compile_test_plan_at_with_claims(
     observed_at: &str,
     valid_until: &str,
     observed_now: &str,
+    git_context_resolutions: &[GitContextResolution],
 ) -> ResolvedPlan {
     let drafts = resolve_capabilities(configuration).expect("test configuration resolves");
     let observations: Vec<_> = DESCRIPTORS
@@ -1291,7 +1302,7 @@ fn compile_test_plan_at_with_claims(
             target_claims,
             reserved_target_claims: &[],
             observed_now,
-            git_context_resolutions: &[],
+            git_context_resolutions,
             owner_command_bindings: &[],
             owner_command_consents: &[],
         },
