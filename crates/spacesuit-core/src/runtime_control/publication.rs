@@ -1290,6 +1290,15 @@ impl RuntimeController {
         &mut self,
         chunk: &PublicationChunk,
     ) -> Result<PublicationReceipt, HostControlError> {
+        self.write_project_publication_with_sync(chunk, File::sync_all, sync_directory)
+    }
+
+    fn write_project_publication_with_sync(
+        &mut self,
+        chunk: &PublicationChunk,
+        sync_file: impl FnOnce(&File) -> std::io::Result<()>,
+        sync_directory: impl FnOnce(&Path) -> Result<(), HostControlError>,
+    ) -> Result<PublicationReceipt, HostControlError> {
         validate_scope(
             &chunk.contract_version,
             &chunk.runtime_id,
@@ -1358,7 +1367,7 @@ impl RuntimeController {
             chunk
                 .bytes
                 .expose(|bytes| file.write_all(&bytes[repeated..]))
-                .and_then(|()| file.sync_all())
+                .and_then(|()| sync_file(&file))
                 .map_err(|error| io("object staging", &error))?;
             if length.max(end) == object.byte_length {
                 verify_object(&mut file, object)?;
@@ -1831,4 +1840,158 @@ fn invalid(message: &str) -> HostControlError {
 }
 fn io(operation: &'static str, error: &std::io::Error) -> HostControlError {
     HostControlError::io(operation, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        configuration::ConfigurationDocument,
+        environment::Platform,
+        host_control::test_support::TestDirectory,
+        projections::{compile_recorded_projection_manifest, prepare_projection_set},
+        runtime_control::{PreparedProjectPublication, RuntimeControllerQuota},
+    };
+
+    // TC-CON-HOST-CONTROL-003 C05: failed data/directory sync never publishes
+    // a mixed definition; reopening and replay use the original upload identity.
+    #[test]
+    fn c05_upload_sync_failures_preserve_latest_and_recover_exact_staging() {
+        for fault in 0..3 {
+            let directory = TestDirectory::new();
+            let configuration = ConfigurationDocument::from_yaml_bytes(
+                br#"
+                {"schema_version":"1","project":{"name":"sync-test"},
+                 "workspace":{"mode":"local-only"}}
+            "#,
+            )
+            .unwrap();
+            let manifest = compile_recorded_projection_manifest(
+                &configuration,
+                Digest::of_text("test-plan"),
+                configuration.configuration_digest(),
+            )
+            .unwrap();
+            let projections = prepare_projection_set(manifest, directory.path()).unwrap();
+            let id = |value: &str| Id::new(value).unwrap();
+            let quota = RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            };
+            let capture = |image| {
+                PreparedProjectPublication::capture(
+                    id("runtime"),
+                    &configuration,
+                    Digest::of_text(image),
+                    Platform::LinuxAmd64,
+                    quota,
+                    &projections,
+                    None,
+                )
+                .unwrap()
+            };
+            let root = directory.path().join("controller");
+            let mut controller = RuntimeController::open(&root, id("runtime"), quota).unwrap();
+            let original = capture("old-image");
+            let first = controller
+                .begin_project_publication(original.begin_request(id("old-begin"), None).unwrap())
+                .unwrap();
+            original
+                .write_chunks(&first, |chunk| controller.write_project_publication(&chunk))
+                .unwrap();
+            let committed = controller
+                .commit_project_publication(
+                    &original
+                        .commit_request(
+                            &first,
+                            id("old-commit"),
+                            None,
+                            PublicationMode::PublishLatest,
+                        )
+                        .unwrap(),
+                )
+                .unwrap();
+            let old_state = controller.state.projects.clone();
+            let old_directory = publication_directory(&root, &first.publication_id, false)
+                .unwrap()
+                .unwrap();
+            let old_bytes = fs::read(object_paths(&old_directory, &id("definition")).1).unwrap();
+
+            let replacement = capture("new-image");
+            let staged = controller
+                .begin_project_publication(
+                    replacement
+                        .begin_request(id("new-begin"), committed.definition_revision)
+                        .unwrap(),
+                )
+                .unwrap();
+            let mut attempted_object = None;
+            let failure = replacement.write_chunks(&staged, |chunk| {
+                attempted_object = Some(chunk.object_id.clone());
+                controller.write_project_publication_with_sync(
+                    &chunk,
+                    |file| {
+                        if fault != 0 {
+                            file.sync_all()?;
+                        }
+                        if fault < 2 {
+                            Err(std::io::Error::other("injected file sync failure"))
+                        } else {
+                            Ok(())
+                        }
+                    },
+                    |path| {
+                        if fault == 2 {
+                            Err(invalid("injected directory sync failure"))
+                        } else {
+                            sync_directory(path)
+                        }
+                    },
+                )
+            });
+            assert!(failure.is_err());
+            assert_eq!(controller.state.projects, old_state);
+            assert_eq!(
+                fs::read(object_paths(&old_directory, &id("definition")).1).unwrap(),
+                old_bytes
+            );
+            let upload_directory = publication_directory(&root, &staged.publication_id, false)
+                .unwrap()
+                .unwrap();
+            let (partial, complete) = object_paths(&upload_directory, &attempted_object.unwrap());
+            assert_eq!(partial.exists(), fault < 2);
+            assert_eq!(complete.exists(), fault == 2);
+            drop(controller);
+
+            let mut controller = RuntimeController::open(&root, id("runtime"), quota).unwrap();
+            assert!(controller.publication_recovery_failures().is_empty());
+            assert_eq!(controller.state.projects, old_state);
+            assert!(!partial.exists());
+            assert_eq!(complete.exists(), fault == 2);
+            replacement
+                .write_chunks(&staged, |chunk| {
+                    controller.write_project_publication(&chunk)
+                })
+                .unwrap();
+            let request = replacement
+                .commit_request(
+                    &staged,
+                    id("new-commit"),
+                    committed.definition_revision,
+                    PublicationMode::PublishLatest,
+                )
+                .unwrap();
+            let receipt = controller.commit_project_publication(&request).unwrap();
+            assert_eq!(
+                receipt.definition_revision,
+                committed.definition_revision.map(|r| r + 1)
+            );
+            drop(controller);
+            let mut controller = RuntimeController::open(&root, id("runtime"), quota).unwrap();
+            assert_eq!(
+                controller.commit_project_publication(&request).unwrap(),
+                receipt
+            );
+        }
+    }
 }

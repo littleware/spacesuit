@@ -1,7 +1,8 @@
 # WP-024 implementation and verification result
 
-Status: in progress. T001 and T002 passed; T003 is underway. No runtime launch case is
-claimed complete. No installed runtime, user environment, real credential or
+Status: in progress. T001-T003 are complete; T004-T008 remain. Publication
+qualification is complete, but runtime launch is not. No installed runtime,
+user environment, real credential or
 registration has been changed by this implementation work.
 
 ## Entry evidence
@@ -27,6 +28,57 @@ registration has been changed by this implementation work.
 - `git diff --check`: passed.
 
 ## Implementation verification
+
+T003 final publication qualification, tested as amendments to `c8d47fa`:
+the existing live target now exercises a real isolated Controller's private
+Unix socket. Native projection capture produces a 140,000-byte synthetic file;
+its source is removed before publication. Three register/restart/unregister
+cycles verify the committed revision, exact receipt replay after process restart,
+byte-for-byte retained content, mode 0600, removal of the exact publication
+directory, and unchanged selected live source bytes. Non-root administration
+and publication through the public request command both fail. The Controller
+has no engine socket, host input mounts, Hub or Desktop registration.
+
+The upload method's existing file and directory sync calls now have private
+injectable seams, with unchanged production defaults. Three injected failures
+(before file sync, after file sync and after rename/before directory sync)
+preserve the previous complete definition. Reopening removes only unfinished
+staging; retry uses the same publication and produces one committed revision.
+Existing source/target checks exercise unstable reads and colliding targets;
+the publisher reuses that native preparation rather than reading sources again.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  288 library tests passed (4.00 s), 34 contract tests passed (2.54 s).
+  The new `runtime_control::publication::tests::c05_upload_sync_failures_preserve_latest_and_recover_exact_staging`
+  also passed in the local Linux Rust build (0.87 s).
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  --all-targets --all-features -- -D warnings`: passed (28.84 s).
+  The live target's fixture guard passed; three live tests are explicitly ignored
+  by default. Formatting, diff and focused schema/traces/interfaces/code-linkage/
+  tasks/front-door validation passed.
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch
+  live_private_publication_survives_restart_and_unregisters_exact_inputs --
+  --ignored --exact --nocapture --test-threads=1`: passed initially (17.65 s)
+  and against the rebuilt final Controller (17.70 s). Both invocations used fresh
+  fixture IDs and the target's documented private descriptor; only the final
+  run qualifies the final source amendment.
+- Final Controller executable SHA-256:
+  `971da0c8f9ac1bf72238f6fb8fa656935120666aefe96f3bd58cee3ffe175929`.
+  It was built locally from this checkout and mounted read-only into the cached
+  Controller image recorded below, with network disabled, dropped capabilities,
+  read-only root, no-new-privileges, one CPU and 256 MiB memory limit. A tmpfs
+  holds sockets and an anonymous volume holds state. No new image was pulled.
+- Each fixture's exact labelled container and anonymous state volume were
+  removed and absence checked. Synthetic sources/descriptors were removed;
+  no Desktop/Hub entries were created. The Linux builder exited with `--rm`.
+  Only the existing ordinary build cache remains. No user workload or credential,
+  installed binary, paid Actions job or API-model call was involved.
+
+This completes T003's publication/input component. T004 must consume/release
+applied references and implement actual lifecycle execution; T005 owns the full
+managed CLI/Slack journey, and T006 owns applied-mode adoption. C02/C05/C06 now
+have their publication assertions covered. Other cases retain their dependent
+assertions and are not marked passed by this component qualification.
 
 T003 engine-input checks, tested as amendments to `c91b9fa`: source syntax,
 Docker argument normalization and recorded mount identity are now independent
@@ -654,20 +706,21 @@ live/copy auth realization remain pending. Prepared image identity and a complet
 core commit do not prove provider availability or remote launch eligibility.
 All full-case verdicts below remain unverified pending their remaining assertions.
 
-The four owning testcase artifacts define the exact assertions. All cases
-remain unverified until their required automated and live evidence is present.
+The four owning testcase artifacts define the exact assertions. A case is
+passed only when its required assertions have evidence; component success
+does not complete a case that also depends on runtime execution or migration.
 
 | Case | Result | Evidence still required |
 |---|---|---|
 | C01 | unverified | Registration/auth parsing, live default and retained normalized copy passed; applied adoption pending |
-| C02 | unverified | Capture/commit/reopen, private dispatch and deterministic command publication passed; live command integration and full input support pending |
+| C02 | passed | Native capture and core identical-publication checks preserve one revision with zero environments; real private-socket publication/restart passes without engine authority |
 | C03 | unverified | Exact input restoration, durable applied references and latest replacement passed; Controller launch selection pending |
 | C04 | unverified | Core and native publisher opt-out/initial/explicit registration passed; applied environment and full CLI journey pending |
-| C05 | unverified | Core CAS/failed-write/reopen and uncertain-store guard passed; remaining durable-boundary faults pending |
-| C06 | unverified | Publisher target collision/unstable capture and remaining boundary faults; upload limits, links and recovery passed |
+| C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
+| C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, engine bindings and live provider availability passed; full Controller delivery pending |
 | C08 | unverified | Creation identity, retries, cancellation and bounds |
-| C09 | unverified | Publication stdin/framing/dispatch/public-union rejection passed; complete v5 lifecycle and live boundary checks pending |
+| C09 | unverified | Publication stdin/framing/dispatch, live private-socket/non-root denial and public-command rejection passed; complete v5 lifecycle boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
@@ -686,8 +739,8 @@ remain unverified until their required automated and live evidence is present.
 | I13 | unverified | Single-writer cutover faults |
 | I14 | unverified | Rollback before and after effects |
 | I15 | unverified | Windows live/copy canaries passed; runtime-owned delivery and applied-mode adoption pending |
-| I16 | unverified | Unregister/replay, applied-reference release with environment removal and interrupted replacement cleanup passed; runtime executor and live provider cycles pending |
-| S01 | unverified | Private administration/engine denial |
+| I16 | unverified | Three real publication/restart/unregister cycles, core applied-reference release and interrupted collection pass; runtime executor integration remains |
+| S01 | unverified | Live non-root private administration denied; full Hub/workload engine/state denial and authorized runtime launch remain |
 | S02 | unverified | Hostile branch cannot change approved policy |
 | S03 | unverified | Unsafe upload and target rejection |
 | S04 | unverified | Secret/path redaction and private storage |
@@ -711,10 +764,10 @@ remain unverified until their required automated and live evidence is present.
 ## Runtime and cleanup boundary
 
 Windows builds/tests run locally. No paid Actions job or API-model call has
-been started. This stage created no Docker fixture or Desktop registration.
-The two temporary activation-edit scripts were removed. Ordinary build caches
-remain disposable. Historical design canary evidence is in `plan.md`; it does
-not prove the newly specified auth option is implemented.
+been started. The Docker fixtures described above were removed with their
+anonymous volumes and synthetic input files. No Desktop registration was
+created. Ordinary build caches remain disposable. Historical design canary
+evidence is in `plan.md`; current implementation evidence is recorded above.
 
 Physical Mac execution and mobile testing remain owner-run/deferred. Kubernetes
 and shared writable credential storage, online token renewal, signing and

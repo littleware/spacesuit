@@ -15,7 +15,7 @@ The owner authorized full implementation and testing of PR #165 on 2026-09-26.
 T001 is complete: acceptance and contract activation are recorded, and the
 trusted full bootstrap passed on `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`
 (exit 0, 345355 ms). T002's native extraction and regression checks are complete;
-T003 is in progress; T004-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
+T003 publication/input qualification is complete; T004-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
 reviewable commit with its relevant tests. Design evidence does not check off
 implemented behavior.
 
@@ -98,99 +98,31 @@ Coverage: R04,R05,R07,R08,R11; SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH; IFC-BACKEND
 
 ### T003 - Publish runtime-owned project inputs
 
-Progress: the default-on registration preference now survives public parsing and
-internal normalization, with a typed consumer accessor. The first two C01 tests
-in `runtime_launch_contract` check defaults, explicit false, invalid types and
-unchanged Radio/auth enablement. Private begin/write/abort publication now uses
-the existing Controller store and ownership-scoped input directories. It reserves
-bounded storage, verifies completed object digests, rejects changed duplicate
-chunks and crossed scopes, and recovers partial uploads and interrupted aborts.
-Cleanup failures remain visible for that publication without blocking unrelated
-Controller work. A private normalized-configuration value now reuses the current
-schema/semantic checks without host-file reads or resolved secret export. Typed
-runtime input/live-binding references enforce scope and exact declared target
-access while preserving the selected engine's source representation.
-Core commit now validates typed definition/delivery metadata and every declared
-completed object before atomically storing the latest pointer and commit receipt.
-It checks projection-owned targets, object/consumer scope and live-binding access;
-changed concurrent publication conflicts, identical publication retains its
-revision, and launch-only publication preserves an existing latest pointer.
-Restart, failed-write, credential-change and missing-prior-input repair checks
-pass. An uncertain state replacement prevents further store mutations until
-reopening, preserving the possibly committed receipt.
-The four publication operations now use the existing private admin transport
-and Docker service dispatch, preserving their canonical flat wire shape and
-excluding them from both public request unions. Framed dispatch/reopen checks
-pass with synthetic inputs; request buffers are zeroed on drop. Extra fields on
-the no-argument quota query now fail closed without changing its valid wire form.
-Conversion of native prepared inputs now produces a validated private definition
-and bounded upload chunks without reopening host sources. It retains exact live
-bindings, separate credential consumers and context delivery, and regenerates
-managed Codex policy from the retained configuration. Synthetic capture/upload/
-commit/reopen and interrupted-upload retry checks pass. Empty files, environment
-values and context remain explicit zero-byte inputs in the private definition;
-successfully captured empty trees and explicitly optional absence are retained
-without weakening required-source checks. Existing per-file/environment limits,
-generated-file targets and environment text validity are checked before commit.
-The Controller can now restore prepared inputs from an exact committed
-publication into the existing materializer types, independent of later latest
-pointer changes or copied host sources. Restoration preserves scoped auth,
-context/environment identities, empty captures and portable live-source identity;
-staged, crossed, missing inputs and unrelated plans are rejected. Provider
-execution integration and replacement-time input collection remain pending;
-native command publication is described below. Public auth expansion now selects live by default, with explicit
-copy and retained normalized copy grants preserved. Native preparation binds
-only the live auth file; publication stores its binding without credential bytes.
-Launch/refresh check the selected live file without copying over it; the binding
-identity check uses one short-lived network-disabled metadata probe, never a
-resident service. The Windows canary proves propagation, write-back, RO denial,
-copy-write refusal and cleanup; source replacement remained live on this host.
-Runtime-owned delivery, full adoption and physical Mac semantics remain unverified.
-Private explicit unregister now records its exact owned input set and removes
-the latest pointer before cleanup. Restart resumes that set; replay cannot remove
-a later registration. Retained environment/pending-operation and unfinished-upload
-guards prevent implicit purge. Terminal history does not block unregister.
-Three fixture cycles preserve live source bytes, other projects and unexpected
-files. Collected payloads release quota while immutable receipts remain bounded;
-an admitted lifecycle mutation retains its terminal receipt slot. Private admin
-dispatch and public-transport rejection pass. Applied-reference release in
-runtime execution still remains pending.
-Native `project register/status/unregister` commands now use the same private
-admin transport. Register prepares the project/image without allocating an
-environment; native launch publishes the same captured inputs before handing
-credentials to its provider. The selected engine is passed explicitly throughout.
-A disabled Controller remains local-only, and an unavailable enabled Controller
-is not implicitly started. Failed publication does not prevent connecting to
-proven healthy retained work; it remains required before lifecycle mutation.
-The command-flow fixtures verify initial and identical publication, opt-out and
-explicit update, failed-upload cleanup, lost commit acknowledgement and crossed
-receipt rejection. Status is metadata-only and retains no operation receipt.
-Host-fetch-only forwarded credentials are omitted after context capture while
-separately selected runtime consumers remain intact. Publication borrows bounded
-native capture; no second host read or persistent helper is added.
-Post-init now follows successful local initialization through the same publisher.
-Disabled runtimes are skipped; an unavailable enabled runtime reports incomplete
-registration without undoing the initialized files. With auto-update false, an
-existing registration is inspected before capture and left untouched.
-Existing publication records now retain bounded exact operation/environment
-references. Replacement records collection intent atomically with the new latest
-pointer; environment removal releases its input reference in the same state save.
-Cleanup touches only manifest-owned copied objects and resumes after interruption.
-Identical replacement keeps its revision and retires the unreferenced duplicate;
-unclaimed launch-only inputs survive until lifecycle admission. Restart, exact
-handoff/release, write faults, bounds and unexpected-file checks pass. The new
-Controller launch executor still must consume/release these references in T004,
-including settling abandoned launch-only publication. Actual private Docker
-transport/native launch qualification remain T003 work.
-Provider availability now inspects the exact cached image and uses one bounded,
-network-disabled metadata probe for all declared live inputs. Exact-ID cleanup
-checks ownership, including after lost responses and on recovery. Publication
-resolves observed Docker Desktop WSL2 drive bindings to strict engine paths;
-unsupported Windows aliases remain host-dependent. Windows and Linux live
-canaries verify valid mounts, missing image/source, no missing-directory creation
-and source preservation. Full Controller dispatch/execution still remains pending.
-Private publication and restoration alone do
-not establish remote launch capability.
+Progress: complete for publication and retained inputs. Native register/status/
+unregister and post-init/launch use one publisher with default-on replacement,
+initial registration under opt-out and explicit updates. Publication captures
+once, streams bounded objects over private administration, validates scope and
+closure, and atomically commits the latest definition. Existing state retains
+applied references and cleanup intent; replacement/unregister collect only owned
+copied objects after their references are released. Live host sources are never
+owned by that cleanup. Restart, concurrent replacement, failed state/file/directory
+writes, chunk/count/byte limits and exact replay tests pass.
+
+Selected Codex auth defaults to an exact RW live binding; explicit copy remains
+one-way. Engine source resolution preserves access and native inputs. Windows
+and Linux Docker canaries verify image/source availability, RO/RW/auth metadata,
+missing-source noncreation and exact probe cleanup. Three real private-socket
+publication/restart/unregister cycles preserve captured bytes, private file
+permissions and live host sources. Public-command publication and non-root
+administration are rejected. Fixture container, anonymous volume and source files
+were removed; only the ordinary build cache remains.
+
+The publication component is qualified; runtime launch is not. T004 must consume
+and release exact applied references (including abandoned launch-only inputs),
+restore/materialize inputs and establish launch capability. The complete managed
+native CLI/Slack journey belongs to T005; applied-mode adoption belongs to T006.
+Those dependent assertions stay unverified in the case ledger. No installed
+runtime, user environment, real credential or Desktop registration changed.
 
 - Depends on: [T002]
 - Impacts:

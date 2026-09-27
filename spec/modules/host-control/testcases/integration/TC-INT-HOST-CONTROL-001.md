@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_private_publication_survives_restart_and_unregisters_exact_inputs
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_engine_inputs_preserve_sources_and_report_missing_inputs
   - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i11_failed_input_probe_cleans_its_exact_id_and_preserves_foreign_resources
   - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i11_input_check_recovers_its_prior_helper_before_inspecting_inputs

@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/src/runtime_control/publication.rs::tests::c05_upload_sync_failures_preserve_latest_and_recover_exact_staging
+- crates/spacesuit-core/src/projections/source.rs::tests::concurrent_change_is_unstable_and_returns_no_partial_value
+- crates/spacesuit-core/src/configuration/targets.rs::tests::ancestor_and_case_collisions_fail
+- crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_private_publication_survives_restart_and_unregisters_exact_inputs
 - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_native_publication_resolves_bindings_without_changing_sources
 - crates/spacesuit-core/src/runtime_control/publisher.rs::tests::c07_engine_source_resolution_is_atomic_and_survives_publication
 - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::c07_i11_input_check_requires_the_exact_compatible_cached_image
@@ -101,10 +105,17 @@ newer publication, including empty content, copied auth, context variables and
 portable mount identity. Staged, crossed or unavailable inputs and unrelated
 plans fail before materializer inputs are returned. This does not yet prove
 actual Controller execution or provider live-source availability.
-Initial native command/publication wiring exists. Post-init registration,
-applied-reference integration, remaining delivery integration, live transport
-authorization/delivery and auth-mode/adoption assertions remain
-pending; these cases are not complete.
+Native commands and post-init use the publisher, with applied references and
+replacement/unregister collection retained in existing state. A real isolated
+Controller test now covers private Unix-socket administration, multi-frame
+upload after copied-source removal, three process-restart/unregister cycles,
+exact receipt replay, private file permissions and unchanged live sources.
+Non-root admin and publication through the public command are rejected.
+File/directory-sync fault injection preserves the previous complete definition;
+restart and replay complete the same upload. Existing capture/target tests cover
+unstable source reads and target collisions through the reused preparation path.
+Actual Controller launch, applied-mode adoption and full CLI/Slack journeys
+remain later-task evidence; publication tests do not establish those claims.
 The linked core facade tests cover C08's shared journal boundary during T002
 extraction; C01/C08 as a whole and the remaining cases remain unverified.
 Add further `automated_by` paths only when the actual tests exist and name this ID.
