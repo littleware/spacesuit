@@ -30,15 +30,15 @@ pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolve
 pub use lifecycle::{
     DockerCleanupOperation, DockerLaunchCompute, DockerLaunchContent, DockerLaunchHistory,
     DockerLaunchWorkspace, DockerPreparationError, PRIVATE_ENGINE_SNAPSHOTTER,
-    PRIVATE_ENGINE_STORAGE_DRIVER, accept_foundation_response, app_server_generation_candidates,
+    PRIVATE_ENGINE_STORAGE_DRIVER, accept_foundation_response,
     app_server_generation_from_operation_id, app_server_start_intent, backend_observations,
     codex_state_was_reused, compute_instance_was_reused, configure_engine_authority,
     configure_workspace_credentials, configured_gpus, configured_runtime_security,
-    docker_environment_state, ensure_started_workspace, inspect_app_server_for_launch,
-    inspect_app_server_generations, inspect_codex_for_launch, prepare_launch_workspace,
-    projection_sources_digest, realize_launch_workspace, reconcile_launch_content,
+    docker_environment_state, ensure_started_workspace, inspect_app_server_generations,
+    inspect_codex_for_launch, prepare_launch_workspace, projection_sources_digest,
+    realize_launch_workspace, reconcile_app_server_for_launch, reconcile_launch_content,
     resource_observations, reuse_or_start_app_server, ssh_remote_authority_text,
-    start_app_server_for_launch, successful_app_server_generation_from_events,
+    start_app_server_for_launch,
 };
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,

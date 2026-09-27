@@ -1,7 +1,7 @@
 //! Shared Docker lifecycle effects. The caller owns locking and state commits.
 
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use spacesuit_core::{
     authority::{
@@ -535,23 +535,140 @@ pub fn reuse_or_start_app_server<T, E: From<HostControlError>>(
     start(context, generation)
 }
 
-pub fn inspect_app_server_for_launch(
+/// Inspect and settle prior starts in this environment's journal before another
+/// effect. Both execution owners use this recovery; the journal implementation
+/// determines where each durable acknowledgement is committed.
+pub fn reconcile_app_server_for_launch(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
-    journal: &impl OperationJournal,
+    journal: &mut impl OperationJournal,
     resources: &DockerResourceSet,
     runtime_digest: &Digest,
     recorded_generation: Option<u64>,
+    clock: &mut impl FnMut() -> String,
 ) -> Result<(AppServerProcess, Option<u64>), HostControlError> {
     if recorded_generation == Some(0) {
         return Err(HostControlError::provider_contract_mismatch());
     }
+    // Attempted starts identify processes independently of installed Codex
+    // packages. Updating Codex must not hide an interrupted start's endpoint.
+    let generations = journal
+        .records()
+        .iter()
+        .filter_map(|record| match &record.event {
+            JournalEvent::Intent { operation_id, .. } => {
+                app_server_generation_from_operation_id(operation_id)
+            }
+            _ => None,
+        })
+        .chain(recorded_generation)
+        .collect();
+    let (process, known) =
+        inspect_launch_app_server_candidates(provider, resources, runtime_digest, generations)?;
+    settle_app_server_start(&process, journal, clock)?;
+    Ok((process, known))
+}
+
+fn settle_app_server_start(
+    process: &AppServerProcess,
+    journal: &mut impl OperationJournal,
+    clock: &mut impl FnMut() -> String,
+) -> Result<(), HostControlError> {
+    use spacesuit_core::host_control::{ProviderDisposition, TerminalDisposition};
+    let mut starts = BTreeMap::new();
+    for record in journal.records() {
+        if let JournalEvent::Intent {
+            operation_id,
+            idempotency_key,
+            intent_digest,
+        } = &record.event
+            && let Some(generation) = app_server_generation_from_operation_id(operation_id)
+        {
+            if idempotency_key.as_str() != format!("{operation_id}-key") {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            starts.insert(
+                operation_id.clone(),
+                (
+                    generation,
+                    ProviderRequest {
+                        operation_id: operation_id.clone(),
+                        idempotency_key: idempotency_key.clone(),
+                        intent_digest: intent_digest.clone(),
+                        payload: (),
+                    },
+                ),
+            );
+        }
+    }
+    for (operation, (generation, request)) in starts {
+        let last = journal
+            .records()
+            .iter()
+            .rev()
+            .find_map(|record| match &record.event {
+                JournalEvent::Intent { operation_id, .. }
+                | JournalEvent::ProviderObserved { operation_id, .. }
+                | JournalEvent::Terminal { operation_id, .. }
+                    if operation_id == &operation =>
+                {
+                    Some(record.event.clone())
+                }
+                _ => None,
+            });
+        if matches!(last, Some(JournalEvent::Terminal { .. })) {
+            continue;
+        }
+        let saved_success = matches!(
+            last,
+            Some(JournalEvent::ProviderObserved {
+                disposition: ProviderDisposition::Succeeded,
+                receipt_digest: Some(_),
+                ..
+            })
+        );
+        if !saved_success && process.running && process.process_generation == generation {
+            let receipt = Digest::of_json(&serde_json::json!(process))
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            record_launch_effect(journal, request, clock, || Ok(((), receipt)))?;
+            continue;
+        }
+        if !saved_success && !process.running && process.pid.is_some() {
+            // The original process exists but is not ready yet. Do not label it
+            // absent or start a second process against the same workspace.
+            return Err(HostControlError::partial_state());
+        }
+        if matches!(last, Some(JournalEvent::Intent { .. })) {
+            journal.append(
+                &clock(),
+                JournalEvent::ProviderObserved {
+                    operation_id: operation.clone(),
+                    disposition: ProviderDisposition::Failed,
+                    receipt_digest: None,
+                },
+            )?;
+        }
+        journal.append(
+            &clock(),
+            JournalEvent::Terminal {
+                operation_id: operation,
+                disposition: if saved_success {
+                    TerminalDisposition::Succeeded
+                } else {
+                    TerminalDisposition::Failed
+                },
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn inspect_launch_app_server_candidates(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    resources: &DockerResourceSet,
+    runtime_digest: &Digest,
+    mut generations: BTreeSet<u64>,
+) -> Result<(AppServerProcess, Option<u64>), HostControlError> {
     let instance_id = Id::new(format!("app-server-{}", resources.environment_id))?;
-    let mut generations = app_server_generation_candidates(
-        journal,
-        &resources.environment_id,
-        runtime_digest,
-        recorded_generation,
-    )?;
     let known_generation = generations.last().copied();
     if generations.is_empty() {
         generations.insert(1);
@@ -759,60 +876,6 @@ pub fn app_server_start_intent(
     .map_err(|_| HostControlError::provider_contract_mismatch())
 }
 
-pub fn app_server_generation_candidates(
-    journal: &impl OperationJournal,
-    environment_id: &Id,
-    runtime_digest: &Digest,
-    recorded_generation: Option<u64>,
-) -> Result<BTreeSet<u64>, HostControlError> {
-    let confirmed = successful_app_server_generation_from_events(
-        journal.records().iter().map(|record| &record.event),
-    )
-    .into_iter()
-    .chain(recorded_generation)
-    .max();
-    let mut generations: BTreeSet<_> = confirmed.into_iter().collect();
-    let rejected: BTreeSet<_> = journal
-        .records()
-        .iter()
-        .filter_map(|record| match &record.event {
-            JournalEvent::ProviderObserved {
-                operation_id,
-                disposition: ProviderDisposition::Failed | ProviderDisposition::Unsupported,
-                receipt_digest: None,
-            } => Some(operation_id),
-            _ => None,
-        })
-        .collect();
-    let instance_id = Id::new(format!("app-server-{environment_id}"))?;
-    for record in journal.records() {
-        let JournalEvent::Intent {
-            operation_id,
-            intent_digest,
-            ..
-        } = &record.event
-        else {
-            continue;
-        };
-        let Some(intended) = app_server_generation_from_operation_id(operation_id) else {
-            continue;
-        };
-        if rejected.contains(operation_id) || confirmed.is_some_and(|current| intended < current) {
-            continue;
-        }
-        if *intent_digest
-            == app_server_start_intent(environment_id, &instance_id, intended, runtime_digest)?
-        {
-            // Intent is durable before provider dispatch. A crash or uncertain
-            // response may leave this exact generation running without a
-            // success receipt. Reserve it for inspection, never infer liveness
-            // or replay a start from the journal alone.
-            generations.insert(intended);
-        }
-    }
-    Ok(generations)
-}
-
 pub fn inspect_app_server_generations(
     generations: &BTreeSet<u64>,
     mut inspect: impl FnMut(u64) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
@@ -837,25 +900,6 @@ pub fn inspect_app_server_generations(
         };
     }
     Err(HostControlError::provider_contract_mismatch())
-}
-
-pub fn successful_app_server_generation_from_events<'a>(
-    events: impl Iterator<Item = &'a JournalEvent>,
-) -> Option<u64> {
-    events
-        .filter_map(|event| match event {
-            JournalEvent::ProviderObserved {
-                operation_id,
-                disposition: ProviderDisposition::Succeeded,
-                receipt_digest: Some(_),
-            }
-            | JournalEvent::Terminal {
-                operation_id,
-                disposition: TerminalDisposition::Succeeded,
-            } => app_server_generation_from_operation_id(operation_id),
-            _ => None,
-        })
-        .max()
 }
 
 pub fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {

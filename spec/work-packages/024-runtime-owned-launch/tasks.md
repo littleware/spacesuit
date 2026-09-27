@@ -16,7 +16,7 @@ T001 is complete: acceptance and contract activation are recorded, and the
 trusted full bootstrap passed on `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`
 (exit 0, 345355 ms). T002's native extraction and regression checks are complete;
 T003 publication/input and T004 Controller execution checks are complete;
-T005 is next and T006-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
+T005 is in progress and T006-T008 remain pending. Work sequentially on one WP-024 branch; each task should be a
 reviewable commit with its relevant tests. Design evidence does not check off
 implemented behavior.
 
@@ -198,6 +198,13 @@ and failure boundaries, without preserving removed implementation details.
 Coverage: R04-R08,R12; runtime/backend interfaces; C08,C11,C12; I01-I08,I10,I11,I15,I16; S01,S07,S10.
 
 ### T005 - Connect CLI and Slack to runtime capabilities
+
+Progress: native and Controller service recovery now use the same provider
+entry point and durable journal seam. Recovery inspects owned processes even
+after Codex updates and preserves an earlier live process after a conflicting
+start attempt. Removed generation-selection helpers and tests that no longer
+serve a production caller. Managed/local CLI orchestration, Hub capability/key
+enrollment and the actual Slack/Remote journey remain; this task is not complete.
 
 - Depends on: [T004]
 - Impacts:

@@ -1,6 +1,6 @@
 # WP-024 implementation and verification result
 
-Status: in progress. T001-T004 are complete; T005 is next and T006-T008 remain.
+Status: in progress. T001-T004 are complete; T005 is in progress and T006-T008 remain.
 Controller component qualification is complete; full CLI/Hub/client launch
 qualification is not. No installed runtime,
 user environment, real credential or
@@ -62,6 +62,37 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 shared service recovery, verified at `2c93784` plus this amendment:
+
+- Native and Controller calls now use one provider recovery entry point. It
+  inspects attempted process endpoints independently of installed Codex bytes;
+  a later conflicting attempt cannot hide an earlier healthy process. Existing
+  ownership checks, pre-start fencing and durable owner acknowledgement remain.
+- Removed unused generation-selection helpers and their implementation-specific
+  tests. The Rust delta is 93 fewer production lines and 162 fewer test lines,
+  including comments/whitespace. No new module, store, process or dependency.
+- `cargo test --locked -p spacesuit-provider-docker --lib i03_interrupted_app_server_start_inspects_before_settlement_or_new_effects`:
+  passed on Windows (2.06 s) and in the bounded Linux builder (1.82 s). Existing
+  cases cover live/absent/starting processes, updated Codex and partial results.
+- `cargo test --locked -p spacesuit-cli --bin spacesuit commands::runtime::tests --quiet`:
+  37 passed, three existing live cases ignored. Both Docker test targets compile
+  with `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke --test runtime_owned_launch --no-run`.
+- `./target/debug/deps/runtime_owned_launch-c0a11c930543af34.exe live_controller_launch_recovery_preserves_started_service_and_saved_work --ignored --exact --nocapture`:
+  passed (38.85 s). Controller SHA-256:
+  `a0b1afdd4167f6c113383c59bb8c17c86433ad56ba3f0c863a7533f89bec8f10`.
+- `./target/debug/deps/docker_foundation_smoke-48cfd024dbafcfdb.exe native_docker_runs_one_verified_app_server_through_authenticated_loopback --ignored --exact --nocapture`:
+  passed (107.42 s), including an actual conflicting start and recovery of the
+  original process. Authenticated SSH, reconnect and saved-file checks pass.
+  Direct invocation uses the just-compiled tests, avoiding concurrent relinking.
+- Windows CLI/provider and Linux provider all-target/all-feature Clippy pass
+  with warnings denied; formatting, diff and six focused specification checks
+  pass. Exact fixture ownership queries are empty; Controller,
+  anonymous state volume, native temporary root and derived helper image were
+  removed. The earlier manual journal cleanup remains unchanged.
+
+This consolidates service recovery, not the complete launch orchestration.
+Managed/local CLI routing, Hub enrollment and client acceptance remain T005.
+
 T004 closes with the Controller/backend component and Windows Docker evidence
 below. Service-start interruption/cancellation, shared SSH recovery,
 task-independent stop, three complete cleanup cycles and input-failure
@@ -70,7 +101,7 @@ engine loss, exact ownership and partial physical cleanup. The focused input
 provider suite passes: `cargo test --locked -p spacesuit-provider-docker --lib provider::runtime_input_tests --quiet`
 (9 tests, 0.26 s). No production code was added in this qualification amendment.
 
-T005 remains the next task, in the owner's unchanged order: consolidate the
+T005 proceeds in the owner's unchanged order: consolidate the
 managed/local CLI lifecycle call, then integrate Hub capability/session
 enrollment and the real Slack/Remote journey. Hub-specific interruption and
 actual active/approval-waiting client work remain there; migration/rollback

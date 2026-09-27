@@ -577,29 +577,15 @@ impl DockerFoundationProvider {
         }
         let runtime = crate::inspect_codex_for_launch(self, resources)
             .map_err(runtime_launch_effect_error)?;
-        // Attempted starts name an endpoint, not an installed Codex version.
-        // A normal Codex update must not hide a still-running endpoint during
-        // recovery of this exact admitted operation.
-        let recorded_generation = journal
-            .records()
-            .iter()
-            .filter_map(|record| match &record.event {
-                JournalEvent::Intent { operation_id, .. } => {
-                    runtime_start_generation(execution, operation_id)
-                }
-                _ => None,
-            })
-            .max();
-        let (inspected, known_generation) = crate::inspect_app_server_for_launch(
+        let (inspected, known_generation) = crate::reconcile_app_server_for_launch(
             self,
             journal,
             resources,
             &runtime.runtime_digest,
-            recorded_generation,
+            None,
+            &mut timestamp,
         )
         .map_err(runtime_launch_effect_error)?;
-        settle_runtime_app_server_start(execution, &inspected, journal, &mut timestamp)
-            .map_err(runtime_launch_effect_error)?;
         let process = crate::reuse_or_start_app_server(
             self,
             inspected,
@@ -763,16 +749,6 @@ impl DockerFoundationProvider {
     }
 }
 
-fn runtime_start_generation(execution: &RuntimeLaunchExecution, operation: &Id) -> Option<u64> {
-    let generation = crate::app_server_generation_from_operation_id(operation)?;
-    (execution
-        .effect_id(&format!("start-app-server-generation-{generation}"))
-        .ok()
-        .as_ref()
-        == Some(operation))
-    .then_some(generation)
-}
-
 /// Settle only this launch's unfinished start after exact provider inspection.
 /// A live process is retained, and an absent process permits the next start;
 /// neither outcome recreates compute or rewrites the workspace.
@@ -847,101 +823,6 @@ fn settle_runtime_workspace_start(
             },
         },
     )?;
-    Ok(())
-}
-
-fn settle_runtime_app_server_start(
-    execution: &RuntimeLaunchExecution,
-    process: &AppServerProcess,
-    journal: &mut impl OperationJournal,
-    clock: &mut impl FnMut() -> String,
-) -> Result<(), HostControlError> {
-    use spacesuit_core::host_control::{ProviderDisposition, TerminalDisposition};
-    let mut starts = BTreeMap::new();
-    for record in journal.records() {
-        if let JournalEvent::Intent {
-            operation_id,
-            idempotency_key,
-            intent_digest,
-        } = &record.event
-            && let Some(generation) = runtime_start_generation(execution, operation_id)
-        {
-            if idempotency_key.as_str() != format!("{operation_id}-key") {
-                return Err(HostControlError::provider_contract_mismatch());
-            }
-            starts.insert(
-                operation_id.clone(),
-                (
-                    generation,
-                    ProviderRequest {
-                        operation_id: operation_id.clone(),
-                        idempotency_key: idempotency_key.clone(),
-                        intent_digest: intent_digest.clone(),
-                        payload: (),
-                    },
-                ),
-            );
-        }
-    }
-    for (operation, (generation, request)) in starts {
-        let last = journal
-            .records()
-            .iter()
-            .rev()
-            .find_map(|record| match &record.event {
-                JournalEvent::Intent { operation_id, .. }
-                | JournalEvent::ProviderObserved { operation_id, .. }
-                | JournalEvent::Terminal { operation_id, .. }
-                    if operation_id == &operation =>
-                {
-                    Some(record.event.clone())
-                }
-                _ => None,
-            });
-        if matches!(last, Some(JournalEvent::Terminal { .. })) {
-            continue;
-        }
-        let saved_success = matches!(
-            last,
-            Some(JournalEvent::ProviderObserved {
-                disposition: ProviderDisposition::Succeeded,
-                receipt_digest: Some(_),
-                ..
-            })
-        );
-        if !saved_success && process.running && process.process_generation == generation {
-            let receipt = Digest::of_json(&serde_json::json!(process))
-                .map_err(|_| HostControlError::provider_contract_mismatch())?;
-            crate::lifecycle::record_launch_effect(journal, request, clock, || Ok(((), receipt)))?;
-            continue;
-        }
-        if !saved_success && !process.running && process.pid.is_some() {
-            // The original process exists but is not ready yet. Do not label it
-            // absent or start a second process against the same workspace.
-            return Err(HostControlError::partial_state());
-        }
-        if matches!(last, Some(JournalEvent::Intent { .. })) {
-            journal.append(
-                &clock(),
-                JournalEvent::ProviderObserved {
-                    operation_id: operation.clone(),
-                    disposition: ProviderDisposition::Failed,
-                    receipt_digest: None,
-                },
-            )?;
-        }
-        journal.append(
-            &clock(),
-            JournalEvent::Terminal {
-                operation_id: operation,
-                disposition: if saved_success {
-                    TerminalDisposition::Succeeded
-                } else {
-                    TerminalDisposition::Failed
-                },
-            },
-        )?;
-    }
     Ok(())
 }
 
@@ -6668,10 +6549,14 @@ mod tests {
         }
         // TC-INT-HOST-CONTROL-001 I03: reopen an unfinished owned start and
         // reconcile actual provider observations through the real state owner.
-        for observation in [
-            None,
-            Some(ProviderDisposition::Partial),
-            Some(ProviderDisposition::Succeeded),
+        for (observation, prior_terminal) in [
+            (None, None),
+            (Some(ProviderDisposition::Partial), None),
+            (
+                Some(ProviderDisposition::Partial),
+                Some(TerminalDisposition::Partial),
+            ),
+            (Some(ProviderDisposition::Succeeded), None),
         ] {
             for state in ["running", "absent", "starting"] {
                 let fixture = LaunchCheckpointFixture::new();
@@ -6716,13 +6601,26 @@ mod tests {
                         )
                         .unwrap();
                 }
+                if let Some(disposition) = prior_terminal {
+                    service
+                        .controller
+                        .append_runtime_launch_event(
+                            &operation,
+                            1,
+                            JournalEvent::Terminal {
+                                operation_id: start.clone(),
+                                disposition,
+                            },
+                            103,
+                        )
+                        .unwrap();
+                }
                 drop(service);
                 let mut service = fixture.open();
                 let job = service
                     .controller
                     .runtime_launch_execution(&operation)
                     .unwrap();
-                assert_eq!(runtime_start_generation(&job, &start), Some(7));
                 let runtime = crate::CodexRuntimeIdentity {
                     primary_container_id: resources.container_ownership.resource_id.clone(),
                     installed_path: "/opt/spacesuit/codex/bin/codex".into(),
@@ -6746,20 +6644,18 @@ mod tests {
                 let (mut journal, events) =
                     RuntimeExecutionJournal::from_records(job.journal.clone());
                 let runtime = crate::inspect_codex_for_launch(&mut provider, &resources).unwrap();
-                let (process, known) = crate::inspect_app_server_for_launch(
-                    &mut provider,
-                    &journal,
-                    &resources,
-                    &runtime.runtime_digest,
-                    Some(7),
-                )
-                .unwrap();
-                assert_eq!(known, Some(7));
-                assert_eq!(provider.calls, 2);
-                assert_eq!(journal.records(), job.journal);
                 let worker = std::thread::spawn(move || {
                     let mut clock = || "2026-09-27T00:00:00Z".to_owned();
-                    settle_runtime_app_server_start(&job, &process, &mut journal, &mut clock)?;
+                    let (process, known) = crate::reconcile_app_server_for_launch(
+                        &mut provider,
+                        &mut journal,
+                        &resources,
+                        &runtime.runtime_digest,
+                        None,
+                        &mut clock,
+                    )?;
+                    assert_eq!(known, Some(7));
+                    assert_eq!(provider.calls, 2);
                     let mut starts = 0;
                     crate::reuse_or_start_app_server(
                         &mut starts,
@@ -6825,7 +6721,11 @@ mod tests {
                         });
                 assert_eq!(
                     terminal,
-                    if observation == Some(ProviderDisposition::Succeeded) || state == "running" {
+                    if prior_terminal.is_some() {
+                        prior_terminal
+                    } else if observation == Some(ProviderDisposition::Succeeded)
+                        || state == "running"
+                    {
                         Some(TerminalDisposition::Succeeded)
                     } else if state == "absent" {
                         Some(TerminalDisposition::Failed)

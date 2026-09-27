@@ -2841,7 +2841,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     };
     use spacesuit_provider_docker::{
         DockerLaunchContent, DockerLaunchHistory, ensure_started_workspace,
-        inspect_app_server_for_launch, inspect_codex_for_launch, reconcile_launch_content,
+        inspect_codex_for_launch, reconcile_app_server_for_launch, reconcile_launch_content,
         reuse_or_start_app_server, start_app_server_for_launch,
     };
 
@@ -3155,9 +3155,15 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     assert!(String::from_utf8_lossy(&headless_help.stdout).contains("codex exec"));
 
     let app_server_started = Instant::now();
-    let (missing, known_generation) =
-        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
-            .unwrap();
+    let (missing, known_generation) = reconcile_app_server_for_launch(
+        &mut provider,
+        &mut journal,
+        &resources,
+        &runtime_digest,
+        None,
+        &mut clock,
+    )
+    .unwrap();
     assert!(!missing.running);
     assert_eq!(known_generation, None);
     let prepared = std::cell::Cell::new(false);
@@ -3185,13 +3191,40 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     .unwrap_err();
     assert_eq!(lost_result.code, HostControlError::partial_state().code);
     drop(journal);
-    let journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
-    let before_inspection = journal.records().to_vec();
-    let (process, known_generation) =
-        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
-            .unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let (process, known_generation) = reconcile_app_server_for_launch(
+        &mut provider,
+        &mut journal,
+        &resources,
+        &runtime_digest,
+        None,
+        &mut clock,
+    )
+    .unwrap();
     assert_eq!(known_generation, Some(1));
-    assert_eq!(journal.records(), before_inspection);
+    // A conflicting caller's failed attempt cannot hide the healthy process.
+    assert!(
+        start_app_server_for_launch(
+            &mut provider,
+            &mut journal,
+            &resources,
+            &runtime_digest,
+            2,
+            &mut |kind, _| Id::new(format!("fixture-launch-2-{kind}")),
+            &mut clock,
+        )
+        .is_err()
+    );
+    let (recovered, _) = reconcile_app_server_for_launch(
+        &mut provider,
+        &mut journal,
+        &resources,
+        &runtime_digest,
+        None,
+        &mut clock,
+    )
+    .unwrap();
+    assert_eq!(recovered, process);
     let app_server_elapsed = app_server_started.elapsed();
     assert!(process.running);
     assert!(process.pid.is_some());
@@ -3345,10 +3378,18 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
 
     drop(journal);
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
-    let (inspected, known_generation) =
-        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
-            .unwrap();
-    assert_eq!(known_generation, Some(process.process_generation));
+    let before_reconnect = journal.records().to_vec();
+    let (inspected, known_generation) = reconcile_app_server_for_launch(
+        &mut provider,
+        &mut journal,
+        &resources,
+        &runtime_digest,
+        None,
+        &mut clock,
+    )
+    .unwrap();
+    assert_eq!(journal.records(), before_reconnect);
+    assert_eq!(known_generation, Some(2));
     assert_eq!(inspected.pid, process.pid);
     assert!(inspected.running);
     let reused = reuse_or_start_app_server::<_, HostControlError>(
@@ -3519,9 +3560,15 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     )
     .unwrap();
     assert!(committed.get());
-    let (stopped, _) =
-        inspect_app_server_for_launch(&mut provider, &journal, &resources, &runtime_digest, None)
-            .unwrap();
+    let (stopped, _) = reconcile_app_server_for_launch(
+        &mut provider,
+        &mut journal,
+        &resources,
+        &runtime_digest,
+        None,
+        &mut clock,
+    )
+    .unwrap();
     assert!(!stopped.running);
 
     drop(journal);

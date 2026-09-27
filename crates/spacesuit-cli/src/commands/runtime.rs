@@ -68,7 +68,7 @@ use spacesuit_provider_docker::{
     EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
     NetworkAdmissionEvidence, codex_state_was_reused, compute_instance_was_reused,
     docker_environment_state as environment_state, local_interface_inventory_digest,
-    resource_observations,
+    resource_observations, reuse_or_start_app_server,
 };
 use spacesuit_provider_docker::{
     PRIVATE_ENGINE_SNAPSHOTTER, PRIVATE_ENGINE_STORAGE_DRIVER, configure_engine_authority,
@@ -1998,8 +1998,8 @@ impl ActiveDockerEnvironment {
         reconciled_generation: Option<u64>,
         before_start: impl FnOnce(&mut Self) -> Result<(), CommandError>,
     ) -> Result<AppServerProcess, CommandError> {
-        let (inspected, known_generation) =
-            self.inspect_app_server_with_generation(runtime_digest.clone(), reconciled_generation)?;
+        let (inspected, known_generation) = self
+            .reconcile_app_server_with_generation(runtime_digest.clone(), reconciled_generation)?;
         let process = reuse_or_start_app_server(
             self,
             inspected,
@@ -2021,7 +2021,7 @@ impl ActiveDockerEnvironment {
         Ok(process)
     }
 
-    fn inspect_app_server_with_generation(
+    fn reconcile_app_server_with_generation(
         &mut self,
         runtime_digest: Digest,
         reconciled_generation: Option<u64>,
@@ -2036,12 +2036,13 @@ impl ActiveDockerEnvironment {
         .into_iter()
         .flatten()
         .max();
-        Ok(spacesuit_provider_docker::inspect_app_server_for_launch(
+        Ok(spacesuit_provider_docker::reconcile_app_server_for_launch(
             &mut self.provider,
-            &self.journal,
+            &mut self.journal,
             &self.resources,
             &runtime_digest,
             recorded_generation,
+            &mut current_timestamp,
         )?)
     }
 
@@ -2050,8 +2051,8 @@ impl ActiveDockerEnvironment {
         runtime_digest: Digest,
         reconciled_generation: Option<u64>,
     ) -> Result<(), CommandError> {
-        let (process, _) =
-            self.inspect_app_server_with_generation(runtime_digest.clone(), reconciled_generation)?;
+        let (process, _) = self
+            .reconcile_app_server_with_generation(runtime_digest.clone(), reconciled_generation)?;
         let request = AppServerRequest::new(
             self.resources.clone(),
             process.app_server_instance_id.clone(),
@@ -2161,25 +2162,6 @@ impl ActiveDockerEnvironment {
             )
             .map_err(provider_failure)
     }
-}
-
-/// Preserve a live exact process. Replacing an absent one requires local
-/// lifecycle preparation before any start dispatch, even when a Controller
-/// observation supplied its last generation.
-fn reuse_or_start_app_server<T>(
-    context: &mut T,
-    inspected: AppServerProcess,
-    known_generation: Option<u64>,
-    before_start: impl FnOnce(&mut T) -> Result<(), CommandError>,
-    start: impl FnOnce(&mut T, u64) -> Result<AppServerProcess, CommandError>,
-) -> Result<AppServerProcess, CommandError> {
-    spacesuit_provider_docker::reuse_or_start_app_server(
-        context,
-        inspected,
-        known_generation,
-        before_start,
-        start,
-    )
 }
 
 pub(crate) fn activate_persistent_for_project_instance_with_configuration(
@@ -4186,7 +4168,7 @@ mod tests {
         ConfigurationDocument, Digest, ErrorCode, ObservationSupport,
     };
     use spacesuit_core::host_control::{
-        HostControlError, HostControlErrorCode, Id, Journal, OwnershipProof,
+        HostControlError, HostControlErrorCode, Id, OwnershipProof,
     };
     use spacesuit_core::operations::{
         BackendCompatibility, CompatibilityVerdict, ContractRecordReference,
@@ -4203,9 +4185,8 @@ mod tests {
         DockerEngineAuthorityRequest, DockerFoundationResponse, DockerHostArchitecture,
         DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct, DockerResourceSet,
         DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget, FoundationRejection,
-        FoundationRejectionCode, app_server_generation_candidates,
-        app_server_generation_from_operation_id, app_server_start_intent,
-        inspect_app_server_generations, successful_app_server_generation_from_events,
+        FoundationRejectionCode, app_server_generation_from_operation_id,
+        inspect_app_server_generations,
     };
 
     fn inspected_app_server(running: bool) -> AppServerProcess {
@@ -4251,7 +4232,7 @@ mod tests {
     #[test]
     fn retained_launch_reuses_a_live_app_server_without_retiring_remote_authority() {
         let inspected = inspected_app_server(true);
-        let process = reuse_or_start_app_server(
+        let process = reuse_or_start_app_server::<_, super::CommandError>(
             &mut (),
             inspected.clone(),
             Some(4),
@@ -4265,7 +4246,7 @@ mod tests {
     #[test]
     fn retained_launch_fences_remote_authority_before_replacing_a_missing_app_server() {
         let mut prepared = false;
-        let process = reuse_or_start_app_server(
+        let process = reuse_or_start_app_server::<_, super::CommandError>(
             &mut prepared,
             inspected_app_server(false),
             Some(7),
@@ -4288,7 +4269,7 @@ mod tests {
 
     #[test]
     fn failed_lifecycle_preparation_prevents_app_server_start() {
-        let error = reuse_or_start_app_server(
+        let error = reuse_or_start_app_server::<_, super::CommandError>(
             &mut (),
             inspected_app_server(false),
             Some(4),
@@ -4306,7 +4287,7 @@ mod tests {
     #[test]
     fn exhausted_app_server_generation_prevents_lifecycle_mutation() {
         assert!(
-            reuse_or_start_app_server(
+            reuse_or_start_app_server::<_, super::CommandError>(
                 &mut (),
                 inspected_app_server(false),
                 Some(u64::MAX),
@@ -4315,194 +4296,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    // TC-CON-HOST-CONTROL-001: the durable start intent survives loss of the
-    // provider receipt and guides exact inspection rather than a blind replay.
-    #[test]
-    fn retained_launch_reopens_and_reuses_a_started_but_unrecorded_app_server() {
-        let root = std::env::temp_dir().join(format!(
-            "spacesuit-unrecorded-app-server-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&root).unwrap();
-        let environment_id = Id::new("environment-1").unwrap();
-        let process = inspected_app_server(true);
-        for (index, (disposition, rejected_higher)) in [
-            (None, true),
-            (Some(ProviderDisposition::Partial), true),
-            (Some(ProviderDisposition::ContractMismatch), true),
-            (None, false),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let path = root.join(format!("journal-{index}.jsonl"));
-            let operation_id = Id::new("start-app-server-generation-4-0").unwrap();
-            let mut journal = Journal::open(&path).unwrap();
-            journal
-                .append(
-                    "2026-09-04T00:00:00Z",
-                    JournalEvent::Intent {
-                        operation_id: operation_id.clone(),
-                        idempotency_key: Id::new(format!("{operation_id}-key")).unwrap(),
-                        intent_digest: app_server_start_intent(
-                            &environment_id,
-                            &process.app_server_instance_id,
-                            process.process_generation,
-                            &process.runtime_digest,
-                        )
-                        .unwrap(),
-                    },
-                )
-                .unwrap();
-            if let Some(disposition) = disposition {
-                journal
-                    .append(
-                        "2026-09-04T00:00:01Z",
-                        JournalEvent::ProviderObserved {
-                            operation_id,
-                            disposition,
-                            receipt_digest: None,
-                        },
-                    )
-                    .unwrap();
-            }
-            // A later attempted generation was rejected before mutation, for
-            // example because the prior delayed process appeared meanwhile.
-            let rejected_id = Id::new("start-app-server-generation-5-2").unwrap();
-            journal
-                .append(
-                    "2026-09-04T00:00:02Z",
-                    JournalEvent::Intent {
-                        operation_id: rejected_id.clone(),
-                        idempotency_key: Id::new(format!("{rejected_id}-key")).unwrap(),
-                        intent_digest: app_server_start_intent(
-                            &environment_id,
-                            &process.app_server_instance_id,
-                            5,
-                            &process.runtime_digest,
-                        )
-                        .unwrap(),
-                    },
-                )
-                .unwrap();
-            if rejected_higher {
-                journal
-                    .append(
-                        "2026-09-04T00:00:03Z",
-                        JournalEvent::ProviderObserved {
-                            operation_id: rejected_id,
-                            disposition: ProviderDisposition::Failed,
-                            receipt_digest: None,
-                        },
-                    )
-                    .unwrap();
-            }
-            // The provider started generation 4, but local state still says 3
-            // and the launcher exits before recording a successful observation.
-            drop(journal);
-            let reopened = Journal::open(&path).unwrap();
-            let generations = app_server_generation_candidates(
-                &reopened,
-                &environment_id,
-                &process.runtime_digest,
-                Some(3),
-            )
-            .unwrap();
-            assert!(generations.contains(&process.process_generation));
-            assert_eq!(generations.contains(&5), !rejected_higher);
-            let mut inspected = Vec::new();
-            let observed = inspect_app_server_generations(&generations, |generation| {
-                inspected.push(generation);
-                Ok(app_server_inspection_response(generation, &process))
-            })
-            .unwrap();
-            assert_eq!(
-                inspected,
-                if rejected_higher { vec![4] } else { vec![5, 4] }
-            );
-            let recovered = reuse_or_start_app_server(
-                &mut (),
-                observed,
-                generations.last().copied(),
-                |_| panic!("the exact recovered process must retain remote authority"),
-                |_, _| panic!("the uncertain start must never be replayed"),
-            )
-            .unwrap();
-            assert_eq!(recovered, process);
-        }
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn app_server_recovery_ignores_intent_for_a_different_runtime_or_identity() {
-        let root = std::env::temp_dir().join(format!(
-            "spacesuit-app-server-intent-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&root).unwrap();
-        let mut journal = Journal::open(root.join("journal.jsonl")).unwrap();
-        let environment_id = Id::new("environment-1").unwrap();
-        let process = inspected_app_server(true);
-        for (index, environment, instance, runtime) in [
-            (
-                0,
-                Id::new("another-environment").unwrap(),
-                process.app_server_instance_id.clone(),
-                process.runtime_digest.clone(),
-            ),
-            (
-                1,
-                environment_id.clone(),
-                Id::new("another-instance").unwrap(),
-                process.runtime_digest.clone(),
-            ),
-            (
-                2,
-                environment_id.clone(),
-                process.app_server_instance_id.clone(),
-                Digest::of_text("another-runtime"),
-            ),
-        ] {
-            let operation_id = Id::new(format!("start-app-server-generation-9-{index}")).unwrap();
-            journal
-                .append(
-                    "2026-09-04T00:00:00Z",
-                    JournalEvent::Intent {
-                        operation_id: operation_id.clone(),
-                        idempotency_key: Id::new(format!("{operation_id}-key")).unwrap(),
-                        intent_digest: app_server_start_intent(
-                            &environment,
-                            &instance,
-                            9,
-                            &runtime,
-                        )
-                        .unwrap(),
-                    },
-                )
-                .unwrap();
-        }
-        assert!(
-            app_server_generation_candidates(
-                &journal,
-                &environment_id,
-                &process.runtime_digest,
-                None
-            )
-            .unwrap()
-            .is_empty()
-        );
-        drop(journal);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -6392,21 +6185,6 @@ container: {engine: {host: deny}}
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    fn terminal(operation_id: &str, disposition: TerminalDisposition) -> JournalEvent {
-        JournalEvent::Terminal {
-            operation_id: Id::new(operation_id).unwrap(),
-            disposition,
-        }
-    }
-
-    fn observed(operation_id: &str, disposition: ProviderDisposition) -> JournalEvent {
-        JournalEvent::ProviderObserved {
-            operation_id: Id::new(operation_id).unwrap(),
-            disposition,
-            receipt_digest: Some(Digest::of_text(operation_id)),
-        }
-    }
-
     #[test]
     fn environment_generation_advances_only_for_compute_replacement() {
         let first_compute = Id::new("compute-1").unwrap();
@@ -6430,30 +6208,6 @@ container: {engine: {host: deny}}
             )
             .unwrap(),
             5
-        );
-    }
-
-    #[test]
-    fn successful_app_server_generation_uses_completed_current_operations() {
-        let events = [
-            observed(
-                "start-app-server-generation-2-24",
-                ProviderDisposition::Succeeded,
-            ),
-            observed(
-                "start-app-server-generation-4-36",
-                ProviderDisposition::Failed,
-            ),
-            observed("inspect-app-server-40", ProviderDisposition::Succeeded),
-            terminal(
-                "start-app-server-generation-3-44",
-                TerminalDisposition::Succeeded,
-            ),
-        ];
-
-        assert_eq!(
-            successful_app_server_generation_from_events(events.iter()),
-            Some(3)
         );
     }
 
