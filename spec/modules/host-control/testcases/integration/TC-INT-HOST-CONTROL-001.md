@@ -12,6 +12,7 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/provider.rs::tests::resolver_recovery_reclaims_only_exact_uncheckpointed_helpers
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_storage_modes_preserve_only_owned_volumes_after_external_removal
   - crates/spacesuit-provider-docker/src/provider.rs::tests::runtime_removal_recovers_each_physical_deletion_boundary
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_independent_environments_preserve_unselected_work
@@ -220,7 +221,14 @@ instructions and rejects incomplete or changed generated output without writing
 files or the Git index. Copied-auth recovery compares only the selected file;
 different bytes or a failed comparison preserve the pending journal. Once a copy
 has completed, reopening performs no credential comparison or publication.
-These cases do not establish the remaining acquisition/SSH interruption paths.
+Ref-resolution recovery separately reopens the provider against retained HTTPS
+and SSH helper observations. Lost creation, failed inspection and both sides of
+helper removal preserve the original acquisition identity; exact helpers are
+removed by immutable ID before another lookup. Foreign owner/operation/nonce,
+changed image, persistent mount and invalid ID are preserved. Lost engine
+responses remain uncertain. The existing checkpoint test proves that a committed
+plan is reused without resolving a moved branch. Interrupted clone/workspace
+initialization and the full service-SSH journey remain unverified.
 
 Service-start recovery also reopens real Controller stores at missing/partial/
 successful provider-observation boundaries. Simulated read-only inspections

@@ -395,6 +395,12 @@ cleanup removes all test resources. Physical-removal faults before/after each
 container/network/volume removal reopen the same journal and remove each object
 once, preserving ownership and replay. Active-task, acquisition/SSH interruption
 and full Hub/client cases remain T004/T005.
+Ref lookup now reconciles an interrupted temporary resolver using exact
+acquisition labels, immutable container ID, image/user and nonpersistent mounts.
+The shared provider removes only that helper before repeating uncheckpointed
+lookup; committed plans remain pinned. HTTPS/SSH fault tests cover lost creation,
+failed inspection, interrupted removal and foreign-resource preservation.
+Interrupted cloning and service-SSH recovery still require qualification.
 
 - Depends on: [T003]
 - Impacts:

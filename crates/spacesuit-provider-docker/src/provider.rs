@@ -5218,14 +5218,6 @@ done
             &request.environment_id,
             workspace_id,
         );
-        if self.container_exists(&helper_name)? {
-            return Ok(RemoteResolutionAttempt::Rejected(Box::new(
-                Handled::rejected(
-                    FoundationRejectionCode::DkrOwnershipMismatch,
-                    "an earlier workspace resolver remains and requires reconciliation",
-                ),
-            )));
-        }
         let acquisition_digest = Digest::of_json(&json!({
             "workspaceId": intent.workspace_id(),
             "repository": intent.repository(),
@@ -5243,6 +5235,35 @@ done
             workspace_id,
             &acquisition_digest,
         );
+        if let Some(observed) = self
+            .observe_container(&helper_name)
+            .map_err(observation_failure)?
+        {
+            if !valid_lower_hex(&observed.id, 64)
+                || observed.name != format!("/{helper_name}")
+                || observed.config.image != request.image.as_str()
+                || observed.config.user != request.runtime_user.as_str()
+                || !labels_match(&observed.config.labels, &labels, true)
+                || observed.mounts.iter().any(|mount| mount.kind != "tmpfs")
+            {
+                return Ok(RemoteResolutionAttempt::Rejected(Box::new(
+                    Handled::rejected(
+                        FoundationRejectionCode::DkrOwnershipMismatch,
+                        "the retained workspace resolver does not match this acquisition",
+                    ),
+                )));
+            }
+            // Ref lookup has no workspace or persistent output. Recover only
+            // this operation's temporary helper, by immutable container ID.
+            // A committed workspace checkpoint bypasses resolution entirely.
+            self.successful_docker(strings(["container", "rm", "--force", &observed.id]), true)?;
+            if self
+                .container_exists(&helper_name)
+                .map_err(cleanup_uncertain)?
+            {
+                return Err(uncertain());
+            }
+        }
         let remote = intent.repository().canonical_remote().url();
         let mut git_arguments = strings(["-c", "http.followRedirects=false", "ls-remote"]);
         if let Some(reference) = intent.requested_ref() {
@@ -5316,12 +5337,16 @@ done
             arguments.extend(strings(["--entrypoint", "git", request.image.as_str()]));
             arguments.extend(git_arguments);
             if credentialed {
-                self.docker_with_workspace_https_credential(arguments, intent.repository())?
+                self.docker_with_workspace_https_credential(arguments, intent.repository())
             } else {
-                self.docker(arguments)?
+                self.docker(arguments)
             }
+            .map_err(cleanup_uncertain)?
         };
-        if self.container_exists(&helper_name)? {
+        if self
+            .container_exists(&helper_name)
+            .map_err(cleanup_uncertain)?
+        {
             return Err(uncertain());
         }
         if outcome.exit_code != Some(0) {
@@ -19825,6 +19850,223 @@ mod tests {
                         assert!(!rejected.may_have_mutated, "{case}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn resolver_recovery_reclaims_only_exact_uncheckpointed_helpers() {
+        #[derive(Default)]
+        struct Engine {
+            helper: Option<serde_json::Value>,
+            fault: Option<&'static str>,
+            removals: Vec<String>,
+            resolutions: usize,
+        }
+        struct Resolver(Arc<Mutex<Engine>>);
+        impl CommandRunner for Resolver {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                let mut engine = self.0.lock().unwrap();
+                let command = arguments.get(2..4).ok_or(())?;
+                let mut stdout = Vec::new();
+                if command == ["container", "ls"] {
+                    if let Some(helper) = &engine.helper {
+                        let name = helper["Name"].as_str().unwrap().trim_start_matches('/');
+                        if arguments.contains(&format!("name=^/{name}$")) {
+                            stdout = serde_json::to_vec(name).unwrap();
+                        }
+                    }
+                } else if command == ["container", "inspect"] {
+                    if engine.fault == Some("inspect") {
+                        engine.fault = None;
+                        return Err(());
+                    }
+                    stdout = serde_json::to_vec(engine.helper.as_ref().ok_or(())?).unwrap();
+                } else if command == ["container", "rm"] {
+                    if engine.fault == Some("remove-before") {
+                        engine.fault = None;
+                        return Err(());
+                    }
+                    let helper = engine.helper.as_ref().ok_or(())?;
+                    let selected = arguments.last().unwrap();
+                    assert!(
+                        selected == helper["Id"].as_str().unwrap()
+                            || selected == helper["Name"].as_str().unwrap().trim_start_matches('/')
+                    );
+                    engine.removals.push(selected.clone());
+                    engine.helper = None;
+                    if engine.fault == Some("remove-after") {
+                        engine.fault = None;
+                        return Err(());
+                    }
+                } else if command == ["container", "run"] || command == ["container", "create"] {
+                    assert!(engine.helper.is_none(), "never overlap resolver helpers");
+                    let argument = |name: &str| {
+                        arguments.windows(2).find(|pair| pair[0] == name).unwrap()[1].clone()
+                    };
+                    let labels: BTreeMap<_, _> = arguments
+                        .windows(2)
+                        .filter(|pair| pair[0] == "--label")
+                        .map(|pair| pair[1].split_once('=').unwrap())
+                        .collect();
+                    engine.helper = Some(json!({
+                        "Id": if engine.removals.is_empty() { "b".repeat(64) } else { "c".repeat(64) }, "Name": format!("/{}", argument("--name")),
+                        "Config": {"Image": labels[super::LABEL_IMAGE], "User": argument("--user"), "Labels": labels},
+                        "HostConfig": {"NetworkMode": "bridge"}, "State": {"Running": true},
+                        "Mounts": [{"Type": "tmpfs", "Destination": "/tmp", "RW": true}],
+                        "NetworkSettings": {"Networks": {}}
+                    }));
+                    if engine.fault == Some("create") {
+                        engine.fault = None;
+                        return Err(());
+                    }
+                } else {
+                    assert!(
+                        command == ["volume", "ls"]
+                            || command == ["container", "start"]
+                            || command == ["container", "exec"],
+                        "{command:?}"
+                    );
+                }
+                if arguments.iter().any(|arg| arg == "ls-remote") {
+                    engine.resolutions += 1;
+                    stdout = b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n".to_vec();
+                    if command == ["container", "run"] {
+                        engine.helper = None;
+                    }
+                }
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+
+            fn run_with_secret(
+                &mut self,
+                arguments: &[String],
+                _input: SecretBytes,
+            ) -> Result<CommandOutput, ()> {
+                self.run(arguments)
+            }
+        }
+        for ssh in [false, true] {
+            for case in [
+                "exact",
+                "inspect",
+                "remove-before",
+                "remove-after",
+                "foreign-owner",
+                "foreign-operation",
+                "foreign-nonce",
+                "foreign-image",
+                "persistent-mount",
+                "invalid-id",
+            ] {
+                let engine = Arc::new(Mutex::new(Engine {
+                    fault: Some("create"),
+                    ..Engine::default()
+                }));
+                let provider = || {
+                    let mut provider = DockerFoundationProvider::with_runner(
+                        target(),
+                        Box::new(Resolver(Arc::clone(&engine))),
+                    );
+                    if ssh {
+                        provider
+                            .configure_workspace_ssh_credential(
+                                Id::new("workspace-ssh").unwrap(),
+                                "example.test".to_owned(),
+                                SecretBytes::new(b"synthetic-key".to_vec()).unwrap(),
+                                SecretBytes::new(b"synthetic-known-host".to_vec()).unwrap(),
+                            )
+                            .unwrap();
+                    }
+                    provider
+                };
+                let intent = RemoteWorkspaceIntent::new(
+                    "workspace-1",
+                    if ssh {
+                        GitRemote::parse(GitRemoteKind::Ssh, "git@example.test:owner/repo.git")
+                    } else {
+                        GitRemote::parse(
+                            GitRemoteKind::Https,
+                            "https://example.test/owner/repo.git",
+                        )
+                    }
+                    .unwrap(),
+                    ssh.then(|| "workspace-ssh".to_owned()),
+                    None,
+                    false,
+                    false,
+                )
+                .unwrap();
+                let expected = intent.resolve(parse_default_remote_resolution(
+                    b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n",
+                ).unwrap()).unwrap();
+                let request = ProviderRequest {
+                    operation_id: Id::new("resolve-operation").unwrap(),
+                    idempotency_key: Id::new("resolve-key").unwrap(),
+                    intent_digest: Digest::of_text("resolve-intent"),
+                    payload: ensure_request(PreparedWorkspace::Remote(intent)),
+                };
+                let failure = provider()
+                    .resolve_workspace_checkpoint(&request, None, false)
+                    .unwrap_err();
+                assert!(
+                    failure.may_have_mutated,
+                    "lost creation is uncertain ({ssh})"
+                );
+                {
+                    let mut state = engine.lock().unwrap();
+                    let helper = state.helper.as_mut().unwrap();
+                    match case {
+                        "foreign-owner" => {
+                            helper["Config"]["Labels"][super::LABEL_OWNER] = json!("other-owner")
+                        }
+                        "foreign-operation" => {
+                            helper["Config"]["Labels"][super::LABEL_OPERATION] =
+                                json!("other-operation")
+                        }
+                        "foreign-nonce" => {
+                            helper["Config"]["Labels"][super::LABEL_NONCE] = json!("other-nonce")
+                        }
+                        "foreign-image" => {
+                            helper["Config"]["Image"] = json!(format!("sha256:{}", "c".repeat(64)))
+                        }
+                        "persistent-mount" => helper["Mounts"][0]["Type"] = json!("volume"),
+                        "invalid-id" => helper["Id"] = json!("ambiguous"),
+                        "exact" => (),
+                        fault => state.fault = Some(fault),
+                    }
+                }
+                let result = provider().resolve_workspace_checkpoint(&request, None, false);
+                if case.starts_with("foreign-") || matches!(case, "persistent-mount" | "invalid-id")
+                {
+                    assert!(result.is_err(), "{case}/{ssh}");
+                    let state = engine.lock().unwrap();
+                    assert!(state.helper.is_some());
+                    assert!(state.removals.is_empty());
+                    assert_eq!(state.resolutions, 0);
+                    continue;
+                }
+                let plan = if case == "exact" {
+                    result.unwrap()
+                } else {
+                    let failure = result.unwrap_err();
+                    if case.starts_with("remove-") {
+                        assert!(failure.may_have_mutated);
+                    }
+                    provider()
+                        .resolve_workspace_checkpoint(&request, None, false)
+                        .unwrap()
+                };
+                assert_eq!(plan, expected);
+                let state = engine.lock().unwrap();
+                assert!(state.helper.is_none());
+                assert_eq!(state.removals[0], "b".repeat(64));
+                assert_eq!(state.resolutions, 1);
+                assert_eq!(state.removals.len(), if ssh { 2 } else { 1 });
             }
         }
     }

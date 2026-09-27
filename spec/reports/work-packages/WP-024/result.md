@@ -29,6 +29,33 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 ref-resolution recovery, tested against `94e05ac` plus this amendment:
+an interrupted temporary resolver previously blocked all subsequent attempts.
+The shared provider now observes its exact acquisition labels, immutable ID,
+image/user and absence of persistent mounts before removing that helper and
+retrying lookup. A committed workspace plan still bypasses remote resolution.
+Lost engine replies from helper creation or removal remain uncertain.
+
+- `cargo test --locked -p spacesuit-provider-docker --lib --test runtime_owned_launch --quiet`:
+  Windows provider 237 pass, one existing live ignore (7.50 s); descriptor test
+  passes, 17 live tests remain opt-in. The new recording-engine case exercises
+  HTTPS and SSH lost creation, failed inspection, removal before/after effects,
+  and six foreign/unsafe-helper cases. The initial test had an incorrect shared
+  HTTPS expectation for the SSH fixture; corrected before these passing runs.
+- `cargo clippy --locked -p spacesuit-provider-docker --all-targets --all-features -- -D warnings`:
+  Windows passes (21.81 s).
+- Linux provider/Controller tests pass: 239/20 (13.39/1.39 s), one existing
+  provider ignore. Controller build and Linux all-target/all-feature Clippy
+  pass (40.63 s for Clippy). Rebuilt Controller SHA-256:
+  `6d5a8c7c3598664d451a3fed3bf7658a53e7ae8104f7b93b10e9cbbd517414f5`.
+  Formatting/diff and schema/traces/interfaces/code-linkage/tasks/
+  work-package-front-door validation pass against the unchanged accepted base.
+- No live Git source, workload fixture, real credential or registration was
+  touched. The existing bounded Linux builder was the only Docker process used;
+  its exact container is confirmed absent after completion. Build caches remain.
+  This adds component evidence for I03/I11; interrupted cloning, service SSH
+  and the complete acquisition/Hub/client journey remain unverified.
+
 T004 storage and physical-removal qualification, tested against `392558e`:
 production behavior is unchanged. All four workspace/Codex-home container/volume
 pairs pass external container removal, Controller reopening/absence observation,
