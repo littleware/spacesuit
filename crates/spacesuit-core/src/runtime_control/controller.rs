@@ -862,7 +862,9 @@ impl RuntimeController {
                 self.fresh_rejection(&request, RuntimeControllerErrorCode::Conflict)
             };
         }
-        if self.state.receipts.contains_key(request.idempotency_key()) {
+        if self.state.receipts.contains_key(request.idempotency_key())
+            || super::launch::key_used(&self.state, request.idempotency_key())
+        {
             return self.fresh_rejection(&request, RuntimeControllerErrorCode::Conflict);
         }
         if !self
@@ -1534,6 +1536,7 @@ impl RuntimeController {
         }
 
         if self.state.fresh_pending.is_some()
+            || super::launch::key_used(&self.state, &request.idempotency_key)
             || self
                 .state
                 .fresh_receipts

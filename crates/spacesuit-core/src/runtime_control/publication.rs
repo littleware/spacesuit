@@ -843,10 +843,7 @@ pub(super) fn validate_publications(
                 .as_ref()
                 .is_some_and(|pending| &pending.request.idempotency_key == *key)
             || state.fresh_creations.contains_key(*key)
-            || state
-                .runtime_launches
-                .values()
-                .any(|launch| &launch.request.idempotency_key == *key)
+            || super::launch::key_used(state, key)
     }) || project_bytes.len() > 64
         || bytes > MAX_INPUT_STORAGE_BYTES
     {

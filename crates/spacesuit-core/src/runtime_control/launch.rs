@@ -373,6 +373,14 @@ pub(super) struct RuntimeLaunchRecord {
     pub checkpoint: Option<RuntimeLaunchCheckpoint>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub effects_started: bool,
+    /// Cancellation keys share the existing bounded receipt budget. Their
+    /// runtime/project/creation identity is the immutable parent request.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub cancellation_keys: BTreeSet<Id>,
+    /// Only the owner commits this after the worker has stopped and inspected
+    /// possible effects. A request by itself never proves resource absence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancellation_observation: Option<RuntimeLaunchDisposition>,
 }
 
 impl RuntimeController {
@@ -706,8 +714,9 @@ impl RuntimeController {
             };
         }
         if self.state.runtime_launches.values().any(|record| {
-            request.session_public_key.is_some()
-                && record.request.session_public_key == request.session_public_key
+            record.cancellation_keys.contains(&request.idempotency_key)
+                || request.session_public_key.is_some()
+                    && record.request.session_public_key == request.session_public_key
         }) || self.state.receipts.contains_key(&request.idempotency_key)
             || super::publication::publication_key_used(&self.state, &request.idempotency_key)
             || self
@@ -831,6 +840,8 @@ impl RuntimeController {
                 receipt: receipt.clone(),
                 checkpoint: None,
                 effects_started: false,
+                cancellation_keys: BTreeSet::new(),
+                cancellation_observation: None,
             },
         );
         // A failed replacement can have committed. The existing store prevents
@@ -883,6 +894,163 @@ impl RuntimeController {
         Ok(receipt)
     }
 
+    /// Public cancellation has the same scope as public observation. The
+    /// private owner entry point additionally supports creations without Hub.
+    pub fn cancel_runtime_launch(
+        &mut self,
+        runtime: &Id,
+        project: &Id,
+        operation: &Id,
+        request_key: Id,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        self.runtime_launch_status(runtime, project, operation, request_key.clone())?;
+        self.cancel_native_runtime_launch(runtime, project, operation, request_key)
+    }
+
+    /// A durable cancellation fences the next provider intent. Already admitted
+    /// effects may still report their observations. The caller must stop/join
+    /// that worker before committing the final resource observation below.
+    pub fn cancel_native_runtime_launch(
+        &mut self,
+        runtime: &Id,
+        project: &Id,
+        operation: &Id,
+        request_key: Id,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        use RuntimeLaunchReason::*;
+        self.native_runtime_launch_status(runtime, project, operation, request_key.clone())?;
+        let record = &self.state.runtime_launches[operation];
+        if record.cancellation_keys.contains(&request_key) {
+            return Ok(record.cancellation_receipt(request_key));
+        }
+        if key_used(&self.state, &request_key)
+            || super::publication::publication_key_used(&self.state, &request_key)
+            || self.state.receipts.contains_key(&request_key)
+            || self.state.fresh_receipts.contains_key(&request_key)
+            || self.state.fresh_creations.contains_key(&request_key)
+            || self
+                .state
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.request.idempotency_key == request_key)
+        {
+            return Err(OperationConflict);
+        }
+        if !self.state.has_capacity_for_receipt(&request_key) {
+            return Err(QuotaExceeded);
+        }
+        let mut next = self.state.clone();
+        let cancelled = next
+            .runtime_launches
+            .get_mut(operation)
+            .expect("selected launch");
+        cancelled.cancellation_keys.insert(request_key.clone());
+        // Completed launch cancellation never stops or deletes the environment.
+        if cancelled.receipt.stage != RuntimeLaunchStage::Completed {
+            cancelled.receipt.cancellation_requested = true;
+            cancelled.receipt.retryable = false;
+        }
+        if cancelled.receipt.cancellation_requested && !cancelled.effects_started {
+            let release = cancelled.reserves();
+            cancelled.receipt.stage = RuntimeLaunchStage::FailedNoEffect;
+            cancelled.receipt.disposition = RuntimeLaunchDisposition::Absent;
+            cancelled.receipt.reason = Some(OperationConflict);
+            cancelled.cancellation_observation = Some(RuntimeLaunchDisposition::Absent);
+            let publication = cancelled.publication_id.clone();
+            if release {
+                super::publication::release_absent_launch_publication(
+                    &mut next,
+                    &publication,
+                    operation,
+                )
+                .map_err(|_| InputUnavailable)?;
+            }
+        }
+        // Input collection is already durable in the publication state. Do not
+        // perform payload-directory I/O on the cancellation acknowledgement.
+        self.store.save(&next).map_err(|_| RuntimeUnavailable)?;
+        self.state = next;
+        Ok(self.state.runtime_launches[operation].cancellation_receipt(request_key))
+    }
+
+    /// Owner-only settlement after the executor has stopped. Absent means an
+    /// authoritative read proved every possible owned resource absent; failed
+    /// inspection is Uncertain. Retained requires the exact saved resource set.
+    pub fn settle_runtime_launch_cancellation(
+        &mut self,
+        operation: &Id,
+        attempt: u8,
+        observed: RuntimeLaunchDisposition,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        use RuntimeLaunchDisposition::*;
+        use RuntimeLaunchReason::OperationConflict;
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| {
+                record.receipt.attempt == attempt && record.receipt.cancellation_requested
+            })
+            .ok_or(OperationConflict)?;
+        if observed == Reserved {
+            return Err(OperationConflict);
+        }
+        if let Some(prior) = record.cancellation_observation {
+            return if prior == observed {
+                Ok(record.receipt.clone())
+            } else {
+                Err(OperationConflict)
+            };
+        }
+        if observed == Retained
+            && record.checkpoint.as_ref().is_none_or(|checkpoint| {
+                !matches!(
+                    checkpoint.stage,
+                    RuntimeLaunchStage::ResourcesReady | RuntimeLaunchStage::ServicesReady
+                )
+            })
+        {
+            return Err(OperationConflict);
+        }
+        let mut next = self.state.clone();
+        let cancelled = next
+            .runtime_launches
+            .get_mut(operation)
+            .expect("selected launch");
+        cancelled.cancellation_observation = Some(observed);
+        cancelled.receipt.disposition = observed;
+        cancelled.receipt.stage = match observed {
+            Absent => RuntimeLaunchStage::FailedNoEffect,
+            Retained => RuntimeLaunchStage::FailedRetained,
+            Uncertain => RuntimeLaunchStage::Uncertain,
+            Reserved => unreachable!(),
+        };
+        cancelled.receipt.reason = Some(match observed {
+            Absent => OperationConflict,
+            Retained => RuntimeLaunchReason::FailedRetained,
+            _ => RuntimeLaunchReason::Uncertain,
+        });
+        if observed == Absent {
+            cancelled.checkpoint = None;
+            cancelled.receipt.session_endpoint = None;
+        }
+        let receipt = cancelled.receipt.clone();
+        let publication = cancelled.publication_id.clone();
+        if observed == Absent {
+            super::publication::release_absent_launch_publication(
+                &mut next,
+                &publication,
+                operation,
+            )
+            .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+        }
+        self.store
+            .save(&next)
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.state = next;
+        Ok(receipt)
+    }
+
     /// Called only after the selected executor has stopped. A failed response
     /// cannot prove absence once an effect was admitted. Retain exact inputs
     /// and quota for inspection; do not immediately dispatch this job again.
@@ -898,6 +1066,11 @@ impl RuntimeController {
             .get(operation)
             .filter(|record| record.receipt.attempt == attempt)
             .ok_or(RuntimeLaunchReason::OperationConflict)?;
+        if record.receipt.cancellation_requested && record.cancellation_observation.is_none() {
+            // A stopped worker's error is not the resource inspection required
+            // to settle cancellation. Preserve the queued inspection instead.
+            return Err(RuntimeLaunchReason::OperationConflict);
+        }
         if !record.requires_executor() {
             return if record.receipt.reason == Some(reason) {
                 Ok(record.receipt.clone())
@@ -966,19 +1139,27 @@ impl RuntimeController {
 }
 
 impl RuntimeLaunchRecord {
+    fn cancellation_receipt(&self, key: Id) -> RuntimeLaunchReceipt {
+        let mut receipt = self.receipt.clone();
+        receipt.operation = RuntimeLaunchOperation::CancelRuntimeEnvironment;
+        receipt.idempotency_key = key;
+        receipt
+    }
+
     pub(super) fn reserves(&self) -> bool {
         self.receipt.disposition != RuntimeLaunchDisposition::Absent
             && self.receipt.stage != RuntimeLaunchStage::Completed
     }
 
     fn requires_executor(&self) -> bool {
-        matches!(
-            self.receipt.stage,
-            RuntimeLaunchStage::Admitted
-                | RuntimeLaunchStage::InputsReady
-                | RuntimeLaunchStage::ResourcesReady
-                | RuntimeLaunchStage::ServicesReady
-        )
+        (self.receipt.cancellation_requested && self.cancellation_observation.is_none())
+            || matches!(
+                self.receipt.stage,
+                RuntimeLaunchStage::Admitted
+                    | RuntimeLaunchStage::InputsReady
+                    | RuntimeLaunchStage::ResourcesReady
+                    | RuntimeLaunchStage::ServicesReady
+            )
     }
 }
 
@@ -1015,11 +1196,22 @@ pub(super) fn owns_journal_tail(state: &DurableControllerState, event: &JournalE
             && match event {
                 JournalEvent::Intent {
                     idempotency_key, ..
-                } => record.reserves() && idempotency_key.as_str().starts_with(&prefix),
-                JournalEvent::ProviderObserved { .. } => record.reserves(),
+                } => {
+                    (record.reserves() || record.cancellation_observation.is_some())
+                        && idempotency_key.as_str().starts_with(&prefix)
+                }
+                JournalEvent::ProviderObserved { .. } => {
+                    record.reserves() || record.cancellation_observation.is_some()
+                }
                 JournalEvent::Terminal { .. } => true,
                 JournalEvent::AdmissionNonceConsumed { .. } => false,
             }
+    })
+}
+
+pub(super) fn key_used(state: &DurableControllerState, key: &Id) -> bool {
+    state.runtime_launches.values().any(|record| {
+        &record.request.idempotency_key == key || record.cancellation_keys.contains(key)
     })
 }
 
@@ -1127,10 +1319,41 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             || !valid_progress(record)
             || receipt.operation != RuntimeLaunchOperation::CreateRuntimeEnvironment
             || receipt.attempt != 1
-            || receipt.cancellation_requested
             || receipt.retryable
         {
             return Err(invalid());
+        }
+        if (receipt.cancellation_requested
+            && (record.cancellation_keys.is_empty()
+                || receipt.stage == RuntimeLaunchStage::Completed))
+            || record.cancellation_observation.is_some_and(|observed| {
+                !receipt.cancellation_requested
+                    || observed == RuntimeLaunchDisposition::Reserved
+                    || observed != receipt.disposition
+                    || !matches!(
+                        receipt.stage,
+                        RuntimeLaunchStage::FailedNoEffect
+                            | RuntimeLaunchStage::FailedRetained
+                            | RuntimeLaunchStage::Uncertain
+                    )
+            })
+        {
+            return Err(invalid());
+        }
+        for key in &record.cancellation_keys {
+            Id::new(key.as_str()).map_err(|_| invalid())?;
+            if !keys.insert(key)
+                || state.receipts.contains_key(key)
+                || state.fresh_receipts.contains_key(key)
+                || state.fresh_creations.contains_key(key)
+                || super::publication::publication_key_used(state, key)
+                || state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| &pending.request.idempotency_key == key)
+            {
+                return Err(invalid());
+            }
         }
         super::publication::validate_launch_publication(state, record)?;
     }
@@ -1173,7 +1396,9 @@ fn valid_progress(record: &RuntimeLaunchRecord) -> bool {
         return receipt.reason.is_some()
             && match receipt.stage {
                 FailedNoEffect => {
-                    !record.effects_started
+                    (!record.effects_started
+                        || record.cancellation_observation
+                            == Some(RuntimeLaunchDisposition::Absent))
                         && !retained
                         && receipt.disposition == RuntimeLaunchDisposition::Absent
                 }

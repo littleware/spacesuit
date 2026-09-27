@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_cancellation_preserves_identity_and_requires_resource_observation
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_pre_effect_cancellation_is_atomic_scoped_and_releases_quota
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_interrupted_app_server_start_inspects_before_settlement_or_new_effects
   - crates/spacesuit-provider-docker/src/lifecycle.rs::tests::i03_completed_setup_recovery_requires_exact_success_and_repairs_terminal
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_public_create_observe_and_replay_preserve_exact_identity

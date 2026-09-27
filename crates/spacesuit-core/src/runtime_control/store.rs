@@ -446,6 +446,12 @@ impl DurableControllerState {
             .saturating_add(self.publications.len().saturating_mul(2))
             .saturating_add(self.project_unregistrations.len())
             .saturating_add(self.runtime_launches.len())
+            .saturating_add(
+                self.runtime_launches
+                    .values()
+                    .map(|record| record.cancellation_keys.len())
+                    .sum::<usize>(),
+            )
             // Private administration cannot consume an admitted mutation's
             // terminal slot while its provider effect is still in progress.
             .saturating_add(usize::from(self.pending.as_ref().is_some_and(|pending| {

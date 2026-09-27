@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_cancellation_preserves_identity_and_requires_resource_observation
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_pre_effect_cancellation_is_atomic_scoped_and_releases_quota
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_runtime_wire_binds_requests_receipts_and_rejects_private_fields
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c09_runtime_receipt_cannot_be_imported_into_native_fresh_history
 - crates/spacesuit-core/src/runtime_control/wire.rs::tests::public_request_limits_reject_before_payload_and_bound_local_json

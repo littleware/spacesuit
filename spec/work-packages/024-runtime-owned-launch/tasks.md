@@ -258,6 +258,16 @@ admission replay retain the same process, project and edited file. Exact fixture
 cleanup is verified. This establishes that native no-Hub path, not the remaining
 Git/Hub, retry/cancel, removal or migration journeys. No installed rollout follows.
 
+Core cancellation now durably fences new effects, preserves scoped replay keys
+under the existing receipt budget and queues inspection after possible effects.
+Pre-effect cancellation releases quota; later settlement releases only observed
+absence and preserves retained/uncertain work. Completed launch cancellation
+does not stop the environment. Real-store tests cover public/private scope,
+restart, failed request/settlement writes, and exact queued input collection.
+These are owner transitions with supplied observations. Public dispatch, Docker
+inspection, responsive worker cancellation and normal-running deferred input
+collection remain to be connected; retry remains unimplemented.
+
 - Depends on: [T003]
 - Impacts:
   - Specifications: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]

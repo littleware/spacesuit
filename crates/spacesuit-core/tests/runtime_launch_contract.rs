@@ -499,6 +499,432 @@ fn settle_effect(
     }
 }
 
+// C08/I05/I16: cancellation fences intent immediately, but only a stopped
+// executor's resource observation can release a possibly realized environment.
+#[test]
+fn c08_cancellation_preserves_identity_and_requires_resource_observation() {
+    use spacesuit_core::runtime_control::RuntimeLaunchDisposition as Disposition;
+    for has_session in [true, false] {
+        for retained in [false, true] {
+            for observed in [
+                Disposition::Absent,
+                Disposition::Retained,
+                Disposition::Uncertain,
+            ] {
+                let fixture = Fixture::new();
+                let mut controller = fixture.open();
+                let definition = prepared_definition("project");
+                let (_, commit) =
+                    stage_definition(&mut controller, &definition, "initial", None, b"old");
+                controller.commit_project_publication(&commit).unwrap();
+                let mut request: spacesuit_core::runtime_control::RuntimeLaunchRequest =
+                    runtime_create("create", 1).into();
+                if !has_session {
+                    request.session_public_key = None;
+                }
+                let admitted = controller
+                    .admit_native_runtime_launch(request.clone(), 100)
+                    .unwrap();
+                let job = controller.next_runtime_launch_execution().unwrap().unwrap();
+                controller
+                    .checkpoint_runtime_launch(
+                        &admitted.operation_id,
+                        1,
+                        launch_checkpoint(RuntimeLaunchStage::InputsReady),
+                        101,
+                    )
+                    .unwrap();
+                controller
+                    .append_runtime_launch_event(
+                        &admitted.operation_id,
+                        1,
+                        launch_effect(&job, "ensure"),
+                        102,
+                    )
+                    .unwrap();
+                if retained {
+                    settle_effect(&mut controller, &job, "ensure", 103);
+                    controller
+                        .checkpoint_runtime_launch(
+                            &admitted.operation_id,
+                            1,
+                            launch_checkpoint(RuntimeLaunchStage::ResourcesReady),
+                            104,
+                        )
+                        .unwrap();
+                    controller
+                        .append_runtime_launch_event(
+                            &admitted.operation_id,
+                            1,
+                            launch_effect(&job, "materialize"),
+                            105,
+                        )
+                        .unwrap();
+                }
+                let (_, replacement) =
+                    stage_definition(&mut controller, &definition, "replacement", Some(1), b"new");
+                controller.commit_project_publication(&replacement).unwrap();
+                if observed == Disposition::Uncertain {
+                    controller
+                        .fail_runtime_launch(
+                            &admitted.operation_id,
+                            1,
+                            RuntimeLaunchReason::RuntimeUnavailable,
+                        )
+                        .unwrap();
+                    assert!(
+                        controller
+                            .next_runtime_launch_execution()
+                            .unwrap()
+                            .is_none()
+                    );
+                }
+                let before = fixture.state();
+                let public = controller.cancel_runtime_launch(
+                    &id("runtime"),
+                    &id("project"),
+                    &admitted.operation_id,
+                    id("cancel"),
+                );
+                if !has_session {
+                    assert_eq!(public, Err(RuntimeLaunchReason::OwnershipMismatch));
+                    assert_eq!(fixture.state(), before);
+                }
+                let cancelled = controller
+                    .cancel_native_runtime_launch(
+                        &id("runtime"),
+                        &id("project"),
+                        &admitted.operation_id,
+                        id("cancel"),
+                    )
+                    .unwrap();
+                assert!(cancelled.cancellation_requested);
+                assert!(!cancelled.retryable);
+                assert_eq!(
+                    cancelled.operation,
+                    RuntimeLaunchOperation::CancelRuntimeEnvironment
+                );
+                assert_eq!(cancelled.environment_id, admitted.environment_id);
+                assert_ne!(cancelled.disposition, Disposition::Absent);
+                assert!(job.inputs.load_definition().is_ok());
+                drop(controller);
+                let mut controller = fixture.open();
+                assert_eq!(
+                    controller
+                        .cancel_native_runtime_launch(
+                            &id("runtime"),
+                            &id("project"),
+                            &admitted.operation_id,
+                            id("cancel")
+                        )
+                        .unwrap(),
+                    cancelled
+                );
+                assert!(
+                    controller
+                        .next_runtime_launch_execution()
+                        .unwrap()
+                        .unwrap()
+                        .receipt
+                        .cancellation_requested
+                );
+                assert_eq!(
+                    controller.append_runtime_launch_event(
+                        &admitted.operation_id,
+                        1,
+                        launch_effect(&job, "another-effect"),
+                        106
+                    ),
+                    Err(RuntimeLaunchReason::OperationConflict)
+                );
+                assert_eq!(
+                    controller.fail_runtime_launch(
+                        &admitted.operation_id,
+                        1,
+                        RuntimeLaunchReason::RuntimeUnavailable
+                    ),
+                    Err(RuntimeLaunchReason::OperationConflict)
+                );
+                // The in-flight effect can still report what actually happened.
+                settle_effect(
+                    &mut controller,
+                    &job,
+                    if retained { "materialize" } else { "ensure" },
+                    107,
+                );
+                let next_stage = if retained {
+                    RuntimeLaunchStage::ServicesReady
+                } else {
+                    RuntimeLaunchStage::ResourcesReady
+                };
+                assert!(
+                    controller
+                        .checkpoint_runtime_launch(
+                            &admitted.operation_id,
+                            1,
+                            launch_checkpoint(next_stage),
+                            108
+                        )
+                        .is_err()
+                );
+                let before = fixture.state();
+                assert_eq!(
+                    controller.settle_runtime_launch_cancellation(
+                        &admitted.operation_id,
+                        2,
+                        observed
+                    ),
+                    Err(RuntimeLaunchReason::OperationConflict)
+                );
+                assert_eq!(
+                    controller.settle_runtime_launch_cancellation(
+                        &admitted.operation_id,
+                        1,
+                        Disposition::Reserved
+                    ),
+                    Err(RuntimeLaunchReason::OperationConflict)
+                );
+                assert_eq!(fixture.state(), before);
+                if observed == Disposition::Retained && !retained {
+                    assert_eq!(
+                        controller.settle_runtime_launch_cancellation(
+                            &admitted.operation_id,
+                            1,
+                            observed
+                        ),
+                        Err(RuntimeLaunchReason::OperationConflict)
+                    );
+                    assert_eq!(fixture.state(), before);
+                    continue;
+                }
+                let fault = fixture.0.join("controller-state.json.new");
+                fs::create_dir(&fault).unwrap();
+                assert_eq!(
+                    controller.settle_runtime_launch_cancellation(
+                        &admitted.operation_id,
+                        1,
+                        observed
+                    ),
+                    Err(RuntimeLaunchReason::RuntimeUnavailable)
+                );
+                assert_eq!(fixture.state(), before);
+                assert!(job.inputs.load_definition().is_ok());
+                fs::remove_dir(fault).unwrap();
+                drop(controller);
+                let mut controller = fixture.open();
+                assert!(
+                    controller
+                        .next_runtime_launch_execution()
+                        .unwrap()
+                        .unwrap()
+                        .receipt
+                        .cancellation_requested
+                );
+                let settled = controller
+                    .settle_runtime_launch_cancellation(&admitted.operation_id, 1, observed)
+                    .unwrap();
+                assert_eq!(settled.disposition, observed);
+                assert_eq!(settled.environment_id, admitted.environment_id);
+                assert_eq!(settled.definition_revision, 1);
+                assert!(
+                    job.inputs.load_definition().is_ok(),
+                    "acknowledgement does no payload I/O"
+                );
+                assert!(
+                    controller
+                        .next_runtime_launch_execution()
+                        .unwrap()
+                        .is_none()
+                );
+                drop(controller);
+                let mut controller = fixture.open();
+                assert_eq!(
+                    job.inputs.load_definition().is_err(),
+                    observed == Disposition::Absent
+                );
+                assert_eq!(
+                    controller
+                        .admit_native_runtime_launch(request, 110)
+                        .unwrap(),
+                    settled
+                );
+                assert_eq!(
+                    controller
+                        .settle_runtime_launch_cancellation(&admitted.operation_id, 1, observed)
+                        .unwrap(),
+                    settled
+                );
+                let replay = controller
+                    .cancel_native_runtime_launch(
+                        &id("runtime"),
+                        &id("project"),
+                        &admitted.operation_id,
+                        id("cancel"),
+                    )
+                    .unwrap();
+                assert_eq!(replay.disposition, settled.disposition);
+                assert_eq!(replay.idempotency_key, id("cancel"));
+                assert!(
+                    controller
+                        .next_runtime_launch_execution()
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
+}
+
+// C05/C08/I05: failed acknowledgement cannot become a cancellation; after
+// reopen a proven pre-effect cancellation releases quota and exact inputs.
+#[test]
+fn c08_pre_effect_cancellation_is_atomic_scoped_and_releases_quota() {
+    for inputs_ready in [false, true] {
+        let fixture = Fixture::new();
+        let quota = RuntimeControllerQuota {
+            max_environments: 1,
+            max_running_environments: 1,
+        };
+        let open = || RuntimeController::open(&fixture.0, id("runtime"), quota).unwrap();
+        let mut controller = open();
+        let mut definition = prepared_definition("project");
+        definition.project_quota = quota;
+        let (_, commit) = stage_definition(&mut controller, &definition, "publish", None, b"old");
+        controller.commit_project_publication(&commit).unwrap();
+        let admitted = controller
+            .admit_runtime_launch(runtime_create("create", 1), 100)
+            .unwrap();
+        let job = controller.next_runtime_launch_execution().unwrap().unwrap();
+        if inputs_ready {
+            controller
+                .checkpoint_runtime_launch(
+                    &admitted.operation_id,
+                    1,
+                    launch_checkpoint(RuntimeLaunchStage::InputsReady),
+                    101,
+                )
+                .unwrap();
+        }
+        let (_, replacement) =
+            stage_definition(&mut controller, &definition, "replacement", Some(1), b"new");
+        controller.commit_project_publication(&replacement).unwrap();
+        let mut second = runtime_create("second", 2);
+        second.definition_revision = 2;
+        assert_eq!(
+            controller.admit_runtime_launch(second.clone(), 102),
+            Err(RuntimeLaunchReason::QuotaExceeded)
+        );
+        let before = fixture.state();
+        for (runtime, project, operation, key) in [
+            (
+                id("other"),
+                id("project"),
+                admitted.operation_id.clone(),
+                id("cancel"),
+            ),
+            (
+                id("runtime"),
+                id("other"),
+                admitted.operation_id.clone(),
+                id("cancel"),
+            ),
+            (id("runtime"), id("project"), id("other"), id("cancel")),
+            (
+                id("runtime"),
+                id("project"),
+                admitted.operation_id.clone(),
+                id("create"),
+            ),
+            (
+                id("runtime"),
+                id("project"),
+                admitted.operation_id.clone(),
+                commit.idempotency_key.clone(),
+            ),
+        ] {
+            assert!(
+                controller
+                    .cancel_runtime_launch(&runtime, &project, &operation, key)
+                    .is_err()
+            );
+            assert_eq!(fixture.state(), before);
+        }
+        let fault = fixture.0.join("controller-state.json.new");
+        fs::create_dir(&fault).unwrap();
+        assert_eq!(
+            controller.cancel_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("cancel")
+            ),
+            Err(RuntimeLaunchReason::RuntimeUnavailable)
+        );
+        assert_eq!(fixture.state(), before);
+        assert!(job.inputs.load_definition().is_ok());
+        fs::remove_dir(fault).unwrap();
+        drop(controller);
+        let mut controller = open();
+        let cancelled = controller
+            .cancel_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &admitted.operation_id,
+                id("cancel"),
+            )
+            .unwrap();
+        assert_eq!(cancelled.stage, RuntimeLaunchStage::FailedNoEffect);
+        assert!(cancelled.cancellation_requested);
+        assert!(
+            job.inputs.load_definition().is_ok(),
+            "collection is durably queued"
+        );
+        assert!(
+            controller
+                .next_runtime_launch_execution()
+                .unwrap()
+                .is_none()
+        );
+        let another = controller.admit_runtime_launch(second, 104).unwrap();
+        let before = fixture.state();
+        assert_eq!(
+            controller.cancel_runtime_launch(
+                &id("runtime"),
+                &id("project"),
+                &another.operation_id,
+                id("cancel")
+            ),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        let mut crossed = runtime_create("cancel", 3);
+        crossed.definition_revision = 2;
+        assert_eq!(
+            controller.admit_runtime_launch(crossed, 105),
+            Err(RuntimeLaunchReason::OperationConflict)
+        );
+        assert_eq!(fixture.state(), before);
+        drop(controller);
+        let mut controller = open();
+        assert!(
+            job.inputs.load_definition().is_err(),
+            "reopen completes exact queued collection"
+        );
+        let before = fixture.state();
+        assert_eq!(
+            controller
+                .cancel_runtime_launch(
+                    &id("runtime"),
+                    &id("project"),
+                    &admitted.operation_id,
+                    id("cancel")
+                )
+                .unwrap(),
+            cancelled
+        );
+        assert_eq!(fixture.state(), before);
+    }
+}
+
 // TC-CON-HOST-CONTROL-003 C08; TC-INT-HOST-CONTROL-001 I03/I16:
 // checkpoints survive restart and hand input ownership to the exact environment.
 // Backend observations here are synthetic; live provider execution remains separate.
@@ -692,6 +1118,23 @@ fn verify_launch_checkpoint_recovery(has_session: bool) {
             .admit_native_runtime_launch(request, 3_000)
             .unwrap(),
         completed
+    );
+    let cancelled = controller
+        .cancel_native_runtime_launch(
+            &id("runtime"),
+            &id("project"),
+            &admitted.operation_id,
+            id("cancel-completed"),
+        )
+        .unwrap();
+    assert_eq!(cancelled.stage, RuntimeLaunchStage::Completed);
+    assert!(!cancelled.cancellation_requested);
+    assert_eq!(cancelled.session_endpoint, completed.session_endpoint);
+    assert!(
+        controller
+            .next_runtime_launch_execution()
+            .unwrap()
+            .is_none()
     );
     let (_, replacement) =
         stage_definition(&mut controller, &definition, "replacement", Some(1), b"new");

@@ -29,6 +29,38 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 core cancellation, tested as amendments to `658cdff`: durable cancellation
+keys preserve original creation/environment identity and consume the existing
+receipt budget. Public cancellation cannot target a private no-Hub launch.
+New intents and readiness advancement are fenced; an already admitted effect
+can still save its observation. After possible effects, a worker error cannot
+settle cancellation: an owner-supplied resource observation is required. Proven
+absence releases quota and the exact applied reference; retained/uncertain work
+keeps both. Completed creation cancellation does not stop or delete resources.
+Cancellation acknowledgement only changes metadata. Unreferenced input
+collection is recorded durably and the existing reopen recovery completes it.
+
+- Windows `cargo test --locked -p spacesuit-core --lib --test
+  runtime_launch_contract --quiet`: 291 library tests and 48 contract tests
+  passed (4.10/6.95 s). Final added failed-settlement/reopen and already-failed
+  cancellation checks passed in the 48-test target (7.08 s).
+- Core/provider/Radio/CLI all-target/all-feature Clippy passed (41.12 s), and
+  the final core test amendments passed core Clippy (28.79 s).
+- Local Linux builder: the same command passed 292 library and 48 contract
+  tests (19.87/8.12 s); core all-target/all-feature Clippy passed (60 s).
+  The first run hit read-only fixture paths in 11 existing projection tests.
+  Repeating with a 64 MiB temporary writable mount at the core crate's test
+  `target` directory passed without production or assertion changes. Source
+  remained read-only. The disposable builder and fixture mount were removed.
+- Formatting, diff and focused schema/traces/interfaces/code-linkage/tasks/
+  front-door validation passed. No Windows publication fixture roots remain.
+
+This is partial C08/I05/I16 evidence using real stores and synthetic resource
+observations. Public cancellation dispatch, the Docker inspection worker,
+stalled-provider cancellation latency and deferred collection during normal
+operation remain unverified; explicit retry remains unimplemented. No installed
+runtime or user resource was changed. Full-case verdicts remain unverified.
+
 T004 native Controller launch, tested as amendments to `16bfa5c`: private
 admission/observation share the public lifecycle while allowing no Hub key and
 exact committed launch-only selection. Public framing still requires a key and
@@ -1158,7 +1190,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
-| C08 | unverified | Durable admission/checkpoints, terminal failure, exact absence-only release and interrupted completion pass; full production execution, retries and cancellation remain |
+| C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion and core cancellation settlement pass; full production execution, retries and cancellation integration remain |
 | C09 | unverified | Public create/status framing, scoped receipt validation, 16 KiB public limit and private publication isolation pass; retry/cancel and complete v5 capability/client boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
@@ -1167,7 +1199,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults and start settlement pass; real no-Hub Controller restart retains the same process/project and edited file. Remaining creation/service interruption boundaries remain |
 | I04 | unverified | Actual server health, project status and public operation status remain responsive during a held executor intent; cancel and live provider stall remain |
-| I05 | unverified | Retry and cancellation with retained identity |
+| I05 | unverified | Core cancellation preserves identity, fences new effects and requires observation before release; public/worker/Docker integration and retry remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | unverified | Exact retained stop/start |
 | I08 | unverified | Exact cleanup and interrupted deletion |
