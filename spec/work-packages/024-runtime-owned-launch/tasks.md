@@ -264,9 +264,14 @@ Pre-effect cancellation releases quota; later settlement releases only observed
 absence and preserves retained/uncertain work. Completed launch cancellation
 does not stop the environment. Real-store tests cover public/private scope,
 restart, failed request/settlement writes, and exact queued input collection.
-These are owner transitions with supplied observations. Public dispatch, Docker
-inspection, responsive worker cancellation and normal-running deferred input
-collection remain to be connected; retry remains unimplemented.
+Public/private cancellation dispatch is now wired. The owner acknowledges while
+a worker is held, permits its outstanding observation and prevents further
+effects. After joining that worker, it queues read-only Docker inspection;
+unknown/partial resources retain uncertainty. Queries have bounded execution.
+Socket/reopen and query-failure tests pass. A real service-failure fixture proves
+that cancellation retains the running workspace and edited file across Controller
+restart and replay. Normal-running deferred input collection, retries and the
+remaining interruption/removal boundaries are still unfinished.
 
 - Depends on: [T003]
 - Impacts:

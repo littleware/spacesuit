@@ -894,6 +894,14 @@ impl CommandRunner for NativeDockerRunner {
     }
 
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+        // Resource inspection must terminate even when the engine stalls.
+        // Reuse the supervised, bounded capture used by the input probes.
+        if arguments.get(2..4).is_some_and(|command| {
+            matches!(command[0].as_str(), "container" | "volume" | "network")
+                && matches!(command[1].as_str(), "ls" | "inspect")
+        }) {
+            return self.run_with_input(arguments, Vec::new());
+        }
         let outcome = native_docker_command(arguments)?.run().map_err(|_| ())?;
         if outcome.stdout_truncated || outcome.stderr_truncated {
             return Err(());
@@ -10899,6 +10907,44 @@ done
             }
         }
         Ok(true)
+    }
+
+    /// Includes input probes, which precede workspace creation and intentionally
+    /// have no environment label. Scope every query to this admitted creation.
+    pub(crate) fn cancelled_launch_resources_absent(
+        &mut self,
+        execution: &spacesuit_core::runtime_control::RuntimeLaunchExecution,
+    ) -> Result<bool, ProviderFailure> {
+        if !self.fresh_resources_absent(
+            &execution.request.project_id,
+            &execution.receipt.environment_id,
+        )? {
+            return Ok(false);
+        }
+        if self.container_exists(&environment_container_name(
+            &execution.request.project_id,
+            &execution.environment_instance_id,
+        ))? {
+            return Ok(false);
+        }
+        let operation = execution
+            .effect_id("check-inputs")
+            .map_err(|_| provider_contract())?;
+        let identity = Digest::of_json(&json!([
+            execution.request.runtime_id,
+            execution.request.project_id,
+            operation
+        ]))
+        .map_err(|_| provider_contract())?;
+        let helper = format!("spacesuit-input-check-{}", &identity.as_str()[7..31]);
+        Ok(!self.runtime_input_probe_exists(&helper)?)
+    }
+
+    pub(crate) fn cancelled_launch_resources_retained(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> bool {
+        self.observe_recorded(resources).is_ok()
     }
 
     fn observe_volume(

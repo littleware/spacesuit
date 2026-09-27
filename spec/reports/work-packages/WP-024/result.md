@@ -29,6 +29,49 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 cancellation dispatch/inspection, tested as amendments to `559ae3e`:
+public/private requests durably fence further effects without waiting for the
+worker. After that worker joins, read-only inspection settles absence, retained
+resources or uncertainty. Container/volume/network reads use bounded execution.
+No new process, store or dependency was introduced.
+
+- Windows `cargo test --locked -p spacesuit-provider-docker --lib --quiet`:
+  222 passed, one existing ignored (6.86 s). The new cancellation fixture covers
+  all five inventory queries failing or finding a resource, plus proven absence.
+- Linux provider all-target/all-feature Clippy passed (56.96 s). Prior checks
+  on this slice passed 291 Windows core tests, 48 contract tests, 224 Linux
+  provider tests (one ignored), 17 Controller tests and Windows core/provider/
+  Radio/CLI all-target/all-feature Clippy.
+- Windows Docker `cargo test --locked -p spacesuit-provider-docker --test
+  runtime_owned_launch live_controller_cancellation_retains_workspace_after_service_failure
+  -- --ignored --exact --nocapture --test-threads=1`: passed (15.15 s). The real
+  worker materializes captured input, then fails service inspection. Cancellation
+  preserves the same running container and edited canary through restart/replay.
+  No online model or real credential is used. Earlier invalid-config faults did
+  not prevent startup; replaced with a non-executable Codex in a disposable image.
+  An initial derived-image entrypoint error was corrected before this passing run.
+- Fault image `sha256:feadb8d9e2c7acc60e4e6db13cb0f60f9d792ddd9ab35648f90392dedafa92fb`
+  derives from the prior development image by removing executable permission from
+  `/opt/spacesuit/codex-package/bin/codex`, retaining the original user, entrypoint
+  and command. Controller base is unchanged; tested Controller binary is
+  `sha256:53ffc8ea13ae4f409dbe9fdfd2541db5c595ab8c3f51ec0225093c3af351bc40`.
+  The fault image, image-preparation container, workload/network and Controller/
+  anonymous state volume were removed after the pass.
+- Successful-launch regression on the unchanged development image:
+  `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch
+  live_controller_native_launch_consumes_retained_inputs_without_hub --
+  --ignored --exact --nocapture --test-threads=1`: passed (23.64 s).
+  The final Linux Controller tests passed (17 tests, 1.01 s); Controller Clippy
+  passed (37.84 s). Final Windows provider all-target/all-feature Clippy passed
+  (33.91 s), as did formatting, diff and the focused schema/traces/interfaces/
+  code-linkage/tasks/front-door checks. Exact final resource queries are empty;
+  the synthetic source root was removed. A combined cleanup command was policy
+  blocked; separate verified-ID Docker and literal-file cleanup succeeded.
+
+This adds partial C08/C09/I04/I05/I11 evidence. Explicit retry, a live engine
+stall, remaining effect interruptions and normal-running deferred collection
+remain unverified. No installed runtime or user resource changed.
+
 T004 core cancellation, tested as amendments to `658cdff`: durable cancellation
 keys preserve original creation/environment identity and consume the existing
 receipt budget. Public cancellation cannot target a private no-Hub launch.
@@ -1191,15 +1234,15 @@ does not complete a case that also depends on runtime execution or migration.
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
 | C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion and core cancellation settlement pass; full production execution, retries and cancellation integration remain |
-| C09 | unverified | Public create/status framing, scoped receipt validation, 16 KiB public limit and private publication isolation pass; retry/cancel and complete v5 capability/client boundary checks pending |
+| C09 | unverified | Public create/status/cancel framing, private native cancellation isolation and restart replay pass; complete v5 capability/client boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Real local-only Controller launch consumes captured input after source deletion and exposes the official app-server project without Hub/native worker; Git selection and complete Hub journey remain |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
 | I03 | unverified | Journal/checkpoint/completion faults and start settlement pass; real no-Hub Controller restart retains the same process/project and edited file. Remaining creation/service interruption boundaries remain |
-| I04 | unverified | Actual server health, project status and public operation status remain responsive during a held executor intent; cancel and live provider stall remain |
-| I05 | unverified | Core cancellation preserves identity, fences new effects and requires observation before release; public/worker/Docker integration and retry remain |
+| I04 | unverified | Actual server health/status and public cancellation remain responsive during a held executor intent; live engine-stall verification remains |
+| I05 | unverified | Public pre-effect cancellation and worker fencing pass; real Docker cancellation retains the failed launch's workspace and edited file across restart/replay; retry and remaining acquisition boundaries remain |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | unverified | Exact retained stop/start |
 | I08 | unverified | Exact cleanup and interrupted deletion |

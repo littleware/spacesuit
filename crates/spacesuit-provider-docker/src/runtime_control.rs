@@ -31,9 +31,9 @@ use spacesuit_core::{
         RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
         RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
         RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchExecution,
-        RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest, RuntimeLaunchStage,
-        RuntimeOperationRequest, UnregisterProjectRequest,
+        RuntimeEnvironmentRecord, RuntimeLaunchCheckpoint, RuntimeLaunchDisposition,
+        RuntimeLaunchExecution, RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest,
+        RuntimeLaunchStage, RuntimeOperationRequest, UnregisterProjectRequest,
     },
     workspace::WorkspacePlan,
 };
@@ -63,6 +63,63 @@ impl std::fmt::Debug for DockerRuntimeLaunchPreparation {
 }
 
 impl DockerFoundationProvider {
+    /// Cancellation never launches, restores, stops or deletes a workspace.
+    /// Read the exact retained handles and possible creation resources after
+    /// the launch worker has stopped; failed inspection is not absence.
+    pub fn observe_runtime_launch_cancellation(
+        &mut self,
+        execution: &RuntimeLaunchExecution,
+        retained: Option<&DockerRuntimeLaunchCheckpoint>,
+    ) -> RuntimeLaunchDisposition {
+        use RuntimeLaunchDisposition::{Absent, Retained, Uncertain};
+        let mut inspect = || -> Result<RuntimeLaunchDisposition, RuntimeLaunchReason> {
+            if !execution.receipt.cancellation_requested {
+                return Err(RuntimeLaunchReason::OperationConflict);
+            }
+            if let Some(checkpoint) = retained {
+                checkpoint.validate_for(execution, self.target())?;
+            } else if execution.checkpoint.is_some() {
+                return Err(RuntimeLaunchReason::OwnershipMismatch);
+            }
+            let resources = retained.and_then(DockerRuntimeLaunchCheckpoint::resources);
+            if let Some(resources) = resources {
+                self.observe_cleanup_resources(resources)
+                    .map_err(|_| RuntimeLaunchReason::Uncertain)?;
+            }
+            let absent = self
+                .cancelled_launch_resources_absent(execution)
+                .map_err(|_| RuntimeLaunchReason::Uncertain)?;
+            if absent {
+                if let Some(resources) = resources
+                    && !self
+                        .primary_container_absent(resources)
+                        .map_err(|_| RuntimeLaunchReason::Uncertain)?
+                {
+                    return Ok(Uncertain);
+                }
+                return Ok(Absent);
+            }
+            // A partial creation or backend/core write gap has not established
+            // the full resource checkpoint. Keep it for exact reconciliation.
+            Ok(
+                if resources
+                    .is_some_and(|resources| self.cancelled_launch_resources_retained(resources))
+                    && execution.checkpoint.as_ref().is_some_and(|checkpoint| {
+                        matches!(
+                            checkpoint.stage,
+                            RuntimeLaunchStage::ResourcesReady | RuntimeLaunchStage::ServicesReady
+                        )
+                    })
+                {
+                    Retained
+                } else {
+                    Uncertain
+                },
+            )
+        };
+        inspect().unwrap_or(Uncertain)
+    }
+
     pub fn prepare_runtime_launch(
         &mut self,
         execution: &RuntimeLaunchExecution,
@@ -2929,6 +2986,29 @@ impl DockerRuntimeControllerService {
         &self.backend.state.target
     }
 
+    pub fn runtime_launch_cancellation_requested(
+        &self,
+        operation: &Id,
+        attempt: u8,
+    ) -> Result<bool, RuntimeLaunchReason> {
+        self.controller
+            .runtime_launch_cancellation_requested(operation, attempt)
+    }
+
+    pub fn settle_runtime_launch_cancellation(
+        &mut self,
+        operation: &Id,
+        attempt: u8,
+        observed: RuntimeLaunchDisposition,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        self.backend
+            .store
+            .ensure_writable()
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.controller
+            .settle_runtime_launch_cancellation(operation, attempt, observed)
+    }
+
     pub fn fail_runtime_launch(
         &mut self,
         operation: &Id,
@@ -3070,7 +3150,34 @@ impl DockerRuntimeControllerService {
         request: &RuntimeOperationRequest,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         request.validate()?;
+        if request.operation
+            != spacesuit_core::runtime_control::RuntimeOperationKind::ObserveOperation
+        {
+            return Err(RuntimeLaunchReason::OperationConflict);
+        }
         self.controller.native_runtime_launch_status(
+            &request.runtime_id,
+            &request.project_id,
+            &request.operation_id,
+            request.idempotency_key.clone(),
+        )
+    }
+
+    pub fn cancel_native_runtime_launch(
+        &mut self,
+        request: &RuntimeOperationRequest,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        request.validate()?;
+        if request.operation
+            != spacesuit_core::runtime_control::RuntimeOperationKind::CancelRuntimeEnvironment
+        {
+            return Err(RuntimeLaunchReason::OperationConflict);
+        }
+        self.backend
+            .store
+            .ensure_writable()
+            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+        self.controller.cancel_native_runtime_launch(
             &request.runtime_id,
             &request.project_id,
             &request.operation_id,
@@ -3094,6 +3201,17 @@ impl DockerRuntimeControllerService {
             let Some(execution) = self.controller.next_runtime_launch_execution()? else {
                 return Ok(None);
             };
+            if execution.receipt.cancellation_requested {
+                // Cancellation observes what exists. Never complete readiness
+                // or replay effects to recover an interrupted checkpoint here.
+                let retained = self
+                    .backend
+                    .state
+                    .launches
+                    .get(&execution.receipt.operation_id)
+                    .cloned();
+                return Ok(Some((execution, retained)));
+            }
             if let Some(checkpoint) = self
                 .backend
                 .state
@@ -3710,6 +3828,15 @@ impl DockerRuntimeControllerService {
                     &request.operation_id,
                     request.idempotency_key,
                 ),
+                RuntimeOperationKind::CancelRuntimeEnvironment => {
+                    self.backend.store.ensure_writable()?;
+                    self.controller.cancel_runtime_launch(
+                        &request.runtime_id,
+                        &request.project_id,
+                        &request.operation_id,
+                        request.idempotency_key,
+                    )
+                }
             },
             request => return self.controller.handle_remote(request, &mut self.backend),
         };
@@ -4087,6 +4214,9 @@ pub enum DockerControllerAdminRequest {
         request: RuntimeLaunchRequest,
     },
     RuntimeLaunchStatus {
+        request: RuntimeOperationRequest,
+    },
+    CancelRuntimeLaunch {
         request: RuntimeOperationRequest,
     },
     RegisterFreshHost {
@@ -4730,6 +4860,86 @@ mod tests {
     impl Drop for LaunchCheckpointFixture {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    // I05/I11: every failed query and every possible partial resource retains
+    // uncertainty. Only complete successful absence releases the reservation.
+    #[test]
+    fn i05_cancellation_inspects_partial_resources_and_input_probes_without_effects() {
+        for fault in 0..11 {
+            let fixture = LaunchCheckpointFixture::new();
+            let mut service = fixture.open();
+            let job = fixture.admit(&mut service);
+            service
+                .controller
+                .append_runtime_launch_event(
+                    &job.receipt.operation_id,
+                    1,
+                    JournalEvent::Intent {
+                        operation_id: job.effect_id("check-inputs").unwrap(),
+                        idempotency_key: job.effect_id("check-inputs-key").unwrap(),
+                        intent_digest: Digest::of_text("inputs"),
+                    },
+                    101,
+                )
+                .unwrap();
+            let request = RuntimeOperationRequest {
+                contract_version: "5.0.0".into(),
+                operation:
+                    spacesuit_core::runtime_control::RuntimeOperationKind::CancelRuntimeEnvironment,
+                runtime_id: job.request.runtime_id.clone(),
+                project_id: job.request.project_id.clone(),
+                operation_id: job.receipt.operation_id.clone(),
+                idempotency_key: Id::new("cancel").unwrap(),
+            };
+            service.cancel_native_runtime_launch(&request).unwrap();
+            let (cancelled, retained) =
+                service.next_runtime_launch_execution(102).unwrap().unwrap();
+            assert!(retained.is_none());
+            let fail = (fault < 5).then_some(fault);
+            let present = (5..10).contains(&fault).then(|| fault - 5);
+            let (mut provider, calls) =
+                crate::provider::runtime_input_tests::cancellation_inventory_provider(
+                    target(),
+                    fail,
+                    present,
+                );
+            let observed = provider.observe_runtime_launch_cancellation(&cancelled, None);
+            assert_eq!(
+                observed,
+                if fault == 10 {
+                    RuntimeLaunchDisposition::Absent
+                } else {
+                    RuntimeLaunchDisposition::Uncertain
+                }
+            );
+            assert!(!calls.lock().unwrap().is_empty());
+            let settled = service
+                .settle_runtime_launch_cancellation(&job.receipt.operation_id, 1, observed)
+                .unwrap();
+            assert_eq!(settled.disposition, observed);
+            assert!(
+                service
+                    .next_runtime_launch_execution(103)
+                    .unwrap()
+                    .is_none()
+            );
+            drop(service);
+            let mut service = fixture.open();
+            assert_eq!(
+                service
+                    .cancel_native_runtime_launch(&request)
+                    .unwrap()
+                    .disposition,
+                observed
+            );
+            assert!(
+                service
+                    .next_runtime_launch_execution(104)
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
 

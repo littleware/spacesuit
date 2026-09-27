@@ -83,6 +83,7 @@ impl From<CreateRuntimeRequest> for RuntimeLaunchRequest {
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeOperationKind {
     ObserveOperation,
+    CancelRuntimeEnvironment,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -384,6 +385,21 @@ pub(super) struct RuntimeLaunchRecord {
 }
 
 impl RuntimeController {
+    /// Owner observation used after a worker joins. Even pre-effect cancellation
+    /// may have become terminal while the worker was awaiting acknowledgement.
+    pub fn runtime_launch_cancellation_requested(
+        &self,
+        operation: &Id,
+        attempt: u8,
+    ) -> Result<bool, RuntimeLaunchReason> {
+        self.state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| record.receipt.attempt == attempt)
+            .map(|record| record.receipt.cancellation_requested)
+            .ok_or(RuntimeLaunchReason::OperationConflict)
+    }
+
     /// Select the oldest unfinished creation. Dispatch remains serialized by
     /// the server; selecting a snapshot neither reads payloads nor starts work.
     pub fn next_runtime_launch_execution(

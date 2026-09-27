@@ -259,6 +259,12 @@ fn admin_response(
                 Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
             }
         }
+        DockerControllerAdminRequest::CancelRuntimeLaunch { request } => {
+            match service.cancel_native_runtime_launch(&request) {
+                Ok(receipt) => DockerControllerAdminResponse::RuntimeLaunch { receipt },
+                Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
+            }
+        }
         DockerControllerAdminRequest::ProjectStatus(request) => {
             match service.project_status(&request) {
                 Ok(status) => DockerControllerAdminResponse::ProjectStatus(status),

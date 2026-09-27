@@ -5,6 +5,7 @@
   "oneOf": [
     { "$ref": "#/$defs/nativeLaunchAdministration" },
     { "$ref": "#/$defs/nativeLaunchObservation" },
+    { "$ref": "#/$defs/nativeLaunchCancellation" },
     { "$ref": "#/$defs/nativeLaunchResponse" },
     { "$ref": "#/$defs/nativeLaunchFailure" },
     {
@@ -141,6 +142,20 @@
           "allOf": [
             { "$ref": "#/$defs/operation" },
             { "properties": { "operation": { "const": "observe-operation" } } }
+          ]
+        }
+      }
+    },
+    "nativeLaunchCancellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "request"],
+      "properties": {
+        "kind": { "const": "cancel-runtime-launch" },
+        "request": {
+          "allOf": [
+            { "$ref": "#/$defs/operation" },
+            { "properties": { "operation": { "const": "cancel-runtime-environment" } } }
           ]
         }
       }

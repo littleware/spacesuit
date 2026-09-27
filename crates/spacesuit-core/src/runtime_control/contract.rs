@@ -591,6 +591,9 @@ impl RuntimeControllerRemoteReceipt {
                     super::RuntimeOperationKind::ObserveOperation => {
                         super::RuntimeLaunchOperation::ObserveOperation
                     }
+                    super::RuntimeOperationKind::CancelRuntimeEnvironment => {
+                        super::RuntimeLaunchOperation::CancelRuntimeEnvironment
+                    }
                 };
                 receipt.operation == operation
                     && receipt.project_id == request.project_id

@@ -114,7 +114,11 @@ selects the exact committed, same-project definition/revision, including a
 Selection never changes the latest pointer. Both paths share durable admission,
 quotas, execution and recovery. The nested request retains the 16 KiB bound.
 Private `kind: runtime-launch-status` carries the existing observe-operation
-request and returns metadata only. Both reply with `kind: runtime-launch` and
+request and returns metadata only. Private `kind: cancel-runtime-launch`
+carries the existing cancel-runtime-environment request for the same exact
+creation, including native creations without a Hub session. A status envelope
+cannot carry a cancellation, and a cancellation cannot grant public access to
+a private operation. These requests reply with `kind: runtime-launch` and
 `receipt`, or `kind: runtime-launch-failed` and the safe `reason`. Private
 receipts use the same progress fields; ServicesReady/Completed require a session
 endpoint only when the admitted request selected a Hub key. Native readiness

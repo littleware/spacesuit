@@ -79,6 +79,59 @@ fn operation() -> Id {
     Id::new("input-check-operation").unwrap()
 }
 
+pub(crate) fn cancellation_inventory_provider(
+    target: DockerTarget,
+    fail_at: Option<usize>,
+    present_at: Option<usize>,
+) -> (DockerFoundationProvider, Calls) {
+    struct Inventory {
+        calls: Calls,
+        fail_at: Option<usize>,
+        present_at: Option<usize>,
+    }
+    impl CommandRunner for Inventory {
+        fn run(&mut self, args: &[String]) -> Result<CommandOutput, ()> {
+            assert_eq!(args[3], "ls", "cancellation inspection must be read-only");
+            assert!(matches!(
+                args[2].as_str(),
+                "container" | "volume" | "network"
+            ));
+            let mut calls = self.calls.lock().unwrap();
+            let index = calls.len();
+            calls.push(args.to_vec());
+            if self.fail_at == Some(index) {
+                return Err(());
+            }
+            let bytes = if self.present_at == Some(index) {
+                match args.iter().find_map(|arg| {
+                    arg.strip_prefix("name=^/")
+                        .and_then(|name| name.strip_suffix('$'))
+                }) {
+                    Some(name) => serde_json::to_vec(name).unwrap(),
+                    None => b"owned-resource\n".to_vec(),
+                }
+            } else {
+                Vec::new()
+            };
+            output(0, bytes)
+        }
+        fn run_with_input(&mut self, args: &[String], input: Vec<u8>) -> Result<CommandOutput, ()> {
+            assert!(input.is_empty());
+            self.run(args)
+        }
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let provider = DockerFoundationProvider::with_runner(
+        target,
+        Box::new(Inventory {
+            calls: calls.clone(),
+            fail_at,
+            present_at,
+        }),
+    );
+    (provider, calls)
+}
+
 fn discovery_answers(product: DockerProduct, architecture: &str) -> Vec<Result<CommandOutput, ()>> {
     let name = match product {
         DockerProduct::DockerDesktop => "Docker Desktop",

@@ -12,6 +12,11 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_cancellation_retains_workspace_after_service_failure
+  - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_native_launch_consumes_retained_inputs_without_hub
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i05_cancellation_inspects_partial_resources_and_input_probes_without_effects
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::stalled_runtime_cancellation_fences_effects_and_acknowledges_before_inspection
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_public_cancellation_before_effect_replays_without_launching
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_cancellation_preserves_identity_and_requires_resource_observation
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_pre_effect_cancellation_is_atomic_scoped_and_releases_quota
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_interrupted_app_server_start_inspects_before_settlement_or_new_effects
@@ -56,6 +61,16 @@ automated_by:
 ---
 
 # Integration and recovery tests
+
+Cancellation is now exercised through the real public/private sockets and the
+Controller worker. A held provider operation acknowledges cancellation within
+two seconds, records its already-admitted result and rejects the next effect.
+Reopening preserves the pending inspection. Read-only provider fixtures cover
+every absence query failing or finding a partial resource, including input
+probes. A real Docker service failure (a disposable image with non-executable
+Codex) retains the running workspace and its edited canary through cancellation,
+Controller restart and replay. Retry and the remaining effect boundaries are
+still unverified; these results do not close the whole I05 case.
 
 The runtime preparation fixture publishes native-captured files and engine live
 bindings, removes the copied source, reopens the Controller, and builds the

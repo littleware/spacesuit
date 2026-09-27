@@ -225,6 +225,46 @@ fn observe_runtime(
     })).unwrap()
 }
 
+fn cancel_runtime(
+    receipt: &spacesuit_core::runtime_control::RuntimeLaunchReceipt,
+) -> RuntimeControllerRemoteRequest {
+    serde_json::from_value(serde_json::json!({
+        "contractVersion":"5.0.0", "operation":"cancel-runtime-environment", "runtimeId":receipt.runtime_id,
+        "projectId":receipt.project_id, "operationId":receipt.operation_id,"idempotencyKey":"cancel"
+    })).unwrap()
+}
+
+#[test]
+fn runtime_public_cancellation_before_effect_replays_without_launching() {
+    use spacesuit_core::runtime_control::{RuntimeControllerRemoteReceipt, RuntimeLaunchStage};
+    let directory = Directory::new();
+    let (mut owner, connections, requests) = fixture(&directory);
+    let create = admit_runtime(&mut owner);
+    let admitted = owner
+        .service
+        .admit_runtime_launch(create.clone(), 101)
+        .unwrap();
+    let cancellation = cancel_runtime(&admitted);
+    let RuntimeControllerControlResponse::Runtime { receipt } =
+        runtime_exchange(&mut owner, &connections, &requests, cancellation.clone())
+    else {
+        panic!("cancel must return a receipt")
+    };
+    assert!(
+        matches!(receipt.as_ref(), RuntimeControllerRemoteReceipt::Launch(receipt) if receipt.cancellation_requested && receipt.stage == RuntimeLaunchStage::FailedNoEffect)
+    );
+    owner.advance_launch(102).unwrap();
+    assert!(owner.launch.is_none());
+    drop(owner);
+    let (mut owner, connections, requests) = fixture(&directory);
+    assert_eq!(
+        runtime_exchange(&mut owner, &connections, &requests, cancellation),
+        RuntimeControllerControlResponse::Runtime { receipt }
+    );
+    owner.advance_launch(103).unwrap();
+    assert!(owner.launch.is_none());
+}
+
 // C09/I03: private native admission is transported through the existing admin
 // socket and survives reopening; the public socket cannot admit or observe it.
 #[test]
@@ -295,6 +335,24 @@ fn native_runtime_admission_and_observation_are_private_and_durable() {
         DockerControllerAdminResponse::RuntimeLaunchFailed { .. }
     ));
     assert_eq!(std::fs::read(&state_path).unwrap(), before);
+    let cancellation = cancel_runtime(&admitted);
+    assert!(matches!(
+        runtime_exchange(&mut owner, &connections, &requests, cancellation.clone()),
+        RuntimeControllerControlResponse::Failed { .. }
+    ));
+    let wrong_envelope =
+        serde_json::json!({"kind":"runtime-launch-status", "request":cancellation});
+    assert!(matches!(
+        exchange(&mut owner, &connections, &requests, &wrong_envelope),
+        DockerControllerAdminResponse::RuntimeLaunchFailed { .. }
+    ));
+    assert_eq!(std::fs::read(&state_path).unwrap(), before);
+    let cancel = serde_json::json!({"kind":"cancel-runtime-launch", "request":cancellation});
+    assert!(
+        matches!(exchange(&mut owner, &connections, &requests, &cancel), DockerControllerAdminResponse::RuntimeLaunch { receipt } if receipt.cancellation_requested && receipt.stage == RuntimeLaunchStage::FailedNoEffect)
+    );
+    owner.advance_launch(107).unwrap();
+    assert!(owner.launch.is_none());
 }
 
 // TC-CON-HOST-CONTROL-003 C08/C09: the existing public frame admits a creation
@@ -416,13 +474,22 @@ fn runtime_worker_failure_is_durable_and_health_stays_responsive() {
 // and reopening preserves that uncertainty instead of claiming absence.
 #[test]
 fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
+    verify_stalled_runtime_effect(false);
+}
+
+#[test]
+fn stalled_runtime_cancellation_fences_effects_and_acknowledges_before_inspection() {
+    verify_stalled_runtime_effect(true);
+}
+
+fn verify_stalled_runtime_effect(cancel: bool) {
     use spacesuit_core::{
         backend::OperationJournal,
-        host_control::JournalEvent,
+        host_control::{JournalEvent, ProviderDisposition, TerminalDisposition},
         runtime_control::{RuntimeLaunchDisposition, RuntimeLaunchStage},
     };
     let directory = Directory::new();
-    let (mut owner, connections, requests) = fixture(&directory);
+    let (mut owner, mut connections, mut requests) = fixture(&directory);
     let request = admit_runtime(&mut owner);
     let (job, _) = owner
         .service
@@ -438,15 +505,44 @@ fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
         idempotency_key: job.effect_id("ensure-workspace-key").unwrap(),
         intent_digest: Digest::of_text("stalled-workspace"),
     };
+    let effect = job.effect_id("ensure-workspace").unwrap();
+    let next_effect = JournalEvent::Intent {
+        operation_id: job.effect_id("start-workspace").unwrap(),
+        idempotency_key: job.effect_id("start-workspace-key").unwrap(),
+        intent_digest: Digest::of_text("next-effect"),
+    };
     owner.launch = Some(ActiveLaunch {
         operation: job.receipt.operation_id.clone(),
         attempt: job.receipt.attempt,
+        cancellation_inspection: false,
         journal: events,
         checkpoints: received,
         worker: thread::spawn(move || {
             journal.append("2026-09-27T00:00:00Z", event).unwrap();
             entered.send(()).unwrap();
             held.recv_timeout(Duration::from_secs(2)).unwrap();
+            if cancel {
+                journal
+                    .append(
+                        "2026-09-27T00:00:00Z",
+                        JournalEvent::ProviderObserved {
+                            operation_id: effect.clone(),
+                            disposition: ProviderDisposition::Succeeded,
+                            receipt_digest: Some(Digest::of_text("observed")),
+                        },
+                    )
+                    .unwrap();
+                journal
+                    .append(
+                        "2026-09-27T00:00:00Z",
+                        JournalEvent::Terminal {
+                            operation_id: effect,
+                            disposition: TerminalDisposition::Succeeded,
+                        },
+                    )
+                    .unwrap();
+                assert!(journal.append("2026-09-27T00:00:00Z", next_effect).is_err());
+            }
             Err(RuntimeLaunchReason::Uncertain)
         }),
     });
@@ -490,11 +586,57 @@ fn stalled_runtime_effect_keeps_owner_responsive_and_preserves_uncertainty() {
             matches!(result.try_recv().unwrap(), AdminReply::Complete(response) if matches!(*response, DockerControllerAdminResponse::ProjectStatus(_)))
         );
     }
+    if cancel {
+        let started = Instant::now();
+        assert!(matches!(
+            runtime_exchange(
+                &mut owner,
+                &connections,
+                &requests,
+                cancel_runtime(&job.receipt)
+            ),
+            RuntimeControllerControlResponse::Runtime { .. }
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(
+            !owner.launch.as_ref().unwrap().worker.is_finished(),
+            "acknowledged while provider is still stalled"
+        );
+    }
     release.send(()).unwrap();
     while owner.launch.is_some() {
         assert!(Instant::now() < deadline, "worker outcome was not settled");
         owner.advance_launch(104).unwrap();
         thread::yield_now();
+    }
+    if cancel {
+        drop(owner);
+        (owner, connections, requests) = fixture(&directory);
+        let (cancelled, _) = owner
+            .service
+            .next_runtime_launch_execution(105)
+            .unwrap()
+            .unwrap();
+        assert!(cancelled.receipt.cancellation_requested);
+        let (_, journal) = mpsc::sync_channel(1);
+        let (_, checkpoints) = mpsc::sync_channel(1);
+        owner.launch = Some(ActiveLaunch {
+            operation: cancelled.receipt.operation_id,
+            attempt: cancelled.receipt.attempt,
+            journal,
+            checkpoints,
+            cancellation_inspection: true,
+            worker: thread::spawn(|| {
+                Ok(LaunchOutcome::Cancelled(
+                    RuntimeLaunchDisposition::Uncertain,
+                ))
+            }),
+        });
+        while owner.launch.is_some() {
+            assert!(Instant::now() < deadline);
+            owner.advance_launch(106).unwrap();
+            thread::yield_now();
+        }
     }
     let receipt = owner
         .service

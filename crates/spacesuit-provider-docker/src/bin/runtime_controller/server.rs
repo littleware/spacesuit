@@ -14,7 +14,7 @@ use std::{
 
 use spacesuit_core::runtime_control::{
     FreshWaitLease, RuntimeControllerCapabilitySnapshot, RuntimeControllerOutcome,
-    RuntimeLaunchReason,
+    RuntimeLaunchDisposition, RuntimeLaunchReason,
 };
 use spacesuit_provider_docker::{
     DockerFoundationProvider, DockerRuntimeLaunchCheckpoint, RuntimeExecutionJournal,
@@ -108,7 +108,13 @@ struct ActiveLaunch {
     attempt: u8,
     journal: Receiver<RuntimeJournalAppend>,
     checkpoints: Receiver<LaunchCheckpointCommit>,
-    worker: thread::JoinHandle<Result<DockerRuntimeLaunchCheckpoint, RuntimeLaunchReason>>,
+    cancellation_inspection: bool,
+    worker: thread::JoinHandle<Result<LaunchOutcome, RuntimeLaunchReason>>,
+}
+
+enum LaunchOutcome {
+    Ready(Box<DockerRuntimeLaunchCheckpoint>),
+    Cancelled(RuntimeLaunchDisposition),
 }
 
 impl Owner {
@@ -139,22 +145,47 @@ impl Owner {
             let result = active
                 .worker
                 .join()
-                .unwrap_or(Err(RuntimeLaunchReason::Uncertain))
-                .and_then(|checkpoint| {
-                    self.service
-                        .commit_runtime_launch_checkpoint(checkpoint, now_ms)
-                })
-                .and_then(|_| {
-                    self.service
-                        .complete_runtime_launch(&active.operation, active.attempt, now_ms)
-                });
-            if let Err(reason) = result {
+                .unwrap_or(Err(RuntimeLaunchReason::Uncertain));
+            if active.cancellation_inspection {
+                let observed = match result {
+                    Ok(LaunchOutcome::Cancelled(observed)) => observed,
+                    _ => RuntimeLaunchDisposition::Uncertain,
+                };
                 self.service
-                    .fail_runtime_launch(&active.operation, active.attempt, reason)
+                    .settle_runtime_launch_cancellation(&active.operation, active.attempt, observed)
                     .map_err(|_| {
-                        io::Error::other("runtime launch outcome could not be persisted")
+                        io::Error::other("runtime cancellation observation could not be persisted")
                     })?;
+            } else if !self
+                .service
+                .runtime_launch_cancellation_requested(&active.operation, active.attempt)
+                .map_err(|_| io::Error::other("runtime cancellation state could not be read"))?
+            {
+                let result = result
+                    .and_then(|outcome| {
+                        let LaunchOutcome::Ready(checkpoint) = outcome else {
+                            return Err(RuntimeLaunchReason::OperationConflict);
+                        };
+                        self.service
+                            .commit_runtime_launch_checkpoint(*checkpoint, now_ms)
+                    })
+                    .and_then(|_| {
+                        self.service.complete_runtime_launch(
+                            &active.operation,
+                            active.attempt,
+                            now_ms,
+                        )
+                    });
+                if let Err(reason) = result {
+                    self.service
+                        .fail_runtime_launch(&active.operation, active.attempt, reason)
+                        .map_err(|_| {
+                            io::Error::other("runtime launch outcome could not be persisted")
+                        })?;
+                }
             }
+            // A cancelled launch worker is now joined. Its next queue selection
+            // performs read-only inspection; its result cannot become Ready.
             self.publish()?;
             return Ok(());
         }
@@ -168,6 +199,7 @@ impl Owner {
         };
         let operation = execution.receipt.operation_id.clone();
         let attempt = execution.receipt.attempt;
+        let cancellation_inspection = execution.receipt.cancellation_requested;
         let target = self.service.runtime_target().clone();
         let (mut journal, events) =
             RuntimeExecutionJournal::from_records(execution.journal.clone());
@@ -176,6 +208,11 @@ impl Owner {
             .name("controller-lifecycle".into())
             .spawn(move || {
                 let mut provider = DockerFoundationProvider::new_for_mounted_engine(target);
+                if cancellation_inspection {
+                    return Ok(LaunchOutcome::Cancelled(
+                        provider.observe_runtime_launch_cancellation(&execution, retained.as_ref()),
+                    ));
+                }
                 let mut clock = jiff::Timestamp::now;
                 let (prepared, checkpoint) = provider.realize_runtime_workspace(
                     &execution,
@@ -192,17 +229,20 @@ impl Owner {
                     },
                     &mut clock,
                 )?;
-                provider.realize_runtime_services(
-                    &execution,
-                    prepared,
-                    &checkpoint,
-                    &mut journal,
-                    &mut clock,
-                )
+                provider
+                    .realize_runtime_services(
+                        &execution,
+                        prepared,
+                        &checkpoint,
+                        &mut journal,
+                        &mut clock,
+                    )
+                    .map(|checkpoint| LaunchOutcome::Ready(Box::new(checkpoint)))
             })?;
         self.launch = Some(ActiveLaunch {
             operation,
             attempt,
+            cancellation_inspection,
             journal: events,
             checkpoints: received,
             worker,
