@@ -187,6 +187,27 @@ pub(super) struct RuntimeLaunchRecord {
 }
 
 impl RuntimeController {
+    /// Select immutable execution input authority without reading payload files.
+    /// The durable launch reservation retains this exact publication while the
+    /// executor is active; this handle cannot mutate Controller state.
+    pub fn runtime_launch_input_reader(
+        &self,
+        operation: &Id,
+    ) -> Result<super::PreparedProjectInputReader, RuntimeLaunchReason> {
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| record.reserves())
+            .ok_or(RuntimeLaunchReason::OwnershipMismatch)?;
+        self.committed_input_reader(
+            &record.request.runtime_id,
+            &record.request.project_id,
+            &record.publication_id,
+        )
+        .map_err(|_| RuntimeLaunchReason::InputUnavailable)
+    }
+
     /// Reserve before any engine work. This does not assert image/input/session
     /// readiness; the executor must prove those against the selected publication.
     pub fn admit_runtime_launch(

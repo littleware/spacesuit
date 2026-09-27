@@ -12,6 +12,10 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i03_owner_acknowledgement_orders_effects_and_retains_uncertainty
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i03_missing_owner_acknowledgement_is_bounded_and_stops_execution
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i04_owner_can_cancel_the_next_effect_while_provider_is_stalled
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_executor_reads_exact_applied_inputs_without_holding_the_owner
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_private_publication_survives_restart_and_unregisters_exact_inputs
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_engine_inputs_preserve_sources_and_report_missing_inputs
   - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i11_failed_input_probe_cleans_its_exact_id_and_preserves_foreign_resources
@@ -43,6 +47,16 @@ checks shared startup, two authenticated connections and the same live process
 after journal reopening. They do not establish live
 Controller launch, process interruption or complete integration acceptance;
 this artifact stays draft.
+
+The shared workspace phase also runs on a separate thread with bounded journal
+requests to its owner. Faults before/after each acknowledgement prove that
+effects wait for durable intent, lost replies stop execution, and journal loss
+after provider entry stays uncertain. A stalled-provider fixture lets the owner
+reject the next intent while preserving the first effect's result. A separate
+input-reader fixture retains its original publication across replacement and
+rechecks payload integrity without borrowing mutable Controller state. These
+cover the execution boundary only; full Controller status/cancel, process-kill
+recovery, resource checkpoints and migration remain unverified.
 
 The I16 private unregister fixtures check three input publication/removal cycles,
 immutable replay after re-registration, failure before intent persistence,

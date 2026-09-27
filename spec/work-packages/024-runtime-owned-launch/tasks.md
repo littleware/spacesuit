@@ -159,6 +159,15 @@ native creation/restart count those reservations too. Admission reads only the
 bounded definition, leaving payload verification to execution. The shared SSH
 key parser moved to core without changing native normalization behavior.
 
+Shared provider effects now accept either the native journal or a bounded
+executor channel. Only the owner writes the journal; each intent must receive
+durable acknowledgement before its provider call. Lost acknowledgements stop
+execution, and loss after provider entry remains uncertain. The same shared
+workspace effect tests exercise both placements. A metadata-only input reader
+selects the exact retained publication for execution without moving Controller
+state; payload integrity is checked on the reading thread. These are execution
+seams, not a running Controller executor or public lifecycle dispatch.
+
 This is admission only: no public runtime-launch dispatch, executor, checkpoints,
 retry/cancel execution, provider launch or removal has been wired yet. The new
 records currently accept only the admitted stage. These remaining steps must

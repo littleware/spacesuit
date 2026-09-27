@@ -17027,7 +17027,7 @@ mod tests {
             "durability": "durable", "pushPolicy": "disabled-until-user-configures"
         }))
         .unwrap();
-        for (running, failure, may_have_mutated, foreign, restricted) in [
+        for (delegated, (running, failure, may_have_mutated, foreign, restricted)) in [
             (false, None, false, false, false),
             (true, None, false, false, false),
             (false, Some(1), false, false, false),
@@ -17036,7 +17036,10 @@ mod tests {
             (false, Some(2), true, false, false),
             (false, None, false, true, false),
             (false, None, false, false, true),
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|case| [false, true].map(move |delegated| (delegated, case)))
+        {
             let mut resources = recorded_resources().0;
             resources.running = running;
             if foreign {
@@ -17063,14 +17066,41 @@ mod tests {
             std::fs::create_dir(&directory).unwrap();
             let journal_path = directory.join("journal.jsonl");
             let mut journal = Journal::open(&journal_path).unwrap();
-            let result = crate::ensure_started_workspace(
-                &mut provider,
-                &mut journal,
-                request.clone(),
-                Digest::of_text("prepared-definition"),
-                &mut |kind, _| Id::new(format!("fixed-{kind}")),
-                &mut || "2026-09-26T00:01:00Z".to_owned(),
-            );
+            let result = if delegated {
+                let (mut remote_journal, commits) =
+                    crate::RuntimeExecutionJournal::channel(&journal);
+                let prepared_request = request.clone();
+                let executor = std::thread::spawn(move || {
+                    let result = crate::ensure_started_workspace(
+                        &mut provider,
+                        &mut remote_journal,
+                        prepared_request,
+                        Digest::of_text("prepared-definition"),
+                        &mut |kind, _| Id::new(format!("fixed-{kind}")),
+                        &mut || "2026-09-26T00:01:00Z".to_owned(),
+                    );
+                    (provider, result)
+                });
+                loop {
+                    match commits.recv_timeout(std::time::Duration::from_secs(2)) {
+                        Ok(commit) => commit.commit(&mut journal).unwrap(),
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(error) => panic!("shared lifecycle stopped making progress: {error}"),
+                    }
+                }
+                let (returned_provider, result) = executor.join().unwrap();
+                provider = returned_provider;
+                result
+            } else {
+                crate::ensure_started_workspace(
+                    &mut provider,
+                    &mut journal,
+                    request.clone(),
+                    Digest::of_text("prepared-definition"),
+                    &mut |kind, _| Id::new(format!("fixed-{kind}")),
+                    &mut || "2026-09-26T00:01:00Z".to_owned(),
+                )
+            };
             let expected_calls = if restricted {
                 0
             } else if running || foreign || failure == Some(1) {

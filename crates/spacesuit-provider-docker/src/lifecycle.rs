@@ -5,13 +5,11 @@ use std::collections::BTreeSet;
 
 use spacesuit_core::{
     backend::{
-        Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus,
-        invoke_recorded_operation,
+        OperationJournal, Provider, ProviderFailure, ProviderRequest, ProviderResponse,
+        ProviderStatus, invoke_recorded_operation,
     },
     configuration::Digest,
-    host_control::{
-        HostControlError, Id, Journal, JournalEvent, ProviderDisposition, TerminalDisposition,
-    },
+    host_control::{HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition},
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
@@ -67,7 +65,7 @@ pub struct DockerLaunchWorkspace {
 #[allow(clippy::too_many_arguments)]
 pub fn realize_launch_workspace<E: From<HostControlError>>(
     provider: &mut DockerFoundationProvider,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     compute: DockerLaunchCompute,
     prior: Option<&DockerLaunchHistory>,
     content: DockerLaunchContent,
@@ -120,7 +118,7 @@ pub fn realize_launch_workspace<E: From<HostControlError>>(
 #[allow(clippy::too_many_arguments)]
 pub fn reconcile_launch_content<E: From<HostControlError>>(
     provider: &mut DockerFoundationProvider,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     resources: &DockerResourceSet,
     prior: Option<&DockerLaunchHistory>,
     content: DockerLaunchContent,
@@ -208,7 +206,7 @@ impl DockerFoundationProvider {
 
 pub fn inspect_codex_for_launch(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     resources: &DockerResourceSet,
     operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
     clock: &mut impl FnMut() -> String,
@@ -259,7 +257,7 @@ pub fn reuse_or_start_app_server<T, E: From<HostControlError>>(
 
 pub fn inspect_app_server_for_launch(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     resources: &DockerResourceSet,
     runtime_digest: &Digest,
     recorded_generation: Option<u64>,
@@ -311,7 +309,7 @@ pub fn inspect_app_server_for_launch(
 
 pub fn start_app_server_for_launch(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     resources: &DockerResourceSet,
     runtime_digest: &Digest,
     generation: u64,
@@ -355,7 +353,7 @@ pub fn start_app_server_for_launch(
 /// Input capture/builds, lifecycle ownership and client setup belong to the caller.
 pub fn ensure_started_workspace(
     provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     request: EnsureWorkspaceRequest,
     intent_digest: Digest,
     operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
@@ -455,7 +453,7 @@ pub fn app_server_start_intent(
 }
 
 pub fn app_server_generation_candidates(
-    journal: &Journal,
+    journal: &impl OperationJournal,
     environment_id: &Id,
     runtime_digest: &Digest,
     recorded_generation: Option<u64>,
@@ -711,7 +709,7 @@ impl DockerCleanupOperation {
             Request = DockerFoundationRequest,
             Response = DockerFoundationResponse,
         >,
-        journal: &mut Journal,
+        journal: &mut impl OperationJournal,
         operation_id: Id,
         clock: &mut impl FnMut() -> String,
     ) -> Result<(EnvironmentStateRecord, DockerCleanupReceipt), HostControlError> {

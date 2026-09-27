@@ -161,6 +161,72 @@ fn c08_runtime_admission_is_idempotent_durable_and_pins_its_applied_inputs() {
     assert!(validator.is_valid(&serde_json::to_value(observed).unwrap()));
 }
 
+// TC-CON-HOST-CONTROL-003 C03/C08; TC-INT-HOST-CONTROL-001 I03/I04:
+// slow input reads use retained authority, never the Controller's mutable store.
+#[test]
+fn c08_executor_reads_exact_applied_inputs_without_holding_the_owner() {
+    use std::{sync::mpsc, thread, time::Duration};
+    let fixture = Fixture::new();
+    let mut controller = fixture.open();
+    let mut definition = prepared_definition("project");
+    let (publication, commit) = stage_definition(&mut controller, &definition, "old", None, b"old");
+    controller.commit_project_publication(&commit).unwrap();
+    let receipt = controller
+        .admit_runtime_launch(runtime_create("create", 1), 1_000)
+        .unwrap();
+    let reader = controller
+        .runtime_launch_input_reader(&receipt.operation_id)
+        .unwrap();
+    assert_eq!(
+        format!("{reader:?}"),
+        "PreparedProjectInputReader([PRIVATE])"
+    );
+    assert!(matches!(
+        controller.runtime_launch_input_reader(&id("unowned")),
+        Err(RuntimeLaunchReason::OwnershipMismatch)
+    ));
+    let expected = definition.image_identity.clone();
+    let (release, ready) = mpsc::sync_channel(1);
+    let executor = thread::spawn(move || {
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(reader.load_definition().unwrap().image_identity, expected);
+        reader
+    });
+    // Publication and status remain independently usable while the input job
+    // waits; the old definition stays pinned by its durable operation reference.
+    definition.image_identity = Digest::of_text("replacement-image");
+    let (_, replacement) = stage_definition(&mut controller, &definition, "new", Some(1), b"new");
+    controller.commit_project_publication(&replacement).unwrap();
+    assert_eq!(
+        controller
+            .runtime_launch_status(
+                &id("runtime"),
+                &id("project"),
+                &receipt.operation_id,
+                id("observe")
+            )
+            .unwrap()
+            .definition_revision,
+        1
+    );
+    release.send(()).unwrap();
+    let reader = executor.join().unwrap();
+    let state = fixture.state();
+    let payload = fixture.object(&publication, "input", "object");
+    // An executor rechecks the original payload, even after it loaded it once.
+    // Obtaining its metadata-only handle does not hash the payload on the owner.
+    fs::write(&payload, b"bad").unwrap();
+    assert!(
+        controller
+            .runtime_launch_input_reader(&receipt.operation_id)
+            .is_ok()
+    );
+    assert!(reader.load_definition().is_err());
+    assert_eq!(fixture.state(), state);
+    fs::write(payload, b"old").unwrap();
+    assert!(reader.load_definition().is_ok());
+}
+
 // TC-CON-HOST-CONTROL-003 C08/C09: invalid authority has no reservation/effect.
 #[test]
 fn c09_runtime_creation_rejects_crossed_invalid_and_conflicting_requests() {

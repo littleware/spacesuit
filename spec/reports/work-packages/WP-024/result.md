@@ -29,6 +29,56 @@ registration has been changed by this implementation work.
 
 ## Implementation verification
 
+T004 execution boundary, tested as amendments to `959f619`: shared lifecycle
+functions now accept a narrow journal interface. Native execution still uses
+the same file journal; the execution thread has metadata and a one-message
+owner channel, with no store or journal write handle. Each recorded effect
+waits for durable owner acknowledgement. The acknowledgement wait is bounded
+at 30 seconds. A lost/rejected reply stops that execution rather than allowing
+another effect from stale state. Terminal-journal failure after provider entry
+now returns partial/uncertain instead of disguising it as a pre-effect failure.
+
+The existing shared workspace test exercises direct and delegated journaling
+for creation/start, reuse, provider failure, uncertain outcomes and foreign
+responses. Three additional tests lose acknowledgements before/after each
+journal write, expire a reply, and stall a provider while the owner rejects the
+next intent but retains the first result. The input reader now carries only
+the exact retained publication metadata and protected input location. Its
+existing validation/restoration code is reused on the reading thread. A new
+test changes the latest publication while that thread waits, verifies its
+original applied definition, and rejects subsequently corrupted input bytes
+without changing Controller state. This adds no process, store or dependency.
+
+- `cargo test --locked -p spacesuit-core --lib --test runtime_launch_contract --quiet`:
+  289 library tests passed (4.05 s); 39 contract tests passed (2.84 s).
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 205 passed,
+  one existing live fixture ignored (5.45 s), including all three new execution
+  boundary tests and both shared-workspace placements.
+- `cargo clippy --locked -p spacesuit-core -p spacesuit-provider-docker
+  -p spacesuit-cli --all-targets --all-features -- -D warnings`: passed (40.14 s).
+  Formatting and diff checks passed.
+- `cargo test --locked -p spacesuit-cli --all-targets --quiet`: 165 command
+  tests passed, four existing live fixtures ignored (43.31 s); eight setup tests
+  passed (0.31 s).
+- Local Linux cached Rust builder: all 39 runtime contract tests passed (4.57 s),
+  provider library 207 passed with one existing fixture ignored (6.93 s), and
+  `spacesuit-runtime-controller` built. The builder used two CPUs/two jobs and
+  4 GiB memory, no engine socket, and `--rm`. No image was pulled or published.
+- Focused schema/traces/interfaces/code-linkage/tasks/front-door checks passed.
+  The first schema run found mixed list indentation in the new testcase link;
+  correcting that authored YAML resolved it without changing validator policy.
+
+Test-created journal files/publication directories and the labelled builder
+were removed; ordinary build caches remain. No real credentials, Desktop/Hub
+registration, paid Actions job or model call was involved.
+
+This does not yet wire the production executor/server or complete T004. Public
+dispatch, resource/service checkpoints, cancellation/deadline transitions,
+provider materialization/session startup, recovery and exact removal remain.
+In particular, the stalled-provider test proves the owner/executor boundary,
+not the unfinished public status/cancel endpoints. C08/I02-I05 remain unverified
+for their remaining assertions. No installed runtime or user workload changed.
+
 T004 durable admission, tested as amendments to `fcc01df`: the new core launch
 module implements the accepted v5 creation/receipt shapes and durable admission,
 using the existing protected Controller state. One state replacement reserves
@@ -768,9 +818,9 @@ does not complete a case that also depends on runtime execution or migration.
 | C11 | unverified | Healthy connection independent of lifecycle state |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | unverified | Runtime-owned launch without native inputs/process |
-| I02 | unverified | Shared lifecycle equivalence |
-| I03 | unverified | Creation interruption and exact reconciliation |
-| I04 | unverified | Status/cancel responsiveness during effects |
+| I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
+| I03 | unverified | Journal acknowledgement faults preserve effect ordering/uncertainty; live creation interruption and reconciliation remain |
+| I04 | unverified | Owner can reject next intent during a stalled effect; public status/cancel responsiveness remains |
 | I05 | unverified | Retry and cancellation with retained identity |
 | I06 | unverified | Independent environments and explicit auth sharing |
 | I07 | unverified | Exact retained stop/start |

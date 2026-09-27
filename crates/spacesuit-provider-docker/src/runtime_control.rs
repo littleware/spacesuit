@@ -3,13 +3,21 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, SyncSender},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
-    backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
+    backend::{
+        OperationJournal, Provider, ProviderFailure, ProviderRequest, ProviderResponse,
+        ProviderStatus,
+    },
     configuration::Digest,
-    host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
+    host_control::{
+        HostControlError, Id, Journal, JournalEvent, JournalRecord, require_exact_ownership,
+        require_same_ownership_lineage,
+    },
     network_control::PrivateControlIngress,
     runtime_control::{
         AbortPublicationRequest, BeginPublicationRequest, CommitPublicationRequest, DeleteClaim,
@@ -41,6 +49,327 @@ const MAX_REALIZATIONS: usize = MAX_ENVIRONMENTS;
 // Reserved at both public entry points. The journal preserves this identity
 // even if the Controller dies before the backend writes its pending record.
 const SERVICE_RECOVERY_PREFIX: &str = "service-recovery-";
+
+/// The lifecycle executor has journal metadata and a bounded owner channel,
+/// never a journal file or mutable store. One append may be outstanding.
+pub struct RuntimeExecutionJournal {
+    records: Vec<JournalRecord>,
+    requests: SyncSender<RuntimeJournalAppend>,
+    failed: Option<HostControlError>,
+    acknowledgement_timeout: Duration,
+}
+
+/// A metadata-only checkpoint. The owner checks operation scope, cancellation
+/// and deadline before accepting a new intent; observations must still be saved
+/// after an effect. Dropping or rejecting it does not authorize the next effect.
+pub struct RuntimeJournalAppend {
+    timestamp: String,
+    event: JournalEvent,
+    reply: SyncSender<Result<JournalRecord, HostControlError>>,
+}
+
+impl RuntimeExecutionJournal {
+    #[must_use]
+    pub fn channel(journal: &Journal) -> (Self, Receiver<RuntimeJournalAppend>) {
+        let (requests, receiver) = mpsc::sync_channel(1);
+        (
+            Self {
+                records: journal.records().to_vec(),
+                requests,
+                failed: None,
+                acknowledgement_timeout: Duration::from_secs(30),
+            },
+            receiver,
+        )
+    }
+}
+
+impl OperationJournal for RuntimeExecutionJournal {
+    fn records(&self) -> &[JournalRecord] {
+        &self.records
+    }
+
+    fn append(&mut self, timestamp: &str, event: JournalEvent) -> Result<(), HostControlError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        let (reply, acknowledgement) = mpsc::sync_channel(1);
+        let result = self
+            .requests
+            .try_send(RuntimeJournalAppend {
+                timestamp: timestamp.to_owned(),
+                event,
+                reply,
+            })
+            .map_err(|_| HostControlError::backend_failure(false))
+            .and_then(|()| {
+                acknowledgement
+                    .recv_timeout(self.acknowledgement_timeout)
+                    .map_err(|_| HostControlError::backend_failure(false))?
+            });
+        match result {
+            Ok(record) => {
+                self.records.push(record);
+                Ok(())
+            }
+            Err(error) => {
+                // A lost owner acknowledgement requires reopening, not another
+                // effect using a stale view of what the owner may have saved.
+                self.failed = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+}
+
+impl RuntimeJournalAppend {
+    #[must_use]
+    pub fn event(&self) -> &JournalEvent {
+        &self.event
+    }
+
+    pub fn commit(self, journal: &mut Journal) -> Result<(), HostControlError> {
+        let result = journal.append(self.timestamp, self.event).cloned();
+        let _ = self.reply.send(result.clone());
+        result.map(|_| ())
+    }
+
+    pub fn reject(self, error: HostControlError) {
+        let _ = self.reply.send(Err(error));
+    }
+}
+
+#[cfg(test)]
+mod execution_tests {
+    use super::*;
+    use spacesuit_core::{backend::invoke_recorded_operation, host_control::HostControlErrorCode};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        thread,
+    };
+
+    struct JournalFile(PathBuf);
+
+    impl JournalFile {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "spacesuit-wp024-journal-{}-{}.jsonl",
+                std::process::id(),
+                jiff::Timestamp::now().as_nanosecond()
+            ));
+            File::create_new(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for JournalFile {
+        fn drop(&mut self) {
+            fs::remove_file(&self.0).unwrap();
+        }
+    }
+
+    struct Effect {
+        journal: PathBuf,
+        calls: Arc<AtomicUsize>,
+        stall: Option<(SyncSender<()>, Receiver<()>)>,
+    }
+
+    impl Provider for Effect {
+        type Request = ();
+        type Response = ();
+
+        fn invoke(
+            &mut self,
+            request: ProviderRequest<()>,
+        ) -> Result<ProviderResponse<()>, ProviderFailure> {
+            let journal = Journal::open(&self.journal).unwrap();
+            assert!(matches!(&journal.records().last().unwrap().event,
+                JournalEvent::Intent { operation_id, .. } if operation_id == &request.operation_id));
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some((entered, release)) = self.stall.take() {
+                entered.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            Ok(ProviderResponse {
+                operation_id: request.operation_id,
+                idempotency_key: request.idempotency_key,
+                status: ProviderStatus::Succeeded,
+                receipt_digest: Some(Digest::of_text("effect")),
+                payload: (),
+            })
+        }
+    }
+
+    fn request(kind: &str) -> ProviderRequest<()> {
+        ProviderRequest {
+            operation_id: Id::new(kind).unwrap(),
+            idempotency_key: Id::new(format!("{kind}-key")).unwrap(),
+            intent_digest: Digest::of_text(kind),
+            payload: (),
+        }
+    }
+
+    fn clock() -> String {
+        "2026-09-27T01:00:00Z".to_owned()
+    }
+
+    // TC-INT-HOST-CONTROL-001 I03: losing any owner acknowledgement stops the
+    // executor. Once a provider call began, journal failure remains uncertain.
+    #[test]
+    fn i03_owner_acknowledgement_orders_effects_and_retains_uncertainty() {
+        for lost in 0..3 {
+            for commit_before_loss in [false, true] {
+                let file = JournalFile::new();
+                let mut journal = Journal::open(&file.0).unwrap();
+                let (mut remote, requests) = RuntimeExecutionJournal::channel(&journal);
+                let calls = Arc::new(AtomicUsize::new(0));
+                let mut provider = Effect {
+                    journal: file.0.clone(),
+                    calls: Arc::clone(&calls),
+                    stall: None,
+                };
+                let executor = thread::spawn(move || {
+                    invoke_recorded_operation(
+                        &mut provider,
+                        &mut remote,
+                        request("create"),
+                        &mut clock,
+                    )
+                    .err()
+                    .unwrap()
+                });
+                for index in 0..=lost {
+                    let checkpoint = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+                    assert_eq!(calls.load(Ordering::SeqCst), usize::from(index > 0));
+                    if index == lost {
+                        if commit_before_loss {
+                            journal
+                                .append(checkpoint.timestamp.clone(), checkpoint.event.clone())
+                                .unwrap();
+                        }
+                        drop(checkpoint);
+                    } else {
+                        checkpoint.commit(&mut journal).unwrap();
+                    }
+                }
+                let error = executor.join().unwrap();
+                assert_eq!(
+                    error.code,
+                    if lost == 0 {
+                        HostControlErrorCode::BackendFailure
+                    } else {
+                        HostControlErrorCode::PartialState
+                    }
+                );
+                assert_eq!(calls.load(Ordering::SeqCst), usize::from(lost > 0));
+                assert!(matches!(
+                    requests.try_recv(),
+                    Err(mpsc::TryRecvError::Disconnected)
+                ));
+                let reopened = Journal::open(&file.0).unwrap();
+                assert_eq!(reopened.records(), journal.records());
+                assert_eq!(
+                    reopened.records().len(),
+                    lost + usize::from(commit_before_loss)
+                );
+            }
+        }
+    }
+
+    // TC-INT-HOST-CONTROL-001 I04/I05: the owner remains free during a slow
+    // effect and can reject the next intent without losing the first result.
+    // Public status/cancel endpoints still require server integration evidence.
+    #[test]
+    fn i04_owner_can_cancel_the_next_effect_while_provider_is_stalled() {
+        let file = JournalFile::new();
+        let mut journal = Journal::open(&file.0).unwrap();
+        let (mut remote, requests) = RuntimeExecutionJournal::channel(&journal);
+        let (entered, in_effect) = mpsc::sync_channel(1);
+        let (release, stalled) = mpsc::sync_channel(1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut provider = Effect {
+            journal: file.0.clone(),
+            calls: Arc::clone(&calls),
+            stall: Some((entered, stalled)),
+        };
+        let executor = thread::spawn(move || {
+            invoke_recorded_operation(&mut provider, &mut remote, request("create"), &mut clock)
+                .unwrap();
+            invoke_recorded_operation(&mut provider, &mut remote, request("start"), &mut clock)
+                .err()
+                .unwrap()
+        });
+        requests
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .commit(&mut journal)
+            .unwrap();
+        in_effect.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(journal.records().len(), 1);
+        assert!(!executor.is_finished());
+        let cancel = HostControlError::invalid("operation cancelled");
+        // Owner-side work runs while the provider is still waiting, without a
+        // whole-launch mutex. Observations are accepted after cancellation.
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        release.send(()).unwrap();
+        for _ in 0..2 {
+            requests
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .commit(&mut journal)
+                .unwrap();
+        }
+        let next = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            matches!(next.event(), JournalEvent::Intent { operation_id, .. } if operation_id.as_str() == "start")
+        );
+        next.reject(cancel.clone());
+        assert_eq!(executor.join().unwrap(), cancel);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(journal.records().len(), 3);
+        assert_eq!(Journal::open(&file.0).unwrap().records(), journal.records());
+    }
+
+    // TC-INT-HOST-CONTROL-001 I03/I04: an owner that stops replying cannot leave
+    // a worker waiting forever, or release a provider call after timeout.
+    #[test]
+    fn i03_missing_owner_acknowledgement_is_bounded_and_stops_execution() {
+        let file = JournalFile::new();
+        let mut journal = Journal::open(&file.0).unwrap();
+        let (mut remote, requests) = RuntimeExecutionJournal::channel(&journal);
+        remote.acknowledgement_timeout = Duration::from_millis(25);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut provider = Effect {
+            journal: file.0.clone(),
+            calls: Arc::clone(&calls),
+            stall: None,
+        };
+        let executor = thread::spawn(move || {
+            invoke_recorded_operation(&mut provider, &mut remote, request("create"), &mut clock)
+                .err()
+                .unwrap()
+        });
+        let intent = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            executor.join().unwrap().code,
+            HostControlErrorCode::BackendFailure
+        );
+        // Even a late durable intent cannot authorize an abandoned execution.
+        intent.commit(&mut journal).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(journal.records().len(), 1);
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+}
 
 /// Exact, non-secret identity of an already provisioned environment.
 /// The controller can start or stop that retained environment; this record is

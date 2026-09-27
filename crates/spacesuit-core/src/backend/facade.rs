@@ -1,22 +1,58 @@
 use crate::host_control::{
-    ErrorCategory, HostControlError, HostControlErrorCode, Journal, JournalEvent,
+    ErrorCategory, HostControlError, HostControlErrorCode, Journal, JournalEvent, JournalRecord,
     ProviderDisposition, TerminalDisposition,
 };
 
 use super::{Provider, ProviderRequest, ProviderResponse, ProviderStatus};
+
+/// Journal access used by shared lifecycle execution. Native calls write directly;
+/// the Controller executor asks its state owner to commit each append instead.
+/// An append must return only after durable acceptance, before the next effect.
+pub trait OperationJournal {
+    fn records(&self) -> &[JournalRecord];
+    fn append(&mut self, timestamp: &str, event: JournalEvent) -> Result<(), HostControlError>;
+}
+
+impl OperationJournal for Journal {
+    fn records(&self) -> &[JournalRecord] {
+        self.records()
+    }
+
+    fn append(&mut self, timestamp: &str, event: JournalEvent) -> Result<(), HostControlError> {
+        self.append(timestamp, event).map(|_| ())
+    }
+}
+
+impl<J: OperationJournal + ?Sized> OperationJournal for &mut J {
+    fn records(&self) -> &[JournalRecord] {
+        (**self).records()
+    }
+
+    fn append(&mut self, timestamp: &str, event: JournalEvent) -> Result<(), HostControlError> {
+        (**self).append(timestamp, event)
+    }
+}
 
 /// Execute one typed provider operation and durably record its terminal
 /// disposition. Identity, payload, journal and time come from the caller;
 /// this shared lifecycle step never selects a host path or allocates resources.
 pub fn invoke_recorded_operation<P: Provider>(
     provider: &mut P,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     request: ProviderRequest<P::Request>,
     clock: &mut impl FnMut() -> String,
 ) -> Result<ProviderResponse<P::Response>, HostControlError> {
     let operation_id = request.operation_id.clone();
     let timestamp = clock();
-    let result = invoke(provider, journal, &timestamp, &timestamp, request);
+    let mut entered_provider = false;
+    let result = invoke_inner(
+        provider,
+        journal,
+        &timestamp,
+        &timestamp,
+        request,
+        &mut entered_provider,
+    );
     let disposition = match &result {
         Ok(response) => match response.status {
             ProviderStatus::Succeeded => TerminalDisposition::Succeeded,
@@ -28,13 +64,21 @@ pub fn invoke_recorded_operation<P: Provider>(
         }
         Err(_) => TerminalDisposition::Failed,
     };
-    journal.append(
-        clock(),
+    if let Err(error) = journal.append(
+        &clock(),
         JournalEvent::Terminal {
             operation_id,
             disposition,
         },
-    )?;
+    ) {
+        // A failed acknowledgement after provider entry is never proof that
+        // nothing happened. Preserve the admission error when no call started.
+        return Err(if entered_provider {
+            HostControlError::partial_state()
+        } else {
+            result.err().unwrap_or(error)
+        });
+    }
     result
 }
 
@@ -42,10 +86,28 @@ pub fn invoke_recorded_operation<P: Provider>(
 /// the immutable operation and idempotency identities.
 pub fn invoke<P: Provider>(
     provider: &mut P,
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     intent_timestamp: &str,
     observed_timestamp: &str,
     request: ProviderRequest<P::Request>,
+) -> Result<ProviderResponse<P::Response>, HostControlError> {
+    invoke_inner(
+        provider,
+        journal,
+        intent_timestamp,
+        observed_timestamp,
+        request,
+        &mut false,
+    )
+}
+
+fn invoke_inner<P: Provider>(
+    provider: &mut P,
+    journal: &mut impl OperationJournal,
+    intent_timestamp: &str,
+    observed_timestamp: &str,
+    request: ProviderRequest<P::Request>,
+    entered_provider: &mut bool,
 ) -> Result<ProviderResponse<P::Response>, HostControlError> {
     reject_changed_intent(journal, &request)?;
     let operation_id = request.operation_id.clone();
@@ -59,6 +121,7 @@ pub fn invoke<P: Provider>(
         },
     )?;
 
+    *entered_provider = true;
     let response = match provider.invoke(request) {
         Ok(response) => response,
         Err(failure) => {
@@ -132,7 +195,7 @@ pub fn invoke<P: Provider>(
 }
 
 fn append_post_provider(
-    journal: &mut Journal,
+    journal: &mut impl OperationJournal,
     timestamp: &str,
     operation_id: crate::host_control::Id,
     disposition: ProviderDisposition,
@@ -159,7 +222,7 @@ fn append_post_provider(
 }
 
 fn reject_changed_intent<T>(
-    journal: &Journal,
+    journal: &impl OperationJournal,
     request: &ProviderRequest<T>,
 ) -> Result<(), HostControlError> {
     let mismatch = journal.records().iter().any(|record| {

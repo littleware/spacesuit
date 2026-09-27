@@ -35,12 +35,13 @@ pub use launch::{
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, AppliedDefinitionOwner,
     BeginPublicationOperation, BeginPublicationRequest, CommitPublicationOperation,
-    CommitPublicationRequest, ProjectCapability, ProjectCapabilityKind, ProjectExecution,
-    ProjectLaunchOperation, ProjectStatus, ProjectStatusKind, ProjectStatusOperation,
-    ProjectStatusRequest, ProjectUnavailableReason, ProjectUnregistrationKind,
-    ProjectUnregistrationReceipt, PublicationChunk, PublicationMode, PublicationObject,
-    PublicationObjectKind, PublicationOutcome, PublicationReceipt, PublicationReceiptKind,
-    UnregisterProjectOperation, UnregisterProjectRequest, WritePublicationOperation,
+    CommitPublicationRequest, PreparedProjectInputReader, ProjectCapability, ProjectCapabilityKind,
+    ProjectExecution, ProjectLaunchOperation, ProjectStatus, ProjectStatusKind,
+    ProjectStatusOperation, ProjectStatusRequest, ProjectUnavailableReason,
+    ProjectUnregistrationKind, ProjectUnregistrationReceipt, PublicationChunk, PublicationMode,
+    PublicationObject, PublicationObjectKind, PublicationOutcome, PublicationReceipt,
+    PublicationReceiptKind, UnregisterProjectOperation, UnregisterProjectRequest,
+    WritePublicationOperation,
 };
 pub use publisher::PreparedProjectPublication;
 pub use wire::{

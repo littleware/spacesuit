@@ -23,6 +23,137 @@ use super::{
     store::{DurableControllerState, ensure_directory, is_link_or_reparse, sync_directory},
 };
 
+/// Immutable authority to read one retained publication on the executor thread.
+/// It carries no Controller store or write handle. Its owner must retain the
+/// applied reference until execution ends; every object is rechecked when read.
+pub struct PreparedProjectInputReader {
+    root: PathBuf,
+    publication_id: Id,
+    definition_id: Id,
+    publication: BeginPublicationRequest,
+}
+
+impl std::fmt::Debug for PreparedProjectInputReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreparedProjectInputReader([PRIVATE])")
+    }
+}
+
+impl PreparedProjectInputReader {
+    pub fn load_definition(&self) -> Result<PreparedProjectDefinition, HostControlError> {
+        let publication = &self.publication;
+        let id = &self.publication_id;
+        let definition_id = &self.definition_id;
+        let directory = publication_directory(&self.root, id, false)?
+            .ok_or_else(|| invalid("prepared publication objects are unavailable"))?;
+        let mut definition = None;
+        for object in &publication.objects {
+            let mut file = completed_object(&directory, object)?;
+            verify_object(&mut file, object)?;
+            if &object.object_id == definition_id {
+                if object.kind != PublicationObjectKind::Definition
+                    || object.consumer.as_str() != "controller"
+                {
+                    return Err(invalid("prepared definition object scope differs"));
+                }
+                file.rewind()
+                    .map_err(|error| io("definition seek", &error))?;
+                let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
+                file.read_exact(&mut bytes)
+                    .map_err(|error| io("definition read", &error))?;
+                definition = Some(
+                    serde_json::from_slice::<PreparedProjectDefinition>(&bytes)
+                        .map_err(|_| invalid("prepared definition is invalid"))?,
+                );
+            }
+            // Re-establish durability if the uploader lost an acknowledgement.
+            file.sync_all()
+                .map_err(|error| io("prepared object sync", &error))?;
+        }
+        sync_directory(&directory)?;
+        let definition =
+            definition.ok_or_else(|| invalid("prepared definition object is missing"))?;
+        definition.validate(
+            &publication.runtime_id,
+            &publication.project_id,
+            &publication.objects,
+        )?;
+        for output in definition
+            .projections
+            .iter()
+            .flat_map(|projection| &projection.outputs)
+        {
+            let PreparedRuntimeOutput::Environment { reference, .. } = output else {
+                continue;
+            };
+            if definition
+                .empty_inputs
+                .iter()
+                .any(|empty| empty.object_id == reference.object_id)
+            {
+                continue;
+            }
+            let object = publication
+                .objects
+                .iter()
+                .find(|object| object.object_id == reference.object_id)
+                .expect("validated complete input closure");
+            let mut file = completed_object(&directory, object)?;
+            // Definition validation already applied the existing 1 MiB limit.
+            let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
+            file.read_exact(&mut bytes)
+                .map_err(|error| io("environment input read", &error))?;
+            if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+                return Err(invalid("prepared environment input is not valid text"));
+            }
+        }
+        Ok(definition)
+    }
+
+    pub fn load_inputs(
+        &self,
+        plan: &ResolvedPlan,
+    ) -> Result<PreparedProjectInputs, HostControlError> {
+        let definition = self.load_definition()?;
+        let publication = &self.publication;
+        let publication_id = &self.publication_id;
+        let directory = publication_directory(&self.root, publication_id, false)?
+            .ok_or_else(|| invalid("prepared publication objects are unavailable"))?;
+        definition.restore_inputs(plan, |id| {
+            if definition
+                .empty_inputs
+                .iter()
+                .any(|empty| &empty.object_id == id)
+            {
+                return Ok(SecretBytes::from_zeroizing(Zeroizing::new(Vec::new())));
+            }
+            let object = publication
+                .objects
+                .iter()
+                .find(|object| {
+                    &object.object_id == id && object.kind != PublicationObjectKind::Definition
+                })
+                .ok_or_else(|| invalid("prepared input is not in this publication"))?;
+            let mut file = completed_object(&directory, object)?;
+            // Exact file identity, size and content are rechecked at consumption.
+            verify_object(&mut file, object)?;
+            file.rewind()
+                .map_err(|error| io("prepared input seek", &error))?;
+            let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
+            file.read_exact(&mut bytes)
+                .map_err(|error| io("prepared input read", &error))?;
+            if object
+                .digest
+                .as_ref()
+                .is_some_and(|digest| digest != &Digest::of_bytes(&bytes))
+            {
+                return Err(invalid("prepared input integrity changed"));
+            }
+            Ok(SecretBytes::from_zeroizing(bytes))
+        })
+    }
+}
+
 const PUBLICATION_VERSION: &str = "5.0.0";
 const MAX_METADATA_BYTES: usize = 1024 * 1024;
 const MAX_OBJECTS: usize = 4097;
@@ -1131,6 +1262,16 @@ impl RuntimeController {
         project: &Id,
         publication_id: &Id,
     ) -> Result<PreparedProjectDefinition, HostControlError> {
+        self.committed_input_reader(runtime, project, publication_id)?
+            .load_definition()
+    }
+
+    pub(super) fn committed_input_reader(
+        &self,
+        runtime: &Id,
+        project: &Id,
+        publication_id: &Id,
+    ) -> Result<PreparedProjectInputReader, HostControlError> {
         validate_scope(PUBLICATION_VERSION, runtime, project)?;
         validate_id(publication_id)?;
         let publication = self.publication(runtime, project, publication_id)?;
@@ -1139,11 +1280,16 @@ impl RuntimeController {
             .as_ref()
             .filter(|_| publication.state == UploadState::Committed)
             .ok_or_else(|| invalid("project publication is not committed"))?;
-        self.read_prepared_definition(publication_id, &commit.request.definition_object_id)
+        Ok(PreparedProjectInputReader {
+            root: self.store.root().to_owned(),
+            publication_id: publication_id.clone(),
+            definition_id: commit.request.definition_object_id.clone(),
+            publication: publication.request.clone(),
+        })
     }
 
-    /// Private backend input loading. All values come from this committed
-    /// publication; configuration paths are never opened against Controller home.
+    /// Private backend input loading. Paths in the definition are never opened
+    /// against Controller home. Runtime execution uses its retained reader.
     pub fn load_prepared_project_inputs(
         &self,
         runtime: &Id,
@@ -1151,44 +1297,8 @@ impl RuntimeController {
         publication_id: &Id,
         plan: &ResolvedPlan,
     ) -> Result<PreparedProjectInputs, HostControlError> {
-        let definition =
-            self.load_committed_project_definition(runtime, project, publication_id)?;
-        let publication = self.publication(runtime, project, publication_id)?;
-        let directory = publication_directory(self.store.root(), publication_id, false)?
-            .ok_or_else(|| invalid("prepared publication objects are unavailable"))?;
-        definition.restore_inputs(plan, |id| {
-            if definition
-                .empty_inputs
-                .iter()
-                .any(|empty| &empty.object_id == id)
-            {
-                return Ok(SecretBytes::from_zeroizing(Zeroizing::new(Vec::new())));
-            }
-            let object = publication
-                .request
-                .objects
-                .iter()
-                .find(|object| {
-                    &object.object_id == id && object.kind != PublicationObjectKind::Definition
-                })
-                .ok_or_else(|| invalid("prepared input is not in this publication"))?;
-            let mut file = completed_object(&directory, object)?;
-            // Exact file identity, size and content are rechecked at consumption.
-            verify_object(&mut file, object)?;
-            file.rewind()
-                .map_err(|error| io("prepared input seek", &error))?;
-            let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
-            file.read_exact(&mut bytes)
-                .map_err(|error| io("prepared input read", &error))?;
-            if object
-                .digest
-                .as_ref()
-                .is_some_and(|digest| digest != &Digest::of_bytes(&bytes))
-            {
-                return Err(invalid("prepared input integrity changed"));
-            }
-            Ok(SecretBytes::from_zeroizing(bytes))
-        })
+        self.committed_input_reader(runtime, project, publication_id)?
+            .load_inputs(plan)
     }
 
     fn read_prepared_definition(
@@ -1196,72 +1306,13 @@ impl RuntimeController {
         id: &Id,
         definition_id: &Id,
     ) -> Result<PreparedProjectDefinition, HostControlError> {
-        let publication = &self.state.publications[id];
-        let directory = publication_directory(self.store.root(), id, false)?
-            .ok_or_else(|| invalid("prepared publication objects are unavailable"))?;
-        let mut definition = None;
-        for object in &publication.request.objects {
-            let mut file = completed_object(&directory, object)?;
-            verify_object(&mut file, object)?;
-            if &object.object_id == definition_id {
-                if object.kind != PublicationObjectKind::Definition
-                    || object.consumer.as_str() != "controller"
-                {
-                    return Err(invalid("prepared definition object scope differs"));
-                }
-                file.rewind()
-                    .map_err(|error| io("definition seek", &error))?;
-                let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
-                file.read_exact(&mut bytes)
-                    .map_err(|error| io("definition read", &error))?;
-                definition = Some(
-                    serde_json::from_slice::<PreparedProjectDefinition>(&bytes)
-                        .map_err(|_| invalid("prepared definition is invalid"))?,
-                );
-            }
-            // Re-establish durability if the uploader lost an acknowledgement.
-            file.sync_all()
-                .map_err(|error| io("prepared object sync", &error))?;
+        PreparedProjectInputReader {
+            root: self.store.root().to_owned(),
+            publication_id: id.clone(),
+            definition_id: definition_id.clone(),
+            publication: self.state.publications[id].request.clone(),
         }
-        sync_directory(&directory)?;
-        let definition =
-            definition.ok_or_else(|| invalid("prepared definition object is missing"))?;
-        definition.validate(
-            &publication.request.runtime_id,
-            &publication.request.project_id,
-            &publication.request.objects,
-        )?;
-        for output in definition
-            .projections
-            .iter()
-            .flat_map(|projection| &projection.outputs)
-        {
-            let PreparedRuntimeOutput::Environment { reference, .. } = output else {
-                continue;
-            };
-            if definition
-                .empty_inputs
-                .iter()
-                .any(|empty| empty.object_id == reference.object_id)
-            {
-                continue;
-            }
-            let object = publication
-                .request
-                .objects
-                .iter()
-                .find(|object| object.object_id == reference.object_id)
-                .expect("validated complete input closure");
-            let mut file = completed_object(&directory, object)?;
-            // Definition validation already applied the existing 1 MiB limit.
-            let mut bytes = Zeroizing::new(vec![0; object.byte_length as usize]);
-            file.read_exact(&mut bytes)
-                .map_err(|error| io("environment input read", &error))?;
-            if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
-                return Err(invalid("prepared environment input is not valid text"));
-            }
-        }
-        Ok(definition)
+        .load_definition()
     }
 
     /// Called only by the authenticated private administration transport.
