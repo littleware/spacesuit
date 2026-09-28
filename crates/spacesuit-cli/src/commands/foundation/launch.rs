@@ -364,6 +364,17 @@ impl RuntimeEnvironmentLocator {
         Ok(())
     }
 
+    fn resume_launch(
+        &mut self,
+        store: &OperationsStore,
+        state: &mut EnvironmentStateRecord,
+        admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
+    ) -> Result<RuntimeLaunchReceipt, CommandError> {
+        wait_managed_launch(&self.request.clone(), admin, |receipt| {
+            self.record_admission(store, state, receipt)
+        })
+    }
+
     fn save(
         &self,
         store: &OperationsStore,
@@ -834,7 +845,7 @@ fn managed_project(
         .into());
     }
     let target = runtime::selected_target(&prepared.configuration)?;
-    let existing_locator = existing
+    let mut existing_locator = existing
         .map(|state| RuntimeEnvironmentLocator::read(&store, state))
         .transpose()?;
     if let Some(locator) = &existing_locator {
@@ -861,22 +872,6 @@ fn managed_project(
         .into()),
     }
     let mut admin = |command| system.controller_admin(&command);
-    let publication = project::register_project(
-        prepared,
-        target.clone(),
-        project::native_publication_mode(&prepared.configuration),
-        request.rebuild,
-        &mut admin,
-    )?;
-    if publication.requires_native_owner {
-        return if existing.is_some() {
-            Err(HostControlError::invalid("this configuration requires native ownership; explicitly migrate before changing owners").into())
-        } else {
-            Ok(None)
-        };
-    }
-    let publication = publication.receipt;
-    radio::ensure_project_for_launch(&prepared.configuration, prepared.configuration.project_id())?;
     let mut state = match previous {
         Some(state) => state,
         None => EnvironmentStateRecord::new(
@@ -893,6 +888,35 @@ fn managed_project(
             current_timestamp(),
         )?,
     };
+    if let Some(locator) = &mut existing_locator {
+        // Replay the saved creation before publishing: replacing an unclaimed
+        // latest definition can collect the inputs this request still needs.
+        locator.resume_launch(&store, &mut state, &mut admin)?;
+    }
+    let publication = if existing_locator.is_none()
+        || prepared.configuration.project_registration_auto_update()
+    {
+        let publication = project::register_project(
+            prepared,
+            target.clone(),
+            project::native_publication_mode(&prepared.configuration),
+            request.rebuild,
+            &mut admin,
+        )?;
+        if publication.requires_native_owner {
+            return if existing_locator.is_some() {
+                Err(HostControlError::invalid("this configuration requires native ownership; explicitly migrate before changing owners").into())
+            } else {
+                Ok(None)
+            };
+        }
+        Some(publication.receipt)
+    } else {
+        // A retained launch uses its applied inputs. Opt-out must not create an
+        // unclaimed launch-only publication each time the client reconnects.
+        None
+    };
+    radio::ensure_project_for_launch(&prepared.configuration, prepared.configuration.project_id())?;
     let prepare_credential = |credential_ref: &spacesuit_radio::RadioId, retained| {
         radio::prepare_environment_credential(
             &prepared.configuration,
@@ -906,6 +930,7 @@ fn managed_project(
     let mut locator = if let Some(locator) = existing_locator {
         locator
     } else {
+        let publication = publication.ok_or_else(HostControlError::provider_contract_mismatch)?;
         RuntimeEnvironmentLocator {
             target,
             session: request.environment_instance.clone(),
@@ -936,10 +961,8 @@ fn managed_project(
         .transpose()?;
     if new_locator {
         locator.save(&store, &mut state)?;
+        locator.resume_launch(&store, &mut state, &mut admin)?;
     }
-    wait_managed_launch(&locator.request.clone(), &mut admin, |receipt| {
-        locator.record_admission(&store, &mut state, receipt)
-    })?;
     locator.retained_lifecycle(
         &system,
         &store,
@@ -2081,9 +2104,8 @@ mod tests {
         };
         let mut calls = 0;
         let creation = reopened.request.clone();
-        let result = wait_managed_launch(
-            &creation,
-            |request| {
+        let result = reopened
+            .resume_launch(&store, &mut state, |request| {
                 calls += 1;
                 match request {
                     AdminRequest::LaunchRuntime { request } => {
@@ -2105,12 +2127,26 @@ mod tests {
                     }
                     _ => panic!("unexpected owner operation"),
                 }
-            },
-            |receipt| reopened.record_admission(&store, &mut state, receipt),
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert_eq!(calls, 3);
         assert_eq!(result.environment_id, complete.environment_id);
+        let mut resumed = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+        assert_eq!(resumed.request, creation);
+        assert_eq!(
+            resumed
+                .resume_launch(&store, &mut state, |request| {
+                    let AdminRequest::LaunchRuntime { request } = request else {
+                        panic!("completed creation must replay its saved request")
+                    };
+                    assert_eq!(request, creation);
+                    Ok(AdminResponse::RuntimeLaunch {
+                        receipt: complete.clone(),
+                    })
+                })
+                .unwrap(),
+            complete
+        );
         let mut crossed = complete.clone();
         crossed.project_id = Id::new("another-project").unwrap();
         assert!(

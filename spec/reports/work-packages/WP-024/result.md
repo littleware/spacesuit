@@ -62,6 +62,24 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 retained native launch, tested as amendments to `76230e4`:
+
+- Resume the durable creation request before auto-publication can supersede
+  its unclaimed inputs. A retained launch with auto-update disabled skips
+  publication instead of accumulating unused launch-only inputs. The existing
+  native recovery test now also reopens and replays the completed creation.
+- `cargo test --locked -p spacesuit-cli --all-targets`: 160 command tests passed,
+  four existing live fixtures ignored (41.02 s); eight setup tests passed
+  (0.29 s). `cargo test --locked -p spacesuit-core --test
+  runtime_launch_contract --quiet`: 53 passed (8.47 s), including applied-input
+  retention through publication/restart. CLI all-target/all-feature Clippy
+  passed with warnings denied (23.94 s); formatting and six focused spec checks
+  passed. These are deterministic checks, not full CLI/Hub acceptance.
+- Auth review confirmed both callers use `seed_codex_authentication`; native
+  source-version persistence and Controller replay remain owner-specific.
+  No additional auth abstraction, service, store or test campaign was added.
+  No Docker fixture or user registration was created for this change.
+
 T005 shared service orchestration, tested as amendments to `e63e048`:
 
 - Native and Controller preparation now call `realize_launch_services`: inspect

@@ -245,8 +245,14 @@ preserve captured files, process identity and saved work across restart and
 interrupted service start. Service recovery/start and official project
 registration also use one provider sequence for both callers. Only a missing
 service invokes the native ownership callback; healthy reuse bypasses it.
-Authentication preparation, client attachment and the overall lifecycle still
-need the remaining T005 consolidation and qualification.
+Both callers already use the same provider authentication seeding operation;
+native source-version persistence and Controller effect replay retain their
+existing ownership boundaries. Client attachment and the overall lifecycle
+still need the remaining T005 consolidation and qualification.
+Managed relaunch now resumes its saved creation before automatic publication
+can replace unclaimed inputs. With auto-update disabled, retained relaunch
+does not upload unused launch-only inputs. Native restart/request replay and
+the core applied-input tests pass; full CLI acceptance remains pending.
 
 - Depends on: [T004]
 - Impacts:
