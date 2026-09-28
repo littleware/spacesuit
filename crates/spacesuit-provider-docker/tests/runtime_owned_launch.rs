@@ -1075,6 +1075,404 @@ fn live_controller_native_launch_consumes_retained_inputs_without_hub() {
     verify_controller_native_launch(LiveLaunch::Ready);
 }
 
+// I02: the two lifecycle owners consume one captured project and realize the
+// same policy/data/services. Only allocated identity and transport facts differ.
+#[test]
+#[ignore = "requires a fresh socket-mounted task-owned Controller in SPACESUIT_WP024_FIXTURE"]
+fn live_launch_placements_realize_the_same_prepared_project() {
+    use spacesuit_core::{
+        backend::{Provider, ProviderRequest, invoke_recorded_operation},
+        environment::{EnvironmentInstanceId, Platform, prepare_environment_instance},
+        host_control::{HostControlError, Journal},
+        operations::{
+            ContractRecordReference, DestructiveOperation, DestructivePreview, DurabilityScope,
+            LifecycleState, OperationScope,
+        },
+        projections::{compile_projection_manifest, prepare_projection_set},
+        runtime_control::{PreparedProjectPublication, RuntimeControllerQuota},
+    };
+    use spacesuit_provider_docker::{
+        ContainerImage, DockerCleanupOperation, DockerFoundationRequest, DockerFoundationResponse,
+        DockerLaunchCompute, DockerLaunchContent, EnsureWorkspaceRequest,
+        accept_foundation_response, backend_observations, compile_launch_plan,
+        configure_launch_workspace, configured_runtime_security, docker_environment_state,
+        inspect_codex_for_launch, prepare_launch_workspace, projection_sources_digest,
+        realize_launch_services, realize_launch_workspace,
+    };
+    let fixture = Fixture::load();
+    fixture.check_controller();
+    let root = std::path::Path::new(&fixture.engine_canary_source)
+        .parent()
+        .unwrap();
+    let source = root.join("launch-copy");
+    std::fs::write(&source, b"same-prepared-content").unwrap();
+    let configuration = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&json!({
+        "schema_version":"1", "project":{"name":fixture.installation_id},
+        "workspace":{"mode":"local-only"},
+        "storage":{"workspace":"volume","codex_home":"volume"},
+        "seed":{"files":[{"source":"launch-copy","target":"/workspace/canary","permissions":"0640"}]}
+    })).unwrap()).unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap();
+    let mut provider = DockerFoundationProvider::new(target.clone());
+    let response = provider
+        .invoke(ProviderRequest {
+            operation_id: Id::new("compare-discovery").unwrap(),
+            idempotency_key: Id::new("compare-discovery-key").unwrap(),
+            intent_digest: target.fingerprint().clone(),
+            payload: DockerFoundationRequest::Discover,
+        })
+        .unwrap();
+    let DockerFoundationResponse::Discovery(discovery) =
+        accept_foundation_response(response).unwrap().payload
+    else {
+        panic!("expected backend discovery")
+    };
+    let now = jiff::Timestamp::now();
+    let backend = backend_observations(
+        &configuration,
+        &discovery,
+        &now.to_string(),
+        &(now + jiff::SignedDuration::from_mins(5)).to_string(),
+    )
+    .unwrap();
+    let plan = compile_launch_plan(&configuration, &backend, &[], &now.to_string()).unwrap();
+    let prepared = prepare_projection_set(
+        compile_projection_manifest(&configuration, &plan).unwrap(),
+        root,
+    )
+    .unwrap();
+    let captured = PreparedProjectPublication::capture(
+        Id::new(&fixture.installation_id).unwrap(),
+        &configuration,
+        fixture.base_image.clone(),
+        Platform::LinuxAmd64,
+        RuntimeControllerQuota {
+            max_environments: 2,
+            max_running_environments: 2,
+        },
+        &prepared,
+        None,
+    )
+    .unwrap();
+    // The Controller restores this definition and uses this same plan compiler.
+    // Use identical observation facts here so only publication semantics are compared.
+    let restored = captured
+        .definition()
+        .configuration
+        .clone()
+        .into_document()
+        .unwrap();
+    let restored_plan = compile_launch_plan(
+        &restored,
+        &backend,
+        &captured.definition().git_context_resolutions,
+        &now.to_string(),
+    )
+    .unwrap();
+    fn normalize_source_identity(value: &mut serde_json::Value, identity: &Digest) {
+        match value {
+            serde_json::Value::String(text) if text == identity.as_str() => {
+                *text = "source-configuration".into();
+            }
+            serde_json::Value::Array(values) => {
+                for value in values {
+                    normalize_source_identity(value, identity);
+                }
+            }
+            serde_json::Value::Object(values) => {
+                for value in values.values_mut() {
+                    normalize_source_identity(value, identity);
+                }
+            }
+            _ => (),
+        }
+    }
+    let normalized_plan = |plan: &spacesuit_core::configuration::ResolvedPlan,
+                           configuration: &ConfigurationDocument| {
+        let mut value = serde_json::to_value(plan).unwrap();
+        // Authored YAML and normalized runtime policy have different source
+        // identities. Preserve every authority, parameter, claim and component;
+        // normalize only that provenance identity and the IDs derived from it.
+        normalize_source_identity(&mut value, configuration.configuration_digest());
+        value["planId"] = json!("derived-plan");
+        value["fingerprint"] = json!("derived-plan");
+        value
+    };
+    assert!(
+        normalized_plan(&plan, &configuration) == normalized_plan(&restored_plan, &restored),
+        "normalized lifecycle plans differ"
+    );
+    let publication = fixture.publish(&captured);
+    std::fs::remove_file(&source).unwrap();
+    let controlled = fixture.launch_ready(
+        configuration.project_id(),
+        publication.definition_revision.unwrap(),
+        "compare-controller",
+    );
+    let instance = EnvironmentInstanceId::default();
+    let environment = prepare_environment_instance(&configuration, &plan, &instance).unwrap();
+    let workspace = prepare_launch_workspace(&configuration, &plan, None).unwrap();
+    let source_digest = projection_sources_digest(&configuration, &prepared).unwrap();
+    let request = configure_launch_workspace(
+        EnsureWorkspaceRequest::new(
+            Id::new(configuration.project_id()).unwrap(),
+            Id::new(environment.environment_id()).unwrap(),
+            Id::new("compare-local").unwrap(),
+            ContainerImage::new(fixture.base_image.as_str()).unwrap(),
+            environment.runtime_user(),
+            workspace,
+        )
+        .unwrap()
+        .with_projections(prepared.mounts, prepared.environment)
+        .unwrap(),
+        &configuration,
+        &environment,
+        &target,
+        configured_runtime_security(&configuration, &target).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let journal_path = root.join("compare-local.jsonl");
+    let mut journal = Journal::open(&journal_path).unwrap();
+    let mut clock = || jiff::Timestamp::now().to_string();
+    let mut identity = |step: &str, sequence: usize| Id::new(format!("local-{step}-{sequence}"));
+    let mut committed = None;
+    let launched = realize_launch_workspace::<HostControlError>(
+        &mut provider,
+        &mut journal,
+        DockerLaunchCompute::Unrestricted {
+            request: Box::new(request),
+            intent_digest: plan.fingerprint().clone(),
+            workspace_checkpoint: None,
+        },
+        None,
+        DockerLaunchContent {
+            configuration_digest: configuration.configuration_digest().clone(),
+            source_digest,
+            files: prepared.files,
+            context: prepared.context_injection,
+            requirements: prepared.managed_codex_requirements,
+        },
+        |resources| {
+            committed = Some(resources.clone());
+            Ok(())
+        },
+        |_, _, _| panic!("fresh launch cannot replace a prior service"),
+        &mut identity,
+        &mut clock,
+    )
+    .unwrap();
+    let local = launched.resources;
+    assert_eq!(committed.as_ref(), Some(&local));
+    let runtime = inspect_codex_for_launch(&mut provider, &local).unwrap();
+    let local_process = realize_launch_services::<HostControlError>(
+        &mut provider,
+        &mut journal,
+        &local,
+        &runtime.runtime_digest,
+        None,
+        configuration.project_id(),
+        || Ok(()),
+        &mut identity,
+        &mut clock,
+    )
+    .unwrap();
+    assert!(local_process.running);
+    let mut controlled_runtime = inspect_codex_for_launch(&mut provider, &controlled).unwrap();
+    assert_ne!(
+        runtime.primary_container_id,
+        controlled_runtime.primary_container_id
+    );
+    controlled_runtime.primary_container_id = runtime.primary_container_id.clone();
+    assert_eq!(runtime, controlled_runtime);
+    let controlled_process = provider
+        .discover_app_server(
+            &controlled,
+            &Id::new(format!("app-server-{}", controlled.environment_id)).unwrap(),
+            &runtime.runtime_digest,
+        )
+        .unwrap()
+        .expect("Controller service is running");
+    let normalized = |resources: &spacesuit_provider_docker::DockerResourceSet| {
+        let mut value = serde_json::to_value(resources).unwrap();
+        // Retain presence/absence of each storage and network resource. These
+        // fields hold allocated identities or their ownership evidence only.
+        for field in [
+            "environmentId",
+            "environmentInstanceId",
+            "workspaceId",
+            "creationNonce",
+            "volumeName",
+            "codexSessionVolumeName",
+            "containerName",
+            "computeInstanceId",
+            "volumeOwnership",
+            "codexSessionVolumeOwnership",
+            "containerOwnership",
+            "networkName",
+            "networkOwnership",
+        ] {
+            if let Some(value) = value.get_mut(field) {
+                *value = json!("allocated");
+            }
+        }
+        value
+    };
+    assert_eq!(normalized(&local), normalized(&controlled));
+    for (resources, process) in [(&local, &local_process), (&controlled, &controlled_process)] {
+        assert!(
+            provider
+                .projection_files_match(resources, &launched.files)
+                .unwrap()
+        );
+        let container = resources.container_ownership.resource_id.as_str();
+        let image = fixture.docker(&["inspect", container, "--format", "{{.Image}}"], None);
+        assert_success(&image);
+        assert_eq!(
+            String::from_utf8(image.stdout).unwrap().trim(),
+            fixture.base_image.as_str()
+        );
+        let content = fixture.docker(
+            &[
+                "exec",
+                container,
+                "sh",
+                "-c",
+                "stat -c %a /workspace/canary; cat /workspace/canary",
+            ],
+            None,
+        );
+        assert_success(&content);
+        assert_eq!(content.stdout, b"640\nsame-prepared-content");
+        let repository = fixture.docker(
+            &[
+                "exec",
+                container,
+                "sh",
+                "-c",
+                "git -C /workspace symbolic-ref --short HEAD; git -C /workspace remote",
+            ],
+            None,
+        );
+        assert_success(&repository);
+        assert_eq!(repository.stdout, b"main\n");
+        let projects = spacesuit_provider_docker::app_server_requests(
+            &mut provider,
+            resources,
+            process,
+            &[("project/list", json!({"limit":100,"cursor":null}))],
+        )
+        .unwrap();
+        assert_eq!(
+            projects[0]["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|project| project["roots"]
+                    .as_array()
+                    .is_some_and(|roots| roots.iter().any(|root| root["path"] == "/workspace")))
+                .count(),
+            1
+        );
+    }
+    let response = invoke_recorded_operation(
+        &mut provider,
+        &mut journal,
+        ProviderRequest {
+            operation_id: Id::new("local-stop").unwrap(),
+            idempotency_key: Id::new("local-stop-key").unwrap(),
+            intent_digest: Digest::of_json(&json!(local)).unwrap(),
+            payload: DockerFoundationRequest::Stop(local),
+        },
+        &mut clock,
+    )
+    .unwrap();
+    let DockerFoundationResponse::Workspace(stopped) =
+        accept_foundation_response(response).unwrap().payload
+    else {
+        panic!("expected stopped resources")
+    };
+    let mut state = docker_environment_state(
+        &discovery,
+        &stopped,
+        plan.fingerprint().clone(),
+        ContractRecordReference::new(
+            "IFC-BACKEND-DOCKER-PROVIDER-001",
+            "1.0.0",
+            "docker-resources",
+            "compare-local",
+            Digest::of_json(&json!(stopped)).unwrap(),
+        )
+        .unwrap(),
+        None,
+        clock(),
+    )
+    .unwrap();
+    state.lifecycle = LifecycleState::Stopped;
+    let preview = DestructivePreview::new(
+        DestructiveOperation::Remove,
+        OperationScope::Environment {
+            project_id: state.project_id.clone(),
+            environment_id: state.environment_id.clone(),
+        },
+        state.plan_fingerprint.clone(),
+        vec![
+            DurabilityScope::Compute,
+            DurabilityScope::Workspace,
+            DurabilityScope::CodexSession,
+        ],
+        &state.resources,
+    )
+    .unwrap();
+    let (absent, removed) = DockerCleanupOperation::prepare(
+        &state,
+        &stopped,
+        &preview,
+        &preview.destructive_authorization_id,
+    )
+    .unwrap()
+    .execute(
+        &mut provider,
+        &mut journal,
+        Id::new("local-remove").unwrap(),
+        &mut clock,
+    )
+    .unwrap();
+    assert_eq!(absent.lifecycle, LifecycleState::Absent);
+    assert_eq!(removed.removed_resources.len(), 4);
+    // Local cleanup must leave the independently owned Controller environment usable.
+    assert_success(&fixture.docker(
+        &[
+            "exec",
+            controlled.container_ownership.resource_id.as_str(),
+            "test",
+            "-f",
+            "/workspace/canary",
+        ],
+        None,
+    ));
+    verify_controller_deletion(&fixture, &controlled, RemovalState::Running);
+    for args in [
+        vec!["ps", "-a", "--filter"],
+        vec!["volume", "ls", "--filter"],
+        vec!["network", "ls", "--filter"],
+    ] {
+        let label = format!("label=dev.spacesuit.owner={}", fixture.installation_id);
+        let mut args = args;
+        args.extend([&label, "--format", "{{.ID}}"]);
+        let remaining = fixture.docker(&args, None);
+        assert_success(&remaining);
+        assert!(remaining.stdout.is_empty());
+    }
+    drop(journal);
+    std::fs::remove_file(&journal_path).unwrap();
+    assert_eq!(
+        std::fs::read(&fixture.engine_canary_source).unwrap(),
+        fixture.installation_id.as_bytes()
+    );
+}
+
 // TC-INT-HOST-CONTROL-001 I07: stop and explicit restart through the real
 // control endpoint retain the same compute, workspace and Codex home.
 #[test]

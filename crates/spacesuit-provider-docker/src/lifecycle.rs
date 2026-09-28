@@ -90,6 +90,34 @@ impl std::fmt::Display for DockerPreparationError {
 }
 impl std::error::Error for DockerPreparationError {}
 
+/// Compile captured launch inputs against the caller's current backend facts.
+/// Native and Controller placement use the same selector and target claims.
+pub fn compile_launch_plan(
+    configuration: &ConfigurationDocument,
+    backend: &spacesuit_core::configuration::BackendCapabilityInput,
+    git_context_resolutions: &[spacesuit_core::configuration::GitContextResolution],
+    observed_at: &str,
+) -> Result<spacesuit_core::configuration::ResolvedPlan, DockerPreparationError> {
+    use spacesuit_core::configuration::{
+        CompilationInputs, OperationalSelector, compile_resolved_plan,
+    };
+    let selector = OperationalSelector::policy_for_project(configuration.project_id())?;
+    let claims = spacesuit_core::projections::projection_target_claims(configuration)?;
+    Ok(compile_resolved_plan(
+        configuration,
+        &CompilationInputs {
+            selector: &selector,
+            backend,
+            target_claims: &claims,
+            reserved_target_claims: &[],
+            observed_now: observed_at,
+            git_context_resolutions,
+            owner_command_bindings: &[],
+            owner_command_consents: &[],
+        },
+    )?)
+}
+
 pub fn prepare_launch_workspace(
     configuration: &ConfigurationDocument,
     plan: &spacesuit_core::configuration::ResolvedPlan,

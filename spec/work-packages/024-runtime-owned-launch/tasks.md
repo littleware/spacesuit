@@ -273,6 +273,10 @@ lifecycle request. Enabled publication is still attempted; failure is reported
 before connection and returned after client exit. Both transports share the
 existing tunnel and pairing logic. The command sequencing test passes; full
 native interactive acceptance remains pending.
+I02 now passes with real local and Controller launches from one captured project:
+normalized policy, exact image, projections, storage, Git, services and exact
+independent cleanup agree. Both consumers use the same plan compiler. This closes
+the two-caller component comparison, not full CLI/Hub/Slack acceptance.
 
 - Depends on: [T004]
 - Impacts:

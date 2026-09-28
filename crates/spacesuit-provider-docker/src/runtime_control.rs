@@ -132,9 +132,7 @@ impl DockerFoundationProvider {
     ) -> Result<DockerRuntimeLaunchPreparation, RuntimeLaunchReason> {
         use RuntimeLaunchReason::*;
         use spacesuit_core::{
-            configuration::{CompilationInputs, OperationalSelector, compile_resolved_plan},
-            environment::prepare_environment_instance,
-            projections::{PreparedProjectionSet, projection_target_claims},
+            environment::prepare_environment_instance, projections::PreparedProjectionSet,
         };
         if now.as_millisecond() < 0 || now.as_millisecond() as u64 >= execution.deadline_ms {
             return Err(RuntimeUnavailable);
@@ -170,21 +168,11 @@ impl DockerFoundationProvider {
         let backend =
             crate::backend_observations(&configuration, discovery, &observed_at, &valid_until)
                 .map_err(|_| HostDependent)?;
-        let selector = OperationalSelector::policy_for_project(configuration.project_id())
-            .map_err(|_| InputUnavailable)?;
-        let claims = projection_target_claims(&configuration).map_err(|_| InputUnavailable)?;
-        let plan = compile_resolved_plan(
+        let plan = crate::compile_launch_plan(
             &configuration,
-            &CompilationInputs {
-                selector: &selector,
-                backend: &backend,
-                target_claims: &claims,
-                reserved_target_claims: &[],
-                observed_now: &observed_at,
-                git_context_resolutions: &definition.git_context_resolutions,
-                owner_command_bindings: &[],
-                owner_command_consents: &[],
-            },
+            &backend,
+            &definition.git_context_resolutions,
+            &observed_at,
         )
         .map_err(|_| InputUnavailable)?;
         let mut inputs = execution

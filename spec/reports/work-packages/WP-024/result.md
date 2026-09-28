@@ -62,6 +62,22 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 two-caller equivalence, tested as amendments to `13a5ad9`:
+
+- Native input preparation and Controller restoration use one plan compiler.
+  `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch
+  live_launch_placements_realize_the_same_prepared_project -- --ignored --exact
+  --nocapture --test-threads=1`: passed on Windows Docker (73.70 s). I02 compares
+  policy/claims/components with source-provenance and allocated IDs normalized,
+  exact image, captured files/modes, storage, Git, services and independent cleanup.
+  Copied host input was absent during both launches. No Hub or account was used.
+- Provider runtime tests: 64 passed; CLI: 161 passed/four ignored, setup eight
+  passed; Linux Controller: 21 passed. Windows CLI/provider and Linux provider
+  Clippy passed, including final live-test target Clippy (20.34 s). Controller
+  binary SHA-256: `fad438b984f20a81d1c0bdace523dc9d3a69edd10cf8140786107e337d67adb5`.
+  The fixture's Controller, state volume, workloads, networks and files were removed.
+  Full CLI/Hub/Slack acceptance and the remaining T005 routing are still unproven.
+
 T005 native credential preparation, tested as amendments to `0605a30`:
 
 - Save the existing native creation locator before Hub key preparation, retaining
@@ -2482,7 +2498,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C11 | partial | Shared authenticated Docker/SSH tunnels pass; Windows-native SSH status/workspace reads survive Controller downtime/restart, and failed publication still permits the client callback. Full native selection/TUI and recorded-revision acceptance remain pending. |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
-| I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
+| I02 | passed | Windows local shared orchestration and Controller consume the same captured project; normalized policy, exact image, projections, storage, Git, services and independent cleanup match. |
 | I03 | unverified | Journal/checkpoint/completion faults, ref-resolver cleanup, start settlement and lost file/context/policy/auth recovery pass. Real Controller kills during clone, compute and service start preserve identity and saved work. Shared SSH recovery preserves host identity and authenticated access; full Hub session interruption remains T005. |
 | I04 | passed | Windows: held clone/engine calls keep health/status/cancel under two seconds; an unrelated real app-server thread remains usable. Launch queued during background inspection proceeds without another client wakeup. Core admission rejects operation 17 without mutation. |
 | I05 | passed | Windows cancellation before allocation, during Git acquisition and after service start retains observed resources or proves absence. Explicit retry after Controller restart preserves the original environment, saved files and service thread. |

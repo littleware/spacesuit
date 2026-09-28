@@ -2298,20 +2298,11 @@ fn prepare_runtime_projections(
     let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
     let observed_at = observed_at.to_string();
     let backend = backend_observations(configuration, &discovery, &observed_at, &valid_until)?;
-    let selector = OperationalSelector::policy_for_project(configuration.project_id())?;
-    let target_claims = projection_target_claims(configuration)?;
-    let plan = compile_resolved_plan(
+    let plan = spacesuit_provider_docker::compile_launch_plan(
         configuration,
-        &CompilationInputs {
-            selector: &selector,
-            backend: &backend,
-            target_claims: &target_claims,
-            reserved_target_claims: &[],
-            observed_now: &observed_at,
-            git_context_resolutions: &git_context_resolutions,
-            owner_command_bindings: &[],
-            owner_command_consents: &[],
-        },
+        &backend,
+        &git_context_resolutions,
+        &observed_at,
     )?;
     let projection_manifest = compile_projection_manifest(configuration, &plan)?;
     let bound_git_contexts = prepared_git_contexts
