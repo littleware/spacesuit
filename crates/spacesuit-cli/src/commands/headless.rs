@@ -395,6 +395,15 @@ fn activate_project(
     environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
 ) -> Result<ActivatedProject, crate::commands::CommandError> {
     let prepared = prepare_project(project_root, overrides)?;
+    if let Some((provider, connection)) =
+        super::foundation::prepare_managed_execution(&prepared, environment_instance)?
+    {
+        return Ok(ActivatedProject::Managed(Box::new(ControlledProject {
+            provider,
+            resources: connection.resources,
+            runtime: connection.runtime,
+        })));
+    }
     if prepared.configuration.network_control_enabled() {
         let controller =
             ensure_network_controller(&prepared, overrides, environment_instance, false)?;
@@ -420,6 +429,7 @@ fn activate_project(
 enum ActivatedProject {
     Direct(Box<runtime::ActiveDockerEnvironment>),
     Controlled(Box<ControlledProject>),
+    Managed(Box<ControlledProject>),
 }
 
 struct ControlledProject {
@@ -434,21 +444,21 @@ impl ActivatedProject {
     ) -> Result<Option<EnvironmentSetGuard>, crate::commands::CommandError> {
         match self {
             Self::Direct(active) => active.lock_unchanged_environment().map(Some),
-            Self::Controlled(_) => Ok(None),
+            Self::Controlled(_) | Self::Managed(_) => Ok(None),
         }
     }
 
     fn resources(&self) -> &DockerResourceSet {
         match self {
             Self::Direct(active) => &active.resources,
-            Self::Controlled(controlled) => &controlled.resources,
+            Self::Controlled(controlled) | Self::Managed(controlled) => &controlled.resources,
         }
     }
 
     fn provider_mut(&mut self) -> &mut DockerFoundationProvider {
         match self {
             Self::Direct(active) => &mut active.provider,
-            Self::Controlled(controlled) => &mut controlled.provider,
+            Self::Controlled(controlled) | Self::Managed(controlled) => &mut controlled.provider,
         }
     }
 
@@ -457,7 +467,9 @@ impl ActivatedProject {
     ) -> Result<CodexRuntimeIdentity, crate::commands::CommandError> {
         match self {
             Self::Direct(active) => active.activate_codex_runtime(),
-            Self::Controlled(controlled) => Ok(controlled.runtime.clone()),
+            Self::Controlled(controlled) | Self::Managed(controlled) => {
+                Ok(controlled.runtime.clone())
+            }
         }
     }
 
@@ -468,6 +480,10 @@ impl ActivatedProject {
             Self::Direct(active) => active.update_codex_runtime_explicit(),
             Self::Controlled(_) => Err(HostControlError::invalid(
                 "stop the strong-network environment before updating its Codex runtime",
+            )
+            .into()),
+            Self::Managed(_) => Err(HostControlError::invalid(
+                "Codex update for a Controller-owned environment is not yet implemented",
             )
             .into()),
         }

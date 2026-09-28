@@ -62,6 +62,27 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 native command routing, tested as amendments to `ec43828`:
+
+- `exec` and headless `codex` now use the same managed project preparation as
+  `launch`, then the existing literal-argv execution path with inspected runtime
+  facts. They retain no native resource graph and add no Desktop project declaration.
+  CLI tests: 161 passed/four ignored (41.33 s), setup eight passed (0.28 s).
+  CLI/provider all-target/all-feature Clippy passed (24.41 s).
+- The existing `live_controller_native_launch_consumes_retained_inputs_without_hub`
+  command recorded below passed again (45.09 s), extended with actual file
+  write/read and verified Codex `--version` while the Controller is stopped.
+  No model call or account was used. Full CLI invocation/selection remains
+  unqualified; this fixture proves the execution mechanism and service continuity.
+  The task-owned workload, network, Controller/state volume and local fixture
+  files were removed. Formatting/diff and six focused specification checks passed.
+- Command audit found remaining parity gaps: `agents.codex.auto_update` is read
+  by native activation only; managed `codex update` has no owner request yet.
+  `auth refresh` still requires the native image/operation record, which a managed
+  locator deliberately lacks. The Controller's `network_mode: none` also forbids
+  simply moving the host downloader into it. These accepted behaviors remain
+  T005 work; no network grant, update fallback or new mutation request was added.
+
 T005 two-caller equivalence, tested as amendments to `13a5ad9`:
 
 - Native input preparation and Controller restoration use one plan compiler.

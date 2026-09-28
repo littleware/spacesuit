@@ -18,6 +18,7 @@ use spacesuit_core::runtime_control::{
 };
 use spacesuit_core::{
     configuration::{Digest, ProjectConfigurationOverrides},
+    environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id},
     operations::{ContractRecordReference, EnvironmentSetGuard, LifecycleState, OperationsStore},
 };
@@ -848,14 +849,36 @@ struct ManagedProject {
     radio: RadioLaunchStatus,
 }
 
+pub(crate) fn prepare_managed_execution(
+    prepared: &PreparedProject,
+    instance: &EnvironmentInstanceId,
+) -> Result<
+    Option<(
+        spacesuit_provider_docker::DockerFoundationProvider,
+        DockerRuntimeClientConnection,
+    )>,
+    CommandError,
+> {
+    Ok(
+        managed_project(prepared, instance, false, false)?.map(|project| {
+            (
+                spacesuit_provider_docker::DockerFoundationProvider::new(project.locator.target),
+                project.connection,
+            )
+        }),
+    )
+}
+
 fn managed_project(
     prepared: &PreparedProject,
-    request: &LaunchRequest,
+    instance: &EnvironmentInstanceId,
+    rebuild: bool,
+    declare_desktop: bool,
 ) -> Result<Option<ManagedProject>, CommandError> {
     let project_id = Id::new(prepared.configuration.project_id())?;
     let local_id = Id::new(spacesuit_core::environment::derive_environment_id(
         project_id.as_str(),
-        &request.environment_instance,
+        instance,
     )?)?;
     let store = OperationsStore::for_current_user()?;
     let guard = super::lock_environment_set(&store)?;
@@ -885,7 +908,7 @@ fn managed_project(
         .map(|state| RuntimeEnvironmentLocator::read(&store, state))
         .transpose()?;
     if let Some(locator) = &existing_locator {
-        if locator.target != target || locator.session != request.environment_instance {
+        if locator.target != target || &locator.session != instance {
             return Err(HostControlError::invalid(
                 "the native selection belongs to a different runtime target",
             )
@@ -954,7 +977,7 @@ fn managed_project(
             prepared,
             target.clone(),
             project::native_publication_mode(&prepared.configuration),
-            request.rebuild,
+            rebuild,
             &mut admin,
         )?;
         if publication.requires_native_owner {
@@ -977,7 +1000,7 @@ fn managed_project(
         let publication = publication.ok_or_else(HostControlError::provider_contract_mismatch)?;
         RuntimeEnvironmentLocator {
             target,
-            session: request.environment_instance.clone(),
+            session: instance.clone(),
             request: RuntimeLaunchRequest {
                 contract_version: "5.0.0".into(),
                 operation: CreateRuntimeOperation::Create,
@@ -1031,16 +1054,18 @@ fn managed_project(
     } else {
         RadioLaunchStatus::disabled()
     };
-    let previous_declaration = locator.desktop_declaration.clone();
-    super::desktop_project::register(
-        desktop_ssh.host_alias(),
-        prepared.configuration.project_id(),
-        previous_declaration.as_ref(),
-        |declaration| {
-            locator.desktop_declaration = Some(declaration);
-            locator.save(&store, &mut state)
-        },
-    );
+    if declare_desktop {
+        let previous_declaration = locator.desktop_declaration.clone();
+        super::desktop_project::register(
+            desktop_ssh.host_alias(),
+            prepared.configuration.project_id(),
+            previous_declaration.as_ref(),
+            |declaration| {
+                locator.desktop_declaration = Some(declaration);
+                locator.save(&store, &mut state)
+            },
+        );
+    }
     drop(guard);
     Ok(Some(ManagedProject {
         connection,
@@ -1419,7 +1444,12 @@ impl LaunchCommand {
             return Ok(());
         }
         runtime::validate_activation_configuration(&prepared.configuration, request.rebuild)?;
-        if let Some(mut managed) = managed_project(&prepared, &request)? {
+        if let Some(mut managed) = managed_project(
+            &prepared,
+            &request.environment_instance,
+            request.rebuild,
+            true,
+        )? {
             let connection = &managed.connection;
             let mut provider = spacesuit_provider_docker::DockerFoundationProvider::new(
                 managed.locator.target.clone(),

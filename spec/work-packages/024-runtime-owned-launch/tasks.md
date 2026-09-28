@@ -277,6 +277,13 @@ I02 now passes with real local and Controller launches from one captured project
 normalized policy, exact image, projections, storage, Git, services and exact
 independent cleanup agree. Both consumers use the same plan compiler. This closes
 the two-caller component comparison, not full CLI/Hub/Slack acceptance.
+Headless `codex` and `exec` now use the shared managed launch preparation and
+existing execution path. The isolated fixture verifies file work and Codex
+inspection with the Controller stopped; full command invocation remains unqualified.
+The parity audit also identified managed `codex update`, configured automatic
+updates and `auth refresh` as remaining routing work. The Controller has no
+network access; these mutations must retain its ownership without granting a
+new network capability or reverting to a native lifecycle writer.
 
 - Depends on: [T004]
 - Impacts:

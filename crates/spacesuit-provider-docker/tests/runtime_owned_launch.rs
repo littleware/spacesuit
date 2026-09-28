@@ -2289,6 +2289,54 @@ fn verify_client_attachment(
     remote_status();
     verify_tunnel_status(&tunnel);
     read_workspace();
+    // Native exec/headless clients use inspected connection facts without
+    // taking lifecycle ownership. Exercise real file work while that owner is down.
+    let mut provider = DockerFoundationProvider::new(
+        DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap(),
+    );
+    let marker = b"literal command input; $HOME stays literal\n";
+    for (argv, input) in [
+        (
+            vec!["tee", "/workspace/execution-marker"],
+            Some(marker.to_vec()),
+        ),
+        (vec!["cat", "/workspace/execution-marker"], None),
+    ] {
+        let child = provider
+            .spawn_tty_free_exec(
+                &connection.resources,
+                &argv.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let result = spacesuit_core::process::supervise_child(
+            child,
+            input,
+            SupervisionLimits::new(4096, 4096, Duration::from_secs(15)).unwrap(),
+            CancellationToken::default(),
+        )
+        .unwrap();
+        assert_success(&result);
+        assert_eq!(result.stdout, marker);
+    }
+    let version = provider
+        .spawn_headless_codex(
+            &connection.resources,
+            &connection.runtime,
+            &["--version".to_owned()],
+        )
+        .unwrap();
+    let version = spacesuit_core::process::supervise_child(
+        version,
+        None,
+        SupervisionLimits::new(4096, 4096, Duration::from_secs(15)).unwrap(),
+        CancellationToken::default(),
+    )
+    .unwrap();
+    assert_success(&version);
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        format!("codex-cli {}", connection.runtime.release)
+    );
     fixture.restart_controller();
     let DockerControllerAdminResponse::RuntimeClient {
         connection: retried,
