@@ -17,11 +17,17 @@ rollout_strategy: staged
 
 ## Owner acceptance and entry status
 
+The owner's 2026-09-28 correction removes environment adoption, ownership
+migration, migration backups and downgrade/rollback machinery from WP-024.
+The existing running environment stays untouched. Implement Controller-owned
+launch/lifecycle for new environments, remove duplicate default-allow paths,
+then qualify that implementation. No migration or rollback code or test gate
+is required. This supersedes earlier rollout requirements and progress notes.
+
 The owner authorized full implementation and testing of PR #165 on 2026-09-26,
 against design commit `5d5bad07403fdcbdd688ecacd5bcc05763794dc1`. This accepts
 ADR-025, the specified Controller input/credential authority, default-on
-publication, live/copy authentication, single-writer migration and rollback,
-and the staged networking boundary. No additional service, crate, dependency,
+publication, live/copy authentication and the staged networking boundary. No additional service, crate, dependency,
 Kubernetes implementation or paid verification is authorized. T001's full
 trusted validation is the implementation entry check. It passed on
 `2308be5ef9dace4fd2d266cce7ae0f32dda0087d`; T001 is complete as recorded in
@@ -45,7 +51,7 @@ recovery tag. These concrete seams determine the extraction:
 | `crates/spacesuit-cli/src/commands/foundation/launch.rs` | `activate_prepared_project_locked` changes process working directory and mixes activation, Radio and Desktop setup | Split host preparation and client attachment from shared activation; use explicit paths |
 | `crates/spacesuit-cli/src/commands/runtime.rs` | `activate_for_project_with_configuration` reads host projections, resolves/builds image and writes native operations; `apply_docker_cleanup` owns removal | Move reusable operation composition/effects and ownership records into shared core/provider boundaries |
 | `crates/spacesuit-core/src/runtime_control/{contract,controller,store}.rs` | Existing admission/quota/idempotency journal delegates Fresh; backend seam has observe/stop/restart only | Extend this seam and journal; do not build another scheduler or database |
-| `crates/spacesuit-provider-docker/src/runtime_control.rs` | Imports realized environments, owns bounded provider state and service recovery; rejects private-engine realization | Add runtime-owned preparation/lifecycle and exact migration; retain explicit support limits |
+| `crates/spacesuit-provider-docker/src/runtime_control.rs` | Imports realized environments, owns bounded provider state and service recovery; rejects private-engine realization | Add runtime-owned preparation/lifecycle; retain explicit support limits |
 | `crates/spacesuit-provider-docker/src/bin/runtime_controller/server.rs` | Bounded connection handling and state owner already exist; slow lifecycle work can occupy the owner loop | One bounded executor with owner-committed state; status/cancel independent of slow I/O |
 | `crates/spacesuit-cli/src/commands/foundation/controller.rs` and `spacesuit-core/src/network_control/` | Native strong enforcement holds gateway/resolver and admission lifetime | Preserve placement and semantics in this phase; call through shared launch seam |
 | `crates/spacesuit-radio/src/hub.rs` and `driver.rs` | Ready and first task message are separate; Hub owns provider and environment-session credentials | Replace worker availability with runtime project capability; prepare per-creation session key and consume prepared environment |
@@ -82,6 +88,10 @@ management and the CLI only prepares host inputs, sends requests and connects
 clients. Routing existing mutations is already authorized. Native strong-network
 enforcement remains the staged exception; it does not justify a second
 default-allow lifecycle owner, including for locally prepared inputs.
+This supersedes the initial primary-compute/private-engine-deny placement
+restriction: supported private engines use the existing Docker provider under
+Controller ownership. Existing provider support and security requirements remain
+unchanged, including the Docker Desktop restriction for private engines.
 
 A failed launch reports its cause. Another `spacesuit launch` is the user's
 explicit retry: the CLI uses the existing private retry request, and the
@@ -90,6 +100,11 @@ reply replays the saved request. A failure during that invocation is reported,
 not retried indefinitely. Each explicit attempt receives its own bounded
 execution window; prior failures do not impose a lifetime three-attempt or
 expired-deadline lockout. Existing receipt/storage quotas still apply.
+After confirmed absence, native launch can select its freshly captured publication
+in that existing private retry request, without changing the original operation
+or environment identity. The retry acknowledgement binds the selection across
+lost replies. Retained or uncertain resources keep their input authority until
+reconciled; publication by itself never changes them.
 Normal confirmed removal handles an unwanted environment, including unfinished
 creation. Internal cancellation is an implementation detail of stopping work;
 no separate retry/cancel command or user recovery ceremony is added.
@@ -117,6 +132,10 @@ administration boundary, without extending the Hub/public operation vocabulary:
   the current storage/confirmation rules, workspace/history and session identity
   where their selected storage survives. Publication alone never reconfigures.
   Retain the admitted revision and outcome across restart or lost replies.
+  Existing `recreate` supplies its confirmed scoped preview to that same job:
+  inputs are captured first, and the Controller performs cleanup and launch
+  without a second client request. Replays derive cleanup completion from the
+  existing journal rather than deleting replacement resources again.
 
 Use the existing owner, bounded executor, journals, resource records and input
 references. Do not add a service, database, dependency, generic mutation engine
@@ -145,7 +164,7 @@ The accepted activation delta is:
 |---|---|
 | IFC-HOST-CONTROL-RUNTIME-002 | Advance documented contract 4.0.0 and current wire 3.0.0 to coordinated 5.0.0; publish project capability, runtime-owned Fresh/session enrollment and operation status. Preserve native-strong capability explicitly. |
 | IFC-HOST-CONTROL-OPERATIONS-001 | Add project register/status/unregister and operation-scoped local preparation; preserve operation-specific errors and machine envelopes. |
-| IFC-CONFIGURATION-POLICY-PLAN-001 | Add `project.registration.autoUpdate` with true default and `authentication.codex.mode` (`live` or `copy`), default live when selected. Preserve host shorthand/explicit file, absent auth stays disabled, adoption preserves applied mode. Version these semantics and update public schemas together. |
+| IFC-CONFIGURATION-POLICY-PLAN-001 | Add `project.registration.autoUpdate` with true default and `authentication.codex.mode` (`live` or `copy`), default live when selected. Preserve host shorthand/explicit file, absent auth stays disabled, existing compute retains its applied mode. Version these semantics and update public schemas together. |
 | IFC-PROJECTIONS-MATERIALIZATION-001 | Add runtime-published input/credential references and exact engine-accessible live binding references using existing target claims. Promote the auth mode distinction: live is exact-file RW, copy retains one-way snapshots. Preserve ordinary RO/RW behavior and never silently substitute mechanisms. |
 | IFC-BACKEND-DOCKER-PROVIDER-001 | Add prepared-input launch/reconcile/remove effects without a generic Docker request or provider blob on the Hub boundary. |
 | Radio session/provider interfaces | No wire change expected; existing per-environment session and Slack New task presentation are reused. |
@@ -153,8 +172,7 @@ The accepted activation delta is:
 
 No permanent parallel v3/v5 authority. Matched CLI/Hub/Controller upgrade is
 required for new operations. Existing clients attaching to a healthy environment
-are not rejected based on these lifecycle versions. Old pending requests are
-translated only by the one-time explicit migration, preserving IDs/outcomes.
+are not rejected based on these lifecycle versions. Existing native environments are not transferred to the Controller by this change.
 
 At the activation commit amend directly affected current artifacts:
 HLR-PLATFORM-008; FR-HOST-CONTROL-009-RUNTIME-CONTROLLER;
@@ -175,6 +193,12 @@ FR-PROJECTIONS-001-INPUTS AC-5. Do not update running-behavior user guides or
 claim that the accepted auth field already works in the released parser.
 
 ## Ordered implementation
+
+The owner directed on 2026-09-28 that implementation precede further
+verification. Finish command routing and removal of obsolete
+default-allow ownership before the verification phase. Preserve required
+acceptance intent without running intermediate suites or claiming these edits
+are verified. This supersedes the earlier per-slice verification sequencing.
 
 T003 provider evidence exposed Docker Desktop's Windows alias behavior:
 `--mount` can create a missing source directory even with source creation
@@ -201,54 +225,24 @@ The same real fixture must prove that a missing engine source remains absent.
    durable recovery. Exercise real Docker with generated canaries.
 5. Wire CLI and Hub to it, including per-environment key enrollment, Ready/first
    message, zero-environment registration and optional client setup.
-6. Implement explicit adoption, mixed strong/default-allow installations and
-   rollback. Remove migrated native authority and default-allow worker fallback.
+6. Remove duplicate default-allow orchestration and worker fallback; retain the
+   native strong-network adapter. Leave existing running environments untouched.
 7. Complete Windows live acceptance and the automated suite; prepare exact Mac
    replay commands. Package only the changed artifacts and record unverified
    physical cells honestly. No public publication is part of this package.
 
 See `tasks.md` for dependencies, tests and completion criteria per commit.
 
-## Migration and rollback
+## Existing running environment
 
-1. Produce a read-only inventory using old native records plus exact Docker
-   inspection: eligible default-allow, host-dependent, strong, pending, absent,
-   foreign. Report resource counts/identities without credential content.
-2. Before mutation, create one protected backup of the relevant native and
-   Controller metadata and retained input/credential objects. Use existing
-   protected backup facilities; record a redacted manifest and schema version.
-   Container/volume data is not copied merely for registration migration.
-3. Set an environment's migration intent under its existing lock. Stop new
-   lifecycle admissions for that environment only. Observe running work; do not
-   interrupt the app-server, detach clients, replace compute or rotate keys.
-4. Import exact ownership/applied intent into Controller staging. Validate
-   agreement against inspected resources and write the commit marker. Only
-   after Controller commit, replace native authority with a Controller locator.
-   The locator is not a copied runtime profile and contains no revision gate
-   for attaching clients. Interrupted migration reconciles the same identity.
-5. Pending or uncertain old operations must settle under their old owner before
-   transfer. If they cannot, report that environment blocked; do not replay it
-   or stall unrelated work. Strong environments stay with their native owner.
-6. Enable new Fresh only after the project definition and all selected inputs
-   are committed. Old template/path registration alone is not launchable.
-7. Rollback before new effects: quiesce new admissions, verify no in-flight
-   effects, restore the exact metadata backup and matched old binaries.
-8. Rollback after new effects: do not blindly restore stale metadata. Under new
-   code, settle operations and export the exact compatible ownership records
-   for surviving default-allow environments into the checkpoint-native format.
-   Verify old-code observation/attachment against the same compute. If a record
-   cannot be represented, block downgrade with a precise safe reason; preserve
-   current binaries/state and provide an owned backup/export. No automatic
-   deletion or container-local data loss is an acceptable downgrade mechanism.
-
-Test both rollback cases using synthetic retained workspace/history sentinels.
-The signed tag retrieves code; it is not a credential, workspace or state backup.
-After cutover acceptance, remove only unreferenced task-owned migration staging;
-retain the protected rollback backup until the owner accepts the upgraded runtime.
+No adoption, metadata conversion, migration backup or downgrade mechanism is
+part of this change. The source checkpoint remains available as a code reference.
+It requires no runtime rollback implementation. Leave the existing running
+container, credentials, data and connected clients untouched.
 
 ## Testing and cost
 
-The four testcase artifacts define 48 named cases, grouped into contract,
+The four testcase artifacts define 43 required named cases, grouped into contract,
 integration/recovery, security and acceptance. Assertions include actual
 side effects and their absence, not just return codes. Faults cover every
 durable/effect boundary with deterministic injection and real process restart.

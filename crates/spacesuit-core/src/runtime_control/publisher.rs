@@ -21,7 +21,7 @@ use super::{
     CommitPublicationRequest, PreparedEmptyInput, PreparedProjectDefinition, PreparedRuntimeOutput,
     PreparedRuntimeProjection, PublicationChunk, PublicationMode, PublicationObject,
     PublicationObjectKind, PublicationOutcome, PublicationReceipt, RuntimeControllerQuota,
-    WritePublicationOperation,
+    RuntimeMaintenance, WritePublicationOperation,
 };
 
 /// Retained only for the duration of native publication. Payloads are private,
@@ -41,6 +41,58 @@ impl PreparedProjectPublication {
         project_quota: RuntimeControllerQuota,
         projections: &PreparedProjectionSet,
         authentication: Option<&AuthenticationSnapshot>,
+    ) -> Result<Self, HostControlError> {
+        Self::capture_inputs(
+            runtime_id,
+            configuration,
+            image_identity,
+            platform,
+            project_quota,
+            projections,
+            authentication,
+            None,
+        )
+    }
+
+    pub fn capture_maintenance(
+        applied: &PreparedProjectDefinition,
+        configuration: &ConfigurationDocument,
+        projections: &PreparedProjectionSet,
+        authentication: Option<&AuthenticationSnapshot>,
+        maintenance: RuntimeMaintenance,
+    ) -> Result<Self, HostControlError> {
+        let recorded = applied
+            .configuration
+            .clone()
+            .into_document()
+            .map_err(|_| invalid("applied configuration is invalid"))?;
+        if configuration.configuration_digest() != recorded.configuration_digest() {
+            return Err(invalid(
+                "maintenance configuration differs from the applied environment",
+            ));
+        }
+        Self::capture_inputs(
+            applied.runtime_id.clone(),
+            configuration,
+            applied.image_identity.clone(),
+            applied.platform,
+            applied.project_quota,
+            projections,
+            authentication,
+            Some(maintenance),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn capture_inputs(
+        runtime_id: Id,
+        configuration: &ConfigurationDocument,
+        image_identity: Digest,
+        platform: Platform,
+        project_quota: RuntimeControllerQuota,
+        projections: &PreparedProjectionSet,
+        authentication: Option<&AuthenticationSnapshot>,
+        maintenance: Option<RuntimeMaintenance>,
     ) -> Result<Self, HostControlError> {
         // Strong native policy may inspect live auth in memory. Publication
         // retains only its live binding, never that inspection snapshot.
@@ -94,6 +146,7 @@ impl PreparedProjectPublication {
                 image_identity,
                 platform,
                 project_quota,
+                maintenance,
                 projections: descriptors
                     .iter()
                     .map(|descriptor| {
@@ -589,6 +642,9 @@ impl PreparedProjectDefinition {
     pub fn managed_codex_requirements(
         &self,
     ) -> Result<Option<PreparedManagedCodexRequirements>, HostControlError> {
+        if self.maintenance.is_some() {
+            return Ok(None);
+        }
         let configuration = self
             .configuration
             .clone()

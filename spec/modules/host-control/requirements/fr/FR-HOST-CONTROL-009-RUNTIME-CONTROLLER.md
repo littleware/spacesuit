@@ -27,7 +27,8 @@ host/template registration, claims and completion described below apply only
 to the retained native-strong adapter. Retained ownership, mutation fencing,
 service-only recovery, quotas and the separate Hub trust boundary still apply.
 The v5 interface is the current wire authority; older versions below describe
-retained data read only during explicit migration, never a second active owner.
+the earlier native protocol, never a second default-allow owner. WP-024 adds
+no environment migration or downgrade machinery.
 Controller state may retain bounded prepared inputs and scoped credentials;
 Hub provider credentials/private session keys and project workspace mounts
 remain excluded. The Hub's new creation request supplies only the public half

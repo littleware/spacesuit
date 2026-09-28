@@ -41,8 +41,8 @@ client attachment follows runtime readiness. Existing error/ownership and
 destructive-confirmation rules remain. `init` still writes its frozen manifest;
 registration is a separate post-init step only for a complete valid project
 and already-enabled runtime. Offline skeleton creation is not registration.
-All CLI/core/Controller/Hub consumers update together; WP-024 defines migration
-and rollback without replacing healthy compute or blocking client attachment.
+CLI/core/Controller/Hub consumers for the new runtime update together.
+WP-024 leaves the existing running environment untouched.
 
 A managed native session retains `runtimeOwner`, an immutable contract-record
 reference in its existing environment-state record. The referenced private
@@ -64,7 +64,7 @@ The locator carries no provider resource graph, lifecycle profile,
 applied policy or revision gate for healthy attachment. Native resource/image/
 backend fields remain empty, and native mutation or inert-record cleanup cannot
 consume this record. Controller observation determines current lifecycle facts;
-T006 transfers existing native environments explicitly, without auto-adoption.
+existing running environments are not transferred by this change.
 
 The schema is the public native-command and shared backend control boundary. It
 publishes stable IDs and closed discriminated `ColorMode`, `Operation`, `OperationScope`, `OperationRequest`,

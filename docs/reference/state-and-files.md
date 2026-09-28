@@ -16,7 +16,7 @@ workspace are distinct operations with distinct authority.
 | `copied-input` | replaceable or ephemeral | Owned snapshots of selected host inputs |
 | `runtime-overlay` | replaceable or ephemeral | Mutable non-durable environment layer |
 | `service-state` | durable, replaceable, or ephemeral | Named database, queue, emulator, and service data |
-| `controller-journal` | durable | Host-owned operation intents, progress, and receipts |
+| `controller-journal` | durable | Lifecycle-owner operation intents, progress, and receipts |
 | `engine` | durable, replaceable, or ephemeral | Private-engine images, containers, volumes, and metadata |
 | `radio-state` | durable | Provider-to-app-server mappings, Radio mutation generations, bindings, delivery/job state, watermarks, and recovery metadata |
 | `radio-spool` | durable with hard TTLs | Encrypted provider ingress and normalized bounded message bodies |
@@ -27,8 +27,11 @@ durable in a dedicated environment. Retention is not deletion authority.
 `reset`, `remove`, `recreate`, and garbage collection each require exact scope,
 ownership proof, preview, and the applicable authorization.
 
-The controller journal remains on the trusted host. It is never delegated to a
-Docker volume, agent process, or provider destructive scope.
+For default-allow environments, the Runtime Controller retains lifecycle state,
+journals and prepared inputs in its protected installation storage. The CLI
+retains a connection/operation locator, not a second resource graph or lifecycle
+journal. Development containers cannot access the Controller store. Native
+strong-network enforcement retains its host-owned state.
 
 The network setup instance reuses the selected project image and is a
 short-lived provider object, not a persistent state scope or policy sidecar. Its immutable artifact identity,
@@ -45,13 +48,15 @@ conventions. Literal host paths are not a portable public contract; use typed
 current installation's owned scopes and safe references.
 
 `.devcontainer/spacesuit.yaml` holds project intent. Provider-owned state may live in runtime
-storage, but the host journal records immutable receipts. Radio provider
+storage; the lifecycle owner's journal records immutable receipts. Radio provider
 credentials and content-encryption keys live only in the Hub's protected secret
 storage and are not mixed with caches, project files, or ordinary logs.
 
-The host operations root retains bounded, digest-addressed typed provider
-records referenced by environment state. Lifecycle mutations reuse only those
-verified records; they never infer ownership from a resource name or label.
+The Controller retains the latest published project definition separately from
+each environment's applied inputs. Replacing registration does not restart work.
+Copied inputs remain while referenced; live host sources are never owned by
+Spacesuit cleanup. Native strong-mode records remain in the host operations
+root. Lifecycle mutations use verified ownership records, never names alone.
 
 ## Managed workspace boundary
 
@@ -74,7 +79,8 @@ Host content crosses the boundary only through typed projections:
 - environment inputs map explicitly named values;
 - file, environment, and Git-backed contexts select exact content and
   precedence; and
-- secrets and official Codex authentication use opaque one-way channels.
+- secret snapshots use opaque one-way channels; selected Codex auth uses an
+  exact live read-write file mount by default or an explicit one-way copy.
 
 If a requested read-only view cannot be enforced and verified, Spacesuit fails
 instead of substituting a writable mount or copy. Projection targets are
@@ -140,12 +146,12 @@ archive and returns its digest receipt. A failed export retains the last ready
 state and writes any retry through new owned staging.
 
 `reset` removes only selected resettable scopes and retains the environment
-identity. `remove` removes the selected environment and only its explicitly
-authorized owned scopes. Omitted scopes remain retained. An unavoidable impact
-to an omitted scope rejects the operation.
+identity. `remove` defaults to the whole selected environment. Explicit
+`--component` selection retains omitted components; an unavoidable impact to
+an omitted scope rejects the operation.
 
 An absent compute object does not prove durable storage is absent or
-disposable. After interruption, Spacesuit compares the host journal, immutable
+disposable. After interruption, Spacesuit compares the lifecycle journal, immutable
 receipts, and fresh provider inspection. Repeating an idempotent operation
 converges without inventing success or losing acknowledged workspace data.
 

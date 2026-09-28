@@ -1315,7 +1315,7 @@ pub enum AuthenticationCapture {
     Unavailable(RefreshDecision),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct OpaqueHandle(Id);
 
@@ -1336,7 +1336,7 @@ impl OpaqueHandle {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MaterializationReceipt {
     receipt_id: Id,

@@ -1228,6 +1228,7 @@ mod tests {
         let executable = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_EXE").unwrap());
         let configuration =
             ConfigurationDocument::from_path(root.join(".devcontainer/spacesuit.yaml")).unwrap();
+        assert!(configuration.network_control_enabled());
         assert!(!configuration.radio_enabled());
         let project = Id::new(configuration.project_id()).unwrap();
         let session = EnvironmentInstanceId::default();
@@ -1267,9 +1268,14 @@ mod tests {
                 !ssh_path.exists(),
                 "the fixture must not replace an existing SSH alias"
             );
-            let mut active = crate::commands::runtime::activate_persistent_for_project_instance_with_configuration(
-                &root, configuration.clone(), &session, false, None,
-            ).unwrap();
+            let mut active = crate::commands::runtime::activate_native_fixture(
+                &root,
+                configuration.clone(),
+                &session,
+                false,
+                None,
+            )
+            .unwrap();
             let container = active.resources.container_name.clone();
             let volumes: Vec<_> = [
                 &active.resources.volume_name,

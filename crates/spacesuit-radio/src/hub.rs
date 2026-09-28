@@ -8409,9 +8409,6 @@ fn creation_projection(
                     Some(ProjectUnavailableReason::QuotaExceeded) => {
                         "The runtime has no available environment capacity."
                     }
-                    Some(ProjectUnavailableReason::MigrationRequired) => {
-                        "This project needs migration before the runtime can launch it."
-                    }
                     Some(ProjectUnavailableReason::RuntimeUnavailable) | None => {
                         "Fresh is unavailable. Check the runtime and project registration, then refresh."
                     }
@@ -19862,7 +19859,11 @@ mod tests {
             runtime_id: request.runtime_id.clone(),
             project_id: request.project_id.clone(),
             idempotency_key: key,
-            operation_id: HostControlId::new("operation-1").unwrap(),
+            operation_id: spacesuit_core::runtime_control::RuntimeLaunchRequest::from(
+                request.clone(),
+            )
+            .operation_id()
+            .unwrap(),
             environment_id: HostControlId::new("environment-1").unwrap(),
             definition_revision: 2,
             stage: RuntimeLaunchStage::Completed,
@@ -20774,7 +20775,11 @@ mod tests {
                 runtime_id: request.runtime_id.clone(),
                 project_id: request.project_id.clone(),
                 idempotency_key: request.idempotency_key.clone(),
-                operation_id: HostControlId::new("creation-operation").unwrap(),
+                operation_id: spacesuit_core::runtime_control::RuntimeLaunchRequest::from(
+                    (**request).clone(),
+                )
+                .operation_id()
+                .unwrap(),
                 environment_id: HostControlId::new(environment.environment_id.as_str()).unwrap(),
                 definition_revision: request.definition_revision,
                 stage: RuntimeLaunchStage::Completed,

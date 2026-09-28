@@ -5,6 +5,14 @@ network transitions, and ambiguous external acknowledgements as normal failure
 boundaries. Recovery is journaled and evidence-driven; it is never a
 best-effort cleanup script.
 
+## Runtime-owned environments
+
+After a failed default-allow launch, fix the reported cause and run
+`spacesuit launch` again. The Controller resumes the operation or accepts a
+new attempt; there is no lifetime retry count or user lockout. A disconnected
+CLI does not become a second lifecycle owner. Use ordinary `spacesuit remove`
+to discard an environment, including a partially created one.
+
 ## Inspect before applying
 
 ```text
@@ -36,9 +44,7 @@ An unknown resource or incomplete ownership record still requires inspection.
 
 Ordinary default-allow environments use Docker's `unless-stopped` policy.
 After Docker or WSL returns, Docker restarts environments that were running;
-explicitly stopped environments stay stopped. Local launch upgrades older
-owned containers to this policy in place, preserving their container identity,
-workspace, and Codex home. Restricted environments retain disabled automatic
+explicitly stopped environments stay stopped. Restricted environments retain disabled automatic
 restart because they require fresh native network admission.
 
 An enabled Runtime Controller restores missing app-server and SSH services in
@@ -61,12 +67,13 @@ requires a separate route through the Docker host; copying the local alias does
 not provide remote access.
 
 After a container or Docker restart, reconnecting through the generated SSH
-alias runs a short-lived preparation command to restore missing app-server and
-SSH processes and select the current published port. Recovery verifies the exact
-retained container is still running,
-uses current local launch and admission checks, and preserves its workspace and
-Codex history. A healthy app-server is reused. Host-key verification remains
-strict even when the port changes.
+alias runs a short-lived preparation command to request the current endpoint
+from the Runtime Controller. The Controller handles missing services in the
+same owned, running container and preserves workspace and Codex history.
+A healthy app-server is reused. Native strong mode uses its enforcement
+controller. Existing independent containers may use their saved healthy SSH
+endpoint without lifecycle changes. Host-key verification remains strict even
+when the port changes.
 
 OpenSSH runs preparation when connecting to the selected alias or inspecting its
 settings, including `ssh -G`. Spacesuit exits when preparation finishes; OpenSSH

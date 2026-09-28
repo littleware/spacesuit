@@ -44,7 +44,6 @@ Combine deterministic pre-effect assertions with real container access tests.
 | S05 | Cross project/runtime/consumer object references and inject a foreign credential ID. Reject before reading/delivery; no enumeration of another project's credential data. |
 | S06 | In the existing binding fixture distinguish copied environment-scoped credentials from an explicitly shared live auth file. Reject cross-project or broader-path grants; allow the exact configured shared file without sharing other Codex-home state. No real issuer, token-renewal or concurrent-writer test. |
 | S07 | Forge labels/names, reuse an old provider handle, switch resource ownership during Delete. Never remove a foreign or ambiguous resource; report incomplete exact cleanup. |
-| S08 | Run old/new writers against the same migration fixture, replay stale adoption and open unknown store version. At most one writer; rejected binary leaves every byte unchanged. |
 | S09 | Substitute session public/host keys or receipt endpoints to loopback/admin/another project. Reject semantic mismatch; no Hub dial to attacker-selected endpoint and no key installed outside reserved environment. |
 | S10 | Request strong mode through runtime-only execution, remove native policy authority, or disable runtime management. No broader fallback, unexpected engine mount or resident Controller; native strong negative checks retain their existing result. |
 

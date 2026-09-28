@@ -18,6 +18,13 @@ security_sensitive: true
 
 ## Decision and execution status
 
+The owner's 2026-09-28 correction removes environment adoption, ownership
+migration, migration backups and downgrade/rollback machinery from WP-024.
+The existing running environment stays untouched. Implement Controller-owned
+launch/lifecycle for new environments, remove duplicate default-allow paths,
+then qualify that implementation. No migration or rollback code or test gate
+is required. This supersedes earlier rollout requirements and progress notes.
+
 The owner authorized full implementation and testing of PR #165 on 2026-09-26.
 ADR-025 is accepted, with its bounded supersession of ADR-022 and unchanged
 ADR-018 strong-network guarantees. T001 activates the affected contracts and
@@ -239,6 +246,6 @@ competing strong restart path.
 
 - T001 removes the duplicate draft request schema after canonical promotion.
   The implementation removes default-allow
-  native Fresh/Delete delegation, duplicate host runtime records for migrated
+  native Fresh/Delete delegation, duplicate host runtime records for Controller-created
   environments, and duplicate orchestration after tested cutover. The remaining
   strong-mode adapter is explicit staged compatibility, not a second launcher.

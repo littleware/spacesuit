@@ -144,7 +144,7 @@ secrets are owner-consented host operations, never project execution.
    The remaining Codex home is independent. An unavailable source fails before
    binding; no snapshot fallback or empty source is created. Live refresh checks
    availability/binding identity without restarting to synchronize bytes.
-   Preserve applied mode on adoption and host originals on cleanup. See
+   Preserve applied mode on publication and host originals on cleanup. See
    SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH section 7.
 7. Gate credential delivery on provider readiness and required negative probes;
    credential configuration never adds a route or backend identity.

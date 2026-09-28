@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     configuration::Digest,
     environment::{EnvironmentInstanceId, derive_environment_id},
-    host_control::{HostControlError, Id, JournalEvent, JournalRecord},
+    host_control::{HostControlError, Id, JournalEvent, JournalRecord, TerminalDisposition},
     workspace::WorkspaceRef,
 };
 
@@ -61,6 +61,38 @@ pub struct RuntimeLaunchRequest {
     pub session_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconfigure: Option<RuntimeReconfiguration>,
+}
+
+/// Private launch selection for an existing environment. The Controller freezes
+/// its current ownership; the caller cannot supply provider resources.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeReconfiguration {
+    pub environment_id: Id,
+    pub environment_instance_id: EnvironmentInstanceId,
+    pub profile_generation: u64,
+    pub environment_generation: u64,
+    pub force_recreate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recreate: Option<Box<crate::operations::DestructivePreview>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<RuntimeMaintenance>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeMaintenance {
+    RefreshAuthentication,
+    UpdateCodex,
+    SyncGenerated,
+}
+
+impl RuntimeReconfiguration {
+    pub fn maintenance_only(&self) -> bool {
+        self.maintenance.is_some()
+    }
 }
 
 impl From<CreateRuntimeRequest> for RuntimeLaunchRequest {
@@ -75,6 +107,7 @@ impl From<CreateRuntimeRequest> for RuntimeLaunchRequest {
             source_ref: request.source_ref,
             session_public_key: Some(request.session_public_key),
             publication_id: None,
+            reconfigure: None,
         }
     }
 }
@@ -96,6 +129,38 @@ pub struct RuntimeOperationRequest {
     pub project_id: Id,
     pub operation_id: Id,
     pub idempotency_key: Id,
+}
+
+/// Private retry input selection. It changes neither the original request
+/// identity nor the environment selected by that request.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeLaunchInputSelection {
+    pub publication_id: Id,
+    pub definition_revision: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeLaunchRetryRequest {
+    pub request: RuntimeOperationRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<RuntimeLaunchInputSelection>,
+}
+
+impl RuntimeLaunchRetryRequest {
+    pub fn validate(&self) -> Result<(), RuntimeLaunchReason> {
+        self.request.validate()?;
+        if self.request.operation != RuntimeOperationKind::RetryRuntimeEnvironment
+            || self.inputs.as_ref().is_some_and(|inputs| {
+                Id::new(inputs.publication_id.as_str()).is_err()
+                    || !(1..=9_007_199_254_740_991).contains(&inputs.definition_revision)
+            })
+        {
+            return Err(RuntimeLaunchReason::OperationConflict);
+        }
+        Ok(())
+    }
 }
 
 impl RuntimeOperationRequest {
@@ -159,7 +224,6 @@ pub enum RuntimeLaunchReason {
     QuotaExceeded,
     OperationConflict,
     OwnershipMismatch,
-    MigrationRequired,
     UnsupportedVersion,
     RuntimeUnavailable,
     FailedRetained,
@@ -273,17 +337,20 @@ impl RuntimeLaunchReceipt {
         let invalid = || HostControlError::invalid("runtime receipt does not match creation");
         request.validate().map_err(|_| invalid())?;
         self.validate_for_session(request.session_public_key.is_some())?;
-        // Replay follows the original creation identity. Only a latest-based
-        // creation may select newer inputs on an explicit, no-effect retry.
-        let revision_matches = self.definition_revision == request.definition_revision
-            || (request.publication_id.is_none()
-                && self.attempt > 1
-                && self.definition_revision > request.definition_revision);
+        // A retry may select fresh inputs after confirmed absence. The original
+        // creation key still identifies the same operation and environment.
+        let revision_matches =
+            self.attempt > 1 || self.definition_revision == request.definition_revision;
         if self.operation != RuntimeLaunchOperation::CreateRuntimeEnvironment
             || self.runtime_id != request.runtime_id
             || self.project_id != request.project_id
             || self.idempotency_key != request.idempotency_key
+            || self.operation_id != request.operation_id().map_err(|_| invalid())?
             || !revision_matches
+            || request
+                .reconfigure
+                .as_ref()
+                .is_some_and(|target| self.environment_id != target.environment_id)
         {
             return Err(invalid());
         }
@@ -398,11 +465,53 @@ impl RuntimeLaunchRequest {
                 .source_ref
                 .as_ref()
                 .is_some_and(|source| source.validate().is_err())
+            || self.reconfigure.as_ref().is_some_and(|target| {
+                target.profile_generation == 0
+                    || target.environment_generation == 0
+                    || self.publication_id.is_none()
+                    || self.source_ref.is_some()
+                    || (target.maintenance_only() && target.force_recreate)
+                    || target.recreate.as_ref().is_some_and(|preview| {
+                        target.maintenance_only()
+                            || target.force_recreate
+                            || preview.operation
+                                != crate::operations::DestructiveOperation::Recreate
+                            || preview.scope
+                                != (crate::operations::OperationScope::Environment {
+                                    project_id: self.project_id.clone(),
+                                    environment_id: target.environment_id.clone(),
+                                })
+                    })
+                    || derive_environment_id(
+                        self.project_id.as_str(),
+                        &target.environment_instance_id,
+                    )
+                    .ok()
+                    .as_deref()
+                        != Some(target.environment_id.as_str())
+            })
             || serde_json::to_vec(self).map_or(true, |bytes| bytes.len() > 16 * 1024)
         {
             return Err(RuntimeLaunchReason::OperationConflict);
         }
         Ok(())
+    }
+
+    /// Stable logical identity selected by this launch, shared with native
+    /// locators when requesting a later reconfiguration of the same environment.
+    pub fn environment_instance_id(&self) -> Result<EnvironmentInstanceId, RuntimeLaunchReason> {
+        self.validate()?;
+        if let Some(target) = &self.reconfigure {
+            return Ok(target.environment_instance_id.clone());
+        }
+        let digest = self.digest()?;
+        EnvironmentInstanceId::new(format!("runtime-{}", &digest.as_str()[7..39]))
+            .map_err(|_| RuntimeLaunchReason::OperationConflict)
+    }
+
+    pub fn operation_id(&self) -> Result<Id, RuntimeLaunchReason> {
+        super::controller::operation_id(&self.digest()?)
+            .map_err(|_| RuntimeLaunchReason::OperationConflict)
     }
 
     fn digest(&self) -> Result<Digest, RuntimeLaunchReason> {
@@ -460,6 +569,8 @@ pub struct RuntimeLaunchExecution {
     pub deadline_ms: u64,
     pub checkpoint: Option<RuntimeLaunchCheckpoint>,
     pub effects_started: bool,
+    pub removal_requested: bool,
+    pub prior_environment: Option<super::RuntimeEnvironmentRecord>,
     pub inputs: super::PreparedProjectInputReader,
     pub journal: Vec<JournalRecord>,
     effect_attempt: u32,
@@ -474,6 +585,8 @@ pub(super) struct RuntimeLaunchRecord {
     pub request_digest: Digest,
     pub publication_id: Id,
     pub environment_instance_id: EnvironmentInstanceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_environment: Option<super::RuntimeEnvironmentRecord>,
     pub admitted_at_ms: u64,
     pub deadline_ms: u64,
     pub receipt: RuntimeLaunchReceipt,
@@ -485,6 +598,10 @@ pub(super) struct RuntimeLaunchRecord {
     /// runtime/project/creation identity is the immutable parent request.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub cancellation_keys: BTreeSet<Id>,
+    /// Whole-environment removal of an unfinished launch uses the same worker
+    /// after cancellation has fenced and joined its creation attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal_key: Option<Id>,
     /// Only the owner commits this after the worker has stopped and inspected
     /// possible effects. A request by itself never proves resource absence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -495,7 +612,15 @@ pub(super) struct RuntimeLaunchRecord {
     pub effect_attempt: u32,
     /// Immutable retry acknowledgements share the existing bounded receipt budget.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub retry_receipts: BTreeMap<Id, RuntimeLaunchReceipt>,
+    pub retry_receipts: BTreeMap<Id, RuntimeLaunchRetryReceipt>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RuntimeLaunchRetryReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inputs: Option<RuntimeLaunchInputSelection>,
+    receipt: RuntimeLaunchReceipt,
 }
 
 fn first_attempt() -> u32 {
@@ -548,6 +673,9 @@ impl RuntimeController {
         let prefix = effect_prefix(operation, record.effect_attempt);
         let mut request = record.request.clone();
         request.definition_revision = record.receipt.definition_revision;
+        if request.publication_id.is_some() {
+            request.publication_id = Some(record.publication_id.clone());
+        }
         Ok(RuntimeLaunchExecution {
             request,
             receipt: record.receipt.clone(),
@@ -555,6 +683,8 @@ impl RuntimeController {
             deadline_ms: record.deadline_ms,
             checkpoint: record.checkpoint.clone(),
             effects_started: record.effects_started,
+            removal_requested: record.removal_key.is_some(),
+            prior_environment: record.prior_environment.clone(),
             inputs: self.runtime_launch_input_reader(operation)?,
             journal: self
                 .store
@@ -605,19 +735,26 @@ impl RuntimeController {
             ..
         } = &event
         {
-            if record.receipt.cancellation_requested {
+            let removal_effect = record.removal_key.is_some()
+                && [
+                    "remove-incomplete",
+                    "remove-incomplete-stop",
+                    "remove-incomplete-remove",
+                ]
+                .iter()
+                .any(|step| {
+                    effect.as_str()
+                        == format!("{}{step}", effect_prefix(operation, record.effect_attempt))
+                });
+            if record.receipt.cancellation_requested && !removal_effect {
                 return Err(OperationConflict);
             }
             if now_ms >= record.deadline_ms {
                 return Err(RuntimeUnavailable);
             }
-            if self
-                .unsettled_launch_effects(operation)
-                .iter()
-                .any(|pending| *pending != effect)
-            {
-                return Err(OperationConflict);
-            }
+            // The single executor orders effects. Recovery can need an owned
+            // stop before settling an earlier uncertain update; an unresolved
+            // journal entry must not prohibit recording that recovery action.
             if Id::new(idempotency_key.as_str()).is_err()
                 || !idempotency_key.as_str().starts_with(&effect_prefix(operation, record.effect_attempt))
                 || self.store.journal_records().iter().any(|record| {
@@ -634,10 +771,24 @@ impl RuntimeController {
                 (&event, prior.map(|record| &record.event)),
                 (
                     JournalEvent::ProviderObserved { .. },
-                    Some(JournalEvent::Intent { .. })
+                    Some(
+                        JournalEvent::Intent { .. }
+                            | JournalEvent::ProviderObserved { .. }
+                            | JournalEvent::Terminal {
+                                disposition: TerminalDisposition::Partial,
+                                ..
+                            }
+                    )
                 ) | (
                     JournalEvent::Terminal { .. },
-                    Some(JournalEvent::Intent { .. } | JournalEvent::ProviderObserved { .. }),
+                    Some(
+                        JournalEvent::Intent { .. }
+                            | JournalEvent::ProviderObserved { .. }
+                            | JournalEvent::Terminal {
+                                disposition: TerminalDisposition::Partial,
+                                ..
+                            }
+                    ),
                 )
             );
             if prior.is_some_and(|record| record.event == event) {
@@ -700,13 +851,29 @@ impl RuntimeController {
         next_record.checkpoint = Some(checkpoint);
         let receipt = next_record.receipt.clone();
         if receipt.stage == RuntimeLaunchStage::Completed {
-            super::publication::handoff_launch_publication(
-                &mut next,
-                &record.publication_id,
-                operation,
-                &receipt.environment_id,
-            )
-            .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+            if record
+                .request
+                .reconfigure
+                .as_ref()
+                .is_some_and(RuntimeReconfiguration::maintenance_only)
+            {
+                // Service maintenance consumes its inputs without changing
+                // the environment's applied project definition or remote template.
+                super::publication::release_launch_operation_publication(
+                    &mut next,
+                    &record.publication_id,
+                    operation,
+                )
+                .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+            } else {
+                super::publication::handoff_launch_publication(
+                    &mut next,
+                    &record.publication_id,
+                    operation,
+                    &receipt.environment_id,
+                )
+                .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
+            }
         }
         self.store
             .save(&next)
@@ -742,10 +909,15 @@ impl RuntimeController {
                 (record.receipt.stage, checkpoint.stage),
                 (Admitted, InputsReady)
                     | (InputsReady, ResourcesReady)
+                    | (ResourcesReady, ResourcesReady)
                     | (ResourcesReady, ServicesReady)
                     | (ServicesReady, Completed)
             )
-            || (checkpoint.stage != InputsReady && !record.effects_started)
+            // New resources require a recorded provider effect. Retained
+            // maintenance can observe an already-owned resource unchanged.
+            || (checkpoint.stage != InputsReady
+                && !record.effects_started
+                && record.prior_environment.is_none())
         {
             return Err(OperationConflict);
         }
@@ -762,7 +934,12 @@ impl RuntimeController {
                         environment.project_id != record.request.project_id
                             || !environment.running
                             || environment.ownership.owner_id != record.request.project_id
-                            || environment.ownership.creation_nonce != *operation
+                            || environment.ownership.creation_nonce
+                                != record
+                                    .prior_environment
+                                    .as_ref()
+                                    .map_or(operation, |prior| &prior.ownership.creation_nonce)
+                                    .clone()
                             || checkpoint
                                 .session_endpoint
                                 .as_ref()
@@ -853,10 +1030,39 @@ impl RuntimeController {
                 Err(OperationConflict)
             };
         }
+        let prior_environment = if let Some(target) = &request.reconfigure {
+            let prior = self
+                .state
+                .environments
+                .get(&target.environment_id)
+                .filter(|prior| {
+                    prior.project_id == request.project_id
+                        && prior.runtime_id == request.runtime_id
+                        && prior.profile_generation == target.profile_generation
+                        && prior.environment_generation == target.environment_generation
+                })
+                .ok_or(OwnershipMismatch)?;
+            if !self.runtime_manages_environment(&target.environment_id)
+                || self.state.pending.is_some()
+                || self.state.runtime_launches.values().any(|record| {
+                    record.receipt.environment_id == target.environment_id && record.reserves()
+                })
+                || prior.environment_generation.checked_add(1).is_none()
+                || prior.profile_generation.checked_add(1).is_none()
+            {
+                return Err(OperationConflict);
+            }
+            Some(prior.clone())
+        } else {
+            None
+        };
         if key_used(&self.state, &request.idempotency_key)
             || self.state.runtime_launches.values().any(|record| {
                 request.session_public_key.is_some()
                     && record.request.session_public_key == request.session_public_key
+                    && prior_environment
+                        .as_ref()
+                        .is_none_or(|prior| prior.environment_id != record.receipt.environment_id)
             })
             || self.state.receipts.contains_key(&request.idempotency_key)
             || super::publication::publication_key_used(&self.state, &request.idempotency_key)
@@ -909,6 +1115,15 @@ impl RuntimeController {
         let definition = self
             .load_launch_definition(&request.runtime_id, &request.project_id, &publication_id)
             .map_err(|_| InputUnavailable)?;
+        if definition.maintenance.is_some()
+            && definition.maintenance
+                != request
+                    .reconfigure
+                    .as_ref()
+                    .and_then(|target| target.maintenance)
+        {
+            return Err(OperationConflict);
+        }
         let configuration = definition
             .configuration
             .into_document()
@@ -916,23 +1131,43 @@ impl RuntimeController {
         if super::runtime_inputs_require_native_owner(&configuration, &definition.live_bindings) {
             return Err(HostDependent);
         }
+        if let Some(target) = request
+            .reconfigure
+            .as_ref()
+            .filter(|target| target.recreate.is_some())
+        {
+            let applied = self
+                .applied_environment_definition(&target.environment_id)
+                .map_err(|_| InputUnavailable)?
+                .configuration
+                .into_document()
+                .map_err(|_| InputUnavailable)?;
+            if configuration.configuration_digest() != applied.configuration_digest() {
+                return Err(DefinitionConflict);
+            }
+        }
         if request.source_ref.is_some() && !configuration.workspace_is_remote() {
             return Err(OperationConflict);
         }
-        check_admission_quota(&self.state, &request.project_id, definition.project_quota)?;
+        check_admission_quota(
+            &self.state,
+            &request.project_id,
+            definition.project_quota,
+            prior_environment
+                .as_ref()
+                .map(|prior| &prior.environment_id),
+        )?;
         let deadline_ms = now_ms
             .checked_add(OPERATION_TIMEOUT_MS)
             .ok_or(OperationConflict)?;
-        let operation_id =
-            super::controller::operation_id(&digest).map_err(|_| OperationConflict)?;
-        let instance = EnvironmentInstanceId::new(format!("runtime-{}", &digest.as_str()[7..39]))
-            .map_err(|_| OperationConflict)?;
+        let operation_id = request.operation_id()?;
+        let instance = request.environment_instance_id()?;
         let environment_id = Id::new(
             derive_environment_id(request.project_id.as_str(), &instance)
                 .map_err(|_| OperationConflict)?,
         )
         .map_err(|_| OperationConflict)?;
-        if self.state.environments.contains_key(&environment_id)
+        if (prior_environment.is_none() && self.state.environments.contains_key(&environment_id))
             || self.state.runtime_launches.contains_key(&operation_id)
         {
             return Err(OwnershipMismatch);
@@ -970,12 +1205,14 @@ impl RuntimeController {
                 request_digest: digest,
                 publication_id,
                 environment_instance_id: instance,
+                prior_environment,
                 admitted_at_ms: now_ms,
                 deadline_ms,
                 receipt: receipt.clone(),
                 checkpoint: None,
                 effects_started: false,
                 cancellation_keys: BTreeSet::new(),
+                removal_key: None,
                 cancellation_observation: None,
                 effect_attempt: 1,
                 retry_receipts: BTreeMap::new(),
@@ -1042,24 +1279,46 @@ impl RuntimeController {
         now_ms: u64,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         self.runtime_launch_status(runtime, project, operation, request_key.clone())?;
-        self.retry_native_runtime_launch(runtime, project, operation, request_key, now_ms)
+        self.retry_native_runtime_launch(
+            &RuntimeLaunchRetryRequest {
+                request: RuntimeOperationRequest {
+                    contract_version: VERSION.into(),
+                    operation: RuntimeOperationKind::RetryRuntimeEnvironment,
+                    runtime_id: runtime.clone(),
+                    project_id: project.clone(),
+                    operation_id: operation.clone(),
+                    idempotency_key: request_key,
+                },
+                inputs: None,
+            },
+            now_ms,
+        )
     }
 
     pub fn retry_native_runtime_launch(
         &mut self,
-        runtime: &Id,
-        project: &Id,
-        operation: &Id,
-        request_key: Id,
+        retry: &RuntimeLaunchRetryRequest,
         now_ms: u64,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         use RuntimeLaunchReason::*;
+        retry.validate()?;
+        let request = &retry.request;
+        let (runtime, project, operation) = (
+            &request.runtime_id,
+            &request.project_id,
+            &request.operation_id,
+        );
+        let request_key = request.idempotency_key.clone();
         self.native_runtime_launch_status(runtime, project, operation, request_key.clone())?;
         let record = &self.state.runtime_launches[operation];
-        if let Some(receipt) = record.retry_receipts.get(&request_key) {
-            return Ok(receipt.clone());
+        if let Some(saved) = record.retry_receipts.get(&request_key) {
+            return if saved.inputs == retry.inputs {
+                Ok(saved.receipt.clone())
+            } else {
+                Err(OperationConflict)
+            };
         }
-        if !record.can_retry() {
+        if !record.can_retry() || (record.reserves() && retry.inputs.is_some()) {
             return Err(OperationConflict);
         }
         if now_ms < record.admitted_at_ms {
@@ -1070,10 +1329,20 @@ impl RuntimeController {
         let mut publication = record.publication_id.clone();
         let mut revision = record.receipt.definition_revision;
         if !record.reserves() {
-            // Proven no-effect failures have released their quota and applied
-            // inputs. Re-admit atomically; only latest-based creation may follow
-            // the new latest definition. An explicit private selection stays exact.
-            if record.request.publication_id.is_none() {
+            // Confirmed absence allows fresh input selection. Until absence is
+            // established, retained effects keep their original input authority.
+            if let Some(inputs) = &retry.inputs {
+                super::publication::validate_launch_selection(
+                    &self.state,
+                    runtime,
+                    project,
+                    &inputs.publication_id,
+                    inputs.definition_revision,
+                )
+                .map_err(|_| DefinitionConflict)?;
+                publication = inputs.publication_id.clone();
+                revision = inputs.definition_revision;
+            } else if record.request.publication_id.is_none() {
                 let latest = self
                     .state
                     .projects
@@ -1085,23 +1354,36 @@ impl RuntimeController {
             let definition = self
                 .load_launch_definition(runtime, project, &publication)
                 .map_err(|_| InputUnavailable)?;
+            if definition.maintenance.is_some()
+                && definition.maintenance
+                    != record
+                        .request
+                        .reconfigure
+                        .as_ref()
+                        .and_then(|target| target.maintenance)
+            {
+                return Err(OperationConflict);
+            }
             let configuration = definition
                 .configuration
                 .into_document()
                 .map_err(|_| InputUnavailable)?;
-            if configuration.network_control_enabled()
-                || configuration.private_engine_access() != "deny"
-                || definition
-                    .live_bindings
-                    .iter()
-                    .any(|binding| !binding.source().starts_with('/'))
+            if super::runtime_inputs_require_native_owner(&configuration, &definition.live_bindings)
             {
                 return Err(HostDependent);
             }
             if record.request.source_ref.is_some() && !configuration.workspace_is_remote() {
                 return Err(OperationConflict);
             }
-            check_admission_quota(&self.state, project, definition.project_quota)?;
+            check_admission_quota(
+                &self.state,
+                project,
+                definition.project_quota,
+                record
+                    .prior_environment
+                    .as_ref()
+                    .map(|prior| &prior.environment_id),
+            )?;
             if self
                 .state
                 .runtime_launches
@@ -1155,7 +1437,13 @@ impl RuntimeController {
         let mut receipt = retried.receipt.clone();
         receipt.operation = RuntimeLaunchOperation::RetryRuntimeEnvironment;
         receipt.idempotency_key = request_key.clone();
-        retried.retry_receipts.insert(request_key, receipt.clone());
+        retried.retry_receipts.insert(
+            request_key,
+            RuntimeLaunchRetryReceipt {
+                inputs: retry.inputs.clone(),
+                receipt: receipt.clone(),
+            },
+        );
         retain_publication_in_state(
             &mut next,
             runtime,
@@ -1217,6 +1505,9 @@ impl RuntimeController {
         use RuntimeLaunchReason::*;
         self.native_runtime_launch_status(runtime, project, operation, request_key.clone())?;
         let record = &self.state.runtime_launches[operation];
+        if record.removal_key.as_ref() == Some(&request_key) {
+            return Err(OperationConflict);
+        }
         if record.cancellation_keys.contains(&request_key) {
             return Ok(record.cancellation_receipt(request_key));
         }
@@ -1241,7 +1532,7 @@ impl RuntimeController {
             cancelled.receipt.retryable = cancelled.can_retry();
             let publication = cancelled.publication_id.clone();
             if release {
-                super::publication::release_absent_launch_publication(
+                super::publication::release_launch_operation_publication(
                     &mut next,
                     &publication,
                     operation,
@@ -1320,19 +1611,194 @@ impl RuntimeController {
         cancelled.receipt.retryable = cancelled.can_retry();
         let receipt = cancelled.receipt.clone();
         let publication = cancelled.publication_id.clone();
+        let removed_environment =
+            (observed == Absent && cancelled.removal_key.is_some()).then(|| {
+                (
+                    cancelled.request.project_id.clone(),
+                    cancelled.receipt.environment_id.clone(),
+                )
+            });
         if observed == Absent {
-            super::publication::release_absent_launch_publication(
+            super::publication::release_launch_operation_publication(
                 &mut next,
                 &publication,
                 operation,
             )
             .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
         }
+        if let Some((project, environment)) = removed_environment {
+            if let Some(removed) = next.environments.remove(&environment) {
+                next.retired_profile_generation = next
+                    .retired_profile_generation
+                    .max(removed.profile_generation);
+                if !next
+                    .environments
+                    .values()
+                    .any(|other| other.profile_id == removed.profile_id)
+                {
+                    next.profiles.remove(&removed.profile_id);
+                }
+            }
+            super::publication::release_environment_inputs(&mut next, &project, &environment);
+        }
         self.store
             .save(&next)
             .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
         self.state = next;
         Ok(receipt)
+    }
+
+    /// Ordinary full removal also covers a launch that never registered a
+    /// ready session. Fence creation first; only its joined worker may clean up.
+    pub fn remove_native_runtime_launch(
+        &mut self,
+        runtime: &Id,
+        project: &Id,
+        operation: &Id,
+        request_key: Id,
+        now_ms: u64,
+    ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
+        use RuntimeLaunchReason::*;
+        self.native_runtime_launch_status(runtime, project, operation, request_key.clone())?;
+        let record = &self.state.runtime_launches[operation];
+        if record.receipt.stage == RuntimeLaunchStage::Completed
+            || (record.receipt.disposition == RuntimeLaunchDisposition::Absent
+                && record.prior_environment.is_some())
+            || self.state.pending.as_ref().is_some_and(|pending| {
+                pending.request.environment_id == record.receipt.environment_id
+            })
+        {
+            return Err(OperationConflict);
+        }
+        if let Some(key) = &record.removal_key {
+            if key != &request_key {
+                return Err(OperationConflict);
+            }
+            if record.receipt.disposition == RuntimeLaunchDisposition::Absent {
+                return self.native_runtime_launch_status(runtime, project, operation, request_key);
+            }
+            if record.cancellation_observation.is_none() && now_ms < record.deadline_ms {
+                return self.native_runtime_launch_status(runtime, project, operation, request_key);
+            }
+        } else {
+            self.validate_launch_request_key(&request_key)?;
+        }
+        let mut next = self.state.clone();
+        let record = next
+            .runtime_launches
+            .get_mut(operation)
+            .expect("selected launch");
+        record.removal_key = Some(request_key.clone());
+        record.cancellation_keys.insert(request_key.clone());
+        record.receipt.cancellation_requested = true;
+        record.receipt.retryable = false;
+        // Repeating remove resumes the same cleanup and grants it a fresh
+        // execution window. It cannot restart or recreate the environment.
+        record.admitted_at_ms = now_ms;
+        record.deadline_ms = now_ms
+            .checked_add(OPERATION_TIMEOUT_MS)
+            .ok_or(RuntimeUnavailable)?;
+        if record.receipt.disposition != RuntimeLaunchDisposition::Absent {
+            record.cancellation_observation = None;
+            record.receipt.stage = record
+                .checkpoint
+                .as_ref()
+                .map_or(RuntimeLaunchStage::Admitted, |checkpoint| checkpoint.stage);
+            record.receipt.session_endpoint = record
+                .checkpoint
+                .as_ref()
+                .and_then(|checkpoint| checkpoint.session_endpoint.clone());
+            record.receipt.reason = None;
+            record.receipt.disposition = match record.receipt.stage {
+                RuntimeLaunchStage::ResourcesReady | RuntimeLaunchStage::ServicesReady => {
+                    RuntimeLaunchDisposition::Retained
+                }
+                _ => RuntimeLaunchDisposition::Reserved,
+            };
+        } else {
+            record.cancellation_observation = Some(RuntimeLaunchDisposition::Absent);
+        }
+        self.store.save(&next).map_err(|_| RuntimeUnavailable)?;
+        self.state = next;
+        self.native_runtime_launch_status(runtime, project, operation, request_key)
+    }
+
+    pub fn runtime_recreation_result(
+        &self,
+        operation: &Id,
+    ) -> Result<Option<crate::operations::DestructiveResult>, HostControlError> {
+        let record = self
+            .state
+            .runtime_launches
+            .get(operation)
+            .filter(|record| record.receipt.stage == RuntimeLaunchStage::Completed)
+            .ok_or_else(HostControlError::partial_state)?;
+        let Some(preview) = record
+            .request
+            .reconfigure
+            .as_ref()
+            .and_then(|target| target.recreate.as_ref())
+        else {
+            return Ok(None);
+        };
+        let effect = format!(
+            "{}recreate-cleanup-remove",
+            effect_prefix(operation, record.effect_attempt)
+        );
+        let completed = self.store.journal_records().iter().rev().find(|record| {
+            matches!(&record.event, JournalEvent::Terminal { operation_id, disposition }
+                if operation_id.as_str() == effect && *disposition == TerminalDisposition::Succeeded)
+        });
+        crate::operations::DestructiveResult::from_completed_preview(
+            preview,
+            completed.map(|record| record.timestamp.as_str()),
+        )
+        .map(Some)
+    }
+
+    pub fn runtime_launch_was_removed(&self, environment: &Id, nonce: &Id) -> bool {
+        self.state.runtime_launches.values().any(|record| {
+            record.removal_key.is_some()
+                && record.receipt.disposition == RuntimeLaunchDisposition::Absent
+                && &record.receipt.environment_id == environment
+                && record
+                    .prior_environment
+                    .as_ref()
+                    .map_or(&record.receipt.operation_id, |prior| {
+                        &prior.ownership.creation_nonce
+                    })
+                    == nonce
+        })
+    }
+
+    pub fn unfinished_runtime_launch(
+        &self,
+        runtime: &Id,
+        project: &Id,
+        environment: &Id,
+    ) -> Option<&RuntimeLaunchReceipt> {
+        self.state
+            .runtime_launches
+            .values()
+            .filter(|record| {
+                &record.request.runtime_id == runtime
+                    && &record.request.project_id == project
+                    && &record.receipt.environment_id == environment
+            })
+            .max_by_key(|record| {
+                (
+                    record.reserves(),
+                    record.admitted_at_ms,
+                    &record.receipt.operation_id,
+                )
+            })
+            .filter(|record| {
+                record.receipt.stage != RuntimeLaunchStage::Completed
+                    && !(record.receipt.disposition == RuntimeLaunchDisposition::Absent
+                        && record.prior_environment.is_some()
+                        && record.removal_key.is_none())
+            })
+            .map(|record| &record.receipt)
     }
 
     /// Called only after the selected executor has stopped. A failed response
@@ -1402,7 +1868,7 @@ impl RuntimeController {
         failed.receipt.retryable = failed.can_retry();
         let receipt = failed.receipt.clone();
         if no_effect {
-            super::publication::release_absent_launch_publication(
+            super::publication::release_launch_operation_publication(
                 &mut next,
                 &publication,
                 operation,
@@ -1421,7 +1887,8 @@ impl RuntimeController {
 
 impl RuntimeLaunchRecord {
     fn can_retry(&self) -> bool {
-        (!self.receipt.cancellation_requested || self.cancellation_observation.is_some())
+        self.removal_key.is_none()
+            && (!self.receipt.cancellation_requested || self.cancellation_observation.is_some())
             && matches!(
                 self.receipt.stage,
                 RuntimeLaunchStage::FailedNoEffect
@@ -1442,7 +1909,7 @@ impl RuntimeLaunchRecord {
             && self.receipt.stage != RuntimeLaunchStage::Completed
     }
 
-    fn requires_executor(&self) -> bool {
+    pub(super) fn requires_executor(&self) -> bool {
         (self.receipt.cancellation_requested && self.cancellation_observation.is_none())
             || matches!(
                 self.receipt.stage,
@@ -1518,48 +1985,36 @@ fn check_admission_quota(
     state: &DurableControllerState,
     project: &Id,
     quota: RuntimeControllerQuota,
+    retained: Option<&Id>,
 ) -> Result<(), RuntimeLaunchReason> {
-    let mut total = state.environments.len();
-    let mut running = state
+    let environments = state
         .environments
         .values()
-        .filter(|env| env.running)
-        .count();
-    let mut project_total = state
-        .environments
-        .values()
-        .filter(|env| &env.project_id == project)
-        .count();
-    let mut project_running = state
-        .environments
-        .values()
-        .filter(|env| &env.project_id == project && env.running)
-        .count();
-    let pending_projects = state
-        .runtime_launches
-        .values()
-        .filter(|record| record.reserves())
-        .filter(|record| {
-            !state
-                .environments
-                .contains_key(&record.receipt.environment_id)
-        })
-        .map(|record| &record.request.project_id)
-        .chain(
-            state
-                .fresh_pending
-                .as_ref()
-                .and_then(|key| state.fresh_creations.get(key))
-                .map(|creation| &creation.claim.project_id),
-        );
-    for pending in pending_projects {
-        total += 1;
-        running += 1;
-        if pending == project {
-            project_total += 1;
-            project_running += 1;
-        }
-    }
+        .filter(|environment| Some(&environment.environment_id) != retained);
+    let fresh = state
+        .fresh_pending
+        .as_ref()
+        .and_then(|key| state.fresh_creations.get(key));
+    let total = environments.clone().count()
+        + state.reserved_runtime_environments(None)
+        + usize::from(fresh.is_some());
+    let running = environments
+        .clone()
+        .filter(|environment| environment.running)
+        .count()
+        + state.reserved_runtime_running(None)
+        + usize::from(fresh.is_some());
+    let project_total = environments
+        .clone()
+        .filter(|environment| &environment.project_id == project)
+        .count()
+        + state.reserved_runtime_environments(Some(project))
+        + usize::from(fresh.is_some_and(|creation| &creation.claim.project_id == project));
+    let project_running = environments
+        .filter(|environment| &environment.project_id == project && environment.running)
+        .count()
+        + state.reserved_runtime_running(Some(project))
+        + usize::from(fresh.is_some_and(|creation| &creation.claim.project_id == project));
     if total >= state.installation_quota.max_environments as usize
         || running >= state.installation_quota.max_running_environments as usize
         || project_total >= quota.max_environments as usize
@@ -1574,11 +2029,37 @@ fn check_admission_quota(
 pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), HostControlError> {
     let invalid = || HostControlError::invalid("runtime launch reservation is inconsistent");
     let mut keys = BTreeSet::new();
-    let mut sessions = BTreeSet::new();
+    let mut sessions = BTreeMap::new();
     let mut environments = BTreeSet::new();
+    let mut active_environments = BTreeSet::new();
     for (operation, record) in &state.runtime_launches {
         record.request.validate().map_err(|_| invalid())?;
         let receipt = &record.receipt;
+        match (&record.request.reconfigure, &record.prior_environment) {
+            (Some(target), Some(prior))
+                if prior.validate().is_ok()
+                    && prior.environment_id == target.environment_id
+                    && prior.profile_generation == target.profile_generation
+                    && prior.environment_generation == target.environment_generation
+                    && prior.project_id == record.request.project_id
+                    && prior.runtime_id == record.request.runtime_id
+                    && target.environment_id == receipt.environment_id
+                    && target.environment_instance_id == record.environment_instance_id => {}
+            (None, None) => {}
+            _ => return Err(invalid()),
+        }
+        let selected_private_publication = record
+            .retry_receipts
+            .values()
+            .filter_map(|saved| {
+                saved
+                    .inputs
+                    .as_ref()
+                    .map(|inputs| (saved.receipt.attempt, &inputs.publication_id))
+            })
+            .max_by_key(|(attempt, _)| *attempt)
+            .map(|(_, publication)| publication)
+            .or(record.request.publication_id.as_ref());
         if record.request.runtime_id != state.runtime_id
             || record.request.digest().map_err(|_| invalid())? != record.request_digest
             || super::controller::operation_id(&record.request_digest)? != *operation
@@ -1586,7 +2067,6 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             || receipt.runtime_id != record.request.runtime_id
             || receipt.project_id != record.request.project_id
             || receipt.idempotency_key != record.request.idempotency_key
-            || receipt.definition_revision < record.request.definition_revision
             || (record.effect_attempt == 1
                 && receipt.definition_revision != record.request.definition_revision)
             || receipt.contract_version != VERSION
@@ -1603,13 +2083,14 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
                 .request
                 .session_public_key
                 .as_ref()
-                .is_some_and(|key| !sessions.insert(key))
-            || record
-                .request
-                .publication_id
-                .as_ref()
-                .is_some_and(|id| id != &record.publication_id)
-            || !environments.insert(&receipt.environment_id)
+                .is_some_and(|key| {
+                    sessions
+                        .insert(key, &receipt.environment_id)
+                        .is_some_and(|environment| environment != &receipt.environment_id)
+                })
+            || selected_private_publication.is_some_and(|id| id != &record.publication_id)
+            || (record.prior_environment.is_none() && !environments.insert(&receipt.environment_id))
+            || (record.reserves() && !active_environments.insert(&receipt.environment_id))
             || state.receipts.contains_key(&record.request.idempotency_key)
             || state
                 .fresh_receipts
@@ -1629,6 +2110,11 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
         if (receipt.cancellation_requested
             && (record.cancellation_keys.is_empty()
                 || receipt.stage == RuntimeLaunchStage::Completed))
+            || record.removal_key.as_ref().is_some_and(|key| {
+                !record.cancellation_keys.contains(key)
+                    || !receipt.cancellation_requested
+                    || receipt.retryable
+            })
             || record.cancellation_observation.is_some_and(|observed| {
                 !receipt.cancellation_requested
                     || observed == RuntimeLaunchDisposition::Reserved
@@ -1644,7 +2130,15 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             return Err(invalid());
         }
         let mut retry_attempts = BTreeSet::new();
-        for (key, prior) in &record.retry_receipts {
+        for (key, saved) in &record.retry_receipts {
+            let prior = &saved.receipt;
+            if saved.inputs.as_ref().is_some_and(|inputs| {
+                Id::new(inputs.publication_id.as_str()).is_err()
+                    || inputs.definition_revision != prior.definition_revision
+                    || prior.attempt > record.effect_attempt
+            }) {
+                return Err(invalid());
+            }
             if prior
                 .validate_for_session(record.request.session_public_key.is_some())
                 .is_err()
@@ -1656,8 +2150,6 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
                 || prior.runtime_id != receipt.runtime_id
                 || !(2..=receipt.attempt).contains(&prior.attempt)
                 || !retry_attempts.insert(prior.attempt)
-                || prior.definition_revision < record.request.definition_revision
-                || prior.definition_revision > receipt.definition_revision
                 || prior.cancellation_requested
                 || prior.reason.is_some()
                 || prior.retryable
@@ -1708,7 +2200,7 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             .values()
             .filter(|env| env.running)
             .count()
-            + state.reserved_runtime_environments(None)
+            + state.reserved_runtime_running(None)
             + usize::from(state.fresh_pending.is_some())
             > state.installation_quota.max_running_environments as usize
     {

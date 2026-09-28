@@ -34,7 +34,7 @@ automated_by:
 - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_launch_checkpoints_reopen_exact_source_and_resources
 - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_backend_checkpoint_write_failure_requires_reopen
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs
-- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_effect_admission_fences_scope_deadline_and_pending_effects
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_effect_admission_fences_scope_deadline_and_preserves_recovery
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_failed_effect_reservation_does_not_authorize_or_journal_work
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_executor_reads_exact_applied_inputs_without_holding_the_owner
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_admission_is_idempotent_durable_and_pins_its_applied_inputs
@@ -151,7 +151,7 @@ Non-root admin and publication through the public command are rejected.
 File/directory-sync fault injection preserves the previous complete definition;
 restart and replay complete the same upload. Existing capture/target tests cover
 unstable source reads and target collisions through the reused preparation path.
-Actual Controller launch, applied-mode adoption and full CLI/Slack journeys
+Actual Controller launch and full CLI/Slack journeys
 remain later-task evidence; publication tests do not establish those claims.
 The linked core facade tests cover C08's shared journal boundary during T002
 extraction; C01/C08 as a whole and the remaining cases remain unverified.
@@ -168,7 +168,7 @@ recording backend and synthetic credential canaries. No Docker/account access.
 | C05 | Race A and B from one observed revision; inject failure before object fsync, manifest commit and pointer replacement. Exactly one complete winner or unchanged prior state; no mixed closure. | R02,R05 |
 | C06 | Hit each count/byte/chunk limit at boundary and boundary+1; partial upload, duplicate/changed chunk, link, target collision and unstable read. Correct rejection and staging-only cleanup. | R03,R12 |
 | C07 | Revoke or remove input/credential; reference another project/object/consumer. Reject before the relevant effect and never substitute host defaults. An exact registered engine-accessible RO/RW binding is eligible with the publisher offline; an unavailable client-only path is not. Missing live auth never falls back to copy. | R03,R09,R13 |
-| C08 | Repeat create/retry/cancel; reuse idempotency key with changed content; exhaust attempts/queue/quota including Starting. One environment reservation and immutable terminal meaning. | R05 |
+| C08 | Repeat create/retry/cancel; reuse idempotency key with changed content; exhaust in-flight/queue/quota capacity including Starting. One environment reservation and immutable terminal meaning. | R05 |
 | C09 | Deserialize unknown fields, image/mount/privilege/path/config/prompt additions and wrong protocol version. Reject before store/provider effects; admin messages rejected on public transport. Validate project capability consistency and the required inspected session identity/connection facts against the v5 schema; malformed facts cannot enroll a session. | R09 |
 | C10 | Exercise branch/tag/commit/remote-ref/PR and omitted ref. Repository unchanged; omitted uses committed project default; unsafe ref rejected; branch YAML cannot alter approved policy. | R03 |
 | C11 | Observe/connect with new publication, unavailable Controller and harmless recorded revision differences. No relaunch or lifecycle mutation solely for connection. | R04,R08 |

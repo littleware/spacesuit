@@ -50,6 +50,8 @@ pub(crate) struct StoredReceipt {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RuntimeDeleteIntent {
     pub resource_set_fingerprint: Digest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::operations::DestructivePreview>,
     pub deadline_ms: u64,
     pub deferred: bool,
     pub completed: bool,
@@ -345,7 +347,7 @@ impl DurableControllerState {
                     .get(&creation.claim.project_id)
                     .copied()
                     .unwrap_or(0)
-                    + self.reserved_runtime_environments(Some(&creation.claim.project_id))
+                    + self.reserved_runtime_running(Some(&creation.claim.project_id))
                     >= creation.project_quota.max_running_environments as usize
             {
                 return Err(HostControlError::invalid(
@@ -391,7 +393,9 @@ impl DurableControllerState {
                 && (stored.delete_fence.is_some()
                     || !matches!(
                         stored.receipt.outcome,
-                        RuntimeControllerOutcome::Deleted | RuntimeControllerOutcome::Uncertain
+                        RuntimeControllerOutcome::Deleted
+                            | RuntimeControllerOutcome::Uncertain
+                            | RuntimeControllerOutcome::Observed
                     ))
             {
                 return Err(HostControlError::invalid(
@@ -478,7 +482,13 @@ impl DurableControllerState {
             }
             if !pending.request.is_mutation()
                 || pending.request.runtime_id != self.runtime_id
-                || pending.request.digest()? != pending.request_digest
+                || super::controller::removal_request_digest(
+                    &pending.request,
+                    pending
+                        .runtime_delete
+                        .as_ref()
+                        .and_then(|delete| delete.preview.as_ref()),
+                )? != pending.request_digest
             {
                 return Err(HostControlError::invalid(
                     "runtime-controller pending intent is inconsistent",
@@ -526,6 +536,20 @@ impl DurableControllerState {
                     && !self
                         .environments
                         .contains_key(&record.receipt.environment_id)
+                    && project.is_none_or(|project| &record.request.project_id == project)
+            })
+            .count()
+    }
+
+    pub(super) fn reserved_runtime_running(&self, project: Option<&Id>) -> usize {
+        self.runtime_launches
+            .values()
+            .filter(|record| {
+                record.reserves()
+                    && self
+                        .environments
+                        .get(&record.receipt.environment_id)
+                        .is_none_or(|environment| !environment.running)
                     && project.is_none_or(|project| &record.request.project_id == project)
             })
             .count()

@@ -25,7 +25,7 @@ Accepted by the owner through WP-024/PR #165 on 2026-09-26.
 `runtime-controller.schema.json` is the single canonical current wire
 schema. Administrative definitions are separate roots, never members of
 the public request union. SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH defines
-lifecycle/input/migration behavior; the retained strong adapter follows
+lifecycle/input behavior; the retained strong adapter follows
 SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER under the scope below.
 
 ## Contract definition
@@ -108,9 +108,6 @@ freezes those objects before cleanup; interruption resumes that same set.
 An exact replay returns the original receipt and cannot remove a subsequent
 registration. Live host sources and other projects are never cleanup targets.
 An unfinished publication must be committed or explicitly aborted first.
-`adopt-environment` is private migration with exact ownership facts, not a new
-remote import capability. Existing native authority stays in place until commit.
-
 Native managed creation uses private `kind: launch-runtime` with a nested
 `request` containing the create identities, revision and optional typed source
 ref. Its optional `sessionPublicKey` enables the same restricted Hub route;
@@ -119,11 +116,96 @@ selects the exact committed, same-project definition/revision, including a
 `launch-only` publication. Omission selects the current published revision.
 Selection never changes the latest pointer. Both paths share durable admission,
 quotas, execution and recovery. The nested request retains the 16 KiB bound.
+The same private request may select `reconfigure` with `environmentId`,
+`environmentInstanceId`, `profileGeneration`, `environmentGeneration` and
+`forceRecreate`. This requires an exact committed `publicationId`, forbids a new
+source ref, and binds the current Controller-owned environment. Admission freezes
+its existing ownership and runs the same launch executor with those resources;
+it does not reserve a second environment. The pinned checkout and surviving
+storage remain the inputs to rebuild. Only physical compute replacement advances
+the environment generation. Existing client keys remain attached, and the native
+locator retains the original Hub credential reference independently of the new
+operation key. The new applied publication replaces the old reference only after
+completion; historical operation receipts do not retain obsolete credential
+payloads. Public creation cannot select this private target.
+For confirmed `recreate`, the private target carries `recreate`: the existing
+destructive preview, mutually exclusive with `forceRecreate` and `maintenance`.
+Admission requires the selected normalized configuration to match the applied
+configuration. The executor checks the preview against its frozen prior
+ownership and plan, performs scoped cleanup, then continues the same launch.
+Inputs are committed before cleanup; client disconnection does not interrupt
+this sequence. Completed cleanup is recognized from the existing journal and
+never repeated against replacement resources. Its result is derived from that
+journal and preview through the private result response, tagged `recreate`.
+No additional job, journal or result store is introduced.
+The private target may instead select one optional `maintenance` operation:
+`refresh-authentication`, `update-codex` or `sync-generated`. Maintenance is
+mutually exclusive with `forceRecreate`. `refresh-authentication` routes the existing auth
+refresh command through the same executor. Its operation-scoped publication
+must match the applied plan and image; it cannot apply other captured files,
+change mounts, recreate compute or replace the remote template. Live auth checks
+the existing binding. Copy auth compares the file, stops the owned app-server
+before replacing different bytes, and uses normal service startup afterward.
+Completion preserves the environment's applied publication and releases the
+refresh operation's captured inputs. No new public operation or service is added.
+`maintenance: update-codex` selects the existing explicit update operation on this worker,
+mutually exclusive with auth refresh and forced compute recreation. It retains
+the applied definition and compute, uses the existing quiescence and verified
+package installer, and records current/updated/deferred results in the existing
+backend checkpoint. Private `kind: runtime-maintenance-result` accepts the scoped
+observe-operation request and returns `kind: runtime-maintenance` with the completed
+result, tagged by `operation` (`update-codex` or `sync-generated`).
+Private `kind: prepare-runtime-maintenance` takes runtime, project, environment,
+idempotency identities and the selected maintenance operation. It returns
+`kind: runtime-maintenance-prepared` with the exact launch request, applied private
+definition and plan fingerprint. Selection reads the retained definition metadata,
+not its input payloads. The CLI saves the request before dispatch. Codex update
+uses that applied publication without capturing host inputs or publishing a new
+template. It starts a stopped retained container without recreation.
+An interrupted installation with the old package still present requires a later
+journaled stop of that exact container, followed by fresh package and quiescence
+inspection, before the old update can be settled and retried. Active Codex work
+is never stopped to perform this recovery.
+Configured automatic updates use the same provider operation
+before app-server startup. Release selection is saved before installation;
+recovery retains that exact release. Bounded public release downloads use the
+development environment's existing network access, never a new network grant
+to the Controller. The native strong-mode adapter retains its host downloader.
+
+`maintenance: sync-generated` publishes only the generated projections from
+the operation's prepared inputs. The selected configuration must match the
+environment's applied plan and image. It does not recreate or start compute,
+restart services, refresh authentication, apply copied files or mounts, or
+replace the project's latest/applied publication. The ordinary provider writer
+returns its existing materialization receipts through the same maintenance
+result. The CLI retains responsibility for preparing host-dependent substitutions;
+unrelated copied sources are not prerequisites for generated-only sync.
+Generated sync and auth refresh capture only their selected inputs. Their private
+definition retains the complete configuration and marks the maintenance scope;
+other projection outputs must be empty. These inputs use the existing bounded
+upload and operation retention, may only be committed as `launch-only`, and
+cannot create a project template or be admitted for another operation. The
+Controller enforces the applied plan and image before effects. No host Git
+fetch, unrelated credential capture or image build is part of maintenance.
+Whole-environment removal of an unfinished launch uses private
+`kind: remove-runtime-launch` with `runtimeId`, `projectId`, `operationId` and
+`idempotencyKey`. Its removal preview identifies the exact `launchOperation`
+instead of a successful-session registration fence. The owner first fences
+creation, joins its executor, then uses that same executor and journal for
+cleanup. A complete resource checkpoint uses normal removal; earlier partial
+creation is inspected by exact project, environment, creation nonce and engine
+ownership before any deletion. Input probes are scoped to the admitted input
+check. Only proven absence releases inputs and owned registration metadata.
+The response is the scoped observation receipt; ordinary removal retries reuse
+the saved key. No separate user recovery command or cleanup service is added.
+
 Private `kind: runtime-launch-status` carries the existing observe-operation
-request and returns metadata only. Private `kind: cancel-runtime-launch` and
-`kind: retry-runtime-launch` carry the corresponding cancel/retry-runtime-environment
-request for the same exact creation, including native creations without a Hub
-session. Each envelope accepts only its corresponding operation; retry and
+request and returns metadata only. Private `kind: cancel-runtime-launch` carries
+the cancel-runtime-environment request. Private `kind: retry-runtime-launch`
+carries a retry request containing that operation's scoped `request` and optional
+`inputs` (`publicationId`, `definitionRevision`). Both target the same exact
+creation, including native creations without a Hub session. Each envelope accepts
+only its corresponding operation; retry and
 cancellation cannot grant public access to a private operation. These requests reply with `kind: runtime-launch` and
 `receipt`, or `kind: runtime-launch-failed` and the safe `reason`. Private
 receipts use the same progress fields; ServicesReady/Completed require a session
@@ -156,18 +238,59 @@ writes on the Controller. The existing bounded private admin framing applies;
 neither this request nor its provider-private reply enters the public unions.
 Existing authorized connections require no attachment request to keep running.
 
+Private `kind: describe-runtime-environment` takes `runtimeId`, `projectId`
+and `environmentId`. For an owned environment it returns
+`kind: runtime-environment` with `description`: runtime ID, applied configuration
+digest, plan fingerprint and the existing Docker resource record. This is a
+read-only view of Controller state, not a native lifecycle record or authority
+transfer. It reads no credential payloads and performs no Docker effects.
+Recreate compares the normalized runtime configuration before submitting its
+confirmed preview with normal Controller launch. Export uses the recorded ownership for fresh
+read-only inspection and the existing workspace-to-local-archive transfer; it
+does not start or stop the environment or persist native lifecycle state.
+
 Private `kind: preview-runtime-removal` reads the Controller's owned cleanup
 inventory, selecting `runtimeId`, `projectId`, `environmentId` and existing
-durability `scopes`. It performs no provider effect or client attachment. The
+durability `scopes`. Its `operation` selects the existing Remove, Reset,
+Recreate or GarbageCollection semantics. Remove keeps its four component
+selectors; the other commands accept the existing durability-scope enum. Only
+resources in this environment's owned ledger are candidates. The shared
+classifier still excludes durable data from garbage collection and protects
+contained data scopes and controller-owned journals. It performs no provider
+effect or client attachment. The
 `runtime-removal-preview` reply echoes `runtimeId` and contains the existing
-typed `preview` and registration `fence`. A null fence with an empty preview
+typed `preview` and registration `fence`. The unfinished-launch case above
+returns `launchOperation` instead of a registration fence and supports full
+removal only. Without `launchOperation`, a null fence with an empty preview
 requires a completed, same-scope Controller deletion receipt; an unknown
 environment is not proof of absence. Native confirmation freezes that inventory,
 rechecks it before the existing closed Delete operation, and cannot broaden a
 partial selection into full removal. The locator remains until Controller
 deletion and local client cleanup succeed. Its final Absent marker permits
 idempotent local metadata cleanup without reconnecting or repeating deletion.
-This private inventory never enters the public control unions.
+Without a component selector, native removal continues to delete the complete
+selected environment and its owned storage. A component selector explicitly
+limits what is removed; it does not change that default.
+
+Private `kind: remove-runtime-components` carries the existing fenced lifecycle
+`request` plus the confirmed `preview`. The Controller rechecks the current
+inventory before admission and freezes the selection in its existing deletion
+intent. The same lifecycle worker and scoped provider cleanup execute it.
+`kind: runtime-components-removed` returns a `receipt`: Pending or an explicit
+failure while unfinished, and Observed with stopped/retained-state facts after
+completion. It never reports Deleted or unregisters Hub/client registrations.
+Successful completion also returns the existing `DestructiveResult` as `result`,
+bound to that preview. The Controller derives it from the immutable request
+receipt and physical-removal journal, including the recorded completion time;
+no additional result store is created. Pending and failed replies omit `result`.
+The CLI validates the exact selected ownership and retained candidates before
+rendering the result. A saved pending selection retains its original preview
+and confirmation through a lost reply, even after removal changes the inventory.
+The private request digest includes the preview, so a public whole-environment
+Delete cannot replay or change that selection. The immutable resource ledger
+remains available for cleanup/rebuild; removed handles are excluded from later
+component previews. Repeated requests preserve their original result.
+These private envelopes never enter the public control unions.
 
 Retry acknowledgements are immutable and reuse the original creation/environment
 identity. Each explicit retry receives a fresh bounded execution window; replay
@@ -176,9 +299,15 @@ attempts do not create a lifetime attempt-count or expired-deadline lockout.
 Existing receipt-history quotas still bound retained metadata. Retained work
 keeps its applied publication, provider effect identities
 and completed journal steps. A proven no-effect retry reclaims quota and, for a
-latest-based creation, selects the latest published definition. An explicit private
-publication remains exact; if its released inputs were collected, retry reports
-input-unavailable rather than substituting the registered definition.
+latest-based creation, selects the latest published definition. A private retry
+may explicitly select a newly committed publication after confirmed absence;
+this is how normal native launch applies corrected host inputs, including when
+automatic template publication is disabled. The Controller records that selection
+with the retry acknowledgement; replay cannot change it. Without a selection,
+an explicit private publication remains exact and unavailable inputs are reported
+rather than silently replaced. Retained or uncertain resources prohibit replacing
+their input authority. The original creation/environment identities remain stable;
+the receipt reports the selected revision, which need not equal the original one.
 Cancellation blocks retry until its resource observation settles. Explicit retry
 then clears that attempt's cancellation while preserving the original identity,
 and resource ownership. An old cancellation key returns current state without
@@ -192,7 +321,7 @@ blocks future use and preserves operation evidence without exposing bytes.
 The existing `host` shorthand and explicit `file` remain valid; `file` is
 optional in the object form and otherwise selects the official host auth file.
 Live binds that file read-write; copy retains one-way snapshots. Existing
-applied mode survives adoption; publishing a mode change does not remount
+publishing a mode change does not remount
 running compute. A selected live source is an explicit writable grant, not
 permission to retain a copied secret or mount adjacent home contents.
 
@@ -224,7 +353,7 @@ Use existing public error categories with stable reason codes:
 `definition-conflict`, `project-unregistered`, `input-unavailable`,
 `credential-unavailable`, `authentication-required`, `image-unavailable`,
 `host-dependent`, `quota-exceeded`, `operation-conflict`, `ownership-mismatch`,
-`migration-required`, `unsupported-version`, `runtime-unavailable`,
+`unsupported-version`, `runtime-unavailable`,
 `failed-retained`, and `uncertain`. No error includes a private source path,
 credential, command line or provider response body.
 
@@ -301,32 +430,18 @@ Private reconciliation/release for native-owned environments derives current
 profile revisions inside the Controller. Caller counters never allocate
 revisions or authorize removal. Exact ownership lineage is required for a
 native compute replacement; an interrupted release inspects remaining proof.
-For migrated environments the Controller is the sole writer, and a native
-locator cannot import a competing realization. Native migration/administration
+For Controller-created environments it is the sole writer, and a native
+locator cannot import a competing realization. Native administration
 is not a Hub-callable request. Radio public keys remain optional for native
 launch without Radio; present keys require the exact bounded private route.
 
 ## Migration guidance
 
-Upgrade CLI, Hub and Controller as a matched set for v5 lifecycle operations.
-This major replaces default-allow native execution and changes input authority;
-there is no permanently parallel v3/v5 writer. Unknown peers fail new operations
-before effects. Existing clients may attach to healthy compatible app-servers
-independently. No session wire change follows from this lifecycle upgrade.
-
-The one-time migration reads prior retained requests/receipts under their
-original version/digests and settles pending work under its old owner before
-transfer. It does not rewrite nested identities, replay commands, drop journals
-or infer absence. A missing old Hub job version retains its original v1 meaning.
-An exact old terminal replay remains immutable migration evidence. Unknown
-store versions are refused read-only. Native strong ownership remains native.
-
-WP-024 plan.md defines protected backup, inventory, staging, commit and native
-locator installation under the existing environment lock. Healthy compute,
-threads, workspace and applied auth mode survive. Before-effects rollback may
-restore the matched backup only after proving no new effects. After-effects
-rollback first reconciles and exports checkpoint-compatible exact ownership;
-unrepresentable state blocks downgrade without deleting user work.
+CLI, Hub and Controller use matched v5 lifecycle interfaces for new environments.
+Existing clients may attach to healthy compatible app-servers independently of
+lifecycle versions. Existing running environments remain untouched. WP-024
+includes no metadata conversion, environment adoption or runtime downgrade
+mechanism. Unknown store versions remain read-only failures.
 
 ## Known consumers
 
@@ -341,6 +456,6 @@ tests continue covering unchanged retained behavior and native strong effects.
 ## Versioning policy
 
 New operations, authority, weaker ownership/retention or changed idempotency
-semantics require a major version plus migration. Optional safe observations
+semantics require a major version and coordinated consumer updates. Optional safe observations
 and failure detail may be additive. No compatibility shim may weaken these
 boundaries merely to keep an old lifecycle caller running.

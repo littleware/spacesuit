@@ -488,7 +488,7 @@ pub struct EnvironmentStateRecord {
     pub schema: String,
     pub project_id: Id,
     pub environment_id: Id,
-    /// Native client locator only; lifecycle state belongs to its Controller.
+    /// Native client locator; it grants no native lifecycle authority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_owner: Option<ContractRecordReference>,
     pub lifecycle: LifecycleState,

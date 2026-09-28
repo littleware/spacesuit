@@ -20,7 +20,7 @@ host path and makes no no-write-back claim. Copied inputs replace owned targets
 transactionally only on create or explicit recreate; no whole home or ambient
 environment is inherited. Selected Codex auth defaults to one exact live
 read-write file binding; explicit copy mode moves one way to owned secret
-storage. Neither mode grants a network route; adoption preserves applied mode.
+storage. Neither mode grants a network route; publication alone preserves applied mode.
 Secret bytes never appear in plans, command arguments, images, ordinary logs,
 dry runs, or diagnostics.
 

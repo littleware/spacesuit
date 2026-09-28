@@ -5248,7 +5248,17 @@ mod tests {
             runtime_id: request.runtime_id().clone(),
             project_id: HostControlId::new("p1").unwrap(),
             idempotency_key: request.idempotency_key().clone(),
-            operation_id: HostControlId::new("runtime-operation").unwrap(),
+            operation_id: match request {
+                RuntimeControllerRemoteRequest::CreateRuntime(request) => {
+                    spacesuit_core::runtime_control::RuntimeLaunchRequest::from(request.clone())
+                        .operation_id()
+                        .unwrap()
+                }
+                RuntimeControllerRemoteRequest::RuntimeOperation(request) => {
+                    request.operation_id.clone()
+                }
+                _ => unreachable!(),
+            },
             environment_id: HostControlId::new("runtime-environment").unwrap(),
             definition_revision: 1,
             stage,

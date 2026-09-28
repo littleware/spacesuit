@@ -29,9 +29,10 @@ pub use init::InitCommand;
 pub(crate) use launch::{
     CodexClientConnections, LaunchedProject, PreparedProject, RadioLaunchStatus, activate_clients,
     activate_prepared_project, activate_prepared_project_locked, find_managed_environment,
-    managed_app_server_requests, managed_environment_status, managed_removal_preview,
-    prepare_managed_execution, prepare_project, remove_managed_environment, resolve_project_root,
-    stop_managed_environment,
+    managed_app_server_requests, managed_environment_description, managed_environment_status,
+    managed_removal_preview, prepare_managed_execution, prepare_project,
+    recreate_managed_environment, refresh_managed_authentication, remove_managed_environment,
+    resolve_project_root, stop_managed_environment, sync_managed_generated, update_managed_codex,
 };
 pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use ssh_prepare::SshPrepareCommand;

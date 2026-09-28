@@ -2861,6 +2861,7 @@ fn verify_controller_native_launch(scenario: LiveLaunch) {
             provider
                 .remove_runtime_environment(
                     &resources,
+                    None,
                     &Id::new("fixture-remove-authority").unwrap(),
                     &Id::new("fixture-remove").unwrap(),
                     journal,
@@ -2936,7 +2937,7 @@ fn delete_registered_environment(
     use spacesuit_provider_docker::DockerControllerAdminResponse;
     let before = fixture.backend_state();
     let preview_request = json!({
-        "kind":"preview-runtime-removal", "runtimeId":fixture.installation_id,
+        "kind":"preview-runtime-removal", "operation":"remove", "runtimeId":fixture.installation_id,
         "projectId":resources.owner_id, "environmentId":resources.environment_id,
         "scopes":["compute", "workspace", "codex-session", "engine"]
     });

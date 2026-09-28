@@ -1,55 +1,14 @@
 use std::{io::Read, time::Duration};
 
-use serde::Deserialize;
-use spacesuit_core::{configuration::Digest, host_control::HostControlError};
+use spacesuit_core::configuration::Digest;
 use spacesuit_provider_docker::DockerHostArchitecture;
+pub(crate) use spacesuit_provider_docker::{
+    CodexUpdateCheckError, OfficialCodexRelease, is_codex_release_newer as is_newer,
+};
 
 const RELEASE_API: &str = "https://api.github.com/repos/openai/codex/releases/latest";
 const MAXIMUM_RELEASE_BYTES: u64 = 1024 * 1024;
 const MAXIMUM_PACKAGE_BYTES: usize = 256 * 1024 * 1024;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct OfficialCodexRelease {
-    pub release: String,
-    pub architecture: DockerHostArchitecture,
-    pub package_digest: Digest,
-    package_url: String,
-}
-
-#[derive(Debug)]
-pub(crate) enum CodexUpdateCheckError {
-    Unavailable,
-    Invalid,
-}
-
-impl CodexUpdateCheckError {
-    pub(crate) fn message(&self) -> &'static str {
-        match self {
-            Self::Unavailable => "the official Codex release channel is unavailable",
-            Self::Invalid => "the official Codex release metadata or package is invalid",
-        }
-    }
-
-    pub(crate) fn into_host_control(self) -> HostControlError {
-        match self {
-            Self::Unavailable => HostControlError::backend_failure(true),
-            Self::Invalid => HostControlError::provider_contract_mismatch(),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct GitHubRelease {
-    tag_name: String,
-    assets: Vec<GitHubAsset>,
-}
-
-#[derive(Deserialize)]
-struct GitHubAsset {
-    name: String,
-    browser_download_url: String,
-    digest: String,
-}
 
 pub(crate) fn latest(
     architecture: DockerHostArchitecture,
@@ -67,19 +26,19 @@ pub(crate) fn latest(
     if response.status().as_u16() != 200 {
         return Err(CodexUpdateCheckError::Unavailable);
     }
-    let release: GitHubRelease = response
+    let release = response
         .body_mut()
         .with_config()
         .limit(MAXIMUM_RELEASE_BYTES)
-        .read_json()
+        .read_to_vec()
         .map_err(|_| CodexUpdateCheckError::Invalid)?;
-    release_from_metadata(release, architecture)
+    OfficialCodexRelease::from_metadata(&release, architecture)
 }
 
 pub(crate) fn download(release: &OfficialCodexRelease) -> Result<Vec<u8>, CodexUpdateCheckError> {
     let agent = release_agent();
     let mut response = agent
-        .get(&release.package_url)
+        .get(&release.package_url())
         .header("Accept", "application/octet-stream")
         .header(
             "User-Agent",
@@ -119,48 +78,6 @@ pub(crate) fn download(release: &OfficialCodexRelease) -> Result<Vec<u8>, CodexU
     Ok(archive)
 }
 
-pub(crate) fn is_newer(candidate: &str, current: &str) -> Option<bool> {
-    Some(parse_release(candidate)? > parse_release(current)?)
-}
-
-fn release_from_metadata(
-    metadata: GitHubRelease,
-    architecture: DockerHostArchitecture,
-) -> Result<OfficialCodexRelease, CodexUpdateCheckError> {
-    let release = metadata
-        .tag_name
-        .strip_prefix("rust-v")
-        .filter(|release| parse_release(release).is_some())
-        .ok_or(CodexUpdateCheckError::Invalid)?;
-    let target = match architecture {
-        DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
-        DockerHostArchitecture::Arm64 => "aarch64-unknown-linux-musl",
-    };
-    let package_name = format!("codex-package-{target}.tar.gz");
-    let mut matching = metadata
-        .assets
-        .into_iter()
-        .filter(|asset| asset.name == package_name);
-    let asset = matching.next().ok_or(CodexUpdateCheckError::Invalid)?;
-    if matching.next().is_some()
-        || asset.browser_download_url
-            != format!(
-                "https://github.com/openai/codex/releases/download/{}/{package_name}",
-                metadata.tag_name
-            )
-    {
-        return Err(CodexUpdateCheckError::Invalid);
-    }
-    let package_digest =
-        Digest::try_from(asset.digest).map_err(|_| CodexUpdateCheckError::Invalid)?;
-    Ok(OfficialCodexRelease {
-        release: release.to_owned(),
-        architecture,
-        package_digest,
-        package_url: asset.browser_download_url,
-    })
-}
-
 fn release_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(120)))
@@ -168,50 +85,4 @@ fn release_agent() -> ureq::Agent {
         .http_status_as_error(false)
         .build()
         .into()
-}
-
-fn parse_release(value: &str) -> Option<(u64, u64, u64, bool, &str)> {
-    let (numbers, suffix) = value
-        .split_once(['-', '+'])
-        .map_or((value, ""), |(numbers, suffix)| (numbers, suffix));
-    let mut parts = numbers.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some()
-        || (!suffix.is_empty()
-            && !suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')))
-    {
-        return None;
-    }
-    Some((major, minor, patch, suffix.is_empty(), suffix))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn release_ordering_handles_stable_and_prerelease_values() {
-        assert_eq!(is_newer("0.151.0", "0.150.1"), Some(true));
-        assert_eq!(is_newer("0.150.1", "0.150.1"), Some(false));
-        assert_eq!(is_newer("0.150.1", "0.150.1-alpha.1"), Some(true));
-        assert_eq!(is_newer("latest", "0.150.1"), None);
-    }
-
-    #[test]
-    fn release_metadata_selects_one_exact_platform_package() {
-        let metadata = GitHubRelease {
-            tag_name: "rust-v0.150.1".to_owned(),
-            assets: vec![GitHubAsset {
-                name: "codex-package-x86_64-unknown-linux-musl.tar.gz".to_owned(),
-                browser_download_url: "https://github.com/openai/codex/releases/download/rust-v0.150.1/codex-package-x86_64-unknown-linux-musl.tar.gz".to_owned(),
-                digest: format!("sha256:{}", "a".repeat(64)),
-            }],
-        };
-        let release = release_from_metadata(metadata, DockerHostArchitecture::Amd64).unwrap();
-        assert_eq!(release.release, "0.150.1");
-    }
 }

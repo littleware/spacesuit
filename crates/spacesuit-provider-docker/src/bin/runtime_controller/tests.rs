@@ -518,7 +518,12 @@ fn runtime_retry_socket_scope_and_replay_survive_reopening() {
                 let mut client = connection(connections, true, &Arc::new(AtomicUsize::new(0)));
                 write_runtime_controller_frame(
                     &mut client,
-                    &serde_json::json!({"kind":"retry-runtime-launch", "request":retry}),
+                    &DockerControllerAdminRequest::RetryRuntimeLaunch {
+                        request: spacesuit_core::runtime_control::RuntimeLaunchRetryRequest {
+                            request: serde_json::from_value(retry.clone()).unwrap(),
+                            inputs: None,
+                        },
+                    },
                 )
                 .unwrap();
                 owner

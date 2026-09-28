@@ -365,7 +365,7 @@ pub fn realize_launch_workspace<E: From<HostControlError>>(
             }
             // Retained creation resumes preparation on this exact compute.
             // It must never ensure/recreate an externally removed workspace.
-            *resources
+            resume_launch_workspace(provider, journal, &resources, operation_identity, clock)?
         }
         DockerLaunchCompute::AdmittedStrong(resources) => {
             if !resources.running
@@ -441,7 +441,7 @@ fn recover_workspace_start(
 /// Settle only this launch's unfinished start after exact provider inspection.
 /// A live process is retained, and an absent process permits the next start;
 /// neither outcome recreates compute or rewrites the workspace.
-fn settle_workspace_start(
+pub(crate) fn settle_workspace_start(
     operation: &Id,
     resources: &DockerResourceSet,
     journal: &mut impl OperationJournal,
@@ -532,39 +532,16 @@ pub fn reconcile_launch_content<E: From<HostControlError>>(
             && prior.source_digest.as_ref() != Some(&content.source_digest)
             && prior.codex_runtime.is_some()
     }) {
-        let runtime = inspect_codex_for_launch(provider, resources)?;
-        let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
-        if let Some(process) = provider
-            .discover_app_server(resources, &instance, &runtime.runtime_digest)
-            .map_err(lifecycle_provider_failure)?
-        {
-            commit_service(&runtime, &process)?;
-            let request = AppServerRequest::new(
-                resources.clone(),
-                instance,
-                process.process_generation,
-                runtime.runtime_digest.clone(),
-            )?;
-            let intent_digest = Digest::of_json(&json!({
-                "kind": "configuration-stop-app-server", "environment": resources.environment_id,
-                "generation": process.process_generation, "runtime": runtime.runtime_digest,
-                "configuration": content.configuration_digest,
-            }))
-            .map_err(|_| HostControlError::provider_contract_mismatch())?;
-            let operation_id =
-                operation_identity("configuration-stop-app-server", journal.records().len())?;
-            accept_foundation_response(invoke_recorded_operation(
-                provider,
-                journal,
-                ProviderRequest {
-                    idempotency_key: Id::new(format!("{operation_id}-key"))?,
-                    operation_id,
-                    intent_digest,
-                    payload: DockerFoundationRequest::StopAppServer(request),
-                },
-                clock,
-            )?)?;
-        }
+        stop_launch_service(
+            provider,
+            journal,
+            resources,
+            "configuration-stop-app-server",
+            &content.configuration_digest,
+            &mut commit_service,
+            operation_identity,
+            clock,
+        )?;
     }
     provider
         .materialize_launch_inputs(
@@ -578,6 +555,54 @@ pub fn reconcile_launch_content<E: From<HostControlError>>(
         .map_err(Into::into)
 }
 
+/// Stop only the observed owned app-server before replacing its inputs. Both
+/// configuration and authentication use the same journaled process boundary.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stop_launch_service<E: From<HostControlError>>(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut impl OperationJournal,
+    resources: &DockerResourceSet,
+    step: &str,
+    input_digest: &Digest,
+    mut commit_service: impl FnMut(&CodexRuntimeIdentity, &AppServerProcess) -> Result<(), E>,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<(), E> {
+    let runtime = inspect_codex_for_launch(provider, resources)?;
+    let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
+    if let Some(process) = provider
+        .discover_app_server(resources, &instance, &runtime.runtime_digest)
+        .map_err(lifecycle_provider_failure)?
+    {
+        commit_service(&runtime, &process)?;
+        let request = AppServerRequest::new(
+            resources.clone(),
+            instance,
+            process.process_generation,
+            runtime.runtime_digest.clone(),
+        )?;
+        let intent_digest = Digest::of_json(&json!({
+            "kind": step, "environment": resources.environment_id,
+            "generation": process.process_generation, "runtime": runtime.runtime_digest,
+            "configuration": input_digest,
+        }))
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let operation_id = operation_identity(step, journal.records().len())?;
+        accept_foundation_response(invoke_recorded_operation(
+            provider,
+            journal,
+            ProviderRequest {
+                idempotency_key: Id::new(format!("{operation_id}-key"))?,
+                operation_id,
+                intent_digest,
+                payload: DockerFoundationRequest::StopAppServer(request),
+            },
+            clock,
+        )?)?;
+    }
+    Ok(())
+}
+
 fn lifecycle_provider_failure(failure: ProviderFailure) -> HostControlError {
     if failure.may_have_mutated {
         HostControlError::partial_state()
@@ -587,6 +612,38 @@ fn lifecycle_provider_failure(failure: ProviderFailure) -> HostControlError {
 }
 
 impl DockerFoundationProvider {
+    /// Refresh only the generated files selected by the caller's accepted
+    /// configuration. Native strong mode and the Controller use this same effect.
+    pub fn synchronize_generated_projections(
+        &mut self,
+        journal: &mut impl OperationJournal,
+        resources: &DockerResourceSet,
+        plan: &Digest,
+        files: Vec<ProjectionFile>,
+        operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+        clock: &mut impl FnMut() -> String,
+    ) -> Result<Vec<spacesuit_core::projections::MaterializationReceipt>, HostControlError> {
+        files.into_iter().enumerate().map(|(index, file)| {
+            let operation_id = operation_identity(&format!("sync-generated-{index}"), journal.records().len())?;
+            let request = ProviderRequest {
+                idempotency_key: Id::new(format!("{operation_id}-key"))?,
+                operation_id,
+                intent_digest: Digest::of_json(&json!({
+                    "resources": resources, "plan": plan,
+                    "projection": file.projection_id(), "file": DockerProjectionFileRecord::from(&file),
+                })).map_err(|_| HostControlError::provider_contract_mismatch())?,
+                payload: (),
+            };
+            invoke_recorded_effect(journal, request, clock, || {
+                let receipt = self.publish_projection_file(resources, file)?;
+                let digest = Digest::of_json(&json!(receipt)).map_err(|_| ProviderFailure {
+                    retryable: false, may_have_mutated: true,
+                })?;
+                Ok((receipt, digest))
+            })
+        }).collect()
+    }
+
     /// Apply already prepared content in the same order for native and runtime launch.
     /// Source capture and persistence of the returned records belong to the caller.
     pub fn materialize_launch_inputs(
@@ -1071,21 +1128,8 @@ pub fn ensure_started_workspace(
     {
         return Err(HostControlError::provider_contract_mismatch());
     }
-    if resources.running {
-        return Ok(*resources);
-    }
-    let start_intent = Digest::of_json(&serde_json::json!({
-        "kind": "start-workspace", "resources": &resources,
-    }))
-    .map_err(|_| HostControlError::provider_contract_mismatch())?;
-    let response = invoke(
-        "start-workspace",
-        start_intent,
-        DockerFoundationRequest::Start(*resources),
-    )?;
-    let DockerFoundationResponse::Workspace(started) = response.payload else {
-        return Err(HostControlError::provider_contract_mismatch());
-    };
+    let started =
+        start_observed_workspace(provider, journal, *resources, operation_identity, clock)?;
     if started.owner_id != owner
         || started.environment_id != environment
         || started.environment_instance_id != instance
@@ -1094,7 +1138,96 @@ pub fn ensure_started_workspace(
     {
         return Err(HostControlError::provider_contract_mismatch());
     }
-    Ok(*started)
+    Ok(started)
+}
+
+/// Resume only the exact retained compute. Inspection may discover it stopped,
+/// but an absent or replaced container never authorizes recreation here.
+pub(crate) fn resume_launch_workspace(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    journal: &mut impl OperationJournal,
+    resources: &DockerResourceSet,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<DockerResourceSet, HostControlError> {
+    let operation_id = operation_identity("inspect-retained-workspace", journal.records().len())?;
+    let idempotency_key = Id::new(format!("{operation_id}-key"))?;
+    let response = provider
+        .invoke(ProviderRequest {
+            operation_id: operation_id.clone(),
+            idempotency_key: idempotency_key.clone(),
+            intent_digest: Digest::of_json(&json!(resources))
+                .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            payload: DockerFoundationRequest::Inspect(resources.clone()),
+        })
+        .map_err(|_| HostControlError::partial_state())?;
+    if response.operation_id != operation_id || response.idempotency_key != idempotency_key {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let DockerFoundationResponse::Workspace(observed) =
+        accept_foundation_response(response)?.payload
+    else {
+        return Err(HostControlError::provider_contract_mismatch());
+    };
+    let mut expected = resources.clone();
+    expected.running = observed.running;
+    if let (Some(expected), Some(observed)) =
+        (&mut expected.private_engine, &observed.private_engine)
+    {
+        expected.running = observed.running;
+    }
+    if expected != *observed {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let start = operation_identity("start-workspace", journal.records().len())?;
+    if launch_effect_needs_inspection(journal, &start) {
+        settle_workspace_start(&start, &observed, journal, clock)?;
+    }
+    start_observed_workspace(provider, journal, *observed, operation_identity, clock)
+}
+
+pub(crate) fn start_observed_workspace(
+    provider: &mut impl Provider<Request = DockerFoundationRequest, Response = DockerFoundationResponse>,
+    journal: &mut impl OperationJournal,
+    resources: DockerResourceSet,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<DockerResourceSet, HostControlError> {
+    if resources.running
+        && resources
+            .private_engine
+            .as_ref()
+            .is_none_or(|engine| engine.running)
+    {
+        return Ok(resources);
+    }
+    let operation_id = operation_identity("start-workspace", journal.records().len())?;
+    let intent_digest =
+        Digest::of_json(&json!({ "kind": "start-workspace", "resources": resources }))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    let response = accept_foundation_response(invoke_recorded_operation(
+        provider,
+        journal,
+        ProviderRequest {
+            idempotency_key: Id::new(format!("{operation_id}-key"))?,
+            operation_id,
+            intent_digest,
+            payload: DockerFoundationRequest::Start(resources),
+        },
+        clock,
+    )?)?;
+    match response.payload {
+        DockerFoundationResponse::Workspace(started)
+            if started.running
+                && started
+                    .private_engine
+                    .as_ref()
+                    .is_none_or(|engine| engine.running) =>
+        {
+            Ok(*started)
+        }
+        _ => Err(HostControlError::provider_contract_mismatch()),
+    }
 }
 
 pub fn accept_foundation_response(
@@ -1411,12 +1544,13 @@ pub(crate) fn validate_cleanup_receipt(
 }
 
 impl DockerFoundationProvider {
-    /// Execute an already admitted full-environment removal from frozen handles.
+    /// Execute an admitted removal from frozen handles and optional selection.
     /// No native state, host files, task state or current configuration is read.
     /// The caller durably acknowledges journal events and commits the result.
     pub fn remove_runtime_environment(
         &mut self,
         recorded: &DockerResourceSet,
+        preview: Option<&DestructivePreview>,
         authorization: &Id,
         operation: &Id,
         journal: &mut impl OperationJournal,
@@ -1433,6 +1567,11 @@ impl DockerFoundationProvider {
         if recorded.private_engine.is_some() {
             scopes.push(DockerCleanupScope::Engine);
         }
+        if let Some(preview) = preview {
+            scopes = docker_cleanup_scopes(preview)?.into_iter().collect();
+        }
+        // Refuse physically coupled selections before stopping any component.
+        RemoveWorkspaceRequest::new(recorded.clone(), authorization.clone(), scopes.clone())?;
         // Freeze the ownership ledger, including already absent components.
         // Running is an observation, not a change to removal authority.
         let mut expected = recorded.clone();
@@ -1610,7 +1749,7 @@ fn resource_observation(
     })
 }
 
-fn docker_cleanup_scopes(
+pub(crate) fn docker_cleanup_scopes(
     preview: &DestructivePreview,
 ) -> Result<BTreeSet<DockerCleanupScope>, HostControlError> {
     preview
@@ -1631,6 +1770,28 @@ fn docker_cleanup_scopes(
 
 pub const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
 pub const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
+const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
+
+pub fn configured_private_engine_plan(
+    configuration: &ConfigurationDocument,
+) -> Result<Option<DockerPrivateEnginePlan>, DockerPreparationError> {
+    match configuration.private_engine_access() {
+        "deny" => Ok(None),
+        "allow" => {
+            let resources = configuration
+                .private_engine_resources()
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            let plan = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+                crate::ContainerImage::new(PRIVATE_ENGINE_IMAGE)?,
+                PRIVATE_ENGINE_STORAGE_DRIVER,
+                Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
+            )?
+            .with_runtime_resources(resources)?;
+            Ok(Some(plan))
+        }
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
+}
 
 pub fn configured_runtime_security(
     configuration: &ConfigurationDocument,

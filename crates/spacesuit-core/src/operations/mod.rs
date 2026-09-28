@@ -17,8 +17,8 @@ pub use contract::{
     current_timestamp,
 };
 pub use destructive::{
-    DestructiveCandidate, DestructiveExecution, DestructiveExecutor, DestructiveOperation,
-    DestructivePreview, DestructiveReason, DestructiveResult, OperationScope,
+    DESTRUCTIVE_RESULT_SCHEMA, DestructiveCandidate, DestructiveExecution, DestructiveExecutor,
+    DestructiveOperation, DestructivePreview, DestructiveReason, DestructiveResult, OperationScope,
     ResourceMutationReceipt,
 };
 pub use diagnostics::{

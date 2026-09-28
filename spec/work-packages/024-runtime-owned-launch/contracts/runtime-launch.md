@@ -13,5 +13,6 @@ draft schema is removed.
 - IFC-HOST-CONTROL-OPERATIONS-001 v5: project register/status/unregister.
 - IFC-BACKEND-DOCKER-PROVIDER-001 v4: prepared-input shared lifecycle effects.
 
-The plan owns coordinated migration and rollback. No product behavior is
-claimed until T002-T008 implement and verify these accepted contracts.
+Existing running environments remain untouched. No migration or rollback is
+part of WP-024. Product behavior remains unqualified until the active
+implementation tasks and T008 acceptance are complete.

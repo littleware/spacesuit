@@ -31,9 +31,10 @@ pub use definition::{
 };
 pub use launch::{
     CreateRuntimeOperation, CreateRuntimeRequest, RuntimeLaunchCheckpoint,
-    RuntimeLaunchDisposition, RuntimeLaunchExecution, RuntimeLaunchOperation, RuntimeLaunchReason,
-    RuntimeLaunchReceipt, RuntimeLaunchRequest, RuntimeLaunchStage, RuntimeOperationKind,
-    RuntimeOperationRequest, RuntimeSessionEndpoint, RuntimeSessionKind,
+    RuntimeLaunchDisposition, RuntimeLaunchExecution, RuntimeLaunchInputSelection,
+    RuntimeLaunchOperation, RuntimeLaunchReason, RuntimeLaunchReceipt, RuntimeLaunchRequest,
+    RuntimeLaunchRetryRequest, RuntimeLaunchStage, RuntimeMaintenance, RuntimeOperationKind,
+    RuntimeOperationRequest, RuntimeReconfiguration, RuntimeSessionEndpoint, RuntimeSessionKind,
 };
 pub use publication::{
     AbortPublicationOperation, AbortPublicationRequest, AppliedDefinitionOwner,

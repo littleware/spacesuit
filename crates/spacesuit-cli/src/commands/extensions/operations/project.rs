@@ -12,7 +12,7 @@ use spacesuit_core::{
     operations::{EnvironmentStateRecord, LifecycleState, OperationsStore},
     projections::{
         AuthenticationCapture, AuthenticationMaterialization, AuthenticationSnapshot,
-        AuthenticationWarning, ProjectionFile, SourceVersion, capture_authentication,
+        AuthenticationWarning, SourceVersion, capture_authentication,
         compile_recorded_projection_manifest, configured_authentication_intent,
         inspect_authentication_source, prepare_generated_projection_files,
     },
@@ -223,13 +223,14 @@ pub struct StopCommand {
 impl StopCommand {
     pub fn run(self) -> Result<(), CommandError> {
         let (store, selected) = selected_environment(&self.selection)?;
-        let _environment_set = store.lock_environment_set()?;
+        let environment_set = store.lock_environment_set()?;
         let mut state = store
             .read_environment(&selected.project_id, &selected.environment_id)?
             .ok_or_else(|| {
                 HostControlError::invalid("the selected environment no longer exists")
             })?;
         let (instance, environment_id, generation) = if state.runtime_owner.is_some() {
+            drop(environment_set);
             let (instance, receipt) =
                 crate::commands::foundation::stop_managed_environment(&store, &mut state)?;
             (
@@ -393,30 +394,41 @@ pub struct SyncCommand {
 impl SyncCommand {
     pub fn run(self) -> Result<(), CommandError> {
         let (store, mut state) = selected_environment(&self.selection)?;
-        let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+        let (environment_set, current) = lock_unchanged_environment(&store, &state)?;
         state = current;
-        require_ready(&state)?;
-        let record = load_docker_operation_record(&store, &state)?;
-        let configuration = selected_configuration(&self.selection.config, &state, &record)?;
-        let manifest = compile_recorded_projection_manifest(
-            &configuration,
-            record.plan_fingerprint().clone(),
-            record.configuration_digest(),
-        )?;
-        let files = prepare_generated_projection_files(manifest)?;
-        let mut provider = DockerFoundationProvider::new(record.target().clone());
-        let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
-        let mut receipts = Vec::with_capacity(files.len());
-        for file in files {
-            let intent = projection_publish_intent(&state, &file)?;
-            receipts.push(journaled_provider_mutation(
+        let receipts = if state.runtime_owner.is_some() {
+            drop(environment_set);
+            foundation::sync_managed_generated(&store, &mut state, &self.selection.config)?
+        } else {
+            require_ready(&state)?;
+            let record = load_docker_operation_record(&store, &state)?;
+            let configuration = selected_configuration(&self.selection.config, &state, &record)?;
+            if !configuration.network_control_enabled() {
+                return Err(HostControlError::invalid(
+                    "default-allow maintenance requires a Controller-managed environment",
+                )
+                .into());
+            }
+            let manifest = compile_recorded_projection_manifest(
+                &configuration,
+                record.plan_fingerprint().clone(),
+                record.configuration_digest(),
+            )?;
+            let files = prepare_generated_projection_files(manifest)?;
+            let mut provider = DockerFoundationProvider::new(record.target().clone());
+            let mut journal =
+                store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+            let receipts = provider.synchronize_generated_projections(
                 &mut journal,
-                "sync-generated",
-                intent,
-                || provider.publish_projection_file(record.resources(), file),
-            )?);
-        }
-        persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)?;
+                record.resources(),
+                record.plan_fingerprint(),
+                files,
+                &mut |step, sequence| Id::new(format!("{step}-{sequence}")),
+                &mut spacesuit_core::operations::current_timestamp,
+            )?;
+            persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)?;
+            receipts
+        };
         match self.format {
             OperationFormat::Human => {
                 println!("synchronized {} generated projection(s)", receipts.len())
@@ -510,15 +522,25 @@ impl AuthStatusCommand {
                 .into());
             }
             let (scope, environment_id, plan_fingerprint) = if self.environment.is_some() {
-                let (_store, state) =
+                let (store, state) =
                     selected_state(&self.config, &self.project, &self.environment, &None)?;
-                (
-                    "environment",
-                    Some(state.environment_id),
-                    state
-                        .plan_fingerprint
-                        .unwrap_or_else(|| Digest::of_text("authentication-status-without-plan")),
-                )
+                if state.runtime_owner.is_some() {
+                    let (_, description) =
+                        foundation::managed_environment_description(&store, &state)?;
+                    (
+                        "environment",
+                        Some(description.resources.environment_id),
+                        description.plan_fingerprint,
+                    )
+                } else {
+                    (
+                        "environment",
+                        Some(state.environment_id),
+                        state.plan_fingerprint.unwrap_or_else(|| {
+                            Digest::of_text("authentication-status-without-plan")
+                        }),
+                    )
+                }
             } else {
                 (
                     "project",
@@ -571,10 +593,34 @@ struct AuthRefreshCommand {
 impl AuthRefreshCommand {
     fn run(self) -> Result<(), CommandError> {
         let (store, state) = selected_environment(&self.selection)?;
-        let (environment_set, state) = lock_unchanged_environment(&store, &state)?;
+        let (environment_set, mut state) = lock_unchanged_environment(&store, &state)?;
+        if state.runtime_owner.is_some() {
+            drop(environment_set);
+            let report = foundation::refresh_managed_authentication(
+                &store,
+                &mut state,
+                &self.selection.config,
+            )?;
+            match self.format {
+                OperationFormat::Json => print_json(&report),
+                OperationFormat::Human if report["codexRestarted"] == true => println!(
+                    "authentication refreshed and Codex restarted; reconnect any open Codex clients"
+                ),
+                OperationFormat::Human => println!(
+                    "authentication verified; Codex and connected clients were left running"
+                ),
+            }
+            return Ok(());
+        }
         require_ready(&state)?;
         let record = load_docker_operation_record(&store, &state)?;
         let configuration = selected_configuration(&self.selection.config, &state, &record)?;
+        if !configuration.network_control_enabled() {
+            return Err(HostControlError::invalid(
+                "default-allow maintenance requires a Controller-managed environment",
+            )
+            .into());
+        }
         if record.resources().has_live_codex_authentication() {
             let intent = configured_authentication_intent(
                 &configuration,
@@ -590,25 +636,23 @@ impl AuthRefreshCommand {
                     )
                 })?;
             let mut active = crate::commands::runtime::reopen_ready_environment(store, state)?;
-            if configuration.network_control_enabled() {
-                let config_path = self.selection.config.canonicalize().map_err(|_| {
-                    HostControlError::invalid("the selected configuration is unavailable")
-                })?;
-                let project_root = config_path.parent()
-                    .filter(|path| path.file_name().is_some_and(|name| name == ".devcontainer"))
-                    .and_then(std::path::Path::parent)
-                    .ok_or_else(|| HostControlError::invalid("restricted-network authentication refresh requires the initialized project configuration"))?;
-                let prepared = PreparedProject {
-                    canonical_root: project_root.to_owned(),
-                    configuration,
-                    fresh: None,
-                };
-                let controller = foundation::existing_network_controller(
-                    &prepared,
-                    record.environment_instance_id(),
-                )?;
-                active.provider = controller.provider()?;
-            }
+            let config_path = self.selection.config.canonicalize().map_err(|_| {
+                HostControlError::invalid("the selected configuration is unavailable")
+            })?;
+            let project_root = config_path.parent()
+                .filter(|path| path.file_name().is_some_and(|name| name == ".devcontainer"))
+                .and_then(std::path::Path::parent)
+                .ok_or_else(|| HostControlError::invalid("restricted-network authentication refresh requires the initialized project configuration"))?;
+            let prepared = PreparedProject {
+                canonical_root: project_root.to_owned(),
+                configuration,
+                fresh: None,
+            };
+            let controller = foundation::existing_network_controller(
+                &prepared,
+                record.environment_instance_id(),
+            )?;
+            active.provider = controller.provider()?;
             if !active
                 .provider
                 .live_codex_authentication_binding_matches(&active.resources, &binding)
@@ -651,7 +695,7 @@ impl AuthRefreshCommand {
             }
             AuthenticationCapture::Available(snapshot) => snapshot,
         };
-        let report = if configuration.network_control_enabled() {
+        let report = {
             let config_path = self.selection.config.canonicalize().map_err(|_| {
                 HostControlError::invalid("the selected configuration is unavailable")
             })?;
@@ -678,18 +722,6 @@ impl AuthRefreshCommand {
                 drop(snapshot);
                 drop(environment_set);
                 controller.refresh_authentication(state_digest, source_version)?
-            }
-        } else {
-            let mut active = crate::commands::runtime::reopen_ready_environment(store, state)?;
-            active.authentication_refresh_source(&configuration, None)?;
-            if let Some(report) =
-                unchanged_authentication_report(&mut active.provider, &active.resources, &snapshot)?
-            {
-                report
-            } else {
-                let (materialization, clients) =
-                    refresh_active_authentication(&mut active, &configuration, snapshot)?;
-                authentication_refresh_report(&active, materialization, &clients)
             }
         };
         match self.format {
@@ -842,23 +874,6 @@ fn require_ready(state: &EnvironmentStateRecord) -> Result<(), CommandError> {
     } else {
         Ok(())
     }
-}
-
-fn projection_publish_intent(
-    state: &EnvironmentStateRecord,
-    file: &ProjectionFile,
-) -> Result<Digest, CommandError> {
-    Digest::of_json(&json!({
-        "kind": "sync-generated-projection",
-        "projectId": state.project_id,
-        "environmentId": state.environment_id,
-        "planFingerprint": state.plan_fingerprint,
-        "projectionId": file.projection_id(),
-        "targetPath": file.target_path(),
-        "permissions": file.permissions(),
-        "integrityDigest": file.integrity_digest(),
-    }))
-    .map_err(Into::into)
 }
 
 pub(crate) fn journaled_provider_mutation<T: Serialize>(

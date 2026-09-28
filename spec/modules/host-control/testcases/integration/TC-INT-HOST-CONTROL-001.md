@@ -3,7 +3,7 @@ id: TC-INT-HOST-CONTROL-001
 aliases: []
 type: testcase
 level: integration
-title: Runtime launch effects, interruption, cleanup and migration
+title: Runtime launch effects, interruption and cleanup
 status: draft
 module: host-control
 owners: ['@emyhrer']
@@ -80,12 +80,12 @@ automated_by:
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_failure_preserves_effect_uncertainty_and_releases_only_absence
   - crates/spacesuit-provider-docker/src/provider/runtime_input_tests.rs::i01_mounted_discovery_preserves_the_registered_host_target
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_runtime_workspace_waits_for_owner_and_resumes_committed_inputs
-  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_runtime_services_do_not_start_after_rejected_intent
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_runtime_content_is_not_written_after_rejected_intent
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i01_runtime_preparation_restores_captured_inputs_and_live_bindings
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_launch_checkpoints_reopen_exact_source_and_resources
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::i03_backend_checkpoint_write_failure_requires_reopen
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_checkpoints_reopen_and_handoff_exact_applied_inputs
-  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_effect_admission_fences_scope_deadline_and_pending_effects
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_runtime_effect_admission_fences_scope_deadline_and_preserves_recovery
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_failed_effect_reservation_does_not_authorize_or_journal_work
   - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i03_owner_acknowledgement_orders_effects_and_retains_uncertainty
   - crates/spacesuit-provider-docker/src/runtime_control.rs::execution_tests::i03_missing_owner_acknowledgement_is_bounded_and_stops_execution
@@ -140,9 +140,6 @@ and remaining gaps; test intent does not duplicate that progress log.
 | I09 | Kill Hub after Controller creates, before route bind and after blank conversation creation. Recover original session key/environment/conversation and first-message behavior without replay. | R05,R06 |
 | I10 | Exercise all four workspace/Codex storage-mode pairs; external container deletion followed by explicit launch. Container-local data gone, owned volume data retained, no automatic compute resurrection. | R08 |
 | I11 | Prune image, remove an input, replace resource with foreign ownership and make engine unavailable. Typed reason, no latest-tag pull, no arbitrary adoption/cleanup. | R03,R09 |
-| I12 | Adopt an existing running default-allow environment with an active client. Same compute, thread, host key and files; exactly one lifecycle writer after commit. | R10 |
-| I13 | Crash at every adoption cutover boundary with mixed strong/default-allow and pending old operation. Reconcile one owner; blocked item does not affect another environment; strong native ownership remains. | R10,R11 |
-| I14 | Roll back before and after new-code effects. Checkpoint code observes/attaches to same environment and sentinel history; incompatible state refuses downgrade without writes or deletion. | R10 |
 | I15 | One small canary fixture: live file host writes are visible in container, container writes reach source, a separate RO binding denies writes, and copy mode does not write back. With native publisher stopped, create using the registered engine binding. Republish does not overwrite copied auth or remount existing mode; deletion leaves host source intact. Check source replacement behavior on the actual provider and report any rebind limitation. No real credentials, AWS/AKS calls or Codex login/refresh test. | R03,R08,R09,R13 |
 | I16 | Exhaust disk/input quota, interrupt upload and unregister after reference release. Prior definition survives; only owned unreferenced staging is reclaimed; no temporary-resource growth across three full cycles. | R02,R07,R12 |
 
@@ -152,7 +149,7 @@ fault endpoint or shipped test daemon. Preserve the actual error and retained
 resource identifiers on failure, without secrets.
 
 Required live subset: I01, I02, I03 at create/service/receipt boundaries, I04,
-I06-I08, I10, I12-I16. I09 additionally needs the isolated Hub integration and
+I06-I08, I10, I15-I16. I09 additionally needs the isolated Hub integration and
 the separately recorded real Slack acceptance journey. A fake Hub does not
 establish live provider delivery.
 

@@ -1792,7 +1792,6 @@
             "image-unavailable",
             "host-dependent",
             "quota-exceeded",
-            "migration-required",
             "runtime-unavailable"
           ]
         },
@@ -1848,7 +1847,6 @@
         "quota-exceeded",
         "operation-conflict",
         "ownership-mismatch",
-        "migration-required",
         "unsupported-version",
         "runtime-unavailable",
         "failed-retained",

@@ -40,12 +40,11 @@ the test project's private channel and cleanup scope; no unrelated Slack posts.
 | A06 | Disconnect all clients, restart Controller and Hub independently and reconnect during active work. Continue exact saved thread without replay or unexpected interruption; known provider uncertainty is visible. |
 | A07 | Stop and separately confirm Delete during active/approval-waiting work. No completion wait; exact data semantics; project and another environment survive. Create again from zero without native worker. |
 | A08 | Existing native strong-mode launch, stop/restart and denial checks still pass. Its capability says host-dependent. Runtime-only request cannot downgrade it or use stale admission. |
-| A09 | Upgrade/adopt and roll back the synthetic retained environment using the signed checkpoint and protected state procedure. Same saved file/history; installed command reports selected build; no stale Desktop test registrations. |
-| A10 | Repeat register/create/work/delete three times. Count resources before/after: only intended project inputs and protected rollback backup remain; no stray environments, keys, input staging, native processes or temporary projects. |
+| A10 | Repeat register/create/work/delete three times. Count resources before/after: only intended project inputs remain; no stray environments, keys, input staging, native processes or temporary projects. |
 
 ## Platform handoff and reporting
 
-- Windows Docker Desktop: execute the automated cases locally and record A01-A10
+- Windows Docker Desktop: execute the automated cases locally and record A01-A08/A10
   applicable live observations, including actual Slack file work and Remote.
 - macOS: provide the same source/image identities and exact commands to the
   owner's Mac agent. Run Docker Desktop/OrbStack where available and report each

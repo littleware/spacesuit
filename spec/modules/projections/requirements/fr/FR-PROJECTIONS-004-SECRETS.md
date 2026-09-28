@@ -23,7 +23,7 @@ The system SHALL deliver only the selected Codex authentication file, defaulting
 to the official host auth file, through the dedicated authentication channel.
 Selected authentication SHALL default to live read-write binding for new
 environments; explicit copy mode SHALL synchronize one way into restrictive
-owned secret storage. Existing applied modes SHALL survive adoption. No other
+owned secret storage. Publication alone SHALL preserve existing applied modes. No other
 host Codex-home content may be imported. Other secrets SHALL use configured
 opaque runtime channels. A command-backed
 secret SHALL execute only on the host controller after the owner has accepted

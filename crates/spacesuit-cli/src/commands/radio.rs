@@ -61,7 +61,7 @@ pub struct RadioCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 enum RadioAction {
-    /// Register templates and run the optional native Fresh worker.
+    /// Register templates and run the native strong-network worker.
     Fresh(super::fresh::FreshCommand),
     /// Ensure the installation-scoped Hub container is running.
     Ensure(EnsureCommand),
@@ -917,6 +917,48 @@ pub(crate) fn register_environment(
         )?;
     }
     Ok(())
+}
+
+/// Refresh service facts after Controller-owned maintenance. Compute and its
+/// existing SSH credential remain unchanged.
+pub(crate) fn refresh_environment_services(
+    project: &Id,
+    environment: &Id,
+    endpoint: &spacesuit_core::runtime_control::RuntimeSessionEndpoint,
+) -> Result<(), CommandError> {
+    endpoint.validate()?;
+    let system = radio_system()?;
+    let environment_id = RadioId::new(environment.as_str())?;
+    let existing = existing_environment_route(&system, &environment_id)?
+        .ok_or_else(|| HostControlError::invalid("the environment's Hub route is unavailable"))?;
+    if existing.project_id.as_str() != project.as_str()
+        || existing.environment_generation != endpoint.environment_generation
+        || existing.session.host.as_str() != endpoint.container_id.as_str()
+        || existing.session.port != endpoint.port
+        || existing.session.user.as_str() != endpoint.user
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    if existing.app_server_process_generation > endpoint.app_server_process_generation {
+        return Ok(());
+    }
+    let mut route = existing.clone();
+    route.route_generation = route
+        .route_generation
+        .checked_add(1)
+        .ok_or_else(HostControlError::partial_state)?;
+    route.app_server_process_generation = endpoint.app_server_process_generation;
+    route.app_server_instance_id = RadioId::new(endpoint.app_server_instance_id.as_str())?;
+    route.driver_compatibility = accepted_driver_compatibility(
+        &endpoint.codex_release,
+        &endpoint.codex_runtime_digest,
+        match endpoint.architecture {
+            spacesuit_core::operations::TargetArchitecture::Amd64 => DriverArchitecture::LinuxAmd64,
+            spacesuit_core::operations::TargetArchitecture::Arm64 => DriverArchitecture::LinuxArm64,
+        },
+    )?;
+    let route = route_for_registration(Some(&existing), route);
+    register_environment_route(&system, Some(&existing), &route)
 }
 
 pub(crate) fn retire_superseded_environment_credential(

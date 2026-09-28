@@ -677,7 +677,11 @@ fn decode_controller_admin_response(
         | DockerControllerAdminResponse::ProjectPublication(_)
         | DockerControllerAdminResponse::ProjectUnregistered(_)
         | DockerControllerAdminResponse::ProjectStatus(_) => true,
-        DockerControllerAdminResponse::RuntimeClient { .. }
+        DockerControllerAdminResponse::RuntimeEnvironment { .. }
+        | DockerControllerAdminResponse::RuntimeMaintenancePrepared { .. }
+        | DockerControllerAdminResponse::RuntimeMaintenance { .. }
+        | DockerControllerAdminResponse::RuntimeComponentsRemoved { .. }
+        | DockerControllerAdminResponse::RuntimeClient { .. }
         | DockerControllerAdminResponse::RuntimeRemovalPreview { .. }
         | DockerControllerAdminResponse::RuntimeLaunch { .. } => true,
         DockerControllerAdminResponse::Failed { .. }

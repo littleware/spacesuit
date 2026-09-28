@@ -275,7 +275,8 @@ succeeds or fails. A failed runtime operation stays visible and can be retried
 with a fresh current control.
 
 Project details also offer **Delete** for an environment when the Runtime
-Controller and the current native worker support it. Its confirmation names
+Controller supports it. Strong-network environments also require their native
+worker. Its confirmation names
 the exact environment and explains that its workspace files, Codex history,
 and every contained task will be permanently removed. **Cancel** has no
 effects. The project registration and its other environments remain available.
@@ -288,60 +289,75 @@ that environment until it settles. Spacesuit reports **Deleted** only after
 the owned runtime, workspace, history, and native, Controller and Hub
 registrations are absent.
 
-## Enable Fresh task creation on this host
+## Register a project for Fresh task creation
 
-Fresh prepares an independent environment from a locally registered project
-configuration. The project must use a remote repository, enable Radio and
-disable the environment-private Docker engine. Enable the optional Runtime
-Controller, then register the project's canonical directory and a local
-template name:
+The Runtime Controller can launch a registered default-allow project even when
+it has no running environments and the native CLI is closed. Enable runtime
+management and register the initialized project without launching it:
 
 ```console
 spacesuit radio remote-lifecycle enable
+spacesuit project register --project <project-directory>
+spacesuit project status --project <project-directory>
+```
+
+The project must have Radio configured to appear in Slack Mission Control.
+Registration prepares the image and publishes the selected configuration and
+inputs. It does not create an environment. Status reports launch eligibility
+and any missing image, live source or unsupported capability.
+
+Local launch refreshes registration by default. To keep a previously published
+definition for remote launches while using current local inputs for one launch:
+
+```yaml
+project:
+  name: example
+  registration:
+    autoUpdate: false
+```
+
+The first registration is still created. Explicit `spacesuit project register`
+always updates it. New remote environments use the latest published definition;
+publishing does not reconfigure running environments. Copied inputs are retained
+by the runtime. Live mounts must remain accessible to the Docker engine with
+their configured read-only or read-write access. No native worker is needed for
+default-allow launch or deletion.
+
+In Slack, **New task** defaults to **Fresh**. Choose the registered project and
+source, or choose **Reuse** and one ready environment. Reuse shares its writable
+files. Creation starts no model turn. Wait for **Ready**, then send the first
+message in the new conversation. Messages sent before Ready are excluded from
+live delivery and history recovery. If Slack cannot confirm Ready publication,
+Home shows it as pending and input stays closed. Cancellation retains resources
+already created; use environment Delete to remove them.
+
+To remove an unused launch definition and its owned copied inputs:
+
+```console
+spacesuit project unregister --project <project-directory>
+```
+
+Unregister does not delete environments or host files. A definition still needed
+by an environment or unfinished operation cannot be removed.
+
+### Strong networking
+
+Strong networking still needs the native enforcement controller. For remote
+Fresh and Delete in this mode, use the existing host worker:
+
+```console
 spacesuit radio fresh register --project <project-directory> --template-id standard
-spacesuit radio fresh status
 spacesuit radio fresh enable
 ```
 
-`fresh enable` runs one foreground native worker. Keep that command running
-while Fresh and environment Delete should be available; it has no automatic
-reboot startup. The host uses the same configuration, credentials and launch path as ordinary local
-launch. `fresh status` reports the local registration generation and template
-count; it does not prove that the worker or Controller is currently available.
-Use matching current native, Hub and Controller artifacts for Delete. An older
-worker that accepts only Fresh claims does not enable Delete.
-
-Registration defaults to at most eight environments and four running
-environments per project. Select smaller limits with `--max-environments` and
-`--max-running-environments`; the Controller's installation limits also apply.
-Each actual launch or relaunch reads the current `spacesuit.yaml`, including
-a Retry that launches again. A running environment keeps its applied settings
-during Refresh, reconnect and registration recovery. Register again after
-changing the project location, template or quota, then restart the foreground
-worker to use that registration generation.
-
-In Slack, **New task** defaults to **Fresh**. Choose the registered project and
-source, or explicitly choose **Reuse** and one ready environment. Reuse shares
-that environment's writable files. Creation takes no prompt and starts no
-model turn. Wait for **Ready**, then send the first message in the new
-conversation. One Ready reply establishes the exact message-time boundary;
-earlier messages are excluded from live delivery and history recovery.
-If Slack's publication cannot be confirmed,
-Home shows the pending publication and input stays closed. A retry keeps the
-same environment identity. Registration recovery preserves the running
-environment; an actual new launch uses current YAML or the explicit source
-selected in the creation form. Cancellation retains any environment already created; it
-does not purge partial resources.
-
-To disable new Fresh and Delete admission from another terminal, run:
-
-```console
-spacesuit radio fresh disable
-```
-
-Disabling the worker leaves existing environments running. A claimed creation
-or deletion may still need exact reconciliation; its pending or uncertain
-state is not proof that its host effects stopped.
+These templates require a remote repository, Radio enabled and private-engine
+access denied. Keep the foreground worker running while these controls are
+needed. `spacesuit radio fresh status` reports registration;
+`spacesuit radio fresh disable` revokes new admission without stopping existing
+environments. Registration defaults to eight environments and four running
+environments per project; `--max-environments` and `--max-running-environments`
+set smaller limits. Register again and restart the worker after changing its
+project location, template or quota.
 
 ## Control grammar
 

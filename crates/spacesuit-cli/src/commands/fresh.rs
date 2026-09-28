@@ -33,7 +33,7 @@ pub(crate) struct FreshCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 enum FreshAction {
-    /// Register one configured repository and launch template on this host.
+    /// Register a strong-network repository template on this host.
     Register {
         #[arg(long, value_parser = super::native_path::parse)]
         project: PathBuf,
@@ -44,7 +44,7 @@ enum FreshAction {
         #[arg(long, default_value_t = 4)]
         max_running_environments: u32,
     },
-    /// Serve registered Fresh and confirmed Delete requests until interrupted.
+    /// Serve native strong-network launch and removal requests until interrupted.
     Enable,
     /// Revoke Fresh admission without stopping existing environments.
     Disable,
@@ -127,6 +127,12 @@ fn invalid() -> CommandError {
 fn validate_fresh_configuration(
     prepared: &foundation::PreparedProject,
 ) -> Result<(), CommandError> {
+    if !prepared.configuration.network_control_enabled() {
+        return Err(HostControlError::invalid(
+            "default-allow projects use spacesuit project register and the Runtime Controller",
+        )
+        .into());
+    }
     if !prepared.configuration.workspace_is_remote()
         || !prepared.configuration.radio_enabled()
         || prepared.configuration.private_engine_access() != "deny"
@@ -464,23 +470,12 @@ fn run_worker() -> Result<(), CommandError> {
             launch_may_have_effects = true;
             operation.mark_launch_started()?;
             prepared.fresh = Some(operation);
-            if prepared.configuration.network_control_enabled() {
-                foundation::ensure_network_controller(
-                    &prepared,
-                    &ProjectConfigurationOverrides::default(),
-                    &claim.environment_instance_id,
-                    false,
-                )?;
-            } else {
-                let mut launched = foundation::activate_prepared_project(
-                    prepared,
-                    &claim.environment_instance_id,
-                    false,
-                )?;
-                while !launched.retry_fresh_registration()? {
-                    std::thread::sleep(std::time::Duration::from_secs(5));
-                }
-            }
+            foundation::ensure_network_controller(
+                &prepared,
+                &ProjectConfigurationOverrides::default(),
+                &claim.environment_instance_id,
+                false,
+            )?;
             Ok::<(), CommandError>(())
         })();
         if attempt.is_err() {
@@ -952,7 +947,7 @@ mod tests {
             fs::create_dir(root.join(".devcontainer")).unwrap();
             fs::write(
                 root.join(".devcontainer/spacesuit.yaml"),
-                "schema_version: '1'\nproject:\n  name: fresh-project\nworkspace:\n  mode: remote\n  repository:\n    url: https://example.invalid/project.git\n    ref: branch:main\ncontainer:\n  engine:\n    host: deny\nradio:\n  enabled: true\n  slack:\n    app_token: env://FRESH_TEST_APP_TOKEN\n    bot_token: env://FRESH_TEST_BOT_TOKEN\n",
+                "schema_version: '1'\nproject:\n  name: fresh-project\nworkspace:\n  mode: remote\n  repository:\n    url: https://example.invalid/project.git\n    ref: branch:main\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\nradio:\n  enabled: true\n  slack:\n    app_token: env://FRESH_TEST_APP_TOKEN\n    bot_token: env://FRESH_TEST_BOT_TOKEN\n",
             )
             .unwrap();
             Self(fs::canonicalize(root).unwrap())

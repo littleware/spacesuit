@@ -1226,6 +1226,24 @@ pub struct CodexUpdateRequest {
     pub archive: Vec<u8>,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexUpdateResult {
+    pub disposition: CodexUpdateDisposition,
+    pub previous_release: String,
+    pub release: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodexUpdateDisposition {
+    Current,
+    Updated,
+    Deferred,
+}
+
 impl CodexUpdateRequest {
     pub fn new(
         resources: DockerResourceSet,

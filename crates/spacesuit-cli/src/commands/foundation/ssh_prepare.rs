@@ -22,10 +22,7 @@ use spacesuit_provider_docker::{
 
 use crate::commands::{CommandError, runtime};
 
-use super::{
-    activate_prepared_project_locked, controller, desktop_ssh, lock_environment_set,
-    prepare_project,
-};
+use super::{controller, desktop_ssh, lock_environment_set, prepare_project};
 
 const MAX_SELECTOR_BYTES: usize = 16 * 1024;
 
@@ -129,6 +126,7 @@ fn recover_endpoint(
         .read_environment(&selector.project_id, &selector.environment_id)?
         .ok_or_else(|| invalid("the SSH environment is absent; run spacesuit launch explicitly"))?;
     if state.runtime_owner.is_some() {
+        drop(environment_set);
         return super::launch::managed_ssh_endpoint(
             &store,
             &state,
@@ -163,36 +161,16 @@ fn recover_endpoint(
             .map(|controller| controller.desktop_ssh().endpoint().clone());
     }
 
-    // Discover the current process as launch does: server-side recovery may
-    // have replaced it since the native client's last observation.
-    if prepared.configuration.configuration_digest() == record.configuration_digest()
-        && let Some(runtime) = record.codex_runtime()
-    {
-        let mut active = runtime::reopen_ready_environment(store, state)?;
-        if active
-            .discover_running_app_server(&runtime.runtime_digest)?
-            .is_some()
-            && active
-                .projection_sources_are_current(&prepared.configuration, &prepared.canonical_root)?
-            && let Some(endpoint) = desktop_ssh::saved_endpoint(selector)?
-            && desktop_ssh::verify_connection(
-                &desktop_ssh::selector_alias(selector),
-                &endpoint,
-                &desktop_ssh::endpoint_configuration(selector)?,
-            )
-            .is_ok()
-        {
-            return Ok(endpoint);
-        }
-    }
-    let launched =
-        activate_prepared_project_locked(&environment_set, prepared, &selector.session, false)?;
-    if launched.active.resources.compute_instance_id != record.resources().compute_instance_id {
-        return Err(invalid(
-            "SSH recovery did not retain the selected container",
-        ));
-    }
-    Ok(launched.desktop_ssh.endpoint().clone())
+    // Existing default-allow containers remain independently accessible.
+    // Connecting never gives the native client lifecycle ownership.
+    let endpoint = desktop_ssh::saved_endpoint(selector)?
+        .ok_or_else(|| invalid("the SSH endpoint is unavailable"))?;
+    desktop_ssh::verify_connection(
+        &desktop_ssh::selector_alias(selector),
+        &endpoint,
+        &desktop_ssh::endpoint_configuration(selector)?,
+    )?;
+    Ok(endpoint)
 }
 
 fn inspect(

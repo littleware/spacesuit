@@ -1,10 +1,10 @@
 # Command-line reference
 
-This page documents the Spacesuit host-control contract `1.0.0`. `spacesuit`
-is a native host controller: it resolves and verifies an environment, then
-uses the official Codex client and environment-side app-server. It does not
-replace the Codex terminal interface or provide a generic host-side agent
-runner.
+`spacesuit` prepares project inputs and requests lifecycle operations from the
+Runtime Controller. Default-allow environments continue running without a
+native Spacesuit process or Codex Desktop. Strong networking retains its native
+enforcement controller. Client attachment uses the official Codex client and
+environment-side app-server.
 
 Commands are parsed as argument arrays without shell interpolation. Typed
 `launch` overrides are owner-authored authority for that
@@ -49,7 +49,24 @@ selects another directory. It previews and atomically creates exactly the
 project settings, Compose service, customization Dockerfile, Docker ignore,
 Dev Containers adapter, and local gitignore under `.devcontainer/`. It refuses
 every existing or conflicting target. It does not compile a plan, contact
-Docker, create an environment, read credentials, or start Codex.
+Docker, create an environment, read credentials, or start Codex as part of file
+creation. With runtime management already enabled and a complete valid project,
+a separate post-init registration step captures the selected inputs.
+
+## Project registration
+
+| Command | Purpose |
+| --- | --- |
+| `spacesuit project register [--project PATH] [--format human\|json]` | Prepare and publish the project's launch definition and selected inputs without creating an environment. Runtime management must be enabled. |
+| `spacesuit project status [--project PATH] [--format human\|json]` | Report registration and remote launch eligibility without capturing inputs. |
+| `spacesuit project unregister [--project PATH] [--format human\|json]` | Remove an unused definition and its owned copied inputs; retain environments and host files. |
+
+`launch` publishes current inputs by default. Set
+`project.registration.autoUpdate: false` to preserve an existing remote
+definition; local launch still submits its current prepared inputs.
+Explicit `project register` updates the remote definition regardless of this
+flag. A first registration is created in either mode. Registration never
+reconfigures an already running environment.
 
 ## Environment and Codex operations
 

@@ -318,11 +318,7 @@ impl RecoverCommand {
                     &selection.environment,
                     &selection.session,
                 )?;
-                let plan = state.plan_fingerprint.clone().ok_or_else(|| {
-                    HostControlError::invalid(
-                        "recovery requires the selected environment's accepted plan",
-                    )
-                })?;
+                let plan = recovery_plan(&store, &state)?;
                 let records = store.journal_records(&state.project_id, &state.environment_id)?;
                 let inspection = RecoveryInspection::inspect_records(&records, plan)?;
                 match format {
@@ -356,11 +352,7 @@ impl RecoverCommand {
                     &selection.environment,
                     &selection.session,
                 )?;
-                let plan = state.plan_fingerprint.clone().ok_or_else(|| {
-                    HostControlError::invalid(
-                        "recovery requires the selected environment's accepted plan",
-                    )
-                })?;
+                let plan = recovery_plan(&store, &state)?;
                 let mut journal = store
                     .open_existing_journal(&state.project_id, &state.environment_id)?
                     .ok_or_else(|| HostControlError::invalid("no operation journal exists"))?;
@@ -411,19 +403,40 @@ impl ExportCommand {
             &self.selection.environment,
             &self.selection.session,
         )?;
-        let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+        let (environment_set, current) = lock_unchanged_environment(&store, &state)?;
         state = current;
-        if !matches!(
-            state.lifecycle,
-            LifecycleState::Ready | LifecycleState::Stopped
-        ) {
-            return Err(HostControlError::invalid(
-                "export requires a ready or stopped environment",
-            )
-            .into());
-        }
-        let mut record = runtime::load_docker_operation_record(&store, &state)?;
-        let mut provider = DockerFoundationProvider::new(record.target().clone());
+        let _environment_set = if state.runtime_owner.is_some() {
+            drop(environment_set);
+            None
+        } else {
+            Some(environment_set)
+        };
+        let mut record = None;
+        let (target, resources, plan) = if state.runtime_owner.is_some() {
+            let (target, description) =
+                crate::commands::foundation::managed_environment_description(&store, &state)?;
+            (target, description.resources, description.plan_fingerprint)
+        } else {
+            if !matches!(
+                state.lifecycle,
+                LifecycleState::Ready | LifecycleState::Stopped
+            ) {
+                return Err(HostControlError::invalid(
+                    "export requires a ready or stopped environment",
+                )
+                .into());
+            }
+            let native = runtime::load_docker_operation_record(&store, &state)?;
+            let plan = state.plan_fingerprint.clone().ok_or_else(|| {
+                HostControlError::invalid(
+                    "export requires the selected environment's accepted plan",
+                )
+            })?;
+            let selected = (native.target().clone(), native.resources().clone(), plan);
+            record = Some(native);
+            selected
+        };
+        let mut provider = DockerFoundationProvider::new(target.clone());
         let mut inspection_journal =
             store.open_or_create_journal(&state.project_id, &state.environment_id)?;
         let inspection = runtime::workspace_response(runtime::invoke_foundation(
@@ -431,18 +444,18 @@ impl ExportCommand {
             &mut inspection_journal,
             "inspect-workspace-export",
             spacesuit_core::configuration::Digest::of_text("inspect-workspace-export"),
-            DockerFoundationRequest::Inspect(record.resources().clone()),
+            DockerFoundationRequest::Inspect(resources),
         )?)?;
         let lifecycle = if inspection.running {
             LifecycleState::Ready
         } else {
             LifecycleState::Stopped
         };
-        record.replace_resources(inspection)?;
-        runtime::persist_docker_operation_state(&store, &mut state, &record, lifecycle)?;
-        let plan = state.plan_fingerprint.clone().ok_or_else(|| {
-            HostControlError::invalid("export requires the selected environment's accepted plan")
-        })?;
+        let observations = spacesuit_provider_docker::resource_observations(&inspection)?;
+        if let Some(record) = &mut record {
+            record.replace_resources(inspection.clone())?;
+            runtime::persist_docker_operation_state(&store, &mut state, record, lifecycle)?;
+        }
         let destination = absolute_path(self.destination)?;
         let destination_handle = Id::new(format!(
             "destination-{}",
@@ -452,20 +465,16 @@ impl ExportCommand {
         let preview = ExportPreview::create(
             OperationScope::Environment {
                 project_id: state.project_id.clone(),
-                environment_id: state.environment_id.clone(),
+                environment_id: inspection.environment_id.clone(),
             },
             plan,
             destination_handle,
-            &state.resources,
+            &observations,
         )?;
-        let mut exporter = DockerWorkspaceExporter::new(
-            record.target().clone(),
-            record.resources().clone(),
-            destination,
-        )?;
+        let mut exporter = DockerWorkspaceExporter::new(target, inspection, destination)?;
         let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
         let receipt = preview
-            .execution(&state.resources, &mut journal)
+            .execution(&observations, &mut journal)
             .apply(&mut exporter)?;
         print_json!(receipt);
         Ok(())
@@ -534,21 +543,30 @@ fn run_destructive(
         &arguments.target.environment,
         &arguments.target.session,
     )?;
-    let preview_resources = inactive_resources(&state);
-    let preview = DestructivePreview::new(
-        operation,
-        OperationScope::Environment {
-            project_id: state.project_id.clone(),
-            environment_id: state.environment_id.clone(),
-        },
-        Some(state.plan_fingerprint.clone().ok_or_else(|| {
-            HostControlError::invalid(
-                "destructive environment operation requires the accepted plan",
-            )
-        })?),
-        arguments.scopes.into_iter().map(Into::into).collect(),
-        &preview_resources,
-    )?;
+    let scopes = arguments.scopes.into_iter().map(Into::into).collect();
+    let preview = if state.runtime_owner.is_some() {
+        crate::commands::foundation::managed_removal_preview(&store, &state, operation, scopes)?
+    } else {
+        let plan = if operation == DestructiveOperation::GarbageCollection {
+            None
+        } else {
+            Some(state.plan_fingerprint.clone().ok_or_else(|| {
+                HostControlError::invalid(
+                    "destructive environment operation requires the accepted plan",
+                )
+            })?)
+        };
+        DestructivePreview::new(
+            operation,
+            OperationScope::Environment {
+                project_id: state.project_id.clone(),
+                environment_id: state.environment_id.clone(),
+            },
+            plan,
+            scopes,
+            &inactive_resources(&state),
+        )?
+    };
     if arguments.dry_run {
         if arguments.authorization.is_some() {
             return Err(HostControlError::invalid(
@@ -566,6 +584,15 @@ fn run_destructive(
     })?;
     if preview.destructive_authorization_id != Id::new(authorization)? {
         return Err(HostControlError::destructive_refused().into());
+    }
+    if state.runtime_owner.is_some() && recreate_overrides.is_none() {
+        let receipt = crate::commands::foundation::remove_managed_environment(
+            &store, &mut state, &preview, false,
+        )?
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        receipt.validate_for(&preview)?;
+        print_json!(receipt);
+        return Ok(());
     }
     let recreate = if let Some(overrides) = recreate_overrides {
         let config = absolute_path(arguments.target.config)?;
@@ -585,6 +612,26 @@ fn run_destructive(
         })?;
         let overrides = overrides.resolve(project_root);
         let configuration = ConfigurationDocument::from_path_with_overrides(&config, &overrides)?;
+        if state.runtime_owner.is_some() {
+            let result = crate::commands::foundation::recreate_managed_environment(
+                &store,
+                &mut state,
+                &preview,
+                PreparedProject {
+                    canonical_root: project_root.to_path_buf(),
+                    configuration,
+                    fresh: None,
+                },
+            )?;
+            print_json!(result);
+            return Ok(());
+        }
+        if !configuration.network_control_enabled() {
+            return Err(HostControlError::invalid(
+                "default-allow recreation requires a Controller-managed environment",
+            )
+            .into());
+        }
         let record = runtime::load_docker_operation_record(&store, &state)?;
         if configuration.project_id() != state.project_id.as_str()
             || configuration.configuration_digest() != record.configuration_digest()
@@ -837,9 +884,39 @@ fn run_project_remove(
     if !yes && !confirm_remove("Permanently remove these resources?")? {
         return render_remove_cancelled(format);
     }
-    let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+    let (environment_set, current) = lock_unchanged_environment(&store, &state)?;
     state = current;
-    remove_environment(&store, &mut state, &removal_preview, full_removal, None)?;
+    if state.runtime_owner.is_some() {
+        drop(environment_set);
+    }
+    let remaining_resources = if state.runtime_owner.is_some() {
+        let cleanup = crate::commands::foundation::remove_managed_environment(
+            &store,
+            &mut state,
+            &removal_preview,
+            full_removal,
+        )?;
+        cleanup
+            .into_iter()
+            .flat_map(|result| result.retained)
+            .map(|candidate| {
+                // This is retained ownership, not a new inspection of survivors.
+                ResourceObservation {
+                    resource_kind: candidate.resource_kind,
+                    recorded_ownership: candidate.ownership,
+                    observed_ownership: None,
+                    durability: candidate.durability,
+                    contained_scopes: candidate.contained_scopes,
+                    activity: ResourceActivity::Unknown,
+                    retained_dependency: candidate.retained_dependency,
+                    estimated_bytes: candidate.estimated_bytes,
+                }
+            })
+            .collect::<Vec<_>>()
+    } else {
+        remove_environment(&store, &mut state, &removal_preview, full_removal, None)?;
+        state.resources.clone()
+    };
     let result = serde_json::json!({
         "schema": "spacesuit.remove/v1",
         "mode": "environment",
@@ -848,18 +925,18 @@ fn run_project_remove(
         "fullRemoval": full_removal,
         "components": components,
         "preview": preview,
-        "remainingResources": state.resources,
+        "remainingResources": remaining_resources,
         "sharedServices": "retained"
     });
     let human = if full_removal {
         "Project environment removed; shared services retained.".to_owned()
-    } else if state.resources.is_empty() {
+    } else if remaining_resources.is_empty() {
         "Selected components removed; no owned resources remain and the project environment record was retained. Shared services retained."
             .to_owned()
     } else {
         format!(
             "Selected components removed; {} owned resources remain. Shared services retained.",
-            state.resources.len()
+            remaining_resources.len()
         )
     };
     render_remove(format, &result, &human)?;
@@ -915,13 +992,20 @@ fn run_remove_all(
     if !yes && !confirm_remove_all()? {
         return render_remove_cancelled(format);
     }
-    let _environment_set = store.lock_environment_set()?;
+    let environment_set = store.lock_environment_set()?;
     let current = store.all_environment_states()?;
     require_unchanged_environment_set(&states, &current)?;
     states = current;
+    drop(environment_set);
     for (state, removal_preview) in states.iter_mut().zip(&environment_previews) {
+        let (environment_set, current) = lock_unchanged_environment(&store, state)?;
+        *state = current;
+        if state.runtime_owner.is_some() {
+            drop(environment_set);
+        }
         remove_environment(&store, state, removal_preview, true, None)?;
     }
+    let _environment_set = store.lock_environment_set()?;
     if !store.all_environment_states()?.is_empty() {
         return Err(HostControlError::invalid(
             "environment state changed during remove all; shared services were retained",
@@ -1028,10 +1112,16 @@ fn remove_environment(
     delete_claim: Option<&DeleteClaim>,
 ) -> Result<(), CommandError> {
     if state.runtime_owner.is_some() {
-        if !full_removal || delete_claim.is_some() {
-            return Err(HostControlError::invalid("Controller-owned component removal requires the runtime's scoped cleanup operation").into());
+        if delete_claim.is_some() {
+            return Err(HostControlError::provider_contract_mismatch().into());
         }
-        return crate::commands::foundation::remove_managed_environment(store, state, preview);
+        return crate::commands::foundation::remove_managed_environment(
+            store,
+            state,
+            preview,
+            full_removal,
+        )
+        .map(|_| ());
     }
     if state.lifecycle == LifecycleState::Absent {
         require_current_remove_preview(state, preview)?;
@@ -1141,6 +1231,7 @@ fn prepared_environment_remove_preview(
         crate::commands::foundation::managed_removal_preview(
             store,
             state,
+            DestructiveOperation::Remove,
             components
                 .iter()
                 .copied()
@@ -1518,45 +1609,31 @@ impl GarbageCollectionCommand {
                 authorization,
             } => (selection, Some(authorization)),
         };
-        let (store, mut state) = selected_state(
-            &selection.target.config,
-            &selection.target.project,
-            &selection.target.environment,
-            &selection.target.session,
-        )?;
-        let preview_resources = inactive_resources(&state);
-        let preview = DestructivePreview::new(
+        run_destructive(
             DestructiveOperation::GarbageCollection,
-            OperationScope::Environment {
-                project_id: state.project_id.clone(),
-                environment_id: state.environment_id.clone(),
+            DestructiveArguments {
+                target: selection.target,
+                scopes: selection.scopes,
+                dry_run: authorization.is_none(),
+                authorization,
             },
             None,
-            selection.scopes.into_iter().map(Into::into).collect(),
-            &preview_resources,
-        )?;
-        if let Some(authorization) = authorization {
-            if preview.destructive_authorization_id != Id::new(authorization)? {
-                return Err(HostControlError::destructive_refused().into());
-            }
-            let receipt = {
-                let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
-                state = current;
-                project::stop_environment(&store, &mut state)?;
-                require_stopped_destructive_state(&state)?;
-                runtime::apply_docker_cleanup(
-                    &store,
-                    &mut state,
-                    &preview,
-                    &preview.destructive_authorization_id,
-                )?
-            };
-            print_json!(receipt);
-            return Ok(());
-        }
-        print_json!(preview);
-        Ok(())
+        )
     }
+}
+
+fn recovery_plan(
+    store: &OperationsStore,
+    state: &EnvironmentStateRecord,
+) -> Result<Digest, HostControlError> {
+    if state.runtime_owner.is_some() {
+        let (_, description) =
+            crate::commands::foundation::managed_environment_description(store, state)?;
+        return Ok(description.plan_fingerprint);
+    }
+    state.plan_fingerprint.clone().ok_or_else(|| {
+        HostControlError::invalid("recovery requires the selected environment's accepted plan")
+    })
 }
 
 fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, HostControlError> {
@@ -1689,6 +1766,12 @@ pub(super) fn states_matching_configuration(
         let Some(state) = store.read_environment(&project_id, &environment_id)? else {
             continue;
         };
+        if state.runtime_owner.is_some() {
+            // Select diagnostics from the local project identity even when the
+            // Controller is unavailable or initial launch never completed.
+            matches.push(state);
+            continue;
+        }
         if state
             .image
             .as_ref()

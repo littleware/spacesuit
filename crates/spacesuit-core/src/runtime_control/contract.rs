@@ -1216,8 +1216,8 @@ impl RuntimeEnvironmentRecord {
         if self.profile_generation == 0
             || self.environment_generation == 0
             || self.app_server_process_generation == 0
-            || !self.retained_workspace
-            || !self.retained_codex_home
+            || ((self.running || self.restart_supported)
+                && (!self.retained_workspace || !self.retained_codex_home))
             || self.ownership.owner_id != self.project_id
         {
             Err(HostControlError::invalid(

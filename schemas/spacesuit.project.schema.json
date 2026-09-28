@@ -291,7 +291,7 @@
               }
             }
           ],
-          "description": "Selected auth defaults live for new environments. Absence disables projection; adoption preserves applied mode."
+          "description": "Selected auth defaults live for new environments. Absence disables projection; publishing alone does not change the applied mode."
         },
         "hosts": {
           "type": "object",

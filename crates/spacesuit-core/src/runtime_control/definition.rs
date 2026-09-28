@@ -22,7 +22,7 @@ use crate::{
     },
 };
 
-use super::{PublicationObject, PublicationObjectKind, RuntimeControllerQuota};
+use super::{PublicationObject, PublicationObjectKind, RuntimeControllerQuota, RuntimeMaintenance};
 
 /// Execution placement depends on the selected definition, not the project's
 /// latest advertised capability or the native client's presence.
@@ -31,7 +31,6 @@ pub fn runtime_inputs_require_native_owner(
     bindings: &[RuntimeLiveBinding],
 ) -> bool {
     configuration.network_control_enabled()
-        || configuration.private_engine_access() != "deny"
         || bindings
             .iter()
             .any(|binding| !binding.source().starts_with('/'))
@@ -48,6 +47,9 @@ pub struct PreparedProjectDefinition {
     pub image_identity: Digest,
     pub platform: Platform,
     pub project_quota: RuntimeControllerQuota,
+    /// Operation-scoped inputs cannot become a project launch template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<RuntimeMaintenance>,
     pub projections: Vec<PreparedRuntimeProjection>,
     pub live_bindings: Vec<RuntimeLiveBinding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -133,6 +135,19 @@ impl fmt::Debug for PreparedProjectDefinition {
 }
 
 impl PreparedProjectDefinition {
+    fn captures(&self, mechanism: ProjectionTargetMechanism) -> bool {
+        match self.maintenance {
+            None => true,
+            Some(RuntimeMaintenance::SyncGenerated) => {
+                mechanism == ProjectionTargetMechanism::Generate
+            }
+            Some(RuntimeMaintenance::RefreshAuthentication) => {
+                mechanism == ProjectionTargetMechanism::CodexAuthentication
+            }
+            Some(RuntimeMaintenance::UpdateCodex) => false,
+        }
+    }
+
     pub(super) fn validate(
         &self,
         runtime: &Id,
@@ -140,6 +155,11 @@ impl PreparedProjectDefinition {
         objects: &[PublicationObject],
     ) -> Result<(), HostControlError> {
         self.project_quota.validate()?;
+        if self.maintenance == Some(RuntimeMaintenance::UpdateCodex) {
+            return Err(invalid(
+                "Codex update uses the applied definition without capturing inputs",
+            ));
+        }
         if &self.runtime_id != runtime || &self.project_id != project {
             return Err(invalid("prepared definition scope differs"));
         }
@@ -224,6 +244,14 @@ impl PreparedProjectDefinition {
                 .ok_or_else(|| invalid("prepared projection is not configured"))?;
             if !seen_projections.insert(index) {
                 return Err(invalid("prepared projection is repeated"));
+            }
+            if !self.captures(projection.mechanism) {
+                if !projection.outputs.is_empty() || projection.empty_tree {
+                    return Err(invalid(
+                        "prepared input is outside the selected maintenance operation",
+                    ));
+                }
+                continue;
             }
             if host_fetch_only.contains(projection.projection_id.as_str()) {
                 if !projection.outputs.is_empty() || projection.empty_tree {

@@ -560,7 +560,6 @@ pub enum ProjectUnavailableReason {
     ImageUnavailable,
     HostDependent,
     QuotaExceeded,
-    MigrationRequired,
     RuntimeUnavailable,
 }
 
@@ -678,7 +677,7 @@ pub(super) struct StoredPublication {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     commit: Option<StoredCommit>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    applied: BTreeSet<AppliedDefinitionOwner>,
+    pub(super) applied: BTreeSet<AppliedDefinitionOwner>,
     // A launch-only commit must survive the gap before lifecycle admission.
     // Once claimed, ordinary exact-owner retention determines its lifetime.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -919,16 +918,51 @@ pub(super) fn validate_publications(
 }
 
 impl RuntimeController {
-    /// Applied input ownership distinguishes runtime-created or adopted
-    /// environments from registrations still owned by a native launcher.
+    /// Applied input ownership identifies Controller-created environments.
     pub fn runtime_manages_environment(&self, environment: &Id) -> bool {
+        super::controller::runtime_owns_environment(&self.state, environment)
+    }
+
+    /// Maintenance selects this environment's applied inputs, independently of
+    /// the latest project template and the native client's filesystem.
+    pub fn applied_environment_publication(
+        &self,
+        environment: &Id,
+    ) -> Result<(Id, u64), HostControlError> {
+        if !self.runtime_manages_environment(environment) {
+            return Err(invalid("the environment has no runtime-owned inputs"));
+        }
         let owner = AppliedDefinitionOwner::Environment(environment.clone());
-        self.state.environments.contains_key(environment)
-            && self
-                .state
-                .publications
-                .values()
-                .any(|publication| publication.applied.contains(&owner))
+        let mut applied = self
+            .state
+            .publications
+            .iter()
+            .filter(|(_, stored)| stored.applied.contains(&owner));
+        let (id, stored) = applied
+            .next()
+            .ok_or_else(|| invalid("applied inputs are unavailable"))?;
+        if applied.next().is_some() {
+            return Err(invalid("the environment has conflicting applied inputs"));
+        }
+        let revision = stored
+            .commit
+            .as_ref()
+            .ok_or_else(|| invalid("applied inputs are uncommitted"))?
+            .revision;
+        Ok((id.clone(), revision))
+    }
+
+    pub fn applied_environment_definition(
+        &self,
+        environment: &Id,
+    ) -> Result<PreparedProjectDefinition, HostControlError> {
+        let (publication, _) = self.applied_environment_publication(environment)?;
+        let stored = &self.state.publications[&publication];
+        self.load_launch_definition(
+            &self.state.runtime_id,
+            &stored.request.project_id,
+            &publication,
+        )
     }
 
     /// The lifecycle owner persists this reference before effects. During
@@ -1132,6 +1166,13 @@ impl RuntimeController {
         let definition =
             self.read_prepared_definition(&request.publication_id, &request.definition_object_id)?;
         let current = self.state.projects.get(&request.project_id);
+        if definition.maintenance.is_some()
+            && (request.mode != PublicationMode::LaunchOnly || current.is_none())
+        {
+            return Err(invalid(
+                "maintenance inputs cannot be published as a launch template",
+            ));
+        }
         let current_revision = current.map(|current| current.revision);
         let identical = if let Some(current) = current {
             let old = &self.state.publications[&current.publication_id];
@@ -2166,11 +2207,24 @@ pub(super) fn validate_launch_publication(
 ) -> Result<(), HostControlError> {
     let operation = AppliedDefinitionOwner::Operation(launch.receipt.operation_id.clone());
     let completed = launch.receipt.stage == super::RuntimeLaunchStage::Completed;
-    let owner = if completed {
-        state
+    let environment_owner =
+        AppliedDefinitionOwner::Environment(launch.receipt.environment_id.clone());
+    if completed
+        && state
             .environments
             .contains_key(&launch.receipt.environment_id)
-            .then(|| AppliedDefinitionOwner::Environment(launch.receipt.environment_id.clone()))
+        && !super::controller::runtime_owns_environment(state, &launch.receipt.environment_id)
+    {
+        return Err(invalid(
+            "retained environment has no applied input ownership",
+        ));
+    }
+    let owner = if completed {
+        state
+            .publications
+            .get(&launch.publication_id)
+            .is_some_and(|stored| stored.applied.contains(&environment_owner))
+            .then_some(environment_owner)
     } else if launch.reserves() {
         Some(operation.clone())
     } else {
@@ -2202,9 +2256,9 @@ pub(super) fn validate_launch_publication(
     }
 }
 
-/// Release the exact operation reference in the same replacement that proves
-/// no effects were admitted. Owned payload collection follows this durable intent.
-pub(super) fn release_absent_launch_publication(
+/// Release a finished operation's input reference without changing the retained
+/// environment's applied definition. Payload collection follows this durable intent.
+pub(super) fn release_launch_operation_publication(
     state: &mut DurableControllerState,
     publication: &Id,
     operation: &Id,
@@ -2250,6 +2304,16 @@ pub(super) fn handoff_launch_publication(
         .expect("publication retained")
         .applied
         .remove(&AppliedDefinitionOwner::Operation(operation.clone()));
+    // A reconfiguration replaces the applied input reference only after its
+    // new services are committed. Historical receipts retain metadata, not
+    // obsolete credential payloads or a second owner of the live environment.
+    let owner = AppliedDefinitionOwner::Environment(environment.clone());
+    for (id, stored) in &mut state.publications {
+        if id != publication {
+            stored.applied.remove(&owner);
+        }
+    }
+    let _ = mark_superseded_inputs(state, &project);
     Ok(())
 }
 

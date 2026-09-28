@@ -36,9 +36,9 @@ updated: '2026-09-17'
 ## Architectural shape
 
 Accepted successor: ADR-025 and WP-024 define runtime-owned default-allow
-launch, one shared lifecycle, runtime-published inputs and explicit migration.
+launch, one shared lifecycle, runtime-published inputs.
 The owner's 2026-09-26 implementation instruction activates these boundaries.
-The Controller is the sole lifecycle writer for migrated eligible environments;
+The Controller is the sole lifecycle writer for Controller-created eligible environments;
 local-only and native-strong execution use the same lifecycle. Strong-network
 enforcement stays native, and Kubernetes realization remains deferred.
 
@@ -222,7 +222,7 @@ release evidence. It is not an implementation module and owns no runtime data.
 12. `host-control` owns project publication, capacity reservation,
     applied definitions, bounded prepared input/credential storage and exact
     lifecycle settlement under ADR-025. These live in the existing Controller
-    store for migrated default-allow environments; the native locator cannot
+    store for Controller-created default-allow environments; the native locator cannot
     become a second writer. Native-strong execution retains Fresh template
     registration and
     creation intent and exact settlement under IFC-HOST-CONTROL-RUNTIME-002.

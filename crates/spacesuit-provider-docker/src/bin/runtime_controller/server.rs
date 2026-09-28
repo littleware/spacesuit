@@ -959,13 +959,18 @@ impl Owner {
             let target = self.service.runtime_target().clone();
             let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
             let operation = job.operation_id.clone();
-            let authorization = job.request.idempotency_key.clone();
+            let preview = job.preview.clone();
+            let authorization = preview.as_ref().map_or_else(
+                || job.request.idempotency_key.clone(),
+                |preview| preview.destructive_authorization_id.clone(),
+            );
             let worker = thread::Builder::new()
                 .name("controller-lifecycle".into())
                 .spawn(move || {
                     DockerFoundationProvider::new_for_mounted_engine(target)
                         .remove_runtime_environment(
                             &resources,
+                            preview.as_ref(),
                             &authorization,
                             &operation,
                             &mut journal,
@@ -1001,6 +1006,22 @@ impl Owner {
         let operation = execution.receipt.operation_id.clone();
         let attempt = execution.receipt.attempt;
         let cancellation_inspection = execution.receipt.cancellation_requested;
+        let prior = if cancellation_inspection {
+            None
+        } else {
+            match self
+                .service
+                .runtime_launch_prior(&execution, retained.as_ref())
+            {
+                Ok(prior) => prior,
+                Err(reason) => {
+                    self.service
+                        .fail_runtime_launch(&operation, attempt, reason)
+                        .map_err(|_| io::Error::other("launch failure could not be saved"))?;
+                    return self.publish();
+                }
+            }
+        };
         let target = self.service.runtime_target().clone();
         let (mut journal, events) =
             RuntimeExecutionJournal::from_records(execution.journal.clone());
@@ -1009,25 +1030,37 @@ impl Owner {
             .name("controller-lifecycle".into())
             .spawn(move || {
                 let mut provider = DockerFoundationProvider::new_for_mounted_engine(target);
+                let mut clock = jiff::Timestamp::now;
                 if cancellation_inspection {
+                    if execution.removal_requested {
+                        return provider
+                            .remove_cancelled_runtime_launch(
+                                &execution,
+                                retained.as_ref(),
+                                &mut journal,
+                                &mut || clock().to_string(),
+                            )
+                            .map(LaunchOutcome::Cancelled);
+                    }
                     return Ok(LaunchOutcome::Cancelled(
                         provider.observe_runtime_launch_cancellation(&execution, retained.as_ref()),
                     ));
                 }
-                let mut clock = jiff::Timestamp::now;
+                let mut commit = |checkpoint| {
+                    let (reply, acknowledgement) = mpsc::sync_channel(1);
+                    checkpoints
+                        .try_send(LaunchCheckpointCommit { checkpoint, reply })
+                        .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
+                    acknowledgement
+                        .recv_timeout(Duration::from_secs(30))
+                        .map_err(|_| RuntimeLaunchReason::Uncertain)?
+                };
                 let (authentication, checkpoint) = provider.realize_runtime_workspace(
                     &execution,
                     retained,
+                    prior,
                     &mut journal,
-                    |checkpoint| {
-                        let (reply, acknowledgement) = mpsc::sync_channel(1);
-                        checkpoints
-                            .try_send(LaunchCheckpointCommit { checkpoint, reply })
-                            .map_err(|_| RuntimeLaunchReason::RuntimeUnavailable)?;
-                        acknowledgement
-                            .recv_timeout(Duration::from_secs(30))
-                            .map_err(|_| RuntimeLaunchReason::Uncertain)?
-                    },
+                    &mut commit,
                     &mut clock,
                 )?;
                 provider
@@ -1035,6 +1068,7 @@ impl Owner {
                         &execution,
                         authentication,
                         &checkpoint,
+                        &mut commit,
                         &mut journal,
                         &mut clock,
                     )

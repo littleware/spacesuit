@@ -1700,12 +1700,10 @@ impl DockerFoundationProvider {
         if configuration.project_id() != definition.project_id.as_str() {
             return Err(InputUnavailable);
         }
-        if configuration.network_control_enabled()
-            || configuration.private_engine_access() != "deny"
-            || definition
-                .live_bindings
-                .iter()
-                .any(|binding| !binding.source().starts_with('/'))
+        if spacesuit_core::runtime_control::runtime_inputs_require_native_owner(
+            &configuration,
+            &definition.live_bindings,
+        ) || crate::configured_runtime_security(&configuration, self.target()).is_err()
         {
             return Err(HostDependent);
         }
@@ -1932,39 +1930,8 @@ impl DockerFoundationProvider {
                 WorkspacePreparation::Ready { plan, .. } if !plan.creation().is_local_only() => {
                     plan
                 }
-                WorkspacePreparation::Retained {
-                    workspace_id,
-                    plan_digest,
-                    resolution: Some(resolution),
-                } => {
-                    // Ownership was re-observed above. Recover only the exact plan
-                    // bound into those owned resources, without resolving a moved
-                    // branch or substituting current acquisition settings.
-                    let intent = request
-                        .payload
-                        .workspace
-                        .remote_intent()
-                        .ok_or_else(provider_contract)?;
-                    let source = if intent.requested_ref().is_some() {
-                        RefSource::Authored
-                    } else {
-                        RefSource::AdvertisedDefault
-                    };
-                    let resolution = RemoteRefResolution::new(
-                        resolution.selected().clone(),
-                        resolution.commit(),
-                        source,
-                    )
-                    .map_err(|_| provider_contract())?;
-                    let plan = intent
-                        .resolve(resolution)
-                        .map_err(|_| provider_contract())?;
-                    if plan.workspace_id() != workspace_id.as_str()
-                        || digest_json(&plan)? != plan_digest
-                    {
-                        return Err(provider_contract());
-                    }
-                    plan
+                retained @ WorkspacePreparation::Retained { .. } => {
+                    Self::plan_from_retained_workspace(&request.payload.workspace, retained)?
                 }
                 _ => return Err(provider_contract()),
             };
@@ -1976,6 +1943,45 @@ impl DockerFoundationProvider {
             return Err(provider_contract());
         }
         self.workspace_checkpoint = Some(plan.clone());
+        Ok(plan)
+    }
+
+    fn plan_from_retained_workspace(
+        workspace: &PreparedWorkspace,
+        retained: WorkspacePreparation,
+    ) -> Result<WorkspacePlan, ProviderFailure> {
+        let WorkspacePreparation::Retained {
+            workspace_id,
+            plan_digest,
+            resolution,
+        } = retained
+        else {
+            return Err(provider_contract());
+        };
+        let plan = match (workspace, resolution) {
+            (PreparedWorkspace::Local(plan), None) => plan.clone(),
+            (PreparedWorkspace::Remote(intent), Some(resolution)) => {
+                let source = if intent.requested_ref().is_some() {
+                    RefSource::Authored
+                } else {
+                    RefSource::AdvertisedDefault
+                };
+                intent
+                    .resolve(
+                        RemoteRefResolution::new(
+                            resolution.selected().clone(),
+                            resolution.commit(),
+                            source,
+                        )
+                        .map_err(|_| provider_contract())?,
+                    )
+                    .map_err(|_| provider_contract())?
+            }
+            _ => return Err(provider_contract()),
+        };
+        if plan.workspace_id() != workspace_id.as_str() || digest_json(&plan)? != plan_digest {
+            return Err(provider_contract());
+        }
         Ok(plan)
     }
 
@@ -3321,7 +3327,7 @@ impl DockerFoundationProvider {
     }
 
     /// Inspect only metadata; container-managed refreshed credentials never leave it.
-    fn has_codex_authentication(
+    pub(crate) fn has_codex_authentication(
         &mut self,
         recorded: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
@@ -4990,6 +4996,66 @@ done
         self.ensure_workspace_mode(metadata, request, None, None)
     }
 
+    fn inspect_retained_workspace(
+        &mut self,
+        prior: &DockerResourceSet,
+        allow_volume: bool,
+    ) -> Result<Option<WorkspacePreparation>, ProviderFailure> {
+        let primary = match &prior.compute_instance_id {
+            Some(id) => self
+                .observe_container(id.as_str())
+                .map_err(observation_failure)?,
+            None => None,
+        };
+        let labels = if let Some(primary) = primary {
+            require_fresh_ownership(
+                &self.target,
+                &prior.container_name,
+                &primary.config.labels,
+                &prior.container_ownership,
+            )?;
+            Some(primary.config.labels)
+        } else if allow_volume && let Some(name) = &prior.volume_name {
+            match self.observe_volume(name).map_err(observation_failure)? {
+                Some(volume) if recorded_matches_volume(prior, &volume, &self.target) => {
+                    Some(volume.labels)
+                }
+                Some(_) => return Err(provider_contract()),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let Some(labels) = labels else {
+            return Ok(None);
+        };
+        let plan_digest = labels
+            .get(LABEL_PLAN)
+            .cloned()
+            .and_then(|value| Digest::try_from(value).ok())
+            .ok_or_else(provider_contract)?;
+        let resolution = match (
+            labels.get(LABEL_REMOTE_REF),
+            labels.get(LABEL_REMOTE_COMMIT),
+        ) {
+            (Some(reference), Some(commit)) => Some(
+                RemoteRefResolution::new(
+                    serde_json::from_str(reference).map_err(|_| provider_contract())?,
+                    commit.clone(),
+                    RefSource::Authored,
+                )
+                .map_err(|_| provider_contract())?,
+            ),
+            (None, None) => None,
+            _ => return Err(provider_contract()),
+        };
+        Ok(Some(WorkspacePreparation::Retained {
+            workspace_id: prior.workspace_id.clone(),
+            plan_digest,
+            resolution,
+        }))
+    }
+
     fn prepare_workspace_for_ensure(
         &mut self,
         metadata: &RequestMetadata,
@@ -5006,59 +5072,11 @@ done
             {
                 return Err(provider_contract());
             }
-            let primary = match &prior.compute_instance_id {
-                Some(id) => self
-                    .observe_container(id.as_str())
-                    .map_err(observation_failure)?,
-                None => None,
-            };
-            let labels = if let Some(primary) = primary {
-                require_fresh_ownership(
-                    &self.target,
-                    &prior.container_name,
-                    &primary.config.labels,
-                    &prior.container_ownership,
-                )?;
-                Some(primary.config.labels)
-            } else if request.storage.workspace == StorageMode::Volume
-                && let Some(name) = &prior.volume_name
-            {
-                match self.observe_volume(name).map_err(observation_failure)? {
-                    Some(volume) if recorded_matches_volume(prior, &volume, &self.target) => {
-                        Some(volume.labels)
-                    }
-                    Some(_) => return Err(provider_contract()),
-                    None => None,
-                }
-            } else {
-                None
-            };
-            if let Some(labels) = labels {
-                let plan_digest = labels
-                    .get(LABEL_PLAN)
-                    .cloned()
-                    .and_then(|value| Digest::try_from(value).ok())
-                    .ok_or_else(provider_contract)?;
-                let resolution = match (
-                    labels.get(LABEL_REMOTE_REF),
-                    labels.get(LABEL_REMOTE_COMMIT),
-                ) {
-                    (Some(reference), Some(commit)) => Some(
-                        RemoteRefResolution::new(
-                            serde_json::from_str(reference).map_err(|_| provider_contract())?,
-                            commit.clone(),
-                            RefSource::Authored,
-                        )
-                        .map_err(|_| provider_contract())?,
-                    ),
-                    (None, None) => None,
-                    _ => return Err(provider_contract()),
-                };
-                return Ok(WorkspacePreparation::Retained {
-                    workspace_id: prior.workspace_id.clone(),
-                    plan_digest,
-                    resolution,
-                });
+            if let Some(retained) = self.inspect_retained_workspace(
+                prior,
+                request.storage.workspace == StorageMode::Volume,
+            )? {
+                return Ok(retained);
             }
         }
         match &request.workspace {
@@ -6744,6 +6762,83 @@ done
             return Err(uncertain());
         }
         Handled::success(DockerFoundationResponse::CodexRuntime(updated))
+    }
+
+    pub(crate) fn latest_codex_release(
+        &mut self,
+        resources: &DockerResourceSet,
+        architecture: DockerHostArchitecture,
+    ) -> Result<crate::OfficialCodexRelease, crate::CodexUpdateCheckError> {
+        let metadata = self.fetch_codex_release_bytes(
+            resources,
+            "https://api.github.com/repos/openai/codex/releases/latest",
+            1024 * 1024,
+        )?;
+        crate::OfficialCodexRelease::from_metadata(&metadata, architecture)
+    }
+
+    pub(crate) fn download_codex_release(
+        &mut self,
+        resources: &DockerResourceSet,
+        release: &crate::OfficialCodexRelease,
+    ) -> Result<Vec<u8>, crate::CodexUpdateCheckError> {
+        release.validate()?;
+        let archive =
+            self.fetch_codex_release_bytes(resources, &release.package_url(), 256 * 1024 * 1024)?;
+        if archive.is_empty() || Digest::of_bytes(&archive) != release.package_digest {
+            return Err(crate::CodexUpdateCheckError::Invalid);
+        }
+        Ok(archive)
+    }
+
+    // The Controller remains network-isolated. Only this environment's existing
+    // network grant is used; neither credentials nor host files enter the fetch.
+    fn fetch_codex_release_bytes(
+        &mut self,
+        resources: &DockerResourceSet,
+        url: &str,
+        maximum_bytes: u64,
+    ) -> Result<Vec<u8>, crate::CodexUpdateCheckError> {
+        use crate::CodexUpdateCheckError::Unavailable;
+        let arguments = strings([
+            "/usr/bin/curl",
+            "--disable",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-redirs",
+            "5",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "120",
+            "--max-filesize",
+            &maximum_bytes.to_string(),
+            "--user-agent",
+            concat!("spacesuit/", env!("CARGO_PKG_VERSION")),
+            url,
+        ]);
+        let child = self
+            .spawn_tty_free_exec(resources, &arguments)
+            .map_err(|_| Unavailable)?;
+        let limits = SupervisionLimits::new(maximum_bytes, maximum_bytes, Duration::from_secs(125))
+            .map_err(|_| Unavailable)?;
+        let outcome = supervise_child(child, None, limits, CancellationToken::default())
+            .map_err(|_| Unavailable)?;
+        if outcome.termination != SupervisedTermination::Natural
+            || !matches!(
+                outcome.process,
+                NativeProcessTermination::Exit { exit_code: 0 }
+            )
+        {
+            return Err(Unavailable);
+        }
+        Ok(outcome.stdout)
     }
 
     pub fn codex_runtime_is_quiescent(
@@ -11217,6 +11312,196 @@ done
         resources: &DockerResourceSet,
     ) -> bool {
         self.observe_recorded(resources).is_ok()
+    }
+
+    /// Remove an unfinished creation after its executor has been joined. A
+    /// complete resource set is not available when creation failed between
+    /// Docker effects. Discover only this admitted environment, then prove all
+    /// observed ownership before removing anything. The caller journals the
+    /// whole-environment removal intent before entering this provider effect.
+    pub(crate) fn remove_incomplete_runtime_launch(
+        &mut self,
+        execution: &spacesuit_core::runtime_control::RuntimeLaunchExecution,
+    ) -> Result<(), ProviderFailure> {
+        if !execution.receipt.cancellation_requested || !execution.removal_requested {
+            return Err(provider_contract());
+        }
+        let nonce = execution
+            .prior_environment
+            .as_ref()
+            .map_or(&execution.receipt.operation_id, |prior| {
+                &prior.ownership.creation_nonce
+            });
+        let environment_filter = format!(
+            "label={LABEL_ENVIRONMENT}={}",
+            execution.receipt.environment_id
+        );
+        let provider = provider_id(&self.target).map_err(|_| provider_contract())?;
+        let mut inventory = Vec::new();
+        for kind in ["container", "network", "volume"] {
+            let mut args = strings([kind, "ls", "--quiet", "--filter", &environment_filter]);
+            if kind == "container" {
+                args.extend(strings(["--all", "--no-trunc"]));
+            }
+            let result = self.successful_docker(args, false)?;
+            let names = std::str::from_utf8(&result.stdout).map_err(|_| provider_contract())?;
+            for handle in names.split_whitespace() {
+                let (name, labels) = match kind {
+                    "container" => {
+                        let Some(observed) = self
+                            .observe_container(handle)
+                            .map_err(observation_failure)?
+                        else {
+                            continue;
+                        };
+                        (
+                            observed.name.trim_start_matches('/').to_owned(),
+                            observed.config.labels,
+                        )
+                    }
+                    "network" => {
+                        let Some(observed) =
+                            self.observe_network(handle).map_err(observation_failure)?
+                        else {
+                            continue;
+                        };
+                        (observed.name, observed.labels)
+                    }
+                    _ => {
+                        let Some(observed) =
+                            self.observe_volume(handle).map_err(observation_failure)?
+                        else {
+                            continue;
+                        };
+                        (observed.name, observed.labels)
+                    }
+                };
+                if labels.get(LABEL_OWNER).map(String::as_str)
+                    != Some(execution.request.project_id.as_str())
+                    || labels.get(LABEL_ENVIRONMENT).map(String::as_str)
+                        != Some(execution.receipt.environment_id.as_str())
+                    || labels.get(LABEL_NONCE).map(String::as_str) != Some(nonce.as_str())
+                    || labels.get(LABEL_TARGET).map(String::as_str)
+                        != Some(self.target.fingerprint().as_str())
+                    || Id::new(&name).is_err()
+                {
+                    return Err(provider_contract());
+                }
+                inventory.push((
+                    kind,
+                    name.clone(),
+                    ownership_proof(&provider, &name, &labels),
+                ));
+            }
+        }
+        // The input probe predates workspace creation and has no environment
+        // label. Its exact name and nonce are derived from this execution.
+        let probe_operation = execution
+            .effect_id("check-inputs")
+            .map_err(|_| provider_contract())?;
+        let probe_identity = Digest::of_json(&json!([
+            execution.request.runtime_id,
+            execution.request.project_id,
+            probe_operation,
+        ]))
+        .map_err(|_| provider_contract())?;
+        let probe_name = format!("spacesuit-input-check-{}", &probe_identity.as_str()[7..31]);
+        if let Some(probe) = self
+            .observe_container(&probe_name)
+            .map_err(observation_failure)?
+        {
+            let labels = &probe.config.labels;
+            if labels.get(LABEL_OWNER).map(String::as_str)
+                != Some(execution.request.project_id.as_str())
+                || labels.get(LABEL_NONCE).map(String::as_str) != Some(probe_operation.as_str())
+                || labels.get(LABEL_TARGET).map(String::as_str)
+                    != Some(self.target.fingerprint().as_str())
+                || labels.get(LABEL_RESOURCE_KIND).map(String::as_str)
+                    != Some("runtime-input-probe")
+            {
+                return Err(provider_contract());
+            }
+            inventory.insert(
+                0,
+                (
+                    "container",
+                    probe_name.clone(),
+                    ownership_proof(&provider, &probe_name, labels),
+                ),
+            );
+        }
+        let primary = environment_container_name(
+            &execution.request.project_id,
+            &execution.environment_instance_id,
+        );
+        if self.container_exists(&primary)?
+            && !inventory
+                .iter()
+                .any(|(kind, name, _)| *kind == "container" && name == &primary)
+        {
+            return Err(provider_contract());
+        }
+        let cleanup = (|| {
+            for (kind, name, ownership) in inventory {
+                // Recheck each resource against the frozen proof immediately before
+                // mutation. Docker container removal never deletes host bind mounts.
+                match kind {
+                    "container" => {
+                        if let Some(observed) =
+                            self.observe_container(&name).map_err(observation_failure)?
+                        {
+                            require_fresh_ownership(
+                                &self.target,
+                                &name,
+                                &observed.config.labels,
+                                &ownership,
+                            )?;
+                            if observed.state.running {
+                                self.successful_docker(
+                                    strings(["container", "stop", "--time", "10", &observed.id]),
+                                    true,
+                                )?;
+                            }
+                        }
+                        self.remove_owned_container(&name, &ownership)?;
+                    }
+                    "network" => {
+                        if let Some(observed) =
+                            self.observe_network(&name).map_err(observation_failure)?
+                        {
+                            require_fresh_ownership(
+                                &self.target,
+                                &name,
+                                &observed.labels,
+                                &ownership,
+                            )?;
+                            let workspace = observed
+                                .labels
+                                .get(LABEL_WORKSPACE)
+                                .ok_or_else(provider_contract)
+                                .and_then(|value| {
+                                    Id::new(value).map_err(|_| provider_contract())
+                                })?;
+                            self.disconnect_radio_hub_attachment_from_network(
+                                &name,
+                                &execution.request.project_id,
+                                &execution.receipt.environment_id,
+                                &workspace,
+                            )?;
+                        }
+                        self.remove_owned_network(&name, &ownership)?;
+                    }
+                    _ => self.remove_owned_volume(&name, &ownership)?,
+                }
+            }
+            if !self.cancelled_launch_resources_absent(execution)? {
+                return Err(uncertain());
+            }
+            Ok(())
+        })();
+        // A later failure may follow successful removal of earlier components.
+        // It must retain the cleanup intent rather than report no effects.
+        cleanup.map_err(cleanup_uncertain)
     }
 
     fn observe_volume(
@@ -21145,6 +21430,7 @@ mod tests {
                 let execute = |provider: &mut DockerFoundationProvider, journal: &mut Journal| {
                     provider.remove_runtime_environment(
                         &resources,
+                        None,
                         &Id::new("removal-authority").unwrap(),
                         &Id::new("removal-operation").unwrap(),
                         journal,
@@ -21307,6 +21593,7 @@ mod tests {
             let execute = |provider: &mut DockerFoundationProvider, journal: &mut FaultJournal| {
                 provider.remove_runtime_environment(
                     &resources,
+                    None,
                     &Id::new("remove-authority").unwrap(),
                     &Id::new("runtime-remove").unwrap(),
                     journal,
@@ -21357,6 +21644,7 @@ mod tests {
                     provider
                         .remove_runtime_environment(
                             &observed_stopped,
+                            None,
                             &Id::new("remove-authority").unwrap(),
                             &Id::new("runtime-remove").unwrap(),
                             &mut reopened,
@@ -22668,6 +22956,7 @@ mod tests {
                 &mut journal,
                 &resources,
                 authentication_snapshot(canary),
+                None,
                 request(),
                 &mut clock,
             );
@@ -22692,6 +22981,7 @@ mod tests {
                         &mut reopened,
                         &resources,
                         authentication_snapshot(b"later-auth"),
+                        None,
                         request(),
                         &mut clock,
                     )

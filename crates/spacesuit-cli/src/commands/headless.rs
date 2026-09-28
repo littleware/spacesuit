@@ -13,7 +13,6 @@ use spacesuit_core::{
         PreparedHeadlessInvocation,
     },
     host_control::{HostControlError, Id},
-    operations::EnvironmentSetGuard,
     process::{
         CancellationToken, NativeProcessTermination, SupervisedTermination, SupervisionLimits,
         supervise_child,
@@ -27,7 +26,7 @@ use crate::commands::{
     foundation::{
         ProjectOverrideArguments, SessionArguments, ensure_network_controller, prepare_project,
     },
-    radio, runtime,
+    runtime,
 };
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
@@ -165,11 +164,16 @@ impl CodexCommand {
         if let Some(action) = self.action {
             return match action {
                 CodexAction::Update => {
-                    let mut active =
-                        activate_project(&project_root, &overrides, &environment_instance)?;
-                    let result = {
-                        let _environment_set = active.lock_unchanged_environment()?;
-                        active.update_codex_runtime_explicit()?
+                    let prepared = prepare_project(&project_root, &overrides)?;
+                    let result = if let Some(result) =
+                        super::foundation::update_managed_codex(&prepared, &environment_instance)?
+                    {
+                        result
+                    } else {
+                        return Err(HostControlError::invalid(
+                            "stop the strong-network environment before updating its Codex runtime",
+                        )
+                        .into());
                     };
                     serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
                         HostControlError::invalid("Codex update result could not be rendered")
@@ -196,20 +200,17 @@ impl CodexCommand {
         };
         let request = self.normalize(stdin)?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let runtime = {
-            let _environment_set = active.lock_unchanged_environment()?;
-            active.activate_codex_runtime()?
-        };
+        let runtime = active.runtime.clone();
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
-            "environment": active.resources().environment_id,
+            "environment": active.resources.environment_id,
             "startedAt": &started_at,
             "arguments": request.invocation.arguments(),
         }))?;
         let run_id = Id::new(format!("run-{}", &run_digest.as_str()[7..31]))?;
-        let resources = active.resources().clone();
+        let resources = active.resources.clone();
         let child = active
-            .provider_mut()
+            .provider
             .spawn_headless_codex(&resources, &runtime, request.invocation.arguments())
             .map_err(runtime::provider_failure)?;
         let outcome = supervise_child(
@@ -344,9 +345,9 @@ impl ExecCommand {
         let environment_instance = self.session.selected();
         let request = self.normalize()?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let resources = active.resources().clone();
+        let resources = active.resources.clone();
         let child = active
-            .provider_mut()
+            .provider
             .spawn_tty_free_exec(&resources, &request.argv)
             .map_err(runtime::provider_failure)?;
         let outcome = supervise_child(
@@ -398,96 +399,24 @@ fn activate_project(
     if let Some((provider, connection)) =
         super::foundation::prepare_managed_execution(&prepared, environment_instance)?
     {
-        return Ok(ActivatedProject::Managed(Box::new(ControlledProject {
+        return Ok(ActivatedProject {
             provider,
             resources: connection.resources,
             runtime: connection.runtime,
-        })));
+        });
     }
-    if prepared.configuration.network_control_enabled() {
-        let controller =
-            ensure_network_controller(&prepared, overrides, environment_instance, false)?;
-        let provider = controller.provider()?;
-        return Ok(ActivatedProject::Controlled(Box::new(ControlledProject {
-            provider,
-            resources: controller.resources().clone(),
-            runtime: controller.runtime().clone(),
-        })));
-    }
-    let private_control_ingress =
-        radio::private_control_ingress_for_activation(prepared.configuration.radio_enabled())?;
-    runtime::activate_persistent_for_project_instance_with_configuration(
-        &prepared.canonical_root,
-        prepared.configuration,
-        environment_instance,
-        false,
-        private_control_ingress,
-    )
-    .map(|active| ActivatedProject::Direct(Box::new(active)))
+    let controller = ensure_network_controller(&prepared, overrides, environment_instance, false)?;
+    Ok(ActivatedProject {
+        provider: controller.provider()?,
+        resources: controller.resources().clone(),
+        runtime: controller.runtime().clone(),
+    })
 }
 
-enum ActivatedProject {
-    Direct(Box<runtime::ActiveDockerEnvironment>),
-    Controlled(Box<ControlledProject>),
-    Managed(Box<ControlledProject>),
-}
-
-struct ControlledProject {
+struct ActivatedProject {
     provider: DockerFoundationProvider,
     resources: DockerResourceSet,
     runtime: CodexRuntimeIdentity,
-}
-
-impl ActivatedProject {
-    fn lock_unchanged_environment(
-        &self,
-    ) -> Result<Option<EnvironmentSetGuard>, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.lock_unchanged_environment().map(Some),
-            Self::Controlled(_) | Self::Managed(_) => Ok(None),
-        }
-    }
-
-    fn resources(&self) -> &DockerResourceSet {
-        match self {
-            Self::Direct(active) => &active.resources,
-            Self::Controlled(controlled) | Self::Managed(controlled) => &controlled.resources,
-        }
-    }
-
-    fn provider_mut(&mut self) -> &mut DockerFoundationProvider {
-        match self {
-            Self::Direct(active) => &mut active.provider,
-            Self::Controlled(controlled) | Self::Managed(controlled) => &mut controlled.provider,
-        }
-    }
-
-    fn activate_codex_runtime(
-        &mut self,
-    ) -> Result<CodexRuntimeIdentity, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.activate_codex_runtime(),
-            Self::Controlled(controlled) | Self::Managed(controlled) => {
-                Ok(controlled.runtime.clone())
-            }
-        }
-    }
-
-    fn update_codex_runtime_explicit(
-        &mut self,
-    ) -> Result<runtime::CodexUpdateResult, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.update_codex_runtime_explicit(),
-            Self::Controlled(_) => Err(HostControlError::invalid(
-                "stop the strong-network environment before updating its Codex runtime",
-            )
-            .into()),
-            Self::Managed(_) => Err(HostControlError::invalid(
-                "Codex update for a Controller-owned environment is not yet implemented",
-            )
-            .into()),
-        }
-    }
 }
 
 #[cfg(test)]

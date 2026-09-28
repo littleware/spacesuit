@@ -28,11 +28,30 @@ authentication:
     file: ~/.codex/auth.json
 ```
 
-Spacesuit snapshots a stable, non-empty source and publishes it atomically as
-`/home/<runtime-user>/.codex/auth.json` with private permissions. Bytes cross
-only the controller's non-TTY stdin channel. The host path and content never
-appear in Docker arguments or receipts, and changes inside the container never
-flow back to the host.
+Selected Codex authentication defaults to a live read-write mount at
+`/home/<runtime-user>/.codex/auth.json`. The rest of the Codex home is independent.
+Host and container writes share that selected file. Its source must remain
+accessible to the Docker engine; running the native CLI is not required.
+
+To use a one-way snapshot instead:
+
+```yaml
+authentication:
+  codex:
+    file: ~/.codex/auth.json
+    mode: copy
+```
+
+`mode: live` selects the default explicitly. Copy mode captures a stable,
+non-empty file and writes it atomically with private permissions. Container
+changes do not write back to the host, and later host changes are not streamed
+into running environments. Use `spacesuit auth refresh` for the selected
+environment. Live refresh checks the applied binding; replacing a source file
+may require reconfiguration to bind the replacement inode, depending on the
+Docker host. Publishing a changed mode alone does not remount running compute.
+
+Credential bytes never appear in command output or receipts. No AWS/AKS-specific
+synchronization or Kubernetes shared-volume management is part of this feature.
 
 Codex keyring-only or ephemeral authentication has no file to project. Select
 the upstream file store or name an explicit official auth file when this

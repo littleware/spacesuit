@@ -288,7 +288,7 @@ fn status(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn publish(
+pub(super) fn publish(
     configuration: &ConfigurationDocument,
     target: &DockerTarget,
     image: &ContainerImage,
@@ -298,10 +298,36 @@ fn publish(
     mode: PublicationMode,
     mut admin: impl FnMut(Request) -> Result<Response, HostControlError>,
 ) -> Result<NativePublication, HostControlError> {
-    let project_id = Id::new(configuration.project_id())?;
-    let expected = status(&project_id, &mut admin)?
-        .capability
-        .map(|capability| capability.definition_revision);
+    let captured = capture_publication(
+        configuration,
+        target,
+        image,
+        platform,
+        projections,
+        authentication,
+        &mut admin,
+    )?;
+    let requires_native_owner =
+        spacesuit_core::runtime_control::runtime_inputs_require_native_owner(
+            configuration,
+            &captured.definition().live_bindings,
+        );
+    Ok(NativePublication {
+        receipt: upload(&captured, mode, admin)?,
+        requires_native_owner,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_publication(
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+    image: &ContainerImage,
+    platform: Platform,
+    projections: &PreparedProjectionSet,
+    authentication: Option<&AuthenticationSnapshot>,
+    mut admin: impl FnMut(Request) -> Result<Response, HostControlError>,
+) -> Result<PreparedProjectPublication, HostControlError> {
     let Response::InstallationQuota { quota } = admin(Request::QueryInstallationQuota {})? else {
         return Err(HostControlError::invalid("runtime quota is unavailable"));
     };
@@ -317,11 +343,92 @@ fn publish(
     )?;
     let mut provider = DockerFoundationProvider::new(target.clone());
     provider.resolve_runtime_live_sources(&mut captured)?;
-    let requires_native_owner =
-        spacesuit_core::runtime_control::runtime_inputs_require_native_owner(
-            configuration,
-            &captured.definition().live_bindings,
-        );
+    Ok(captured)
+}
+
+pub(super) fn publish_maintenance(
+    configuration: &ConfigurationDocument,
+    applied: &spacesuit_core::runtime_control::PreparedProjectDefinition,
+    plan: spacesuit_core::configuration::Digest,
+    target: &DockerTarget,
+    maintenance: spacesuit_core::runtime_control::RuntimeMaintenance,
+    admin: impl FnMut(Request) -> Result<Response, HostControlError>,
+) -> Result<PublicationReceipt, CommandError> {
+    use spacesuit_core::{
+        projections::{
+            AuthenticationCapture, capture_authentication, compile_recorded_projection_manifest,
+            configured_authentication_intent, prepare_authentication_mount,
+            prepare_generated_projection_files,
+        },
+        runtime_control::RuntimeMaintenance,
+    };
+    let recorded = applied.configuration.clone().into_document()?;
+    let manifest = compile_recorded_projection_manifest(
+        configuration,
+        plan.clone(),
+        recorded.configuration_digest(),
+    )?;
+    let mut inputs = PreparedProjectionSet {
+        git_context_resolutions: applied.git_context_resolutions.clone(),
+        empty_trees: Default::default(),
+        mounts: Vec::new(),
+        environment: Vec::new(),
+        files: Vec::new(),
+        context_injection: Vec::new(),
+        forwarded_secrets: Vec::new(),
+        authentication: None,
+        managed_codex_requirements: None,
+    };
+    let mut authentication = None;
+    match maintenance {
+        RuntimeMaintenance::SyncGenerated => {
+            inputs.files = prepare_generated_projection_files(manifest)?
+        }
+        RuntimeMaintenance::RefreshAuthentication => {
+            let intent =
+                configured_authentication_intent(configuration, plan)?.ok_or_else(|| {
+                    HostControlError::invalid("the configuration has no authentication source")
+                })?;
+            if let Some(binding) = prepare_authentication_mount(&intent)? {
+                inputs.mounts.push(binding);
+            } else {
+                let AuthenticationCapture::Available(snapshot) =
+                    capture_authentication(intent.clone(), None)
+                else {
+                    return Err(HostControlError::invalid(
+                        "authentication source is unavailable; the environment was not changed",
+                    )
+                    .into());
+                };
+                authentication = Some(snapshot);
+            }
+            inputs.authentication = Some(intent);
+        }
+        RuntimeMaintenance::UpdateCodex => {
+            return Err(
+                HostControlError::invalid("Codex update does not capture host inputs").into(),
+            );
+        }
+    }
+    let mut captured = PreparedProjectPublication::capture_maintenance(
+        applied,
+        configuration,
+        &inputs,
+        authentication.as_ref(),
+        maintenance,
+    )?;
+    DockerFoundationProvider::new(target.clone()).resolve_runtime_live_sources(&mut captured)?;
+    Ok(upload(&captured, PublicationMode::LaunchOnly, admin)?)
+}
+
+fn upload(
+    captured: &PreparedProjectPublication,
+    mode: PublicationMode,
+    mut admin: impl FnMut(Request) -> Result<Response, HostControlError>,
+) -> Result<PublicationReceipt, HostControlError> {
+    let expected = status(&captured.definition().project_id, &mut admin)?
+        .capability
+        .map(|capability| capability.definition_revision);
     let begin = captured.begin_request(operation_key("publish")?, expected)?;
     let begin_reply = match admin(Request::BeginProjectPublication(begin.clone())) {
         Ok(reply) => reply,
@@ -381,10 +488,7 @@ fn publish(
             ));
         }
     }
-    result.map(|receipt| NativePublication {
-        receipt,
-        requires_native_owner,
-    })
+    result
 }
 
 fn publication_reply(response: Response) -> Result<PublicationReceipt, HostControlError> {

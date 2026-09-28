@@ -1,10 +1,48 @@
 # WP-024 implementation and verification result
 
-Status: in progress. T001-T004 are complete; T005 is in progress and T006-T008 remain.
+The owner's 2026-09-28 correction removes environment adoption, ownership
+migration, migration backups and downgrade/rollback machinery from WP-024.
+The existing running environment stays untouched. Implement Controller-owned
+launch/lifecycle for new environments, remove duplicate default-allow paths,
+then qualify that implementation. No migration or rollback code or test gate
+is required. This supersedes earlier rollout requirements and progress notes.
+
+
+Source update: removed the added adoption command, ownership-transfer protocol,
+migration backups and downgrade handlers, along with their five unverified
+acceptance cases. Source searches found no remaining references to those APIs.
+No running environment was changed. Builds, tests and specification validation
+were deferred until T005/T007 implementation was complete.
+
+Status: in progress. T001-T004 have component evidence; T005 source routing is
+implemented with passing Windows automated checks; T006 is withdrawn; T007
+source consolidation is complete; T008 qualification is in progress.
 Controller component qualification is complete; full CLI/Hub/client launch
 qualification is not. No installed runtime,
 user environment, real credential or
 registration has been changed by this implementation work.
+
+## Current qualification (2026-09-28)
+
+Checkout: `9e6a4f3dc92632ff1eaa9e5ec0c9d40d93848f3e` plus the retained local
+T005/T007 amendments. No installed runtime or user environment changed.
+
+- `cargo check --locked -p spacesuit-cli -p spacesuit-provider-docker -p spacesuit-radio --all-targets --all-features -j 2`: passed on Windows after correcting internal visibility and an error conversion. Removed the two unused native methods it reported.
+- `cargo fmt --all`: completed.
+- `cargo test --locked -p spacesuit-cli --all-targets --all-features -j 2 --quiet`: passed, 160 command tests and eight setup tests; four opt-in live fixtures ignored. The first run caught a test setup that tried to restore an already-deleted locator. Its interrupted-metadata scenario now uses a separate fixture; the concurrent-update protection is unchanged.
+- `cargo test --locked -p spacesuit-core --test runtime_launch_contract -j 2 --quiet`: passed, all 53 tests (8.82 s). Qualification corrected creation-receipt binding to the original operation and stored-state validation of explicit retry inputs. Existing recovery assertions now permit a journaled owned stop while an earlier effect is uncertain; the quota fixture reopens with its original quota.
+- `cargo test --locked --workspace --all-targets --all-features -j 2 --quiet`: first run failed in two provider tests (240 passed, two failed, one ignored); preceding CLI/core suites passed. Corrected the synchronous service-repair adapter to resume its already-admitted operation. Its four recovery tests now pass. The content-write test now exercises the shared materialization boundary directly: rejected durable intent must cause zero Docker calls. The previous fixture stopped during resource inspection before reaching that boundary. Full rerun passed: 1,171 tests passed and 42 opt-in live tests ignored. This does not qualify the ignored live cases.
+- `cargo clippy --locked --workspace --all-targets --all-features -j 2 -- -D warnings`: passed on Windows. Kept explicit callback arguments on the removal helper with a local argument-count lint allowance; no wrapper abstraction added.
+- Offline Linux: `cargo test --offline --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller -p spacesuit-radio --all-targets --all-features --quiet`: passed; provider 244, Controller 21, Hub 472 and fixture validation one. Live tests remained ignored. The first run caught an outdated private retry envelope in a socket fixture; it now serializes the current typed request. The two-CPU/4-GiB compiler container exited and was removed.
+- Windows Docker: `runtime_owned_launch-454e0758bccdce12.exe live_controller_native_launch_consumes_retained_inputs_without_hub --exact --ignored --nocapture --test-threads=1`: passed (43.01 s). Controller creation from retained input, actual official workspace registration, edited-file/process preservation across Controller restart and authenticated native SSH attachment/reconnect passed. No model request or Hub/Desktop enrollment occurred.
+  - Disposable Controller image: `sha256:e9e2eca7a1b195773c37788449cab2b21ca04e7e3542f31de79f54f4e8665a9b`.
+  - Disposable workload image: `sha256:8f927adb9a10cce962d2b1999d75bc56fc05c94554e22015137e54e44ae79238`.
+  - These overlay current binaries on the previously cached OS/notices images; they are component-test images, not final release packages.
+  - Fixture `wp024-test-c59475e93b3f4ebfa389bb3e8e468783`: workload, network, Controller and anonymous state volume removed by inspected IDs; synthetic host files removed. Filtered queries confirmed absence. No installed runtime or user registration changed.
+- Windows Docker: `runtime_owned_launch-454e0758bccdce12.exe live_controller_deletes_running_environment --exact --ignored --nocapture --test-threads=1`: passed (33.03 s). The Controller deleted running compute and its volumes; replay, project registration and host canary were preserved. Fixture `wp024-test-6a4d5fd6f8e84e6bb71ef702e7407b88` left no owned workload resources; its Controller/state volume and synthetic files were then removed and absence checked.
+- Tooling unit tests: `python -I -B bin/spec-tools validate tests` passed all 336 tests (348.47 s).
+- Trusted full specification bootstrap: passed, exit 0 (383225 ms), against base `0b9e5ad22d036f2b92d5a85b70e021c6bda5c279` and HEAD `9e6a4f3dc92632ff1eaa9e5ec0c9d40d93848f3e` plus these retained amendments. Used the base-extracted script, root virtual-environment Python with `-I -B`, installed physical `Git/bin/git.exe`, and `GITHUB_BASE_REF=main`. Enforcement root remains `sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`. Corrected withdrawn-task metadata and the required interface heading; no tool, policy or digest changed.
+- Full provider/security qualification, live CLI/Slack/Remote acceptance, complete image builds and Mac handoff remain unverified.
 
 ## Owner clarification and launch retry
 
@@ -2580,22 +2618,24 @@ The native publisher, optional/empty input representation, remaining delivery
 validation, private transport/commands, input collection/unregister and actual
 live/copy auth realization remain pending. Prepared image identity and a complete
 core commit do not prove provider availability or remote launch eligibility.
-All full-case verdicts below remain unverified pending their remaining assertions.
+## Current case ledger
 
+Earlier component notes describe their recorded revision. The ledger below is
+the completion view; current-source commands appear at the top of this report.
 The four owning testcase artifacts define the exact assertions. A case is
 passed only when its required assertions have evidence; component success
-does not complete a case that also depends on runtime execution or migration.
+does not complete a case that also depends on runtime execution.
 
 | Case | Result | Evidence still required |
 |---|---|---|
-| C01 | unverified | Registration/auth parsing, live default and retained normalized copy passed; applied adoption pending |
+| C01 | passed | Current Windows core contract suite: registration absent/true/false and invalid types; selected auth live/copy/default/disabled and invalid forms; retained normalized copy keeps its original access. Publication effects remain separately covered by C03/I15. |
 | C02 | passed | Native capture and core identical-publication checks preserve one revision with zero environments; real private-socket publication/restart passes without engine authority |
 | C03 | unverified | Admission now pins and retains the exact publication across later updates/restart; provider consumption and running-environment preservation remain |
 | C04 | unverified | Publisher opt-out/initial/explicit registration and private admission of exact launch-only inputs preserve latest; full CLI/remote journey pending |
 | C05 | passed | Concurrent changed publication, failed staging/commit/state replacement, file/directory sync failures and reopen/replay preserve one complete pointer and immutable receipt |
 | C06 | passed | Count/byte/chunk boundary checks, duplicate/conflicting chunks, partial upload recovery, link rejection, existing stable-read/target-collision checks and staging-only cleanup pass |
 | C07 | unverified | Core closure/restoration, captured Git resolution, engine bindings and runtime request preparation pass; full Controller delivery pending |
-| C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion, cancellation and scoped three-attempt retry pass; remaining effect boundaries and full lifecycle integration remain |
+| C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion, cancellation and explicit retry with fresh execution windows pass; remaining effect boundaries and full lifecycle integration remain |
 | C09 | unverified | Public create/status/cancel/retry framing, private native isolation and restart replay pass; complete v5 capability/client boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
 | C11 | partial | Shared authenticated Docker/SSH tunnels pass; Windows-native SSH status/workspace reads survive Controller downtime/restart, and failed publication still permits the client callback. Full native selection/TUI and recorded-revision acceptance remain pending. |
@@ -2611,10 +2651,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I09 | unverified | Retained-key enrollment and first-message behavior pass across Hub reopening for reused and runtime-created routes. Actual Controller-to-Hub SSH and live Slack/Remote recovery remain unverified. |
 | I10 | passed | Windows: all four workspace/Codex-home container/volume pairs preserve only exact owned volume bytes after external removal. Controller restart/observation never recreates compute; explicit Fresh uses independent storage; selected cleanup preserves the new environment and project. |
 | I11 | passed | Windows Controller admission preserves typed missing-image/input reasons across restart, cancellation proves absence and source paths stay absent. Existing exact-image, engine-loss and foreign-resource provider tests verify read-only rejection and scoped cleanup. |
-| I12 | unverified | In-place adoption with live work |
-| I13 | unverified | Single-writer cutover faults |
-| I14 | unverified | Rollback before and after effects |
-| I15 | partial | Windows Controller launch proves default live propagation/write-back, explicit copy with its source absent, read-only denial, restart and deletion source preservation. Provider file-replacement behavior is recorded separately. Republish and applied-mode adoption remain. |
+| I15 | partial | Windows Controller launch proves default live propagation/write-back, explicit copy with its source absent, read-only denial, restart and deletion source preservation. Provider file-replacement behavior is recorded separately. Applied-mode preservation during republish remains. |
 | I16 | passed | Quota, interrupted publication, durable input cleanup and exact reference-release checks pass. Windows completes three publish/restart/launch/Delete/unregister cycles with exact resource/input removal and host-source preservation. |
 | S01 | unverified | Live non-root private administration denied; full Hub/workload engine/state denial and authorized runtime launch remain |
 | S02 | unverified | Hostile branch cannot change approved policy |
@@ -2623,7 +2660,6 @@ does not complete a case that also depends on runtime execution or migration.
 | S05 | unverified | Project/runtime/consumer scope rejection |
 | S06 | unverified | Exact auth sharing without wider grants |
 | S07 | unverified | Foreign/ambiguous resource preservation |
-| S08 | unverified | Migration writers and unknown state versions |
 | S09 | unverified | Admission rejects session-key reuse and crossed scope; actual enrollment and endpoint substitution remain |
 | S10 | unverified | Strong/disabled authority boundaries |
 | A01 | unverified | Real Slack launch reaches blank Ready without a model turn |
@@ -2634,7 +2670,6 @@ does not complete a case that also depends on runtime execution or migration.
 | A06 | unverified | Client handoff and Controller/Hub restart during work |
 | A07 | unverified | Stop/Delete during work and create again from zero |
 | A08 | unverified | Native strong launch/restart/denial regression |
-| A09 | unverified | Retained-work adoption and rollback journey |
 | A10 | unverified | Cleanup and documentation |
 
 ## Runtime and cleanup boundary

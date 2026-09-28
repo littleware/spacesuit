@@ -2,7 +2,7 @@
 id: SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
 aliases: []
 type: spec
-title: Shared runtime launch, input publication and lifecycle migration
+title: Shared runtime launch, input publication and lifecycle
 status: review
 module: host-control
 owners: ['@emyhrer']
@@ -112,7 +112,7 @@ still need the definition; it is not implicit environment purge.
 | Git HTTPS token or explicit SSH key/known_hosts | Explicitly provision a project-scoped runtime credential; use only the declared repository/host. Missing/revoked credentials fail visibly. |
 | Codex authentication | `authentication.codex.mode` selects exact live read-write auth-file binding (default) or one-way copy. Other Codex-home state stays independent. See section 7. |
 | Slack provider credentials | Existing Hub provisioning only. Never export to Controller or workload. |
-| GPU, host-engine grants, private engine or unsupported services | Preserve actual provider support and authority classification. Initial remote eligibility retains the current primary-compute/private-engine-deny restriction; report each unsupported requirement. Local support is not removed. |
+| GPU, host-engine grants, private engine or unsupported services | Use the existing provider's capability checks, authority grants and lifecycle under Controller ownership for default-allow environments. Private-engine planning and cleanup use the same provider implementation as native strong mode. Unsupported provider combinations remain explicit errors; placement does not remove an otherwise supported configuration. |
 
 Image pruning must yield `image-unavailable`, not silently pull an unrelated
 latest tag or rebuild. Authorized registration may prepare a newer image.
@@ -163,12 +163,13 @@ shared code, with no new orchestration or authority.
 Default-allow configurations requiring unavailable client-only inputs need host
 preparation before the Controller can execute them. Missing runtime capability
 does not authorize a native writer. Engine-accessible live mounts do not impose
-native ownership. Existing native environments require the specified explicit
-adoption; a Controller's presence alone is not a migration.
-A changed configuration that would
-move an already migrated environment back to native ownership is rejected as
-an ownership transition requiring explicit migration, rather than starting a
-second writer. Report the restriction before effects and preserve existing work.
+native ownership. Existing running environments stay untouched; this package
+adds no adoption, ownership transfer, backup or downgrade machinery.
+The Docker environment record retains the applied workspace plan, projection
+records, authentication source version and Codex identity for Controller-created
+environments. Reconfiguration uses those facts. Changing an environment to
+strong networking cannot start a second lifecycle owner; that mode remains an
+explicitly separate native-enforced environment in this stage.
 
 ## 5. Operation states and recovery
 

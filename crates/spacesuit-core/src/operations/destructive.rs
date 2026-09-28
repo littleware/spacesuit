@@ -294,7 +294,7 @@ fn classify(
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceMutationReceipt {
     pub resource_kind: Id,
@@ -332,13 +332,66 @@ pub struct DestructiveExecution<'a> {
     pub journal: &'a mut Journal,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DestructiveResult {
     pub schema: String,
     pub preview_digest: Digest,
     pub removed: Vec<ResourceMutationReceipt>,
     pub retained: Vec<DestructiveCandidate>,
+}
+
+impl DestructiveResult {
+    pub fn from_completed_preview(
+        preview: &DestructivePreview,
+        removed_at: Option<&str>,
+    ) -> Result<Self, HostControlError> {
+        let result = Self {
+            schema: DESTRUCTIVE_RESULT_SCHEMA.into(),
+            preview_digest: preview.preview_digest.clone(),
+            removed: preview
+                .selected_candidates()
+                .map(|candidate| {
+                    Ok(ResourceMutationReceipt {
+                        resource_kind: candidate.resource_kind.clone(),
+                        ownership: candidate.ownership.clone(),
+                        removed_at: removed_at
+                            .ok_or_else(HostControlError::partial_state)?
+                            .into(),
+                    })
+                })
+                .collect::<Result<_, HostControlError>>()?,
+            retained: preview
+                .candidates
+                .iter()
+                .filter(|candidate| !candidate.selected)
+                .cloned()
+                .collect(),
+        };
+        result.validate_for(preview)?;
+        Ok(result)
+    }
+
+    pub fn validate_for(&self, preview: &DestructivePreview) -> Result<(), HostControlError> {
+        let selected = preview.selected_candidates().collect::<Vec<_>>();
+        if self.schema != DESTRUCTIVE_RESULT_SCHEMA
+            || self.preview_digest != preview.preview_digest
+            || self.removed.len() != selected.len()
+            || self.retained
+                != preview
+                    .candidates
+                    .iter()
+                    .filter(|candidate| !candidate.selected)
+                    .cloned()
+                    .collect::<Vec<_>>()
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        for (receipt, candidate) in self.removed.iter().zip(selected) {
+            receipt.validate_for(candidate)?;
+        }
+        Ok(())
+    }
 }
 
 impl<'a> DestructiveExecution<'a> {
@@ -766,6 +819,12 @@ mod tests {
         .apply(&mut executor)
         .unwrap();
         assert_eq!(result.removed.len(), 1);
+        result.validate_for(&preview).unwrap();
+        let encoded = serde_json::to_vec(&result).unwrap();
+        let mut reply: super::DestructiveResult = serde_json::from_slice(&encoded).unwrap();
+        reply.validate_for(&preview).unwrap();
+        reply.removed[0].ownership.creation_nonce = Id::new("foreign-creation").unwrap();
+        assert!(reply.validate_for(&preview).is_err());
         assert_eq!(executor.0, vec![Id::new("cache-1").unwrap()]);
         assert_eq!(journal.records().len(), 3);
     }

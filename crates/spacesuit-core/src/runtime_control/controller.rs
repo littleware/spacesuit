@@ -50,6 +50,7 @@ pub struct RuntimeDeleteExecution {
     pub profile: RegisteredEnvironmentProfile,
     pub environment: RuntimeEnvironmentRecord,
     pub resource_set_fingerprint: Digest,
+    pub preview: Option<crate::operations::DestructivePreview>,
     pub deadline_ms: u64,
     pub journal: Vec<JournalRecord>,
 }
@@ -602,6 +603,88 @@ impl RuntimeController {
     }
 
     /// Select pending runtime deletion without inspecting Docker or payloads.
+    /// Private component removal uses the same owner, journal and worker as
+    /// full deletion. Its digest includes the confirmed inventory; a public
+    /// whole-environment request cannot replay a partial removal's receipt.
+    pub fn admit_runtime_component_removal<B: RuntimeBackend>(
+        &mut self,
+        request: RuntimeControllerRequest,
+        preview: crate::operations::DestructivePreview,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if !self.runtime_component_removal_recorded(&request, &preview)?
+            && !self.runtime_manages_environment(&request.environment_id)
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        self.admit_request(request, backend, false, Some(preview))?
+            .ok_or_else(HostControlError::partial_state)
+    }
+
+    /// Known requests keep their frozen selection after effects change inventory.
+    pub fn runtime_component_removal_recorded(
+        &self,
+        request: &RuntimeControllerRequest,
+        preview: &crate::operations::DestructivePreview,
+    ) -> Result<bool, HostControlError> {
+        let digest = removal_request_digest(request, Some(preview))?;
+        let recorded = self
+            .state
+            .receipts
+            .get(&request.idempotency_key)
+            .map(|stored| &stored.request_digest)
+            .or_else(|| {
+                self.state
+                    .pending
+                    .as_ref()
+                    .filter(|pending| pending.request.idempotency_key == request.idempotency_key)
+                    .map(|pending| &pending.request_digest)
+            });
+        match recorded {
+            Some(recorded) if recorded != &digest => Err(HostControlError::destructive_refused()),
+            Some(_) => Ok(true),
+            None => Ok(false),
+        }
+    }
+
+    /// Render the existing cleanup result from the immutable acknowledgement
+    /// and physical-removal journal; no second result record is retained.
+    pub fn runtime_component_removal_result(
+        &self,
+        request: &RuntimeControllerRequest,
+        preview: &crate::operations::DestructivePreview,
+    ) -> Result<Option<crate::operations::DestructiveResult>, HostControlError> {
+        let digest = removal_request_digest(request, Some(preview))?;
+        let Some(stored) = self
+            .state
+            .receipts
+            .get(&request.idempotency_key)
+            .filter(|stored| {
+                stored.request_digest == digest
+                    && stored.receipt.outcome == RuntimeControllerOutcome::Observed
+            })
+        else {
+            return Ok(None);
+        };
+        let effect = format!("{}-remove", operation_id(&stored.request_digest)?);
+        let completed = self
+            .store
+            .journal_records()
+            .iter()
+            .rev()
+            .find(|record| {
+                matches!(&record.event, JournalEvent::Terminal { operation_id, disposition }
+                if operation_id.as_str() == effect
+                    && *disposition == TerminalDisposition::Succeeded)
+            })
+            .ok_or_else(HostControlError::partial_state)?;
+        crate::operations::DestructiveResult::from_completed_preview(
+            preview,
+            Some(&completed.timestamp),
+        )
+        .map(Some)
+    }
+
     pub fn next_runtime_delete_execution(
         &self,
     ) -> Result<Option<RuntimeDeleteExecution>, HostControlError> {
@@ -647,6 +730,7 @@ impl RuntimeController {
             environment,
             profile,
             resource_set_fingerprint: delete.resource_set_fingerprint.clone(),
+            preview: delete.preview.clone(),
             deadline_ms: delete.deadline_ms,
             journal: self
                 .store
@@ -793,6 +877,7 @@ impl RuntimeController {
             || current.profile != job.profile
             || current.environment != job.environment
             || current.resource_set_fingerprint != job.resource_set_fingerprint
+            || current.preview != job.preview
             || current.deadline_ms != job.deadline_ms
         {
             return Err(HostControlError::provider_contract_mismatch());
@@ -841,13 +926,45 @@ impl RuntimeController {
             return Ok(None);
         };
         let mut receipt = delete_pending_receipt(pending)?;
-        receipt.outcome = RuntimeControllerOutcome::Deleted;
-        receipt.running = Some(false);
-        receipt.retained_workspace = Some(false);
-        receipt.retained_codex_home = Some(false);
+        let retained = if let Some(preview) = pending
+            .runtime_delete
+            .as_ref()
+            .and_then(|delete| delete.preview.as_ref())
+        {
+            use crate::operations::DurabilityScope;
+            let mut environment = self.state.environments[&pending.request.environment_id].clone();
+            environment.running = false;
+            // A scoped removal keeps logical ownership, including when all
+            // selected storage is gone. Only full removal unregisters it.
+            environment.restart_supported = false;
+            for candidate in preview.selected_candidates() {
+                for scope in std::iter::once(candidate.durability.scope)
+                    .chain(candidate.contained_scopes.iter().copied())
+                {
+                    match scope {
+                        DurabilityScope::Workspace => environment.retained_workspace = false,
+                        DurabilityScope::CodexSession => environment.retained_codex_home = false,
+                        _ => {}
+                    }
+                }
+            }
+            receipt.outcome = RuntimeControllerOutcome::Observed;
+            receipt.app_server_process_generation = Some(environment.app_server_process_generation);
+            receipt.ownership_fingerprint = Some(environment.ownership_fingerprint()?);
+            receipt.running = Some(false);
+            receipt.retained_workspace = Some(environment.retained_workspace);
+            receipt.retained_codex_home = Some(environment.retained_codex_home);
+            Some(environment)
+        } else {
+            receipt.outcome = RuntimeControllerOutcome::Deleted;
+            receipt.running = Some(false);
+            receipt.retained_workspace = Some(false);
+            receipt.retained_codex_home = Some(false);
+            None
+        };
         self.finalize(
             receipt,
-            None,
+            retained,
             ProviderDisposition::Succeeded,
             TerminalDisposition::Succeeded,
         )
@@ -1106,7 +1223,7 @@ impl RuntimeController {
                     .values()
                     .filter(|env| env.running)
                     .count()
-                    + runtime_reserved
+                    + self.state.reserved_runtime_running(None)
                     >= self.state.installation_quota.max_running_environments as usize
                 || self
                     .state
@@ -1122,7 +1239,9 @@ impl RuntimeController {
                     .values()
                     .filter(|env| env.project_id == request.project_id && env.running)
                     .count()
-                    + project_reserved
+                    + self
+                        .state
+                        .reserved_runtime_running(Some(&request.project_id))
                     >= template.project_quota.max_running_environments as usize)
         {
             return Err(RuntimeControllerErrorCode::Quota);
@@ -1818,7 +1937,7 @@ impl RuntimeController {
         request: RuntimeControllerRequest,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
-        if let Some(receipt) = self.admit_request(request, backend, true)? {
+        if let Some(receipt) = self.admit_request(request, backend, true, None)? {
             return Ok(receipt);
         }
         self.execute_pending_retained(backend)
@@ -1868,7 +1987,7 @@ impl RuntimeController {
                 "only retained stop/restart can be deferred",
             ));
         }
-        self.admit_request(request, backend, false)
+        self.admit_request(request, backend, false, None)
     }
 
     pub fn pending_retained_execution(
@@ -1954,6 +2073,7 @@ impl RuntimeController {
         request: RuntimeControllerRequest,
         backend: &mut B,
         reconcile: bool,
+        preview: Option<crate::operations::DestructivePreview>,
     ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
         if let Err(error) = request.validate() {
             return admission_failure(&request, error);
@@ -1971,7 +2091,7 @@ impl RuntimeController {
             return self.observe(&request, backend).map(Some);
         }
 
-        let request_digest = request.digest()?;
+        let request_digest = removal_request_digest(&request, preview.as_ref())?;
         if let Some(stored) = self.state.receipts.get(&request.idempotency_key) {
             return if stored.request_digest == request_digest {
                 Ok(Some(stored.receipt.clone()))
@@ -2094,6 +2214,7 @@ impl RuntimeController {
             };
             Some(RuntimeDeleteIntent {
                 resource_set_fingerprint,
+                preview,
                 deadline_ms: u64::try_from(jiff::Timestamp::now().as_millisecond())
                     .ok()
                     .and_then(|now| now.checked_add(30 * 60 * 1000))
@@ -2345,6 +2466,14 @@ impl RuntimeController {
         ),
         RuntimeControllerError,
     > {
+        if self.state.runtime_launches.values().any(|launch| {
+            launch.receipt.environment_id == request.environment_id && launch.requires_executor()
+        }) {
+            return Err(RuntimeControllerError::new(
+                RuntimeControllerErrorCode::Conflict,
+                true,
+            ));
+        }
         let project_id = request.project_id.as_ref().ok_or_else(|| {
             RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false)
         })?;
@@ -2437,7 +2566,7 @@ impl RuntimeController {
             .values()
             .filter(|environment| environment.running)
             .count()
-            + self.state.reserved_runtime_environments(None);
+            + self.state.reserved_runtime_running(None);
         let project_running = self
             .state
             .environments
@@ -2448,7 +2577,7 @@ impl RuntimeController {
             .count()
             + self
                 .state
-                .reserved_runtime_environments(Some(&profile.project_id));
+                .reserved_runtime_running(Some(&profile.project_id));
         installation_running.saturating_add(1)
             <= self.state.installation_quota.max_running_environments as usize
             && project_running.saturating_add(1)
@@ -2677,6 +2806,44 @@ impl RuntimeController {
     }
 }
 
+pub(crate) fn removal_request_digest(
+    request: &RuntimeControllerRequest,
+    preview: Option<&crate::operations::DestructivePreview>,
+) -> Result<Digest, HostControlError> {
+    let request_digest = request.digest()?;
+    let Some(preview) = preview else {
+        return Ok(request_digest);
+    };
+    use crate::operations::{DestructiveOperation, DurabilityScope, OperationScope};
+    if request.operation != RuntimeControllerOperation::DeleteEnvironment
+        || request.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
+        || preview.scope
+            != (OperationScope::Environment {
+                project_id: request
+                    .project_id
+                    .clone()
+                    .ok_or_else(HostControlError::destructive_refused)?,
+                environment_id: request.environment_id.clone(),
+            })
+        || preview.selected_scopes.is_empty()
+        || preview.selected_scopes.len() > 13
+        || (preview.operation == DestructiveOperation::Remove
+            && preview.selected_scopes.iter().any(|scope| {
+                !matches!(
+                    scope,
+                    DurabilityScope::Compute
+                        | DurabilityScope::Workspace
+                        | DurabilityScope::CodexSession
+                        | DurabilityScope::Engine
+                )
+            }))
+    {
+        return Err(HostControlError::destructive_refused());
+    }
+    Digest::of_json(&serde_json::json!({"request": request_digest, "preview": preview}))
+        .map_err(|_| HostControlError::destructive_refused())
+}
+
 fn observation_matches_recorded(
     recorded: &RuntimeEnvironmentRecord,
     observation: &RuntimeEnvironmentObservation,
@@ -2900,14 +3067,14 @@ fn delete_pending_receipt(
 }
 
 pub(super) fn runtime_owns_environment(state: &DurableControllerState, environment: &Id) -> bool {
-    state.environments.get(environment).is_some_and(|record| {
-        state.runtime_launches.values().any(|launch| {
-            launch.receipt.stage == super::RuntimeLaunchStage::Completed
-                && &launch.receipt.environment_id == environment
-                && launch.request.project_id == record.project_id
-                && launch.receipt.operation_id == record.ownership.creation_nonce
+    state.environments.contains_key(environment)
+        && state.publications.values().any(|publication| {
+            publication
+                .applied
+                .contains(&super::AppliedDefinitionOwner::Environment(
+                    environment.clone(),
+                ))
         })
-    })
 }
 
 fn admission_failure(

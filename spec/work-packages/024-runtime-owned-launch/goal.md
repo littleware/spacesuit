@@ -8,13 +8,20 @@ strong enforcement retained, and Kubernetes/strong runtime ownership later.
 
 ## Goal prompt
 
+The owner's 2026-09-28 correction removes environment adoption, ownership
+migration, migration backups and downgrade/rollback machinery from WP-024.
+The existing running environment stays untouched. Implement Controller-owned
+launch/lifecycle for new environments, remove duplicate default-allow paths,
+then qualify that implementation. No migration or rollback code or test gate
+is required. This supersedes earlier rollout requirements and progress notes.
+
 Implement WP-024 runtime-owned default-allow launch through T008. A registered
 project with zero environments must launch and perform useful work from Slack
 with no native Fresh worker, launcher or Desktop participating. Native launch
 updates its published definition by default; the opt-out flag and explicit
 registration follow the exact specified semantics. Use one shared lifecycle,
-retain native strong-mode support, preserve existing work, and prove migration,
-failure recovery, selected cleanup and rollback.
+retain native strong-mode support, leave existing work untouched, and prove
+failure recovery and selected cleanup.
 
 Preserve registered engine-accessible RO/RW live mounts without a native client.
 Add `authentication.codex.mode: live|copy`, default live when auth is selected;
@@ -35,7 +42,8 @@ without a new explicit allowance.
 1. Read the next unchecked dependency-eligible task and its exact acceptance
    cases. Check git state and preserve unrelated changes.
 2. Implement the smallest coherent slice, including tests that assert its user
-   behavior or authority boundary. Run focused tests first.
+   behavior or authority boundary. Defer verification until T005 and T007 implementation is complete, as directed
+   by the owner; then run focused tests followed by required full qualification.
 3. Inspect failures. Fix production causes without weakening tests, adding broad
    retries/fallbacks or recording fake live evidence. A known unsupported input
    receives the specified visible result.
@@ -45,7 +53,7 @@ without a new explicit allowance.
    architecture/authority expansion, missing external account/machine, or an
    actual conflicting canonical requirement; record the precise blocked case
    and continue independent eligible work.
-6. At completion report exact source, tests, images, PR, migration/rollback
+6. At completion report exact source, tests, images, PR, lifecycle
    evidence, cleanup, and remaining physical Mac/mobile cells. Do not conflate
    Windows completion with full cross-platform or public-release readiness.
 
@@ -85,7 +93,7 @@ make a check pass. Generated views remain untracked.
 
 ## Required ledger
 
-Track C01-C12, I01-I16, S01-S10 and A01-A10 in the single WP-024 result as
+Track C01-C12, I01-I11/I15-I16, S01-S07/S09-S10 and A01-A08/A10 in the single WP-024 result as
 passed / failed / unverified, with command or concise observation. Attach
 automated test paths only after tests exist. Include mode, platform, image and
 source identity. Live Mac and mobile remain separate from Windows results.
@@ -100,8 +108,7 @@ name it and preserve ownership information for targeted recovery.
 
 All accepted Windows and deterministic cases passed, one actual authorized
 Slack task changed a file and continued the same thread through Remote,
-native strong-mode regressions passed, both migration/rollback paths proved,
-and fixtures removed. Physical Mac handoff is ready with exact commands.
+native strong-mode regressions passed, and fixtures removed. Physical Mac handoff is ready with exact commands.
 The result states unavailable client-only configurations and any provider-specific
 file-replacement limitation. Shared auth bytes do not claim online token-renewal
 qualification. Kubernetes shared writable credential storage remains deferred.

@@ -55,13 +55,43 @@ impl PolicyCommand {
             )
             .into());
         }
-        let selector = if let Some(environment) = self.environment.as_deref() {
+        let accepted = if self.environment.is_some() {
+            let (store, state) =
+                selected_state(&self.config, &self.project, &self.environment, &None)?;
+            let (applied, selected, resources) = if state.runtime_owner.is_some() {
+                let (_, description) =
+                    crate::commands::foundation::managed_environment_description(&store, &state)?;
+                let normalized = configuration.runtime_configuration()?.into_document()?;
+                (
+                    description.configuration_digest,
+                    normalized.configuration_digest().clone(),
+                    description.resources,
+                )
+            } else {
+                let record = runtime::load_docker_operation_record(&store, &state)?;
+                (
+                    record.configuration_digest().clone(),
+                    configuration.configuration_digest().clone(),
+                    record.resources().clone(),
+                )
+            };
+            if applied != selected {
+                return Err(HostControlError::invalid(
+                    "the selected environment is not bound to this configuration",
+                )
+                .into());
+            }
+            Some(resources)
+        } else {
+            None
+        };
+        let selector = if let Some(resources) = &accepted {
             OperationalSelector::from_json(json!({
                 "operation": "policy",
                 "scope": {
                     "kind": "environment",
                     "projectId": project,
-                    "environmentId": environment,
+                    "environmentId": resources.environment_id,
                 },
                 "output": match self.format {
                     PolicyFormat::Human => "human",
@@ -79,13 +109,6 @@ impl PolicyCommand {
             }))?
         };
 
-        let accepted = if self.environment.is_some() {
-            let (store, state) =
-                selected_state(&self.config, &self.project, &self.environment, &None)?;
-            Some(runtime::load_docker_operation_record(&store, &state)?)
-        } else {
-            None
-        };
         let project_root = std::env::current_dir()
             .map_err(|_| HostControlError::invalid("project root is unavailable"))?;
         let report =

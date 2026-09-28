@@ -243,13 +243,39 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::DescribeRuntimeEnvironment {
+            runtime_id,
+            project_id,
+            environment_id,
+        } => service
+            .describe_runtime_environment(&runtime_id, &project_id, &environment_id)
+            .map(
+                |description| DockerControllerAdminResponse::RuntimeEnvironment {
+                    description: Box::new(description),
+                },
+            )
+            .unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            }),
         DockerControllerAdminRequest::PreviewRuntimeRemoval {
+            operation,
             runtime_id,
             project_id,
             environment_id,
             scopes,
         } => service
-            .preview_runtime_removal(&runtime_id, &project_id, &environment_id, scopes)
+            .preview_runtime_removal(operation, &runtime_id, &project_id, &environment_id, scopes)
+            .unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            }),
+        DockerControllerAdminRequest::RemoveRuntimeComponents { request, preview } => service
+            .remove_runtime_components(request, *preview)
+            .map(
+                |(receipt, result)| DockerControllerAdminResponse::RuntimeComponentsRemoved {
+                    receipt,
+                    result,
+                },
+            )
             .unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
                 failure: classify_error(&error),
             }),
@@ -293,6 +319,60 @@ fn admin_response(
         DockerControllerAdminRequest::CancelRuntimeLaunch { request } => {
             match service.cancel_native_runtime_launch(&request) {
                 Ok(receipt) => DockerControllerAdminResponse::RuntimeLaunch { receipt },
+                Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
+            }
+        }
+        DockerControllerAdminRequest::RemoveRuntimeLaunch {
+            runtime_id,
+            project_id,
+            operation_id,
+            idempotency_key,
+        } => {
+            let result = u64::try_from(jiff::Timestamp::now().as_millisecond())
+                .map_err(|_| {
+                    spacesuit_core::runtime_control::RuntimeLaunchReason::RuntimeUnavailable
+                })
+                .and_then(|now| {
+                    service.remove_native_runtime_launch(
+                        &runtime_id,
+                        &project_id,
+                        &operation_id,
+                        idempotency_key,
+                        now,
+                    )
+                });
+            match result {
+                Ok(receipt) => DockerControllerAdminResponse::RuntimeLaunch { receipt },
+                Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
+            }
+        }
+        DockerControllerAdminRequest::RuntimeMaintenanceResult { request } => {
+            match service.runtime_maintenance_result(&request) {
+                Ok(result) => DockerControllerAdminResponse::RuntimeMaintenance { result },
+                Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
+            }
+        }
+        DockerControllerAdminRequest::PrepareRuntimeMaintenance {
+            runtime_id,
+            project_id,
+            environment_id,
+            idempotency_key,
+            maintenance,
+        } => {
+            match service.prepare_runtime_maintenance(
+                &runtime_id,
+                &project_id,
+                &environment_id,
+                idempotency_key,
+                maintenance,
+            ) {
+                Ok((request, definition, plan_fingerprint)) => {
+                    DockerControllerAdminResponse::RuntimeMaintenancePrepared {
+                        request,
+                        definition: Box::new(definition),
+                        plan_fingerprint,
+                    }
+                }
                 Err(reason) => DockerControllerAdminResponse::RuntimeLaunchFailed { reason },
             }
         }
