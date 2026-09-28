@@ -180,6 +180,45 @@ pub struct RuntimeSessionEndpoint {
     pub network_id: Id,
     pub port: u16,
     pub host_public_key: String,
+    pub user: String,
+    pub environment_generation: u64,
+    pub app_server_instance_id: Id,
+    pub app_server_process_generation: u64,
+    pub plan_fingerprint: Digest,
+    pub codex_release: String,
+    pub codex_runtime_digest: Digest,
+    pub architecture: crate::operations::TargetArchitecture,
+}
+
+impl RuntimeSessionEndpoint {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        if self.port == 0
+            || !valid_key(&self.host_public_key)
+            || self.user.is_empty()
+            || self.user.len() > 64
+            || !self
+                .user
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            || !(1..=9_007_199_254_740_991).contains(&self.environment_generation)
+            || !(1..=9_007_199_254_740_991).contains(&self.app_server_process_generation)
+            || self.codex_release.is_empty()
+            || self.codex_release.len() > 128
+            || self.codex_release.chars().any(char::is_control)
+        {
+            return Err(HostControlError::invalid(
+                "runtime session endpoint is invalid",
+            ));
+        }
+        for id in [
+            &self.container_id,
+            &self.network_id,
+            &self.app_server_instance_id,
+        ] {
+            Id::new(id.as_str())?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -252,12 +291,10 @@ impl RuntimeLaunchReceipt {
                 self.stage,
                 Admitted | InputsReady | ResourcesReady | FailedNoEffect
             ) && self.session_endpoint.is_some())
-            || self.session_endpoint.as_ref().is_some_and(|endpoint| {
-                endpoint.port == 0
-                    || !valid_key(&endpoint.host_public_key)
-                    || Id::new(endpoint.container_id.as_str()).is_err()
-                    || Id::new(endpoint.network_id.as_str()).is_err()
-            })
+            || self
+                .session_endpoint
+                .as_ref()
+                .is_some_and(|endpoint| endpoint.validate().is_err())
             || serde_json::to_vec(self).map_or(true, |bytes| bytes.len() > 64 * 1024)
         {
             return Err(invalid());

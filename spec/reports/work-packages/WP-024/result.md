@@ -62,6 +62,40 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 v5 capabilities and Hub enrollment, based on `6153e9f`:
+
+- Owner approved the bounded non-secret receipt amendment on 2026-09-27.
+  The saved provider checkpoint supplies SSH user, environment/service identity,
+  generations, plan fingerprint and installed Codex facts. Installed Codex may
+  differ from an already running service; receipt recording adds no version gate.
+- Current public control uses v5. Capabilities include registered projects with
+  no environments, checked by the existing bounded executor. Unchecked, expired
+  or replaced input evidence cannot advertise launchability. Native-strong
+  availability still requires its native worker; runtime deletion does not.
+- Hub Fresh selection uses that capability, retains a per-creation key, pins the
+  returned host key and binds the existing session route. Restart after pinning
+  enrolls the same key/environment; replay preserves the route. This creates no
+  task thread or model turn. Cancelled creations retain their offered retry.
+  Key files and their directory entries are synchronized before admission can
+  dispatch the public key; retries preserve that exact identity.
+- Windows: launch-contract suite 53 passed (8.93 s); provider library 240 passed,
+  one existing ignored (7.91 s); Radio library 380 passed, one existing ignored
+  (5.34 s). Core/provider/Radio/CLI all-target/all-feature Clippy with warnings
+  denied passed. Linux: 21 Controller server tests passed (1.52 s), provider
+  Clippy passed, and Radio library 472 passed, one existing ignored (78.41 s).
+  After key-file synchronization, `cargo test --locked -p spacesuit-radio --lib
+  hub_ssh::tests --quiet` passed all four tests (0.14 s) and the focused
+  `hub::tests::runtime_creation_from_zero_environments` test passed (0.30 s).
+  Linux Radio all-target/all-feature Clippy with warnings denied passed (26.92 s).
+- Six focused specification checks, formatting and diff checks passed. Linux
+  uses the cached two-CPU/4-GiB builder; no paid job, real credential, installed
+  runtime, Slack consumer or Desktop registration changed.
+  The builder container was automatically removed; ordinary build caches remain.
+- This proves the bounded capability/key-store/route components, not actual
+  Controller-to-Hub SSH, full Ready/first-message behavior, active-work handoff,
+  the live Slack/Remote journey or consolidated local/managed orchestration.
+  T005 remains open; T006-T008 remain pending.
+
 T005 Hub runtime creation journal, based on `717ffa2`:
 
 - Extended the existing creation target/job with the public runtime request,

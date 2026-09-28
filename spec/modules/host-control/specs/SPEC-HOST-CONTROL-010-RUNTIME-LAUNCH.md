@@ -217,8 +217,12 @@ only its public key plus bounded creation identity/source fields. The private
 key never leaves the Hub. Repeated delivery binds the same key and request.
 The Controller installs that key only in the exact newly reserved environment.
 Changing it for an existing request is conflict, not an implicit rotation.
-The prepared-environment receipt returns the observed session endpoint and host
-public key. The Hub verifies them, binds its route, reserves one blank provider
+The prepared-environment receipt returns the observed session endpoint, host
+public key, SSH user, environment/app-server identity and generations, plan
+fingerprint, and inspected Codex release/digest/architecture. These existing
+connection facts come from the committed resource/service checkpoint, never
+from guessed defaults or caller-supplied identity. The Hub verifies them,
+binds its existing authenticated route, reserves one blank provider
 conversation and then reports Ready. This replaces native credential setup,
 not the existing Radio session protocol. Failed publication remains recoverable
 with the original request/key/environment. No new Hub administration mount is

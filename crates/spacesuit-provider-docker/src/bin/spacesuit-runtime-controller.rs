@@ -202,6 +202,11 @@ fn control_response(
     service: &mut DockerRuntimeControllerService,
     request: RuntimeControllerControlRequest,
 ) -> RuntimeControllerControlResponse {
+    if request.validate().is_err() {
+        return RuntimeControllerControlResponse::Failed {
+            failure: RuntimeControllerControlFailure::Invalid,
+        };
+    }
     match request {
         RuntimeControllerControlRequest::Health => match service.capability_snapshot() {
             Ok(capability) => RuntimeControllerControlResponse::Healthy {

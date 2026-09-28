@@ -651,6 +651,7 @@ impl DockerFoundationProvider {
             let ready = checkpoint.clone().with_services(
                 DockerEnvironmentReadinessRegistration::for_runtime(&process, None, None)
                     .map_err(runtime_launch_effect_error)?,
+                runtime,
             );
             ready.validate_for(execution, self.target())?;
             return Ok(ready);
@@ -703,7 +704,7 @@ impl DockerFoundationProvider {
                 .map(str::as_bytes),
         )
         .map_err(runtime_launch_effect_error)?;
-        let ready = checkpoint.clone().with_services(readiness);
+        let ready = checkpoint.clone().with_services(readiness, runtime);
         ready.validate_for(execution, self.target())?;
         Ok(ready)
     }
@@ -1613,6 +1614,8 @@ pub struct DockerRuntimeLaunchCheckpoint {
     resources: Option<DockerResourceSet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     readiness: Option<DockerEnvironmentReadinessRegistration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    codex_runtime: Option<CodexRuntimeIdentity>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     completed: bool,
 }
@@ -1642,6 +1645,7 @@ impl DockerRuntimeLaunchCheckpoint {
             workspace,
             resources: None,
             readiness: None,
+            codex_runtime: None,
             completed: false,
         }
     }
@@ -1661,8 +1665,13 @@ impl DockerRuntimeLaunchCheckpoint {
         self
     }
 
-    pub fn with_services(mut self, readiness: DockerEnvironmentReadinessRegistration) -> Self {
+    pub fn with_services(
+        mut self,
+        readiness: DockerEnvironmentReadinessRegistration,
+        runtime: CodexRuntimeIdentity,
+    ) -> Self {
         self.readiness = Some(readiness);
+        self.codex_runtime = Some(runtime);
         self
     }
 
@@ -1683,12 +1692,24 @@ impl DockerRuntimeLaunchCheckpoint {
                 .map_err(|_| RuntimeLaunchReason::OperationConflict)?,
             session_endpoint: self.readiness.as_ref().filter(|ready| ready.radio_authorized_public_key.is_some()).map(|readiness| {
                 let resources = self.resources.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?;
+                let runtime = self.codex_runtime.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?;
                 Ok(spacesuit_core::runtime_control::RuntimeSessionEndpoint {
                     kind: spacesuit_core::runtime_control::RuntimeSessionKind::DockerPrivateSession,
                     container_id: resources.container_ownership.resource_id.clone(),
                     network_id: resources.network_ownership.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?.resource_id.clone(),
                     port: resources.private_control_ingress.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?.environment_port,
                     host_public_key: readiness.ssh_host_public_key.clone().ok_or(RuntimeLaunchReason::OwnershipMismatch)?,
+                    user: resources.runtime_user.as_str().to_owned(),
+                    environment_generation: 1,
+                    app_server_instance_id: readiness.app_server_instance_id.clone(),
+                    app_server_process_generation: readiness.app_server_process_generation,
+                    plan_fingerprint: self.plan_fingerprint.clone(),
+                    codex_release: runtime.release.clone(),
+                    codex_runtime_digest: runtime.runtime_digest.clone(),
+                    architecture: match runtime.architecture {
+                        crate::DockerHostArchitecture::Amd64 => spacesuit_core::operations::TargetArchitecture::Amd64,
+                        crate::DockerHostArchitecture::Arm64 => spacesuit_core::operations::TargetArchitecture::Arm64,
+                    },
                 })
             }).transpose()?,
         })
@@ -1710,6 +1731,7 @@ impl DockerRuntimeLaunchCheckpoint {
             || self.workspace.runtime_path() != "/workspace"
             || Id::new(self.workspace.workspace_id()).is_err()
             || (self.completed && self.readiness.is_none())
+            || self.readiness.is_some() != self.codex_runtime.is_some()
         {
             return Err(HostControlError::provider_contract_mismatch());
         }
@@ -1742,11 +1764,27 @@ impl DockerRuntimeLaunchCheckpoint {
             }
         }
         if let Some(readiness) = &self.readiness {
+            let runtime = self
+                .codex_runtime
+                .as_ref()
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            if self.resources.as_ref().is_none_or(|resources| {
+                runtime.primary_container_id != resources.container_ownership.resource_id
+            }) {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
             readiness.validate_for_resources(
                 self.resources
                     .as_ref()
                     .ok_or_else(HostControlError::provider_contract_mismatch)?,
             )?;
+            if let Some(endpoint) = self
+                .core_checkpoint()
+                .map_err(|_| HostControlError::provider_contract_mismatch())?
+                .session_endpoint
+            {
+                endpoint.validate()?;
+            }
         }
         Ok(())
     }
@@ -1788,6 +1826,7 @@ impl DockerRuntimeLaunchCheckpoint {
             prior.readiness.is_some() && &prior_stage == prior
         } else if self.readiness.is_some() && prior.readiness.is_none() {
             prior_stage.readiness = None;
+            prior_stage.codex_runtime = None;
             prior.resources.is_some() && &prior_stage == prior
         } else if self.resources.is_some() && prior.resources.is_none() {
             prior_stage.resources = None;
@@ -4966,6 +5005,27 @@ impl DockerRuntimeControllerService {
         self.controller.capability_snapshot()
     }
 
+    pub fn runtime_owns_environment(&self, environment: &Id) -> bool {
+        self.controller.runtime_owns_environment(environment)
+    }
+
+    pub fn project_definition_for_capability(
+        &self,
+        project: &spacesuit_core::runtime_control::ProjectCapability,
+    ) -> Result<spacesuit_core::runtime_control::PreparedProjectDefinition, HostControlError> {
+        if self
+            .controller
+            .published_project_revision(&project.project_id)
+            != Some(project.definition_revision)
+        {
+            return Err(HostControlError::invalid(
+                "project capability revision changed",
+            ));
+        }
+        self.controller
+            .load_published_project_definition(&project.runtime_id, &project.project_id)
+    }
+
     pub fn handle(
         &mut self,
         request: RuntimeControllerRequest,
@@ -6341,12 +6401,19 @@ mod tests {
                 readiness.ssh_endpoint = None;
                 readiness.ssh_host_public_key = None;
             }
+            let runtime = CodexRuntimeIdentity {
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                installed_path: "/usr/local/bin/codex".into(),
+                release: "0.116.0".into(),
+                architecture: crate::DockerHostArchitecture::Amd64,
+                runtime_digest: readiness.app_server_runtime_digest.clone(),
+            };
             let resources = input.with_resources(resources);
             service
                 .commit_runtime_launch_checkpoint(resources.clone(), 104)
                 .unwrap();
             service
-                .commit_runtime_launch_checkpoint(resources.with_services(readiness), 105)
+                .commit_runtime_launch_checkpoint(resources.with_services(readiness, runtime), 105)
                 .unwrap();
             job
         }
@@ -7590,7 +7657,15 @@ mod tests {
         let mut readiness = readiness(&resources, 1);
         readiness.desktop_authorized_public_key = None;
         readiness.radio_authorized_public_key = job.request.session_public_key.clone();
-        let services = selected.1.unwrap().with_services(readiness);
+        // Updating installed Codex does not invalidate the already running service.
+        let runtime = CodexRuntimeIdentity {
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            installed_path: "/usr/local/bin/codex".into(),
+            release: "0.116.0".into(),
+            architecture: crate::DockerHostArchitecture::Amd64,
+            runtime_digest: Digest::of_text("updated-codex-runtime"),
+        };
+        let services = selected.1.unwrap().with_services(readiness, runtime);
         let before_services = fs::read(&service.backend.store.state_path).unwrap();
         for mutation in 0..3 {
             let mut invalid = services.clone();
@@ -7622,6 +7697,22 @@ mod tests {
         assert_eq!(retained, Some(services.clone()));
         assert_eq!(reopened.receipt.stage, RuntimeLaunchStage::ServicesReady);
         let endpoint = reopened.receipt.session_endpoint.as_ref().unwrap();
+        assert_eq!(endpoint.user, resources.runtime_user.as_str());
+        assert_eq!(endpoint.environment_generation, 1);
+        let readiness = services.readiness.as_ref().unwrap();
+        assert_eq!(
+            endpoint.app_server_instance_id,
+            readiness.app_server_instance_id
+        );
+        assert_eq!(
+            endpoint.app_server_process_generation,
+            readiness.app_server_process_generation
+        );
+        assert_eq!(endpoint.plan_fingerprint, services.plan_fingerprint);
+        let runtime = services.codex_runtime.as_ref().unwrap();
+        assert_eq!(endpoint.codex_release, runtime.release);
+        assert_eq!(endpoint.codex_runtime_digest, runtime.runtime_digest);
+        endpoint.validate().unwrap();
         assert_eq!(
             endpoint.container_id,
             resources.container_ownership.resource_id

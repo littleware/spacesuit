@@ -567,7 +567,7 @@ impl RuntimeController {
         }
     }
 
-    fn fresh_wait_matches(&self, host: &Id, generation: u64) -> bool {
+    pub(super) fn fresh_wait_matches(&self, host: &Id, generation: u64) -> bool {
         self.fresh_wait
             .as_ref()
             .is_some_and(|(current, current_generation, live, _)| {
@@ -1779,7 +1779,10 @@ impl RuntimeController {
                 app_server_process_generation: environment.app_server_process_generation,
                 running: environment.running,
                 restart_supported: environment.restart_supported,
-                delete_supported: self.delete_host_for(&environment.project_id).is_some(),
+                delete_supported: runtime_owns_environment(
+                    &self.state,
+                    &environment.environment_id,
+                ) || self.delete_host_for(&environment.project_id).is_some(),
             });
         }
         let snapshot = RuntimeControllerCapabilitySnapshot {
@@ -1787,6 +1790,7 @@ impl RuntimeController {
             runtime_id: self.state.runtime_id.clone(),
             installation_quota: self.state.installation_quota,
             environments,
+            projects: self.project_capabilities(),
             fresh_host: self
                 .state
                 .fresh_host
@@ -1801,6 +1805,12 @@ impl RuntimeController {
         };
         snapshot.validate()?;
         Ok(snapshot)
+    }
+
+    /// Used to fence native-worker capabilities without hiding Controller-owned
+    /// lifecycle operations when no native worker is connected.
+    pub fn runtime_owns_environment(&self, environment: &Id) -> bool {
+        runtime_owns_environment(&self.state, environment)
     }
 
     pub fn handle<B: RuntimeBackend>(
@@ -2252,7 +2262,7 @@ impl RuntimeController {
         {
             return Err(HostControlError::provider_contract_mismatch());
         }
-        if request.contract_version == "3.0.0"
+        if matches!(request.contract_version.as_str(), "3.0.0" | "5.0.0")
             && observation == RuntimeEnvironmentObservation::Absent
         {
             let mut receipt = RuntimeControllerReceipt::failed(

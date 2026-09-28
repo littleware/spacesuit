@@ -75,6 +75,14 @@ must preserve the relevant existing tests before moving execution ownership.
 
 ## Interfaces and activation delta
 
+On 2026-09-27 the owner approved a bounded amendment to the unreleased v5
+launch receipt: include the existing SSH user, environment/app-server identity
+and generations, plan fingerprint, Codex release/digest and architecture.
+These inspected, non-secret connection facts let the Hub use its existing
+authenticated session protocol. This introduces no new generation mechanism,
+service, store or permission and does not gate healthy client attachment on
+launch configuration.
+
 `contracts/runtime-launch.md` indexes the activated canonical interfaces.
 The draft schema has been consolidated into those interfaces and removed.
 The accepted activation delta is:

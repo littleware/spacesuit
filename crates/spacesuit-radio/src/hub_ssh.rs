@@ -49,7 +49,10 @@ impl HubSshCredentialStore {
         Ok((replacement, public_key))
     }
 
-    fn recover_identity(&self, credential_ref: &RadioId) -> Result<Option<String>, RadioError> {
+    pub(crate) fn recover_identity(
+        &self,
+        credential_ref: &RadioId,
+    ) -> Result<Option<String>, RadioError> {
         let directory = self.directory(credential_ref);
         match fs::symlink_metadata(&directory) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
@@ -102,6 +105,32 @@ impl HubSshCredentialStore {
 
     /// Create the client identity once and return only its public key.
     pub fn ensure_identity(&self, credential_ref: &RadioId) -> Result<String, RadioError> {
+        let public_key = self.ensure_identity_files(credential_ref)?;
+        let directory = self.directory(credential_ref);
+        // A creation can be dispatched as soon as its Hub record commits.
+        // Persist the key and directory entries before returning its public half,
+        // including a retry after an earlier publication/sync interruption.
+        for path in [
+            exact_regular_file(&directory.join("id_ed25519"), Some(16 * 1024))?,
+            exact_regular_file(
+                &directory.join("id_ed25519.pub"),
+                Some(MAX_PUBLIC_KEY_BYTES),
+            )?,
+            directory,
+            self.root.clone(),
+            self.root
+                .parent()
+                .ok_or_else(|| storage("SSH store parent is missing"))?
+                .to_owned(),
+        ] {
+            fs::File::open(path)
+                .and_then(|file| file.sync_all())
+                .map_err(|_| storage("SSH identity persistence failed"))?;
+        }
+        Ok(public_key)
+    }
+
+    fn ensure_identity_files(&self, credential_ref: &RadioId) -> Result<String, RadioError> {
         let directory = self.directory(credential_ref);
         self.remove_identity_stage(credential_ref)?;
         if fs::symlink_metadata(&directory).is_ok() {

@@ -59,7 +59,13 @@ The Controller returns Accepted immediately after durable reservation, with
 operation/environment IDs and applied definition revision. Operation status
 returns stage, safe failure/retry information, resource-preservation disposition
 and, at ServicesReady, the inspected environment session endpoint/host public
-key. The endpoint is provider-typed, not an arbitrary URL: the Docker adapter
+key. The endpoint also carries `user`, `environmentGeneration`,
+`appServerInstanceId`, `appServerProcessGeneration`, `planFingerprint`,
+`codexRelease`, `codexRuntimeDigest` and `architecture` (`amd64` or `arm64`).
+These are the same non-secret facts used by native Hub registration, bound to
+the realized resources and running service. They add no new generation or
+environment-matching requirement; existing session authentication applies.
+The endpoint is provider-typed, not an arbitrary URL: the Docker adapter
 must verify it belongs to that exact owned private control network and cannot
 make the Hub connect to unrelated hosts. Existing endpoint/session validation
 remains authoritative.

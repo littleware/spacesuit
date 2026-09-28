@@ -203,8 +203,8 @@ Progress: native and Controller service recovery now use the same provider
 entry point and durable journal seam. Recovery inspects owned processes even
 after Codex updates and preserves an earlier live process after a conflicting
 start attempt. Removed generation-selection helpers and tests that no longer
-serve a production caller. Managed/local CLI orchestration, Hub capability/key
-enrollment and the actual Slack/Remote journey remain; this task is not complete.
+serve a production caller. Managed/local CLI orchestration and the actual
+Slack/Remote journey remain; this task is not complete.
 The accepted optional client-attachment step uses private Controller
 administration: retain the authorized public key before SSH preparation and
 return inspected connection facts without giving the CLI lifecycle authority.
@@ -216,7 +216,7 @@ use the Controller's retained lifecycle. Scoped state/retry checks pass; this is
 not a qualified CLI journey. Managed list/status now query the retained creation
 and current Controller facts; exact Controller IDs resolve to the native locator.
 Selected-component removal, reconfiguration and failure recovery, local-only
-orchestration and Hub routing still need completion.
+orchestration and full Hub qualification still need completion.
 Full managed removal now requests the owner's read-only inventory, rechecks
 native confirmation and sends the existing Controller Delete request. The local
 locator persists through lost replies and failed client cleanup, then an Absent
@@ -227,8 +227,12 @@ survive. This is not full CLI/Hub acceptance. Selected-component removal and the
 remaining T005 routing are not complete.
 The existing Hub creation journal now accepts runtime creation receipts and
 retains the assigned operation/environment through replay, cancellation and
-explicit retry. Journal tests pass; project capability discovery, real key
-preparation/enrollment and the live Slack/Remote journey remain unconnected.
+explicit retry. Project capability discovery and per-creation key enrollment
+are now wired through the existing Hub and Controller. The owner-approved v5
+receipt amendment supplies inspected connection facts; enrollment reuses the
+current session protocol and never overwrites later service recovery facts.
+Focused restart/key/route tests pass. Actual Controller-to-Hub SSH and the live
+Slack/Remote journey remain unqualified; this is not full T005 acceptance.
 
 - Depends on: [T004]
 - Impacts:

@@ -326,6 +326,7 @@ mod tests {
 
     fn capability() -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
+            projects: Vec::new(),
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: id("runtime-1"),
             fresh_host: None,

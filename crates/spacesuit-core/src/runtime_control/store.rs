@@ -370,7 +370,7 @@ impl DurableControllerState {
                     || fence.runtime_id != self.runtime_id
                     || fence.operation_id
                         != super::controller::operation_id(&stored.request_digest)?
-                    || stored.receipt.contract_version != "3.0.0"
+                    || !matches!(stored.receipt.contract_version.as_str(), "3.0.0" | "5.0.0")
                     || !matches!(
                         stored.receipt.outcome,
                         RuntimeControllerOutcome::Deleted | RuntimeControllerOutcome::Failed

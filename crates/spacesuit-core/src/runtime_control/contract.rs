@@ -32,12 +32,12 @@ pub fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
     exact.then(|| format!("ssh-ed25519 {encoded}"))
 }
 
-pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "3.0.0";
+pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "5.0.0";
 pub(crate) fn retained_version(version: &str) -> bool {
-    matches!(version, "1.0.0" | "2.0.0" | "3.0.0")
+    matches!(version, "1.0.0" | "2.0.0" | "3.0.0" | "5.0.0")
 }
 pub(crate) fn fresh_version(version: &str) -> bool {
-    matches!(version, "2.0.0" | "3.0.0")
+    matches!(version, "2.0.0" | "3.0.0" | "5.0.0")
 }
 pub(crate) const MAX_RUNTIME_CONTROLLER_ENVIRONMENTS: usize = 4_096;
 
@@ -410,7 +410,7 @@ impl FreshHostRegistration {
     pub fn validate(&self) -> Result<(), HostControlError> {
         if !fresh_version(&self.contract_version) {
             return Err(HostControlError::invalid(
-                "Fresh requires contract v2 or v3",
+                "Fresh requires a supported creation contract",
             ));
         }
         fresh_bound(self, 64 * 1024)?;
@@ -647,6 +647,22 @@ pub enum RuntimeControllerControlRequest {
     },
 }
 
+impl RuntimeControllerControlRequest {
+    /// New wire operations require matched clients. Retained records are still
+    /// decoded under their original versions for explicit recovery/migration.
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        if let Self::Runtime { request } = self {
+            if request.contract_version() != RUNTIME_CONTROLLER_CONTRACT_VERSION {
+                return Err(HostControlError::invalid(
+                    "runtime control version is incompatible",
+                ));
+            }
+            request.validate()?;
+        }
+        Ok(())
+    }
+}
+
 /// Provider-neutral wire response returned by the private control endpoint.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -672,6 +688,7 @@ pub struct RuntimeControllerCapabilitySnapshot {
     pub runtime_id: Id,
     pub installation_quota: RuntimeControllerQuota,
     pub environments: Vec<RuntimeControllerEnvironmentCapability>,
+    pub projects: Vec<super::ProjectCapability>,
     #[serde(deserialize_with = "required_nullable")]
     pub fresh_host: Option<FreshHostCapability>,
 }
@@ -679,6 +696,18 @@ pub struct RuntimeControllerCapabilitySnapshot {
 impl RuntimeControllerCapabilitySnapshot {
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.installation_quota.validate()?;
+        let mut projects = BTreeSet::new();
+        if self.projects.len() > 64
+            || self.projects.iter().any(|project| {
+                project.validate().is_err()
+                    || project.runtime_id != self.runtime_id
+                    || !projects.insert(&project.project_id)
+            })
+        {
+            return Err(HostControlError::invalid(
+                "runtime project capabilities are invalid",
+            ));
+        }
         if let Some(host) = &self.fresh_host {
             fresh_bound(host, 64 * 1024)?;
             validate_fresh_templates(host.host_generation, &host.templates)?;
@@ -692,7 +721,7 @@ impl RuntimeControllerCapabilitySnapshot {
                 ));
             }
         }
-        if !fresh_version(&self.contract_version)
+        if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
             || self.installation_quota.max_environments as usize
                 > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
             || self.environments.len() > self.installation_quota.max_environments as usize
@@ -713,15 +742,6 @@ impl RuntimeControllerCapabilitySnapshot {
         for environment in &self.environments {
             environment.validate()?;
             if environment.runtime_id != self.runtime_id
-                || (environment.delete_supported
-                    && (self.contract_version != "3.0.0"
-                        || self.fresh_host.as_ref().is_none_or(|host| {
-                            !host.available
-                                || !host
-                                    .templates
-                                    .iter()
-                                    .any(|template| template.project_id == environment.project_id)
-                        })))
                 || previous_environment_id
                     .is_some_and(|previous| previous >= &environment.environment_id)
                 || !profile_ids.insert(&environment.profile_id)
@@ -852,7 +872,7 @@ impl RuntimeControllerRequest {
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::DeleteEnvironment => {
-                self.contract_version == "3.0.0"
+                matches!(self.contract_version.as_str(), "3.0.0" | "5.0.0")
                     && self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
@@ -996,7 +1016,7 @@ impl RuntimeControllerReceipt {
             }
             RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Deleted => {
                 let deleted = self.outcome == RuntimeControllerOutcome::Deleted;
-                self.contract_version == "3.0.0"
+                matches!(self.contract_version.as_str(), "3.0.0" | "5.0.0")
                     && no_error
                     && self.project_id.is_some()
                     && self.environment_generation.is_some()
@@ -1372,6 +1392,7 @@ mod tests {
                 max_running_environments: 2,
             },
             environments: vec![capability("environment-1", "profile-1")],
+            projects: Vec::new(),
             fresh_host: None,
         }
     }

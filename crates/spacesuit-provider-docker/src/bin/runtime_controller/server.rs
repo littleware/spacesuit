@@ -1,6 +1,7 @@
 //! Socket I/O never owns Controller state. One execution loop serializes all
 //! durable work, while connections read a bounded committed capability view.
 use std::{
+    collections::{BTreeMap, BTreeSet},
     io::{self, Read},
     os::unix::net::{UnixListener, UnixStream},
     sync::{
@@ -13,7 +14,8 @@ use std::{
 };
 
 use spacesuit_core::runtime_control::{
-    FreshClaimFence, FreshWaitLease, PreparedProjectInputCleanup, RuntimeBackendFailure,
+    FreshClaimFence, FreshWaitLease, PreparedProjectInputCleanup, ProjectCapability,
+    ProjectExecution, ProjectLaunchOperation, ProjectUnavailableReason, RuntimeBackendFailure,
     RuntimeControllerCapabilitySnapshot, RuntimeControllerError, RuntimeControllerErrorCode,
     RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerReceipt,
     RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
@@ -97,6 +99,8 @@ enum AdminReply {
 
 struct Published {
     capability: Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure>,
+    runtime_owned: BTreeSet<Id>,
+    project_checks: BTreeMap<Id, (ProjectCapability, Instant)>,
     // A snapshot must not extend connection authority or retain a true liveness
     // bit while Docker blocks the next publication.
     lease: Weak<FreshWaitLease>,
@@ -107,12 +111,26 @@ impl Published {
         match &self.capability {
             Ok(capability) => {
                 let mut capability = capability.clone();
+                capability.projects = capability
+                    .projects
+                    .into_iter()
+                    .map(|project| inspected_project_capability(project, &self.project_checks))
+                    .collect();
                 if self.lease.strong_count() == 0 {
                     if let Some(host) = &mut capability.fresh_host {
                         host.available = false;
                     }
                     for environment in &mut capability.environments {
-                        environment.delete_supported = false;
+                        if !self.runtime_owned.contains(&environment.environment_id) {
+                            environment.delete_supported = false;
+                        }
+                    }
+                    for project in &mut capability.projects {
+                        if project.execution == ProjectExecution::NativeStrong {
+                            project.launchable = false;
+                            project.reason = Some(ProjectUnavailableReason::HostDependent);
+                            project.operations.clear();
+                        }
                     }
                 }
                 RuntimeControllerControlResponse::Healthy {
@@ -121,6 +139,23 @@ impl Published {
             }
             Err(failure) => RuntimeControllerControlResponse::Failed { failure: *failure },
         }
+    }
+}
+
+fn inspected_project_capability(
+    project: ProjectCapability,
+    checks: &BTreeMap<Id, (ProjectCapability, Instant)>,
+) -> ProjectCapability {
+    match checks.get(&project.project_id) {
+        Some((checked, at))
+            if checked.runtime_id == project.runtime_id
+                && checked.definition_revision == project.definition_revision
+                && checked.execution == project.execution
+                && at.elapsed() < Duration::from_secs(60) =>
+        {
+            checked.clone()
+        }
+        _ => project,
     }
 }
 
@@ -147,10 +182,15 @@ struct Owner {
     lifecycle: Option<ActiveLifecycle>,
     retained_failed: Option<Id>,
     reported_recovery_failure: bool,
+    project_checks: BTreeMap<Id, (ProjectCapability, Instant)>,
 }
 
 enum ActiveLifecycle {
     Launch(ActiveLaunch),
+    InspectProject {
+        capability: ProjectCapability,
+        worker: thread::JoinHandle<Result<(), ProjectUnavailableReason>>,
+    },
     AttachClient {
         job: Box<DockerRetainedExecution>,
         reply: SyncSender<AdminReply>,
@@ -248,6 +288,79 @@ enum LaunchOutcome {
 }
 
 impl Owner {
+    fn start_project_inspection(&mut self) -> io::Result<()> {
+        let snapshot = self
+            .service
+            .capability_snapshot()
+            .map_err(|_| io::Error::other("project inventory is unavailable"))?;
+        self.project_checks.retain(|id, _| {
+            snapshot
+                .projects
+                .iter()
+                .any(|project| &project.project_id == id)
+        });
+        let Some(mut capability) = snapshot
+            .projects
+            .into_iter()
+            .filter(|project| {
+                project.execution == ProjectExecution::Runtime
+                    && self
+                        .project_checks
+                        .get(&project.project_id)
+                        .is_none_or(|(checked, at)| {
+                            checked.definition_revision != project.definition_revision
+                                || at.elapsed() >= Duration::from_secs(30)
+                        })
+            })
+            .min_by_key(|project| {
+                self.project_checks
+                    .get(&project.project_id)
+                    .map(|(_, at)| *at)
+            })
+        else {
+            return Ok(());
+        };
+        let definition = match self.service.project_definition_for_capability(&capability) {
+            Ok(definition) => definition,
+            Err(_) => {
+                capability.reason = Some(ProjectUnavailableReason::InputUnavailable);
+                self.project_checks
+                    .insert(capability.project_id.clone(), (capability, Instant::now()));
+                return self.publish();
+            }
+        };
+        // The persisted project identity owns this bounded input probe. Its
+        // stable ID lets the existing checker remove an interrupted probe after
+        // restart or publication replacement without retaining another journal.
+        let identity = spacesuit_core::configuration::Digest::of_json(&serde_json::json!([
+            capability.runtime_id,
+            capability.project_id
+        ]))
+        .map_err(|_| io::Error::other("project probe identity is invalid"))?;
+        let operation = Id::new(format!("project-check-{}", &identity.as_str()[7..31]))
+            .map_err(|_| io::Error::other("project probe identity is invalid"))?;
+        let target = self.service.runtime_target().clone();
+        let worker = thread::Builder::new()
+            .name("controller-lifecycle".into())
+            .spawn(move || {
+                let configuration = definition
+                    .configuration
+                    .clone()
+                    .into_document()
+                    .map_err(|_| ProjectUnavailableReason::InputUnavailable)?;
+                if spacesuit_core::runtime_control::runtime_inputs_require_native_owner(
+                    &configuration,
+                    &definition.live_bindings,
+                ) {
+                    return Err(ProjectUnavailableReason::HostDependent);
+                }
+                DockerFoundationProvider::new_for_mounted_engine(target)
+                    .check_runtime_project_inputs(&definition, &operation)
+            })?;
+        self.lifecycle = Some(ActiveLifecycle::InspectProject { capability, worker });
+        Ok(())
+    }
+
     fn start_native_absence(
         &mut self,
         request: Box<DockerControllerAdminRequest>,
@@ -467,6 +580,32 @@ impl Owner {
     /// The owner services bounded worker messages between client requests.
     /// Docker and payload I/O stay on one worker without a mutable store handle.
     fn advance_lifecycle(&mut self, now_ms: u64) -> io::Result<()> {
+        if let Some(ActiveLifecycle::InspectProject { worker, .. }) = &self.lifecycle {
+            if !worker.is_finished() {
+                return Ok(());
+            }
+            let Some(ActiveLifecycle::InspectProject {
+                mut capability,
+                worker,
+            }) = self.lifecycle.take()
+            else {
+                unreachable!()
+            };
+            match worker
+                .join()
+                .unwrap_or(Err(ProjectUnavailableReason::RuntimeUnavailable))
+            {
+                Ok(()) => {
+                    capability.launchable = true;
+                    capability.reason = None;
+                    capability.operations = vec![ProjectLaunchOperation::CreateRuntimeEnvironment];
+                }
+                Err(reason) => capability.reason = Some(reason),
+            }
+            self.project_checks
+                .insert(capability.project_id.clone(), (capability, Instant::now()));
+            return self.publish();
+        }
         if let Some(ActiveLifecycle::AttachClient { worker, .. }) = &self.lifecycle {
             if !worker.is_finished() {
                 return Ok(());
@@ -919,11 +1058,27 @@ impl Owner {
             .service
             .capability_snapshot()
             .map_err(|e| classify_error(&e));
+        let runtime_owned = capability
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .environments
+                    .iter()
+                    .filter(|environment| {
+                        self.service
+                            .runtime_owns_environment(&environment.environment_id)
+                    })
+                    .map(|environment| environment.environment_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         *self
             .published
             .write()
             .map_err(|_| io::Error::other("controller publication failed"))? = Published {
             capability,
+            runtime_owned,
+            project_checks: self.project_checks.clone(),
             lease: self.lease.clone(),
         };
         Ok(())
@@ -988,6 +1143,20 @@ impl Owner {
     }
 
     fn handle(&mut self, work: Work) -> io::Result<()> {
+        if let Work::Control(request, reply) = &work
+            && request.validate().is_err()
+        {
+            let _ = reply.send(RuntimeControllerControlResponse::Failed {
+                failure: RuntimeControllerControlFailure::Invalid,
+            });
+            return Ok(());
+        }
+        if let (Some(ActiveLifecycle::InspectProject { capability, .. }), Work::Admin(request, _)) =
+            (&self.lifecycle, &work)
+            && matches!(request.as_ref(), DockerControllerAdminRequest::UnregisterProject(request) if request.project_id == capability.project_id)
+        {
+            return work.unavailable();
+        }
         if work.needs_lifecycle()
             && let Some(ActiveLifecycle::InspectServices { deferred, .. }) = &mut self.lifecycle
         {
@@ -1066,6 +1235,21 @@ impl Owner {
                 let _ = reply.send(response);
             }
             Work::Admin(request, reply) => {
+                if let DockerControllerAdminRequest::ProjectStatus(request) = request.as_ref() {
+                    let response = match self.service.project_status(request) {
+                        Ok(mut status) => {
+                            status.capability = status.capability.map(|project| {
+                                inspected_project_capability(project, &self.project_checks)
+                            });
+                            DockerControllerAdminResponse::ProjectStatus(status)
+                        }
+                        Err(error) => DockerControllerAdminResponse::Failed {
+                            failure: classify_error(&error),
+                        },
+                    };
+                    let _ = reply.send(AdminReply::Complete(Box::new(response)));
+                    return Ok(());
+                }
                 if let DockerControllerAdminRequest::AttachRuntimeClient { request } =
                     request.as_ref()
                 {
@@ -1213,6 +1397,8 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     let service = open_service(configuration.runtime)?;
     let published = Arc::new(RwLock::new(Published {
         capability: Ok(service.capability_snapshot()?),
+        runtime_owned: BTreeSet::new(),
+        project_checks: BTreeMap::new(),
         lease: Weak::new(),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
@@ -1235,6 +1421,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         lifecycle: None,
         retained_failed: None,
         reported_recovery_failure: false,
+        project_checks: BTreeMap::new(),
     };
     let mut recovery_cursor = None;
     loop {
@@ -1268,6 +1455,9 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
                 // it before another background inspection, even without a new
                 // socket request to wake the owner between inspection ticks.
                 owner.advance_lifecycle(now_ms)?;
+                if owner.lifecycle.is_none() {
+                    owner.start_project_inspection()?;
+                }
                 if owner.lifecycle.is_none() {
                     owner.start_service_inspection(&mut recovery_cursor)?;
                 }

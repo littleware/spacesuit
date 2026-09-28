@@ -584,6 +584,23 @@ pub struct ProjectCapability {
     pub operations: Vec<ProjectLaunchOperation>,
 }
 
+impl ProjectCapability {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        let operation = match self.execution {
+            ProjectExecution::Runtime => ProjectLaunchOperation::CreateRuntimeEnvironment,
+            ProjectExecution::NativeStrong => ProjectLaunchOperation::CreateFreshEnvironment,
+        };
+        if !(1..=9_007_199_254_740_991).contains(&self.definition_revision)
+            || self.launchable == self.reason.is_some()
+            || (self.launchable && self.operations != [operation])
+            || (!self.launchable && !self.operations.is_empty())
+        {
+            return Err(invalid("project capability is inconsistent"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectStatus {
@@ -1213,6 +1230,44 @@ impl RuntimeController {
             .map(|definition| definition.revision)
     }
 
+    pub(super) fn project_capabilities(&self) -> Vec<ProjectCapability> {
+        self.state
+            .projects
+            .iter()
+            .map(|(id, project)| {
+                let native_available = project.execution == ProjectExecution::NativeStrong
+                    && !self.state.fresh_revoked
+                    && self.state.fresh_host.as_ref().is_some_and(|host| {
+                        self.fresh_wait_matches(&host.host_id, host.host_generation)
+                            && host
+                                .templates
+                                .iter()
+                                .any(|template| template.project_id == *id)
+                    });
+                ProjectCapability {
+                    kind: ProjectCapabilityKind::Capability,
+                    runtime_id: self.state.runtime_id.clone(),
+                    project_id: id.clone(),
+                    definition_revision: project.revision,
+                    execution: project.execution,
+                    launchable: native_available,
+                    reason: (!native_available).then_some(
+                        if project.execution == ProjectExecution::NativeStrong {
+                            ProjectUnavailableReason::HostDependent
+                        } else {
+                            ProjectUnavailableReason::RuntimeUnavailable
+                        },
+                    ),
+                    operations: if native_available {
+                        vec![ProjectLaunchOperation::CreateFreshEnvironment]
+                    } else {
+                        Vec::new()
+                    },
+                }
+            })
+            .collect()
+    }
+
     /// Safe registration metadata. Publication alone never proves execution
     /// readiness; the provider must establish that before advertising launch.
     /// No receipt is retained for this read-only operation.
@@ -1235,22 +1290,10 @@ impl RuntimeController {
             runtime_id: request.runtime_id.clone(),
             project_id: request.project_id.clone(),
             idempotency_key: request.idempotency_key.clone(),
-            capability: self.state.projects.get(&request.project_id).map(|project| {
-                ProjectCapability {
-                    kind: ProjectCapabilityKind::Capability,
-                    runtime_id: request.runtime_id.clone(),
-                    project_id: request.project_id.clone(),
-                    definition_revision: project.revision,
-                    execution: project.execution,
-                    launchable: false,
-                    reason: Some(if project.execution == ProjectExecution::NativeStrong {
-                        ProjectUnavailableReason::HostDependent
-                    } else {
-                        ProjectUnavailableReason::RuntimeUnavailable
-                    }),
-                    operations: Vec::new(),
-                }
-            }),
+            capability: self
+                .project_capabilities()
+                .into_iter()
+                .find(|project| project.project_id == request.project_id),
         })
     }
 

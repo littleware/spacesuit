@@ -49,6 +49,8 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
     .unwrap();
     let published = Arc::new(RwLock::new(Published {
         capability: Ok(service.capability_snapshot().unwrap()),
+        runtime_owned: BTreeSet::new(),
+        project_checks: BTreeMap::new(),
         lease: Weak::new(),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
@@ -65,6 +67,7 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
         lifecycle: None,
         retained_failed: None,
         reported_recovery_failure: false,
+        project_checks: BTreeMap::new(),
     };
     (owner, connections, requests)
 }
@@ -224,13 +227,62 @@ fn runtime_exchange(
     response
 }
 
+// TC-INT-HOST-CONTROL-001 I04/I11: truthful capability during slow inspection.
+#[test]
+fn project_capability_requires_current_input_evidence_without_blocking_health() {
+    let directory = Directory::new();
+    let (mut owner, connections, _) = fixture(&directory);
+    publish_runtime(&mut owner);
+    owner.publish().unwrap();
+    let project = health(&connections).projects.remove(0);
+    assert!(!project.launchable);
+    let (release, held) = mpsc::sync_channel(1);
+    owner.lifecycle = Some(ActiveLifecycle::InspectProject {
+        capability: project.clone(),
+        worker: thread::spawn(move || {
+            held.recv_timeout(Duration::from_secs(2)).unwrap();
+            Ok(())
+        }),
+    });
+    let started = Instant::now();
+    assert!(!health(&connections).projects[0].launchable);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    release.send(()).unwrap();
+    while owner.lifecycle.is_some() {
+        assert!(started.elapsed() < Duration::from_secs(2));
+        owner.advance_lifecycle(100).unwrap();
+        thread::yield_now();
+    }
+    let available = health(&connections);
+    available.validate().unwrap();
+    assert!(available.projects[0].launchable);
+    assert!(available.environments.is_empty());
+    assert!(available.fresh_host.is_none());
+
+    // A held lifecycle cannot prolong availability evidence in a published view.
+    connections
+        .published
+        .write()
+        .unwrap()
+        .project_checks
+        .get_mut(&project.project_id)
+        .unwrap()
+        .1 = Instant::now() - Duration::from_secs(61);
+    assert!(!health(&connections).projects[0].launchable);
+    publish_runtime_revision(&mut owner, 2);
+    owner.publish().unwrap();
+    let replacement = health(&connections);
+    assert_eq!(replacement.projects[0].definition_revision, 2);
+    assert!(!replacement.projects[0].launchable);
+}
+
 #[test]
 fn explicit_observation_rejects_invalid_authority_without_starting_work() {
     let directory = Directory::new();
     let (mut owner, connections, requests) = fixture(&directory);
     for case in 0..4 {
         let request = RuntimeControllerRequest {
-            contract_version: if case == 0 { "99.0.0" } else { "3.0.0" }.into(),
+            contract_version: if case == 0 { "99.0.0" } else { "5.0.0" }.into(),
             operation: RuntimeControllerOperation::ObserveEnvironment,
             runtime_id: id(if case == 2 {
                 "another-runtime"

@@ -35,7 +35,8 @@ use spacesuit_core::configuration::Digest;
 use spacesuit_core::host_control::Id as HostControlId;
 #[cfg(unix)]
 use spacesuit_core::runtime_control::{
-    CreateFreshOperation, CreateFreshRequest, FreshTemplateCapability,
+    CreateFreshOperation, CreateFreshRequest, CreateRuntimeOperation, CreateRuntimeRequest,
+    FreshTemplateCapability, ProjectCapability, ProjectExecution, ProjectUnavailableReason,
     RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerCapabilitySnapshot,
     RuntimeControllerEnvironmentCapability, RuntimeControllerErrorCode, RuntimeControllerOutcome,
     RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
@@ -4827,6 +4828,7 @@ impl HubLiveSlack {
                         )
                     })?,
                     &selection.source,
+                    &runtime.ssh_credentials,
                 )?;
                 let environment_id = match &target {
                     HubCreationTarget::Reuse { environment_id, .. } => Some(environment_id.clone()),
@@ -4879,7 +4881,10 @@ impl HubLiveSlack {
                 }
             };
             let mut next = runtime.state.clone();
-            if let Err(error) = next.admit_creation(job) {
+            if let Err(error) = next.admit_creation(job.clone()) {
+                if let HubCreationTarget::Runtime { credential_ref, .. } = &job.target {
+                    runtime.ssh_credentials.remove_identity(credential_ref)?;
+                }
                 return self
                     .router
                     .shared
@@ -5288,6 +5293,15 @@ impl HubLiveSlack {
                 }
             }
         }
+        if job.progress == HubCreationProgress::Connecting
+            && let Err(error) = runtime.enroll_runtime_creation(&job)
+        {
+            self.lifecycle_retry_after.insert(
+                job.job_id.clone(),
+                Instant::now() + live_retry_delay(&error),
+            );
+            return self.present_creation(runtime, &job, observed_at, false);
+        }
         if matches!(
             job.progress,
             HubCreationProgress::Connecting | HubCreationProgress::Ready
@@ -5510,11 +5524,18 @@ impl HubLiveSlack {
         }
         let connection_unavailable = (job.progress == HubCreationProgress::Ready && !ready)
             || (job.progress == HubCreationProgress::Connecting
-                && (job.environment_id.as_ref().is_some_and(|id| {
-                    runtime.state.environment(id).is_some() && !runtime.state.environment_ready(id)
-                }) || job.provider_attachment_id.as_ref().is_some_and(|id| {
-                    !self.services.contains_key(id) && self.retry_after.contains_key(id)
-                })));
+                && ((matches!(job.target, HubCreationTarget::Runtime { .. })
+                    && job
+                        .environment_id
+                        .as_ref()
+                        .is_some_and(|id| runtime.state.environment(id).is_none()))
+                    || job.environment_id.as_ref().is_some_and(|id| {
+                        runtime.state.environment(id).is_some()
+                            && !runtime.state.environment_ready(id)
+                    })
+                    || job.provider_attachment_id.as_ref().is_some_and(|id| {
+                        !self.services.contains_key(id) && self.retry_after.contains_key(id)
+                    })));
         let revision = if connection_unavailable {
             Digest::of_json(
                 &json!({"progress":job.presentation_revision()?, "session":"unavailable"}),
@@ -5567,6 +5588,7 @@ impl HubLiveSlack {
                 next.record_creation_presentation(&job.job_id, revision)?;
                 if job.progress == HubCreationProgress::Cancelled
                     && job.provider_attachment_id.is_none()
+                    && !job.can_retry()
                 {
                     next.settle_creation(&job.job_id)?;
                 }
@@ -7933,6 +7955,7 @@ fn creation_project_claims(
 #[derive(Clone, Serialize)]
 enum SelectedCreationTarget {
     Reuse(HubEnvironmentRoute),
+    Runtime(ProjectCapability),
     Fresh {
         runtime_id: HostControlId,
         host_id: HostControlId,
@@ -7964,12 +7987,31 @@ impl SelectedCreationTarget {
         &self,
         key: HostControlId,
         source: &ProviderCreationSource,
+        credentials: &HubSshCredentialStore,
     ) -> Result<HubCreationTarget, RadioError> {
         Ok(match self {
             Self::Reuse(environment) => HubCreationTarget::Reuse {
                 environment_id: environment.environment_id.clone(),
                 route_revision: HubState::creation_route_revision(environment)?,
             },
+            Self::Runtime(project) => {
+                let source_ref = creation_source_ref(source)?;
+                let credential_ref = RadioId::new(format!("creation-{}", key.as_str()))?;
+                let session_public_key = credentials.ensure_identity(&credential_ref)?;
+                HubCreationTarget::Runtime {
+                    request: Box::new(CreateRuntimeRequest {
+                        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                        operation: CreateRuntimeOperation::Create,
+                        runtime_id: project.runtime_id.clone(),
+                        project_id: project.project_id.clone(),
+                        definition_revision: project.definition_revision,
+                        idempotency_key: key,
+                        source_ref,
+                        session_public_key,
+                    }),
+                    credential_ref,
+                }
+            }
             Self::Fresh {
                 runtime_id,
                 host_id,
@@ -8080,28 +8122,36 @@ fn creation_targets(
             .cloned()
             .map(SelectedCreationTarget::Reuse)
             .collect(),
-        ProviderCreationMode::Fresh => capability
-            .and_then(|capability| {
-                capability
-                    .fresh_host
-                    .as_ref()
-                    .filter(|host| host.available)
-                    .map(|host| (capability, host))
-            })
-            .map(|(capability, host)| {
-                host.templates
-                    .iter()
-                    .filter(|template| template.project_id.as_str() == project.project_id.as_str())
-                    .cloned()
-                    .map(|template| SelectedCreationTarget::Fresh {
-                        runtime_id: capability.runtime_id.clone(),
-                        host_id: host.host_id.clone(),
-                        host_generation: host.host_generation,
-                        template,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        ProviderCreationMode::Fresh => {
+            let Some(capability) = capability else {
+                return Vec::new();
+            };
+            let Some(published) = capability.projects.iter().find(|published| {
+                published.project_id.as_str() == project.project_id.as_str() && published.launchable
+            }) else {
+                return Vec::new();
+            };
+            if published.execution == ProjectExecution::Runtime {
+                return vec![SelectedCreationTarget::Runtime(published.clone())];
+            }
+            capability
+                .fresh_host
+                .as_ref()
+                .filter(|host| host.available)
+                .map(|host| {
+                    host.templates
+                        .iter()
+                        .filter(|template| template.project_id == published.project_id)
+                        .map(|template| SelectedCreationTarget::Fresh {
+                            runtime_id: capability.runtime_id.clone(),
+                            host_id: host.host_id.clone(),
+                            host_generation: host.host_generation,
+                            template: template.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
     }
 }
 
@@ -8282,6 +8332,10 @@ fn creation_projection(
     for (index, target) in targets.iter().enumerate().skip(start).take(8) {
         let selected = selected_target_index == Some(index);
         let (label, description) = match target {
+            SelectedCreationTarget::Runtime(_) => (
+                "New environment".to_owned(),
+                Some("Independent workspace and Codex history".to_owned()),
+            ),
             SelectedCreationTarget::Reuse(environment) => (
                 environment
                     .environment_id
@@ -8329,7 +8383,39 @@ fn creation_projection(
     if targets.is_empty() {
         projection.notice = Some(match selection.mode {
             ProviderCreationMode::Fresh => {
-                "Fresh is unavailable. Check the host's Fresh registration and worker, then refresh this form. You can also explicitly choose Reuse."
+                match capability
+                    .and_then(|capability| {
+                        capability.projects.iter().find(|published| {
+                            published.project_id.as_str() == project.project_id.as_str()
+                        })
+                    })
+                    .and_then(|published| published.reason)
+                {
+                    Some(ProjectUnavailableReason::InputUnavailable) => {
+                        "Project files are unavailable to the runtime. Restore them or register the project again."
+                    }
+                    Some(
+                        ProjectUnavailableReason::CredentialUnavailable
+                        | ProjectUnavailableReason::AuthenticationRequired,
+                    ) => {
+                        "Project credentials are unavailable. Restore the selected credentials, then refresh."
+                    }
+                    Some(ProjectUnavailableReason::ImageUnavailable) => {
+                        "The prepared project image is unavailable to the runtime. Restore it or register the project again."
+                    }
+                    Some(ProjectUnavailableReason::HostDependent) => {
+                        "This setup needs its native host. Start that host's launch support, then refresh."
+                    }
+                    Some(ProjectUnavailableReason::QuotaExceeded) => {
+                        "The runtime has no available environment capacity."
+                    }
+                    Some(ProjectUnavailableReason::MigrationRequired) => {
+                        "This project needs migration before the runtime can launch it."
+                    }
+                    Some(ProjectUnavailableReason::RuntimeUnavailable) | None => {
+                        "Fresh is unavailable. Check the runtime and project registration, then refresh."
+                    }
+                }
             }
             ProviderCreationMode::Reuse => "This project has no ready environment to reuse.",
         });
@@ -10375,6 +10461,103 @@ struct HubRuntime {
 
 #[cfg(unix)]
 impl HubRuntime {
+    fn enroll_runtime_creation(&mut self, job: &HubCreationJob) -> Result<(), RadioError> {
+        let HubCreationTarget::Runtime {
+            request,
+            credential_ref,
+        } = &job.target
+        else {
+            return Ok(());
+        };
+        let Some(RuntimeControllerRemoteReceipt::Launch(receipt)) = job.receipt.as_deref() else {
+            return Ok(());
+        };
+        if receipt.stage != spacesuit_core::runtime_control::RuntimeLaunchStage::Completed
+            || receipt.cancellation_requested
+        {
+            return Ok(());
+        }
+        if self.state.creation_job(&job.job_id) != Some(job)
+            || !self.state.creation_authority_current(job)
+        {
+            return Err(radio_error(
+                RadioErrorCode::Authority,
+                false,
+                "creation authority changed",
+            ));
+        }
+        let endpoint = receipt.session_endpoint.as_ref().ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "creation session is missing",
+            )
+        })?;
+        let session = crate::HubEnvironmentSessionRoute {
+            host: RadioId::new(endpoint.container_id.as_str())?,
+            port: endpoint.port,
+            user: RadioId::new(&endpoint.user)?,
+            credential_ref: credential_ref.clone(),
+        };
+        let environment_id = RadioId::new(receipt.environment_id.as_str())?;
+        if let Some(existing) = self.state.environment(&environment_id) {
+            if existing.project_id != job.project_id || existing.session != session {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "creation session conflicts with its registered environment",
+                ));
+            }
+            // Later service recovery owns current process facts. Replaying a
+            // creation receipt must not roll them back or mark stopped work ready.
+            return Ok(());
+        }
+        if self
+            .ssh_credentials
+            .recover_identity(credential_ref)?
+            .as_deref()
+            != Some(request.session_public_key.as_str())
+        {
+            return Err(radio_error(
+                RadioErrorCode::KeyMissing,
+                false,
+                "creation session credential is unavailable",
+            ));
+        }
+        self.ssh_credentials.install_known_host(
+            credential_ref,
+            &session.host,
+            session.port,
+            &endpoint.host_public_key,
+        )?;
+        self.ssh_credentials.ensure_complete(credential_ref)?;
+        let route = HubEnvironmentRoute {
+            project_id: job.project_id.clone(),
+            environment_id,
+            route_generation: 1,
+            environment_generation: endpoint.environment_generation,
+            app_server_instance_id: RadioId::new(endpoint.app_server_instance_id.as_str())?,
+            app_server_process_generation: endpoint.app_server_process_generation,
+            plan_fingerprint: endpoint.plan_fingerprint.clone(),
+            driver_compatibility: crate::accepted_driver_compatibility(
+                &endpoint.codex_release,
+                &endpoint.codex_runtime_digest,
+                match endpoint.architecture {
+                    spacesuit_core::operations::TargetArchitecture::Amd64 => {
+                        crate::DriverArchitecture::LinuxAmd64
+                    }
+                    spacesuit_core::operations::TargetArchitecture::Arm64 => {
+                        crate::DriverArchitecture::LinuxArm64
+                    }
+                },
+            )?,
+            session,
+        };
+        let mut next = self.state.clone();
+        next.bind_environment(None, route)?;
+        self.commit(next)
+    }
+
     fn register_setup_connection(
         &mut self,
         setup: &HubProjectSetup,
@@ -13540,6 +13723,7 @@ mod tests {
         running: bool,
     ) -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
+            projects: Vec::new(),
             fresh_host: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: spacesuit_core::host_control::Id::new(profile.runtime_id.as_str()).unwrap(),
@@ -19589,6 +19773,173 @@ mod tests {
         assert_eq!(reconciled.thread_generation(), 3);
         assert_eq!(reconciled.thread_lifecycle(), ThreadLifecycle::Deleted);
         fs::remove_dir_all(root("slack-routing")).unwrap();
+    }
+
+    // TC-INT-HOST-CONTROL-001 I09: restart between completion and enrollment.
+    #[test]
+    fn runtime_creation_from_zero_environments_enrolls_the_retained_key_after_restart() {
+        use spacesuit_core::runtime_control::{
+            RuntimeLaunchDisposition, RuntimeLaunchOperation, RuntimeLaunchReceipt,
+            RuntimeLaunchStage, RuntimeSessionEndpoint, RuntimeSessionKind,
+        };
+        let test_name = "runtime-creation-enrollment";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let registration = provider();
+        let project = project();
+        let mut state = runtime.state.clone();
+        state.local_enable();
+        state.register_provider(registration.clone()).unwrap();
+        state.register_project(project.clone()).unwrap();
+        runtime.commit(state).unwrap();
+        let capability: RuntimeControllerCapabilitySnapshot = serde_json::from_value(json!({
+            "contractVersion":"5.0.0", "runtimeId":"runtime-1",
+            "installationQuota":{"maxEnvironments":4,"maxRunningEnvironments":4},
+            "environments":[], "freshHost":null,
+            "projects":[{
+                "kind":"project-launch-capability", "runtimeId":"runtime-1",
+                "projectId":project.project_id, "definitionRevision":2, "execution":"runtime",
+                "launchable":true, "reason":null, "operations":["create-runtime-environment"]
+            }]
+        }))
+        .unwrap();
+        capability.validate().unwrap();
+        let targets = creation_targets(
+            &runtime.state,
+            &project,
+            ProviderCreationMode::Fresh,
+            Some(&capability),
+        );
+        assert_eq!(targets.len(), 1);
+        let key = HostControlId::new("creation-1").unwrap();
+        let target = targets[0]
+            .admit(
+                key.clone(),
+                &ProviderCreationSource::Configured,
+                &runtime.ssh_credentials,
+            )
+            .unwrap();
+        let HubCreationTarget::Runtime {
+            request,
+            credential_ref,
+        } = &target
+        else {
+            unreachable!()
+        };
+        assert_eq!(request.definition_revision, 2);
+        let request = (**request).clone();
+        let credential_ref = credential_ref.clone();
+        let job: HubCreationJob = serde_json::from_value(json!({
+            "jobId":key, "contentDigest":Digest::of_text("selection"),
+            "providerRegistrationId":registration.provider_registration_id, "provider":registration.identity(),
+            "principalId":registration.owner_user_id, "projectId":project.project_id,
+            "projectChannelRegistrationId":project.project_channel_registration_id,
+            "conversationId":project.conversation_id, "admittedAt":current_radio_timestamp().unwrap(),
+            "target":target, "progress":"admitted"
+        })).unwrap();
+        let host_key = runtime
+            .ssh_credentials
+            .ensure_identity(&RadioId::new("test-host").unwrap())
+            .unwrap();
+        let endpoint = RuntimeSessionEndpoint {
+            kind: RuntimeSessionKind::DockerPrivateSession,
+            container_id: HostControlId::new("owned-container").unwrap(),
+            network_id: HostControlId::new("owned-network").unwrap(),
+            port: 22,
+            host_public_key: host_key,
+            user: "developer".into(),
+            environment_generation: 1,
+            app_server_instance_id: HostControlId::new("app-server-1").unwrap(),
+            app_server_process_generation: 3,
+            plan_fingerprint: Digest::of_text("plan"),
+            codex_release: "0.116.0".into(),
+            codex_runtime_digest: Digest::of_text("codex"),
+            architecture: spacesuit_core::operations::TargetArchitecture::Arm64,
+        };
+        let receipt = RuntimeLaunchReceipt {
+            contract_version: "5.0.0".into(),
+            operation: RuntimeLaunchOperation::CreateRuntimeEnvironment,
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
+            idempotency_key: key,
+            operation_id: HostControlId::new("operation-1").unwrap(),
+            environment_id: HostControlId::new("environment-1").unwrap(),
+            definition_revision: 2,
+            stage: RuntimeLaunchStage::Completed,
+            attempt: 1,
+            cancellation_requested: false,
+            disposition: RuntimeLaunchDisposition::Retained,
+            retryable: false,
+            reason: None,
+            session_endpoint: Some(endpoint.clone()),
+        };
+        let mut state = runtime.state.clone();
+        state.admit_creation(job.clone()).unwrap();
+        state
+            .record_creation_root(&job.job_id, RadioId::new("1700000000.000001").unwrap())
+            .unwrap();
+        state.mark_creation_dispatched(&job.job_id).unwrap();
+        state
+            .record_creation_result(
+                &job.job_id,
+                &RuntimeControllerRemoteRequest::CreateRuntime(request.clone()),
+                RuntimeControllerRemoteReceipt::Launch(receipt),
+            )
+            .unwrap();
+        runtime.commit(state).unwrap();
+        // Interruption after key pinning, before route commit, keeps the same authority.
+        runtime
+            .ssh_credentials
+            .install_known_host(
+                &credential_ref,
+                &RadioId::new(endpoint.container_id.as_str()).unwrap(),
+                endpoint.port,
+                &endpoint.host_public_key,
+            )
+            .unwrap();
+        drop(runtime);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let job = runtime.state.creation_job(&job.job_id).unwrap().clone();
+        runtime.enroll_runtime_creation(&job).unwrap();
+        assert!(runtime.state.creation_target_ready(&job));
+        assert_eq!(runtime.state.thread_count(), 0);
+        assert_eq!(runtime.state.attachment_count(), 0);
+        assert_eq!(
+            runtime
+                .ssh_credentials
+                .recover_identity(&credential_ref)
+                .unwrap()
+                .unwrap(),
+            request.session_public_key
+        );
+        let committed = runtime.state.clone();
+        runtime.enroll_runtime_creation(&job).unwrap();
+        assert_eq!(runtime.state, committed);
+        let route = runtime
+            .state
+            .environment(job.environment_id.as_ref().unwrap())
+            .unwrap();
+        assert_eq!(route.app_server_process_generation, 3);
+        assert_eq!(route.plan_fingerprint, endpoint.plan_fingerprint);
+        assert_eq!(
+            route.driver_compatibility.runtime_digest,
+            endpoint.codex_runtime_digest
+        );
+        let mut unavailable = capability.clone();
+        unavailable.projects[0].launchable = false;
+        unavailable.projects[0].operations.clear();
+        unavailable.projects[0].reason = Some(ProjectUnavailableReason::ImageUnavailable);
+        assert!(
+            creation_targets(
+                &runtime.state,
+                &project,
+                ProviderCreationMode::Fresh,
+                Some(&unavailable)
+            )
+            .is_empty()
+        );
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     #[test]

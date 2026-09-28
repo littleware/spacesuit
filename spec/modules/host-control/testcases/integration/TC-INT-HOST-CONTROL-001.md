@@ -12,6 +12,8 @@ updated: '2026-09-26'
 verifies: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
+  - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::project_capability_requires_current_input_evidence_without_blocking_health
+  - crates/spacesuit-radio/src/hub.rs::tests::runtime_creation_from_zero_environments_enrolls_the_retained_key_after_restart
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_preserves_live_and_copied_auth_files
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_interrupted_clone_recovers_only_unpublished_staging
   - crates/spacesuit-provider-docker/src/provider.rs::tests::unpublished_acquisition_recovery_requires_exact_staging_ownership

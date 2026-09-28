@@ -1863,7 +1863,15 @@
         "containerId",
         "networkId",
         "port",
-        "hostPublicKey"
+        "hostPublicKey",
+        "user",
+        "environmentGeneration",
+        "appServerInstanceId",
+        "appServerProcessGeneration",
+        "planFingerprint",
+        "codexRelease",
+        "codexRuntimeDigest",
+        "architecture"
       ],
       "properties": {
         "kind": {
@@ -1885,6 +1893,36 @@
           "minLength": 40,
           "maxLength": 256,
           "pattern": "^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$"
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "environmentGeneration": {
+          "$ref": "#/$defs/revision"
+        },
+        "appServerInstanceId": {
+          "$ref": "#/$defs/id"
+        },
+        "appServerProcessGeneration": {
+          "$ref": "#/$defs/revision"
+        },
+        "planFingerprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "codexRelease": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "codexRuntimeDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "architecture": {
+          "enum": ["amd64", "arm64"]
         }
       }
     },

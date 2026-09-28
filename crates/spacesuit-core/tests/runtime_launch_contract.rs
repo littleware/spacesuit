@@ -167,6 +167,14 @@ fn launch_checkpoint(stage: RuntimeLaunchStage) -> RuntimeLaunchCheckpoint {
             network_id: id("owned-network"),
             port: 22,
             host_public_key: runtime_create("host-key", 90).session_public_key,
+            user: "developer".into(),
+            environment_generation: 1,
+            app_server_instance_id: id("app-server"),
+            app_server_process_generation: 1,
+            plan_fingerprint: Digest::of_text("plan"),
+            codex_release: "0.116.0".into(),
+            codex_runtime_digest: Digest::of_text("codex"),
+            architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
         }),
     }
 }
@@ -204,6 +212,35 @@ fn c09_runtime_wire_binds_requests_receipts_and_rejects_private_fields() {
     );
     controller.commit_project_publication(&commit).unwrap();
     let create = runtime_create("create", 1);
+    let capability = controller.capability_snapshot().unwrap();
+    capability.validate().unwrap();
+    assert_eq!(capability.projects.len(), 1);
+    assert!(!capability.projects[0].launchable);
+    assert!(
+        validator.is_valid(
+            &serde_json::to_value(RuntimeControllerControlResponse::Healthy {
+                capability: Box::new(capability.clone())
+            })
+            .unwrap()
+        )
+    );
+    for field in [
+        "runtimeId",
+        "definitionRevision",
+        "launchable",
+        "operations",
+    ] {
+        let mut value = serde_json::to_value(&capability).unwrap();
+        value["projects"][0][field] = match field {
+            "runtimeId" => json!("another-runtime"),
+            "definitionRevision" => json!(0),
+            "launchable" => json!(true),
+            _ => json!(["create-runtime-environment"]),
+        };
+        let changed: spacesuit_core::runtime_control::RuntimeControllerCapabilitySnapshot =
+            serde_json::from_value(value).unwrap();
+        assert!(changed.validate().is_err(), "{field}");
+    }
     let admitted = controller
         .admit_runtime_launch(create.clone(), 100)
         .unwrap();
@@ -223,6 +260,36 @@ fn c09_runtime_wire_binds_requests_receipts_and_rejects_private_fields() {
             observe.idempotency_key.clone(),
         )
         .unwrap();
+    let mut ready = admitted.clone();
+    ready.stage = RuntimeLaunchStage::Completed;
+    ready.disposition = spacesuit_core::runtime_control::RuntimeLaunchDisposition::Retained;
+    ready.session_endpoint = launch_checkpoint(RuntimeLaunchStage::Completed).session_endpoint;
+    ready.validate().unwrap();
+    let ready = json!({"kind":"runtime", "receipt":ready});
+    assert!(validator.is_valid(&ready));
+    for (field, value) in [
+        ("user", json!("bad user")),
+        ("environmentGeneration", json!(0)),
+        ("appServerInstanceId", json!("")),
+        ("appServerProcessGeneration", json!(0)),
+        ("codexRelease", json!("bad\nrelease")),
+        ("architecture", json!("unknown")),
+    ] {
+        let mut changed = ready.clone();
+        changed["receipt"]["sessionEndpoint"][field] = value;
+        assert!(!validator.is_valid(&changed), "{field}");
+        assert!(
+            serde_json::from_value::<RuntimeControllerControlResponse>(changed).map_or(
+                true,
+                |response| match response {
+                    RuntimeControllerControlResponse::Runtime { receipt } =>
+                        receipt.validate().is_err(),
+                    _ => true,
+                }
+            ),
+            "{field}"
+        );
+    }
     for (request, receipt) in [
         (
             RuntimeControllerRemoteRequest::CreateRuntime(create),
@@ -1843,13 +1910,9 @@ fn verify_launch_checkpoint_recovery(has_session: bool, runtime_delete: bool) {
         )
         .unwrap();
     let mut crossed = launch_checkpoint(RuntimeLaunchStage::Completed);
-    crossed.session_endpoint = Some(RuntimeSessionEndpoint {
-        kind: RuntimeSessionKind::DockerPrivateSession,
-        container_id: id("foreign-container"),
-        network_id: id("owned-network"),
-        port: 22,
-        host_public_key: runtime_create("host-key", 90).session_public_key,
-    });
+    crossed.session_endpoint =
+        self::launch_checkpoint(RuntimeLaunchStage::Completed).session_endpoint;
+    crossed.session_endpoint.as_mut().unwrap().container_id = id("foreign-container");
     assert_eq!(
         controller.checkpoint_runtime_launch(&admitted.operation_id, 1, crossed, 2_000),
         Err(if has_session {

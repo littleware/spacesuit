@@ -3412,7 +3412,8 @@ impl HubState {
                         && environment.session.credential_ref == *credential_ref
                         && receipt.session_endpoint.as_ref().is_some_and(|endpoint|
                             endpoint.container_id.as_str() == environment.session.host.as_str()
-                                && endpoint.port == environment.session.port))
+                                && endpoint.port == environment.session.port
+                                && endpoint.user == environment.session.user.as_str()))
             }
         }
     }
@@ -5394,6 +5395,14 @@ mod tests {
             network_id: HostControlId::new("runtime-network").unwrap(),
             port: 22,
             host_public_key: request.session_public_key.clone(),
+            user: "developer".into(),
+            environment_generation: 1,
+            app_server_instance_id: HostControlId::new("app-server").unwrap(),
+            app_server_process_generation: 1,
+            plan_fingerprint: Digest::of_text("plan"),
+            codex_release: "0.116.0".into(),
+            codex_runtime_digest: Digest::of_text("codex"),
+            architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
         });
         state
             .record_creation_result(
@@ -5408,6 +5417,7 @@ mod tests {
         let mut route = environment("p1", "runtime-environment", 1);
         route.session.host = id("runtime-container");
         route.session.port = 22;
+        route.session.user = id("developer");
         route.session.credential_ref = credential_ref.clone();
         state.bind_environment(None, route).unwrap();
         assert!(state.creation_target_ready(&pending));
