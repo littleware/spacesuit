@@ -10,11 +10,12 @@ use spacesuit_core::{
     configuration::{Digest, canonical_json_bytes},
     host_control::Id as HostControlId,
     runtime_control::{
-        CancelFreshOperation, CancelFreshRequest, CreateFreshRequest, FreshCancelOutcome,
-        FreshOutcome, RetryFreshOperation, RetryFreshRequest,
+        CancelFreshOperation, CancelFreshRequest, CreateFreshRequest, CreateRuntimeRequest,
+        FreshCancelOutcome, FreshOutcome, RetryFreshOperation, RetryFreshRequest,
         RuntimeControllerEnvironmentCapability, RuntimeControllerOperation,
         RuntimeControllerOutcome, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
-        RuntimeControllerRemoteRequest, RuntimeControllerRequest,
+        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeLaunchOperation,
+        RuntimeLaunchStage, RuntimeOperationKind, RuntimeOperationRequest,
     },
 };
 
@@ -225,6 +226,11 @@ pub(crate) enum HubCreationTarget {
     Fresh {
         request: Box<CreateFreshRequest>,
     },
+    Runtime {
+        request: Box<CreateRuntimeRequest>,
+        #[serde(rename = "credentialRef")]
+        credential_ref: RadioId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -275,6 +281,8 @@ pub(crate) struct HubCreationJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_id: Option<RadioId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_operation_id: Option<HostControlId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_attachment_id: Option<RadioId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_key: Option<HostControlId>,
@@ -302,6 +310,33 @@ impl HubCreationJob {
     }
 
     pub(crate) fn controller_request(&self) -> Option<RuntimeControllerRemoteRequest> {
+        if let HubCreationTarget::Runtime { request, .. } = &self.target {
+            // A lost admission reply must first recover the original operation.
+            // Cancellation cannot invent an operation ID or another creation.
+            let action = self
+                .cancel_key
+                .as_ref()
+                .filter(|_| !self.cancel_confirmed)
+                .map(|key| (RuntimeOperationKind::CancelRuntimeEnvironment, key))
+                .or_else(|| {
+                    self.retry_key
+                        .as_ref()
+                        .map(|key| (RuntimeOperationKind::RetryRuntimeEnvironment, key))
+                });
+            return Some(match (action, &self.runtime_operation_id) {
+                (Some((operation, key)), Some(operation_id)) => {
+                    RuntimeControllerRemoteRequest::RuntimeOperation(RuntimeOperationRequest {
+                        contract_version: request.contract_version.clone(),
+                        operation,
+                        runtime_id: request.runtime_id.clone(),
+                        project_id: request.project_id.clone(),
+                        operation_id: operation_id.clone(),
+                        idempotency_key: key.clone(),
+                    })
+                }
+                _ => RuntimeControllerRemoteRequest::CreateRuntime((**request).clone()),
+            });
+        }
         let HubCreationTarget::Fresh { request } = &self.target else {
             return None;
         };
@@ -359,7 +394,7 @@ impl HubCreationJob {
             || (self.progress == HubCreationProgress::Ready
                 && self.provider_attachment_id.is_none())
             || (self.progress == HubCreationProgress::Queued
-                && (!matches!(self.target, HubCreationTarget::Fresh { .. })
+                && (matches!(self.target, HubCreationTarget::Reuse { .. })
                     || self.provider_thread_id.is_none()
                     || self.environment_id.is_some()
                     || self.provider_attachment_id.is_some()
@@ -373,15 +408,17 @@ impl HubCreationJob {
         match &self.target {
             HubCreationTarget::Reuse { environment_id, .. } => {
                 self.environment_id.as_ref() == Some(environment_id)
+                    && self.runtime_operation_id.is_none()
                     && self.retry_key.is_none()
                     && self.cancel_key.is_none()
                     && !self.cancel_confirmed
                     && self.receipt.is_none()
             }
             HubCreationTarget::Fresh { request } => {
-                if RuntimeControllerRemoteRequest::CreateFresh((**request).clone())
-                    .validate()
-                    .is_err()
+                if self.runtime_operation_id.is_some()
+                    || RuntimeControllerRemoteRequest::CreateFresh((**request).clone())
+                        .validate()
+                        .is_err()
                     || request.project_id.as_str() != self.project_id.as_str()
                     || (self.cancel_confirmed && self.cancel_key.is_none())
                 {
@@ -418,6 +455,46 @@ impl HubCreationJob {
                     .controller_request()
                     .is_some_and(|request| receipt.validate_for_request(&request).is_ok())
             }
+            HubCreationTarget::Runtime { request, .. } => {
+                if request.validate().is_err()
+                    || request.project_id.as_str() != self.project_id.as_str()
+                    || (self.cancel_confirmed && self.cancel_key.is_none())
+                    || self.runtime_operation_id.is_some() != self.environment_id.is_some()
+                {
+                    return false;
+                }
+                let Some(receipt) = self.receipt.as_deref() else {
+                    return self.retry_key.is_none() || self.runtime_operation_id.is_some();
+                };
+                let RuntimeControllerRemoteReceipt::Launch(launch) = receipt else {
+                    return false;
+                };
+                if self.runtime_operation_id.as_ref() != Some(&launch.operation_id)
+                    || self
+                        .environment_id
+                        .as_ref()
+                        .is_none_or(|id| id.as_str() != launch.environment_id.as_str())
+                {
+                    return false;
+                }
+                let mut original = self.clone();
+                match launch.operation {
+                    RuntimeLaunchOperation::CreateRuntimeEnvironment => {
+                        original.retry_key = None;
+                        original.cancel_confirmed = true;
+                    }
+                    RuntimeLaunchOperation::RetryRuntimeEnvironment => {
+                        original.cancel_confirmed = true
+                    }
+                    RuntimeLaunchOperation::CancelRuntimeEnvironment => {
+                        original.cancel_confirmed = false
+                    }
+                    RuntimeLaunchOperation::ObserveOperation => return false,
+                }
+                original
+                    .controller_request()
+                    .is_some_and(|request| receipt.validate_for_request(&request).is_ok())
+            }
         }
     }
 
@@ -434,6 +511,17 @@ impl HubCreationJob {
     }
 
     pub(crate) fn can_retry(&self) -> bool {
+        if matches!(self.target, HubCreationTarget::Runtime { .. }) {
+            return (self.cancel_key.is_none() || self.progress == HubCreationProgress::Cancelled)
+                && matches!(
+                    self.progress,
+                    HubCreationProgress::Failed
+                        | HubCreationProgress::Uncertain
+                        | HubCreationProgress::Cancelled
+                )
+                && (self.client_failure.is_some()
+                    || matches!(self.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Launch(receipt)) if receipt.retryable));
+        }
         self.cancel_key.is_none()
             && matches!(self.target, HubCreationTarget::Fresh { .. })
             && matches!(
@@ -3311,6 +3399,21 @@ impl HubState {
                         .as_ref()
                         .is_some_and(|id| id.as_str() == environment.environment_id.as_str())
             }
+            HubCreationTarget::Runtime {
+                request,
+                credential_ref,
+            } => {
+                matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Launch(receipt))
+                    if receipt.stage == RuntimeLaunchStage::Completed
+                        && !receipt.cancellation_requested
+                        && receipt.runtime_id == request.runtime_id
+                        && receipt.project_id.as_str() == environment.project_id.as_str()
+                        && receipt.environment_id.as_str() == environment.environment_id.as_str()
+                        && environment.session.credential_ref == *credential_ref
+                        && receipt.session_endpoint.as_ref().is_some_and(|endpoint|
+                            endpoint.container_id.as_str() == environment.session.host.as_str()
+                                && endpoint.port == environment.session.port))
+            }
         }
     }
 
@@ -3356,6 +3459,7 @@ impl HubState {
             || job.retry_key.is_some()
             || job.cancel_key.is_some()
             || job.cancel_confirmed
+            || job.runtime_operation_id.is_some()
             || job.receipt.is_some()
             || job.presented_revision.is_some()
         {
@@ -3374,6 +3478,10 @@ impl HubState {
                     && RuntimeControllerRemoteRequest::CreateFresh((**request).clone())
                         .validate()
                         .is_ok() => {}
+            HubCreationTarget::Runtime { request, .. }
+                if job.environment_id.is_none()
+                    && request.project_id.as_str() == job.project_id.as_str()
+                    && request.validate().is_ok() => {}
             _ => {
                 return Err(error(
                     RadioErrorCode::Authority,
@@ -3428,7 +3536,9 @@ impl HubState {
         if job.progress == HubCreationProgress::Admitted {
             job.progress = match job.target {
                 HubCreationTarget::Reuse { .. } => HubCreationProgress::Connecting,
-                HubCreationTarget::Fresh { .. } => HubCreationProgress::Queued,
+                HubCreationTarget::Fresh { .. } | HubCreationTarget::Runtime { .. } => {
+                    HubCreationProgress::Queued
+                }
             };
         }
         Ok(())
@@ -3439,7 +3549,7 @@ impl HubState {
     pub(crate) fn mark_creation_dispatched(&mut self, job_id: &RadioId) -> Result<(), RadioError> {
         let job = self.creation_job_mut(job_id)?;
         if job.progress != HubCreationProgress::Queued
-            || !matches!(job.target, HubCreationTarget::Fresh { .. })
+            || matches!(job.target, HubCreationTarget::Reuse { .. })
             || !job.valid_record()
         {
             return Err(error(
@@ -3528,8 +3638,47 @@ impl HubState {
                     FreshCancelOutcome::Failed => HubCreationProgress::Failed,
                 };
             }
-            RuntimeControllerRemoteReceipt::Retained(_)
-            | RuntimeControllerRemoteReceipt::Launch(_) => {
+            RuntimeControllerRemoteReceipt::Launch(receipt) => {
+                if receipt.project_id.as_str() != job.project_id.as_str()
+                    || job
+                        .runtime_operation_id
+                        .as_ref()
+                        .is_some_and(|id| id != &receipt.operation_id)
+                    || job
+                        .environment_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() != receipt.environment_id.as_str())
+                {
+                    return Err(error(RadioErrorCode::Conflict, "creation identity changed"));
+                }
+                job.runtime_operation_id = Some(receipt.operation_id.clone());
+                job.environment_id =
+                    Some(RadioId::new(receipt.environment_id.as_str().to_owned())?);
+                let settled = matches!(
+                    receipt.stage,
+                    RuntimeLaunchStage::Completed
+                        | RuntimeLaunchStage::FailedNoEffect
+                        | RuntimeLaunchStage::FailedRetained
+                );
+                if receipt.operation == RuntimeLaunchOperation::CancelRuntimeEnvironment {
+                    job.cancel_confirmed = true;
+                }
+                job.progress =
+                    if (receipt.cancellation_requested || job.cancel_confirmed) && settled {
+                        HubCreationProgress::Cancelled
+                    } else if job.cancel_key.is_some() || receipt.cancellation_requested {
+                        HubCreationProgress::CancelPending
+                    } else {
+                        match receipt.stage {
+                            RuntimeLaunchStage::Completed => HubCreationProgress::Connecting,
+                            RuntimeLaunchStage::FailedNoEffect
+                            | RuntimeLaunchStage::FailedRetained => HubCreationProgress::Failed,
+                            RuntimeLaunchStage::Uncertain => HubCreationProgress::Uncertain,
+                            _ => HubCreationProgress::Preparing,
+                        }
+                    };
+            }
+            RuntimeControllerRemoteReceipt::Retained(_) => {
                 return Err(error(
                     RadioErrorCode::Conflict,
                     "creation received a result for another lifecycle",
@@ -3558,9 +3707,14 @@ impl HubState {
         // An unacknowledged transport result repeats the exact request. Only a
         // known admitted failed attempt can receive a new explicit retry key.
         if job.client_failure.is_none()
-            && matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.operation_id.is_some())
+            && (job.runtime_operation_id.is_some()
+                || matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.operation_id.is_some()))
         {
             job.retry_key = Some(key);
+        }
+        if matches!(job.target, HubCreationTarget::Runtime { .. }) {
+            job.cancel_key = None;
+            job.cancel_confirmed = false;
         }
         job.receipt = None;
         job.client_failure = None;
@@ -3893,6 +4047,7 @@ fn creation_jobs_collide(jobs: &VecDeque<HubCreationJob>) -> bool {
         !identities.insert(&job.job_id)
             || job.provider_thread_id.as_ref().is_some_and(|root| !roots.insert((&job.provider_registration_id, &job.conversation_id, root)))
             || matches!(&job.target, HubCreationTarget::Fresh { request } if !creations.insert((&request.runtime_id, &request.idempotency_key)))
+            || matches!(&job.target, HubCreationTarget::Runtime { request, .. } if !creations.insert((&request.runtime_id, &request.idempotency_key)))
     })
 }
 
@@ -5023,6 +5178,7 @@ mod tests {
             progress: HubCreationProgress::Admitted,
             provider_thread_id: None,
             environment_id: None,
+            runtime_operation_id: None,
             provider_attachment_id: None,
             retry_key: None,
             cancel_key: None,
@@ -5031,6 +5187,271 @@ mod tests {
             client_failure: None,
             presented_revision: None,
         }
+    }
+
+    fn runtime_creation(name: &str) -> HubCreationJob {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use spacesuit_core::runtime_control::CreateRuntimeOperation;
+        let mut key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+        key.extend([7; 32]);
+        let mut job = fresh_creation(name);
+        job.target = HubCreationTarget::Runtime {
+            request: Box::new(CreateRuntimeRequest {
+                contract_version: "5.0.0".to_owned(),
+                operation: CreateRuntimeOperation::Create,
+                runtime_id: HostControlId::new("local-runtime").unwrap(),
+                project_id: HostControlId::new("p1").unwrap(),
+                definition_revision: 1,
+                idempotency_key: HostControlId::new(name).unwrap(),
+                source_ref: None,
+                session_public_key: format!("ssh-ed25519 {}", STANDARD.encode(key)),
+            }),
+            credential_ref: id(format!("session-{name}")),
+        };
+        job
+    }
+
+    fn runtime_result(
+        request: &RuntimeControllerRemoteRequest,
+        stage: RuntimeLaunchStage,
+    ) -> spacesuit_core::runtime_control::RuntimeLaunchReceipt {
+        use spacesuit_core::runtime_control::{
+            RuntimeLaunchDisposition, RuntimeLaunchReason, RuntimeLaunchReceipt,
+        };
+        let (operation, attempt) = match request {
+            RuntimeControllerRemoteRequest::CreateRuntime(_) => {
+                (RuntimeLaunchOperation::CreateRuntimeEnvironment, 1)
+            }
+            RuntimeControllerRemoteRequest::RuntimeOperation(request) => match request.operation {
+                RuntimeOperationKind::RetryRuntimeEnvironment => {
+                    (RuntimeLaunchOperation::RetryRuntimeEnvironment, 2)
+                }
+                RuntimeOperationKind::CancelRuntimeEnvironment => {
+                    (RuntimeLaunchOperation::CancelRuntimeEnvironment, 1)
+                }
+                RuntimeOperationKind::ObserveOperation => {
+                    (RuntimeLaunchOperation::ObserveOperation, 1)
+                }
+            },
+            _ => panic!("runtime creation request expected"),
+        };
+        let failed = matches!(
+            stage,
+            RuntimeLaunchStage::FailedNoEffect
+                | RuntimeLaunchStage::FailedRetained
+                | RuntimeLaunchStage::Uncertain
+        );
+        RuntimeLaunchReceipt {
+            contract_version: "5.0.0".to_owned(),
+            operation,
+            runtime_id: request.runtime_id().clone(),
+            project_id: HostControlId::new("p1").unwrap(),
+            idempotency_key: request.idempotency_key().clone(),
+            operation_id: HostControlId::new("runtime-operation").unwrap(),
+            environment_id: HostControlId::new("runtime-environment").unwrap(),
+            definition_revision: 1,
+            stage,
+            attempt,
+            cancellation_requested: operation == RuntimeLaunchOperation::CancelRuntimeEnvironment,
+            disposition: match stage {
+                RuntimeLaunchStage::Admitted | RuntimeLaunchStage::InputsReady => {
+                    RuntimeLaunchDisposition::Reserved
+                }
+                RuntimeLaunchStage::FailedNoEffect => RuntimeLaunchDisposition::Absent,
+                RuntimeLaunchStage::Uncertain => RuntimeLaunchDisposition::Uncertain,
+                _ => RuntimeLaunchDisposition::Retained,
+            },
+            retryable: failed,
+            reason: failed.then_some(RuntimeLaunchReason::RuntimeUnavailable),
+            session_endpoint: None,
+        }
+    }
+
+    // TC-INT-HOST-CONTROL-001/I09: interruption preserves the original creation,
+    // key and environment across lost replies, cancellation and explicit retry.
+    #[test]
+    fn runtime_creation_recovers_identity_before_cancellation_and_retry() {
+        let mut state = creation_state();
+        let job = runtime_creation("runtime-recovery");
+        let create = job.controller_request().unwrap();
+        state.admit_creation(job.clone()).unwrap();
+        state
+            .record_creation_root(&job.job_id, id("root-1"))
+            .unwrap();
+        state.mark_creation_dispatched(&job.job_id).unwrap();
+        state
+            .record_creation_client_failure(
+                &job.job_id,
+                RuntimeControllerClientErrorCode::OutcomeUnknown,
+            )
+            .unwrap();
+        state
+            .request_creation_cancel(&job.job_id, HostControlId::new("cancel-1").unwrap())
+            .unwrap();
+        state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        assert_eq!(
+            state
+                .creation_job(&job.job_id)
+                .unwrap()
+                .controller_request(),
+            Some(create.clone())
+        );
+        let admitted = runtime_result(&create, RuntimeLaunchStage::Admitted);
+        state
+            .record_creation_result(
+                &job.job_id,
+                &create,
+                RuntimeControllerRemoteReceipt::Launch(admitted.clone()),
+            )
+            .unwrap();
+        state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        let cancel = state
+            .creation_job(&job.job_id)
+            .unwrap()
+            .controller_request()
+            .unwrap();
+        assert!(
+            matches!(&cancel, RuntimeControllerRemoteRequest::RuntimeOperation(request)
+            if request.operation == RuntimeOperationKind::CancelRuntimeEnvironment && request.operation_id == admitted.operation_id)
+        );
+        let cancelled = runtime_result(&cancel, RuntimeLaunchStage::FailedNoEffect);
+        state
+            .record_creation_result(
+                &job.job_id,
+                &cancel,
+                RuntimeControllerRemoteReceipt::Launch(cancelled),
+            )
+            .unwrap();
+        assert_eq!(
+            state.creation_job(&job.job_id).unwrap().progress,
+            HubCreationProgress::Cancelled
+        );
+        state
+            .request_creation_retry(&job.job_id, HostControlId::new("retry-1").unwrap())
+            .unwrap();
+        state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        let retained = state.creation_job(&job.job_id).unwrap();
+        assert_eq!(retained.target, job.target);
+        assert_eq!(retained.provider_thread_id, Some(id("root-1")));
+        assert_eq!(
+            retained.environment_id.as_ref().unwrap().as_str(),
+            admitted.environment_id.as_str()
+        );
+        let retry = retained.controller_request().unwrap();
+        assert!(
+            matches!(&retry, RuntimeControllerRemoteRequest::RuntimeOperation(request)
+            if request.operation == RuntimeOperationKind::RetryRuntimeEnvironment && request.operation_id == admitted.operation_id)
+        );
+        let before = state.bytes().unwrap();
+        let mut crossed = runtime_result(&retry, RuntimeLaunchStage::InputsReady);
+        crossed.environment_id = HostControlId::new("other-environment").unwrap();
+        assert!(
+            state
+                .record_creation_result(
+                    &job.job_id,
+                    &retry,
+                    RuntimeControllerRemoteReceipt::Launch(crossed)
+                )
+                .is_err()
+        );
+        assert_eq!(state.bytes().unwrap(), before);
+        let retrying = runtime_result(&retry, RuntimeLaunchStage::InputsReady);
+        state
+            .record_creation_result(
+                &job.job_id,
+                &retry,
+                RuntimeControllerRemoteReceipt::Launch(retrying),
+            )
+            .unwrap();
+        assert!(state.thread_routes().next().is_none());
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+    }
+
+    // TC-INT-HOST-CONTROL-001/I09: provider readiness requires the exact bound
+    // session and one blank attachment; it never starts model work.
+    #[test]
+    fn runtime_creation_requires_its_bound_session_before_ready() {
+        use spacesuit_core::runtime_control::{RuntimeSessionEndpoint, RuntimeSessionKind};
+        let mut state = creation_state();
+        let job = runtime_creation("runtime-ready");
+        state.admit_creation(job.clone()).unwrap();
+        state
+            .record_creation_root(&job.job_id, id("root-1"))
+            .unwrap();
+        state.mark_creation_dispatched(&job.job_id).unwrap();
+        let create = job.controller_request().unwrap();
+        let mut completed = runtime_result(&create, RuntimeLaunchStage::Completed);
+        let HubCreationTarget::Runtime {
+            request,
+            credential_ref,
+        } = &job.target
+        else {
+            unreachable!()
+        };
+        completed.session_endpoint = Some(RuntimeSessionEndpoint {
+            kind: RuntimeSessionKind::DockerPrivateSession,
+            container_id: HostControlId::new("runtime-container").unwrap(),
+            network_id: HostControlId::new("runtime-network").unwrap(),
+            port: 22,
+            host_public_key: request.session_public_key.clone(),
+        });
+        state
+            .record_creation_result(
+                &job.job_id,
+                &create,
+                RuntimeControllerRemoteReceipt::Launch(completed),
+            )
+            .unwrap();
+        state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        let pending = state.creation_job(&job.job_id).unwrap().clone();
+        assert!(!state.creation_target_ready(&pending));
+        let mut route = environment("p1", "runtime-environment", 1);
+        route.session.host = id("runtime-container");
+        route.session.port = 22;
+        route.session.credential_ref = credential_ref.clone();
+        state.bind_environment(None, route).unwrap();
+        assert!(state.creation_target_ready(&pending));
+        let attachment = creation_attachment(&pending);
+        state
+            .reserve_creation_attachment(&job.job_id, attachment.clone())
+            .unwrap();
+        state.mark_creation_ready(&job.job_id).unwrap();
+        assert!(state.thread_routes().next().is_none());
+        assert_eq!(state.provider_attachments().count(), 1);
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        // Cancelling a completed creation retires only its unused attachment.
+        state
+            .request_creation_cancel(&job.job_id, HostControlId::new("cancel-ready").unwrap())
+            .unwrap();
+        let cancel = state
+            .creation_job(&job.job_id)
+            .unwrap()
+            .controller_request()
+            .unwrap();
+        let mut receipt = match state
+            .creation_job(&job.job_id)
+            .unwrap()
+            .receipt
+            .as_deref()
+            .unwrap()
+        {
+            RuntimeControllerRemoteReceipt::Launch(receipt) => receipt.clone(),
+            _ => unreachable!(),
+        };
+        receipt.operation = RuntimeLaunchOperation::CancelRuntimeEnvironment;
+        receipt.idempotency_key = cancel.idempotency_key().clone();
+        state
+            .record_creation_result(
+                &job.job_id,
+                &cancel,
+                RuntimeControllerRemoteReceipt::Launch(receipt),
+            )
+            .unwrap();
+        assert_eq!(
+            state.creation_job(&job.job_id).unwrap().progress,
+            HubCreationProgress::Cancelled
+        );
+        assert!(state.environment(&attachment.environment_id).is_some());
     }
 
     fn reuse_creation(state: &HubState, name: &str) -> HubCreationJob {

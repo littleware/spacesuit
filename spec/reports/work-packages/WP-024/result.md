@@ -62,6 +62,29 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 Hub runtime creation journal, based on `717ffa2`:
+
+- Extended the existing creation target/job with the public runtime request,
+  Hub credential reference and Controller-assigned operation ID. Replays keep
+  the original request/key/environment/root; cancellation after a lost reply
+  recovers admission before targeting that operation. Explicit retry retains
+  the same environment. Crossed replies cannot replace the retained identity.
+- Readiness requires the exact completed environment/session binding and one
+  blank attachment; no model work is started. Cancellation of an already
+  completed creation leaves the environment intact.
+- `cargo test --locked -p spacesuit-radio --lib hub_state::tests::runtime_creation -- --nocapture`:
+  two passed (0.02 s). `cargo test --locked -p spacesuit-radio --lib --quiet`:
+  380 passed, one existing ignored (5.41 s). Windows Radio all-target/all-feature
+  Clippy with `-D warnings` passes. In the cached Linux builder (two CPUs/4 GiB),
+  `cargo test --locked -p spacesuit-radio --lib hub_state::tests --quiet`:
+  62 passed (1.04 s). Linux Radio all-target/all-feature Clippy with `-D warnings`
+  also passes; the builder container was automatically removed. Six focused
+  specification checks, formatting and diff checks pass.
+- This is deterministic Hub state evidence for I09, not SSH key-store,
+  enrollment, Controller socket or live Slack acceptance. The runtime target
+  still needs capability discovery and live admission/enrollment wiring before
+  a user can select it. No real Hub, Slack consumer or Desktop entry was created.
+
 T005 shared workspace policy preparation, based on `c9aa0de`:
 
 - Native and Controller preparation now use the existing lifecycle module for

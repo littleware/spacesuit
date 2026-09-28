@@ -225,6 +225,10 @@ checks pass. Real Windows-to-Controller preview, deletion and completed-deletion
 replay pass across Controller restart; project registration and the host canary
 survive. This is not full CLI/Hub acceptance. Selected-component removal and the
 remaining T005 routing are not complete.
+The existing Hub creation journal now accepts runtime creation receipts and
+retains the assigned operation/environment through replay, cancellation and
+explicit retry. Journal tests pass; project capability discovery, real key
+preparation/enrollment and the live Slack/Remote journey remain unconnected.
 
 - Depends on: [T004]
 - Impacts:

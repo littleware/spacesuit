@@ -4830,7 +4830,7 @@ impl HubLiveSlack {
                 )?;
                 let environment_id = match &target {
                     HubCreationTarget::Reuse { environment_id, .. } => Some(environment_id.clone()),
-                    HubCreationTarget::Fresh { .. } => None,
+                    HubCreationTarget::Fresh { .. } | HubCreationTarget::Runtime { .. } => None,
                 };
                 Ok(HubCreationJob {
                     ready_delivery: None,
@@ -4847,6 +4847,7 @@ impl HubLiveSlack {
                     progress: HubCreationProgress::Admitted,
                     provider_thread_id: None,
                     environment_id,
+                    runtime_operation_id: None,
                     provider_attachment_id: None,
                     retry_key: None,
                     cancel_key: None,
@@ -19932,6 +19933,7 @@ mod tests {
             progress: HubCreationProgress::Admitted,
             provider_thread_id: None,
             environment_id: None,
+            runtime_operation_id: None,
             provider_attachment_id: None,
             retry_key: None,
             cancel_key: None,
@@ -20358,6 +20360,7 @@ mod tests {
             progress: HubCreationProgress::Admitted,
             provider_thread_id: None,
             environment_id: Some(environment.environment_id.clone()),
+            runtime_operation_id: None,
             provider_attachment_id: None,
             retry_key: None,
             cancel_key: None,
