@@ -90,6 +90,38 @@ and environment. No new protocol operation, service, store or dependency.
 The command/interface amendment is not implementation authorization until the
 owner accepts it; existing native inspection/finalization remains supported.
 
+### Proposed retained mutation requests (awaiting owner decision)
+
+The accepted scope preserves selected-component removal and explicit compute
+reconfiguration. The current private Controller interface can preview component
+selection but dispatches only whole-environment Delete; retained launch currently
+resumes its applied definition and cannot apply a newly prepared rebuild.
+Complete these existing behaviors with two additions to the same private v5
+administration boundary, without extending the Hub/public operation vocabulary:
+
+- **Remove runtime components:** exact runtime/project/environment, request ID,
+  existing environment fence and confirmed preview authorization. Selection uses
+  the existing closed `compute`, `workspace`, `codex-session`, `engine` scopes.
+  Recheck the recorded resource inventory before effects, persist selection in
+  the existing operation journal, and call shared scoped cleanup. Return explicit
+  retained-state completion; do not report full deletion or cascade Hub/client
+  registrations. Unsupported physical separation keeps the existing refusal.
+- **Reconfigure runtime environment:** exact retained environment, request ID,
+  existing fence, prepared definition revision and explicit force-recreate flag.
+  Native preparation still builds images; the Controller consumes that image and
+  approved inputs through shared launch with the exact prior resources. Preserve
+  the current storage/confirmation rules, workspace/history and session identity
+  where their selected storage survives. Publication alone never reconfigures.
+  Retain the admitted revision and outcome across restart or lost replies.
+
+Use the existing owner, bounded executor, journals, resource records and input
+references. Do not add a service, database, dependency, generic mutation engine
+or new native command. Implementation touches the existing core Controller,
+Docker administration/executor, CLI routing and their direct contracts/tests.
+Verify current component-selection boundaries, storage-preserving rebuild,
+publication without disruption and interrupted-operation recovery. This proposal
+does not authorize implementation until accepted by the owner.
+
 ### Accepted receipt amendment
 
 On 2026-09-27 the owner approved a bounded amendment to the unreleased v5
