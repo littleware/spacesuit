@@ -115,6 +115,34 @@ pub fn prepare_launch_workspace(
     Ok(workspace)
 }
 
+/// Apply the same workload policy after either caller has prepared its inputs.
+/// Native strong admission still supplies enforcement before compute starts.
+pub fn configure_launch_workspace(
+    request: EnsureWorkspaceRequest,
+    configuration: &ConfigurationDocument,
+    environment: &spacesuit_core::environment::PreparedEnvironment,
+    target: &DockerTarget,
+    security: DockerRuntimeSecurityIntent,
+    private_engine: Option<DockerPrivateEnginePlan>,
+    ingress: Option<spacesuit_core::network_control::PrivateControlIngress>,
+) -> Result<EnsureWorkspaceRequest, DockerPreparationError> {
+    let mut request = request
+        .with_environment_instance(environment.instance_id().clone())
+        .with_storage(configuration.storage())
+        .with_runtime_security(security)?
+        .with_gpus(configured_gpus(configuration)?)?;
+    if let Some(resources) = environment.resources() {
+        request = request.with_runtime_resources(resources.clone())?;
+    }
+    if !configuration.network_control_enabled() {
+        request = request.with_unrestricted_network();
+        if let Some(ingress) = ingress {
+            request = request.with_private_control_ingress(ingress)?;
+        }
+    }
+    configure_engine_authority(request, configuration, target, private_engine)
+}
+
 /// Already captured launch content. No host path is resolved by reconciliation.
 pub struct DockerLaunchContent {
     pub configuration_digest: Digest,

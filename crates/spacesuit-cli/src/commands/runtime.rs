@@ -71,8 +71,7 @@ use spacesuit_provider_docker::{
     resource_observations, reuse_or_start_app_server,
 };
 use spacesuit_provider_docker::{
-    PRIVATE_ENGINE_SNAPSHOTTER, PRIVATE_ENGINE_STORAGE_DRIVER, configure_engine_authority,
-    configured_gpus, configured_runtime_security,
+    PRIVATE_ENGINE_SNAPSHOTTER, PRIVATE_ENGINE_STORAGE_DRIVER, configured_runtime_security,
 };
 use spacesuit_provider_docker::{
     configure_workspace_credentials, prepare_launch_workspace, projection_sources_digest,
@@ -2792,22 +2791,17 @@ fn activate_for_project_with_configuration(
         environment.runtime_user(),
         workspace,
     )?
-    .with_environment_instance(environment.instance_id().clone())
-    .with_storage(configuration.storage())
     .with_dev_container_attach(DevContainerAttachIdentity::for_project_root(project_root)?)
     .with_projections(projection_mounts, projection_environment)?;
-    if let Some(resources) = environment.resources() {
-        ensure = ensure.with_runtime_resources(resources.clone())?;
-    }
-    if !strong_network_control {
-        ensure = ensure.with_unrestricted_network();
-    }
-    if !strong_network_control && let Some(route) = private_control_ingress.clone() {
-        ensure = ensure.with_private_control_ingress(route)?;
-    }
-    ensure = ensure.with_runtime_security(runtime_security)?;
-    ensure = ensure.with_gpus(configured_gpus(&configuration)?)?;
-    ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
+    ensure = spacesuit_provider_docker::configure_launch_workspace(
+        ensure,
+        &configuration,
+        &environment,
+        &target,
+        runtime_security,
+        private_engine_plan,
+        private_control_ingress.clone(),
+    )?;
     if let Some(prior) = prior_operation_record.as_ref().filter(|record| {
         record.target == target
             && record.resources.environment_instance_id == *environment.instance_id()

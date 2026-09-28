@@ -237,32 +237,26 @@ impl DockerFoundationProvider {
             workspace,
         )
         .map_err(|_| InputUnavailable)?
-        .with_environment_instance(execution.environment_instance_id.clone())
-        .with_storage(configuration.storage())
-        .with_unrestricted_network()
         .with_projections(mounts, environment_values)
-        .map_err(|_| InputUnavailable)?
-        .with_runtime_security(
+        .map_err(|_| InputUnavailable)?;
+        let ingress = execution
+            .request
+            .session_public_key
+            .as_ref()
+            .map(|_| PrivateControlIngress::radio_hub_ssh())
+            .transpose()
+            .map_err(|_| InputUnavailable)?;
+        request = crate::configure_launch_workspace(
+            request,
+            &configuration,
+            &environment,
+            self.target(),
             crate::configured_runtime_security(&configuration, self.target())
                 .map_err(|_| HostDependent)?,
+            None,
+            ingress,
         )
-        .map_err(|_| HostDependent)?
-        .with_gpus(crate::configured_gpus(&configuration).map_err(|_| HostDependent)?)
         .map_err(|_| HostDependent)?;
-        if execution.request.session_public_key.is_some() {
-            request = request
-                .with_private_control_ingress(
-                    PrivateControlIngress::radio_hub_ssh().map_err(|_| InputUnavailable)?,
-                )
-                .map_err(|_| InputUnavailable)?;
-        }
-        if let Some(resources) = environment.resources() {
-            request = request
-                .with_runtime_resources(resources.clone())
-                .map_err(|_| InputUnavailable)?;
-        }
-        request = crate::configure_engine_authority(request, &configuration, self.target(), None)
-            .map_err(|_| HostDependent)?;
         if let Some(resources) = retained.and_then(DockerRuntimeLaunchCheckpoint::resources) {
             request = request.with_prior_resources(resources.clone());
         }

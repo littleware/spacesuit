@@ -62,6 +62,19 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 shared workspace policy preparation, based on `c9aa0de`:
+
+- Native and Controller preparation now use the existing lifecycle module for
+  storage, resource limits, network mode, security, GPU and engine authority.
+  Native strong admission remains responsible for enforcement before start.
+  This consolidates preparation, not the still-incomplete overall orchestration.
+- `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 240 passed,
+  one existing ignored (8.21 s). `cargo test --locked -p spacesuit-cli --bin spacesuit --quiet`:
+  159 passed, four existing ignored (41.81 s). CLI/provider all-target/all-feature
+  Clippy with `-D warnings`, formatting and diff checks pass.
+- Four existing Rust files changed; no new tests, modules, services, state or
+  dependencies. Installed binaries and user environments remain unchanged.
+
 T005 managed full removal, based on `645cc71` plus this amendment:
 
 - The private admin preview reads existing Controller-owned resources without
