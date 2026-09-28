@@ -1671,32 +1671,37 @@ pub(super) fn activate_environment_clients(
     project_root: Option<&Path>,
 ) -> Result<CodexClientConnections, CommandError> {
     let project = active.resources.owner_id.as_str().to_owned();
-    let (process, remote_reconciliation) =
-        match active.discover_running_app_server(&runtime.runtime_digest)? {
-            Some(process) => {
-                let route = if radio_configuration.is_some() {
-                    radio::reconcile_session_route(&project, active)?
-                } else {
-                    radio::RemoteLifecycleReconciliation::default()
-                };
-                (process, route)
+    let remote_reconciliation = match active.discover_running_app_server(&runtime.runtime_digest)? {
+        Some(_) => {
+            if radio_configuration.is_some() {
+                radio::reconcile_session_route(&project, active)?
+            } else {
+                radio::RemoteLifecycleReconciliation::default()
             }
-            None => {
-                // Starting a missing process changes runtime state. Connecting to
-                // an existing one above never consults lifecycle registration.
-                let reconciliation = if radio_configuration.is_some() {
-                    radio::reconcile_remote_lifecycle(&project, active)?
-                } else {
-                    radio::reconcile_remote_only_lifecycle(active)?
-                };
-                let process = active.start_app_server_with_generation(
-                    runtime.runtime_digest.clone(),
-                    reconciliation.app_server_process_generation,
-                    |active| reconciliation.prepare_local_app_server_start(active),
-                )?;
-                (process, reconciliation)
+        }
+        None => {
+            // Starting a missing process changes runtime state. Connecting to
+            // an existing one above never consults lifecycle registration.
+            if radio_configuration.is_some() {
+                radio::reconcile_remote_lifecycle(&project, active)?
+            } else {
+                radio::reconcile_remote_only_lifecycle(active)?
             }
-        };
+        }
+    };
+    let project_label = if active.environment_instance_id().is_default() {
+        project.clone()
+    } else {
+        format!("{project} ({})", active.environment_instance_id().as_str())
+    };
+    let process = active.realize_launch_services(
+        &runtime.runtime_digest,
+        remote_reconciliation.app_server_process_generation,
+        &project_label,
+        |resources, generation| {
+            remote_reconciliation.prepare_local_app_server_start(resources, generation)
+        },
+    )?;
     let identity = desktop_ssh::prepare_identity(
         &project,
         active.environment_instance_id(),
@@ -1794,12 +1799,6 @@ pub(super) fn activate_environment_clients(
         })
         .transpose()?;
     let desktop_ssh = desktop_ssh::register(&identity, ready.clone(), selector.as_ref())?;
-    let project_label = if active.environment_instance_id().is_default() {
-        project.clone()
-    } else {
-        format!("{project} ({})", active.environment_instance_id().as_str())
-    };
-    active.register_remote_project(&process, &project_label)?;
     let previous_declaration = active.desktop_declaration().cloned();
     super::desktop_project::register(
         desktop_ssh.host_alias(),

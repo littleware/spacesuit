@@ -68,7 +68,7 @@ use spacesuit_provider_docker::{
     EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
     NetworkAdmissionEvidence, codex_state_was_reused, compute_instance_was_reused,
     docker_environment_state as environment_state, local_interface_inventory_digest,
-    resource_observations, reuse_or_start_app_server,
+    resource_observations,
 };
 use spacesuit_provider_docker::{
     PRIVATE_ENGINE_SNAPSHOTTER, PRIVATE_ENGINE_STORAGE_DRIVER, configured_runtime_security,
@@ -1343,14 +1343,6 @@ fn trim_ascii_bytes(mut value: &[u8]) -> &[u8] {
 }
 
 impl ActiveDockerEnvironment {
-    pub(crate) fn register_remote_project(
-        &mut self,
-        process: &AppServerProcess,
-        label: &str,
-    ) -> Result<(), CommandError> {
-        super::remote::register_project(&mut self.provider, &self.resources, process, label)
-    }
-
     /// Transfer the provider instance that owns any active network-admission
     /// heartbeat into the one long-lived session transport. The replacement is
     /// inert and exists only so the remaining activation state can keep the
@@ -1991,30 +1983,33 @@ impl ActiveDockerEnvironment {
         Ok(process)
     }
 
-    pub fn start_app_server_with_generation(
+    pub(crate) fn realize_launch_services(
         &mut self,
-        runtime_digest: Digest,
+        runtime_digest: &Digest,
         reconciled_generation: Option<u64>,
-        before_start: impl FnOnce(&mut Self) -> Result<(), CommandError>,
+        project_label: &str,
+        before_start: impl FnOnce(&DockerResourceSet, u64) -> Result<(), CommandError>,
     ) -> Result<AppServerProcess, CommandError> {
-        let (inspected, known_generation) = self
-            .reconcile_app_server_with_generation(runtime_digest.clone(), reconciled_generation)?;
-        let process = reuse_or_start_app_server(
-            self,
-            inspected,
-            known_generation,
-            before_start,
-            |active, generation| {
-                Ok(spacesuit_provider_docker::start_app_server_for_launch(
-                    &mut active.provider,
-                    &mut active.journal,
-                    &active.resources,
-                    &runtime_digest,
-                    generation,
-                    &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
-                    &mut current_timestamp,
-                )?)
-            },
+        if reconciled_generation == Some(0) {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        let recorded_generation = self
+            .operation_record
+            .app_server_process_generation()
+            .into_iter()
+            .chain(reconciled_generation)
+            .max();
+        let environment_generation = self.environment_generation();
+        let process = spacesuit_provider_docker::realize_launch_services(
+            &mut self.provider,
+            &mut self.journal,
+            &self.resources,
+            runtime_digest,
+            recorded_generation,
+            project_label,
+            || before_start(&self.resources, environment_generation),
+            &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
+            &mut current_timestamp,
         )?;
         self.record_app_server_process(&process)?;
         Ok(process)
@@ -4167,9 +4162,8 @@ mod tests {
         lock_unchanged_docker_environment, next_local_environment_generation,
         next_radio_credential_registration, prepare_git_context_checkout,
         reconcile_docker_operation_controller_state, resolve_git_context_commit,
-        resource_observations, reuse_or_start_app_server, ssh_remote_authority_text,
-        stage_absent_docker_cleanup_finalization, store_docker_operation_record,
-        validate_radio_relaunch_state,
+        resource_observations, ssh_remote_authority_text, stage_absent_docker_cleanup_finalization,
+        store_docker_operation_record, validate_radio_relaunch_state,
     };
     use serde_json::json;
     use spacesuit_core::backend::{ProviderResponse, ProviderStatus};
@@ -4189,6 +4183,7 @@ mod tests {
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerEnvironmentCapability,
         RuntimeControllerOutcome, RuntimeControllerReceipt,
     };
+    use spacesuit_provider_docker::reuse_or_start_app_server;
     use spacesuit_provider_docker::{
         AppServerProcess, ContainerImage, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
         DockerEngineAuthorityRequest, DockerFoundationResponse, DockerHostArchitecture,

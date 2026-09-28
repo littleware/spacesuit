@@ -36,9 +36,9 @@ pub use lifecycle::{
     configure_launch_workspace, configure_workspace_credentials, configured_gpus,
     configured_runtime_security, docker_environment_state, ensure_started_workspace,
     inspect_app_server_generations, inspect_codex_for_launch, prepare_launch_workspace,
-    projection_sources_digest, realize_launch_workspace, reconcile_app_server_for_launch,
-    reconcile_launch_content, resource_observations, reuse_or_start_app_server,
-    ssh_remote_authority_text, start_app_server_for_launch,
+    projection_sources_digest, realize_launch_services, realize_launch_workspace,
+    reconcile_app_server_for_launch, reconcile_launch_content, resource_observations,
+    reuse_or_start_app_server, ssh_remote_authority_text, start_app_server_for_launch,
 };
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,

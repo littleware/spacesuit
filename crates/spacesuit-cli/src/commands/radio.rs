@@ -219,21 +219,21 @@ impl RemoteLifecycleReconciliation {
     /// authority before the local launcher replaces that missing process.
     pub(crate) fn prepare_local_app_server_start(
         &self,
-        active: &runtime::ActiveDockerEnvironment,
+        resources: &DockerResourceSet,
+        registered_environment_generation: u64,
     ) -> Result<(), CommandError> {
-        let registered_environment_generation = active.environment_generation();
-        if active.resources.private_control_ingress.is_none() {
+        if resources.private_control_ingress.is_none() {
             let system = radio_system()?;
             return unregister_controller_environment(
                 &system,
-                &active.resources.owner_id,
-                &active.resources.environment_id,
+                &resources.owner_id,
+                &resources.environment_id,
                 registered_environment_generation,
-                &active.resources,
+                resources,
             );
         }
         with_hub_lifecycle_reconciliation(|system, transport| {
-            let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
+            let environment_id = RadioId::new(resources.environment_id.as_str().to_owned())?;
             let current = existing_environment_route_via(system, transport, &environment_id)?;
             require_unchanged_recovery_route(self.retained_route.as_ref(), current.as_ref())?;
             if let Some(route) = &current {
@@ -241,10 +241,10 @@ impl RemoteLifecycleReconciliation {
             }
             unregister_controller_environment(
                 system,
-                &active.resources.owner_id,
-                &active.resources.environment_id,
+                &resources.owner_id,
+                &resources.environment_id,
                 registered_environment_generation,
-                &active.resources,
+                resources,
             )
         })
     }
@@ -495,7 +495,8 @@ pub(crate) fn reconcile_remote_lifecycle(
     };
     if controller_retains_replaced_compute(&system, active)? {
         retained_radio_credential(&expectation, reconciliation.retained_route.as_ref())?;
-        reconciliation.prepare_local_app_server_start(active)?;
+        reconciliation
+            .prepare_local_app_server_start(&active.resources, active.environment_generation())?;
     }
 
     let observed_process_generation = reconcile_local_controller(&system, active)?;
@@ -516,7 +517,8 @@ pub(crate) fn reconcile_remote_only_lifecycle(
     let system = radio_system()?;
     let mut reconciliation = RemoteLifecycleReconciliation::default();
     if controller_retains_replaced_compute(&system, active)? {
-        reconciliation.prepare_local_app_server_start(active)?;
+        reconciliation
+            .prepare_local_app_server_start(&active.resources, active.environment_generation())?;
     }
     reconciliation.app_server_process_generation = reconcile_local_controller(&system, active)?;
     Ok(reconciliation)

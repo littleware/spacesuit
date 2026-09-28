@@ -772,7 +772,10 @@ pub(crate) fn refresh_active_authentication(
             let reconciled = if radio_configuration.is_some() {
                 let reconciled =
                     radio::reconcile_remote_lifecycle(configuration.project_id(), active)?;
-                reconciled.prepare_local_app_server_start(active)?;
+                reconciled.prepare_local_app_server_start(
+                    &active.resources,
+                    active.environment_generation(),
+                )?;
                 reconciled.app_server_process_generation
             } else {
                 None

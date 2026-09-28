@@ -696,6 +696,79 @@ pub fn inspect_codex_for_launch(
     }
 }
 
+/// Reconcile one service and register its workspace before client enrollment.
+/// A healthy service never needs the owner's permission to start a successor.
+#[allow(clippy::too_many_arguments)]
+pub fn realize_launch_services<E: From<HostControlError>>(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut impl OperationJournal,
+    resources: &DockerResourceSet,
+    runtime_digest: &Digest,
+    recorded_generation: Option<u64>,
+    project_label: &str,
+    before_start: impl FnOnce() -> Result<(), E>,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<AppServerProcess, E> {
+    let (inspected, known_generation) = reconcile_app_server_for_launch(
+        provider,
+        journal,
+        resources,
+        runtime_digest,
+        recorded_generation,
+        clock,
+    )?;
+    let process = reuse_or_start_app_server(
+        provider,
+        inspected,
+        known_generation,
+        |_| before_start(),
+        |provider, generation| {
+            Ok(start_app_server_for_launch(
+                provider,
+                journal,
+                resources,
+                runtime_digest,
+                generation,
+                operation_identity,
+                clock,
+            )?)
+        },
+    )?;
+    let intent = Digest::of_json(&json!({
+        "environment": resources.environment_id,
+        "container": resources.container_ownership.resource_id,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    let operation = operation_identity("register-project", journal.records().len())?;
+    let request = ProviderRequest {
+        idempotency_key: Id::new(format!("{operation}-key"))?,
+        operation_id: operation,
+        intent_digest: intent.clone(),
+        payload: (),
+    };
+    if !completed_launch_effect(journal, &request, &intent, clock)? {
+        record_launch_effect(journal, request, clock, || {
+            crate::ensure_app_server_project::<HostControlError>(
+                &resources.environment_id,
+                project_label,
+                |method, params| {
+                    crate::app_server_requests(provider, resources, &process, &[(method, params)])
+                        .map_err(|_| HostControlError::backend_failure(true))?
+                        .pop()
+                        .ok_or_else(HostControlError::provider_contract_mismatch)
+                },
+            )
+            .map_err(|_| ProviderFailure {
+                retryable: true,
+                may_have_mutated: true,
+            })?;
+            Ok(((), intent))
+        })?;
+    }
+    Ok(process)
+}
+
 /// Reuse a live exact process. Only an absent process needs the caller's
 /// lifecycle fence before starting its successor; attachment has no such gate.
 pub fn reuse_or_start_app_server<T, E: From<HostControlError>>(

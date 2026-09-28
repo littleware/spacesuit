@@ -2842,9 +2842,9 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         projections::{compile_recorded_projection_manifest, prepare_projection_set},
     };
     use spacesuit_provider_docker::{
-        DockerLaunchContent, DockerLaunchHistory, ensure_started_workspace,
-        inspect_codex_for_launch, reconcile_app_server_for_launch, reconcile_launch_content,
-        reuse_or_start_app_server, start_app_server_for_launch,
+        DockerLaunchContent, DockerLaunchHistory, app_server_requests, ensure_started_workspace,
+        inspect_codex_for_launch, realize_launch_services, reconcile_app_server_for_launch,
+        reconcile_launch_content, start_app_server_for_launch,
     };
 
     // Save an effect intent but lose its result and terminal record, as if
@@ -3169,41 +3169,56 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     assert!(!missing.running);
     assert_eq!(known_generation, None);
     let prepared = std::cell::Cell::new(false);
-    let lost_result = reuse_or_start_app_server::<_, HostControlError>(
-        &mut (&mut provider, &mut journal),
-        missing,
+    let lost_result = realize_launch_services::<HostControlError>(
+        &mut provider,
+        &mut LostEffectResult(&mut journal, "start-app-server-generation-1"),
+        &resources,
+        &runtime_digest,
         known_generation,
-        |_| {
+        "service-recovery",
+        || {
             prepared.set(true);
             Ok(())
         },
-        |(provider, journal), generation| {
-            assert!(prepared.get(), "lifecycle preparation precedes start");
-            start_app_server_for_launch(
-                *provider,
-                &mut LostEffectResult(journal, "start-app-server-generation-1"),
-                &resources,
-                &runtime_digest,
-                generation,
-                &mut |kind, _| Id::new(format!("fixture-launch-1-{kind}")),
-                &mut clock,
-            )
-        },
+        &mut |kind, _| Id::new(format!("fixture-launch-1-{kind}")),
+        &mut clock,
     )
     .unwrap_err();
+    assert!(prepared.get(), "lifecycle preparation precedes start");
     assert_eq!(lost_result.code, HostControlError::partial_state().code);
     drop(journal);
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
-    let (process, known_generation) = reconcile_app_server_for_launch(
+    let process = realize_launch_services::<HostControlError>(
         &mut provider,
         &mut journal,
         &resources,
         &runtime_digest,
         None,
+        "service-recovery",
+        || panic!("a recovered live process must not require lifecycle permission"),
+        &mut |kind, _| Id::new(format!("fixture-launch-1-{kind}")),
         &mut clock,
     )
     .unwrap();
-    assert_eq!(known_generation, Some(1));
+    assert_eq!(process.process_generation, 1);
+    let projects = app_server_requests(
+        &mut provider,
+        &resources,
+        &process,
+        &[("project/list", json!({"limit":100, "cursor":null}))],
+    )
+    .unwrap();
+    assert!(
+        projects[0]["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|project| {
+                project["roots"]
+                    .as_array()
+                    .is_some_and(|roots| roots.iter().any(|root| root["path"] == "/workspace"))
+            })
+    );
     // A conflicting caller's failed attempt cannot hide the healthy process.
     assert!(
         start_app_server_for_launch(
@@ -3394,14 +3409,19 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     assert_eq!(known_generation, Some(2));
     assert_eq!(inspected.pid, process.pid);
     assert!(inspected.running);
-    let reused = reuse_or_start_app_server::<_, HostControlError>(
-        &mut (),
-        inspected,
+    let reused = realize_launch_services::<HostControlError>(
+        &mut provider,
+        &mut journal,
+        &resources,
+        &runtime_digest,
         known_generation,
-        |_| panic!("a running process must not retire lifecycle authority"),
-        |_, _| panic!("a running process must not be started again"),
+        "service-recovery",
+        || panic!("a running process must not retire lifecycle authority"),
+        &mut |kind, _| Id::new(format!("fixture-launch-1-{kind}")),
+        &mut clock,
     )
     .unwrap();
+    assert_eq!(journal.records(), before_reconnect);
     assert_eq!(reused, process);
     // TC-INT-HOST-CONTROL-001 I03: completed setup must preserve edits made
     // after launch, including after the journal has been reopened. Only the

@@ -62,6 +62,42 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 shared service orchestration, tested as amendments to `e63e048`:
+
+- Native and Controller preparation now call `realize_launch_services`: inspect
+  and recover the service, authorize a start only if absent, then register the
+  official workspace project through the existing durable journal. Removed the
+  separate native Remote registration wrapper and Controller sequence. Native
+  ownership reconciliation remains a callback; live reuse never calls it.
+- Windows provider library: 240 passed/one existing ignored (8.09 s). CLI:
+  160 command tests passed/four existing ignored (42.47 s), eight setup tests
+  passed (0.25 s). Linux Controller: 21 passed (1.51 s). Provider/CLI Windows
+  and provider Linux all-target/all-feature Clippy passed with warnings denied.
+- `cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke
+  native_docker_runs_one_verified_app_server_through_authenticated_loopback
+  -- --ignored --exact --nocapture --test-threads=1`: passed (117.06 s).
+  The existing recovery case now calls the shared service entry point and checks
+  actual `project/list`. Lost startup replies recover the same process; healthy
+  reconnect skips the owner callback and appends no new mutation records.
+- With the same flags, `--test runtime_owned_launch
+  live_controller_launch_recovery_preserves_started_service_and_saved_work`:
+  passed (45.12 s), preserving the actual process, thread, project and saved work.
+  Controller binary SHA-256:
+  `7bd866e00bda7d7a1ae58582516bc2e8c167b78d4a64ec441a37a0cb3ebd5157`.
+- The first native run used the old cached context helper and failed before
+  service startup. The corrected fixture used the already verified helper
+  `b158f3f39464155fc1f36e4826b2c253b8ca806944e518247d0663d58d963cc8`
+  over the cached development base, producing disposable image
+  `sha256:e9e0255cbb1d0d89a384739e2fffb33a1ddaed3b8978b494b51eb626afa8d0ff`.
+  No production fix or assertion was weakened for that fixture correction.
+  This is component qualification; T008 still requires the complete image build.
+- Exact fixture resources, Controller/anonymous volume, derived image and
+  synthetic files were removed. No user Hub/Desktop registration, credential,
+  installed runtime, paid job or model call was involved.
+
+Complete native CLI/Hub/client acceptance and the remaining T005 lifecycle
+consolidation are still unproven. T006-T008 remain pending.
+
 T005 shared workspace orchestration, tested as amendments to `96ae8e5`:
 
 - Native and Controller creation now use `realize_launch_workspace` for compute,

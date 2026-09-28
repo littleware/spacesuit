@@ -522,85 +522,18 @@ impl DockerFoundationProvider {
         }
         let runtime = crate::inspect_codex_for_launch(self, resources)
             .map_err(runtime_launch_effect_error)?;
-        let (inspected, known_generation) = crate::reconcile_app_server_for_launch(
+        let process = crate::realize_launch_services::<HostControlError>(
             self,
             journal,
             resources,
             &runtime.runtime_digest,
             None,
+            execution.request.project_id.as_str(),
+            || Ok(()),
+            &mut identity,
             &mut timestamp,
         )
         .map_err(runtime_launch_effect_error)?;
-        let process = crate::reuse_or_start_app_server(
-            self,
-            inspected,
-            known_generation,
-            |_| Ok::<_, HostControlError>(()),
-            |provider, generation| {
-                crate::start_app_server_for_launch(
-                    provider,
-                    journal,
-                    resources,
-                    &runtime.runtime_digest,
-                    generation,
-                    &mut identity,
-                    &mut timestamp,
-                )
-            },
-        )
-        .map_err(runtime_launch_effect_error)?;
-        let project_intent = Digest::of_json(&serde_json::json!({
-            "environment": resources.environment_id,
-            "container": resources.container_ownership.resource_id,
-        }))
-        .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
-        let project_request = ProviderRequest {
-            operation_id: execution
-                .effect_id("register-project")
-                .map_err(runtime_launch_effect_error)?,
-            idempotency_key: execution
-                .effect_id("register-project-key")
-                .map_err(runtime_launch_effect_error)?,
-            intent_digest: project_intent.clone(),
-            payload: (),
-        };
-        if !crate::lifecycle::completed_launch_effect(
-            journal,
-            &project_request,
-            &project_intent,
-            &mut timestamp,
-        )
-        .map_err(runtime_launch_effect_error)?
-        {
-            crate::lifecycle::record_launch_effect(
-                journal,
-                project_request,
-                &mut timestamp,
-                || {
-                    crate::ensure_app_server_project::<HostControlError>(
-                        &resources.environment_id,
-                        execution.request.project_id.as_str(),
-                        |method, params| {
-                            crate::app_server_requests(
-                                self,
-                                resources,
-                                &process,
-                                &[(method, params)],
-                            )
-                            .map_err(|_| HostControlError::backend_failure(true))?
-                            .pop()
-                            .ok_or_else(HostControlError::provider_contract_mismatch)
-                        },
-                    )
-                    .map_err(|_| ProviderFailure {
-                        retryable: true,
-                        may_have_mutated: true,
-                    })?;
-                    Ok(((), project_intent))
-                },
-            )
-            .map_err(runtime_launch_effect_error)?;
-        }
         if execution.request.session_public_key.is_none() {
             let ready = checkpoint.clone().with_services(
                 DockerEnvironmentReadinessRegistration::for_runtime(&process, None, None)

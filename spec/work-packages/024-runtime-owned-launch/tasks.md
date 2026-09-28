@@ -242,8 +242,11 @@ Native and Controller workspace creation now call the same workspace/content
 orchestration, including interrupted-start inspection and the durable resource
 checkpoint before file writes. Windows native and isolated Controller checks
 preserve captured files, process identity and saved work across restart and
-interrupted service start. Overall service/client orchestration still needs
-consolidation; this does not complete the single-lifecycle requirement.
+interrupted service start. Service recovery/start and official project
+registration also use one provider sequence for both callers. Only a missing
+service invokes the native ownership callback; healthy reuse bypasses it.
+Authentication preparation, client attachment and the overall lifecycle still
+need the remaining T005 consolidation and qualification.
 
 - Depends on: [T004]
 - Impacts:

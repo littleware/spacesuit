@@ -15,7 +15,6 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, DockerFoundationProvider, DockerFoundationRequest,
     DockerFoundationResponse, DockerNetworkAccess, DockerResourceSet, app_server_requests,
-    ensure_app_server_project,
 };
 
 use super::{
@@ -149,21 +148,6 @@ pub(crate) fn launch_pairing_eligible(
     stdout_terminal: bool,
 ) -> bool {
     human_output && (explicit || (!already_offered && stdin_terminal && stdout_terminal))
-}
-
-/// Register the selected workspace through the existing Remote bootstrap
-/// connection. The app-server owns the project; no local catalog is retained.
-pub(crate) fn register_project(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    process: &AppServerProcess,
-    label: &str,
-) -> Result<(), CommandError> {
-    ensure_app_server_project(&resources.environment_id, label, |method, params| {
-        app_server_requests(provider, resources, process, &[(method, params)])?
-            .pop()
-            .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
-    })
 }
 
 /// Return whether an offer was shown or an existing pairing made one unnecessary.
