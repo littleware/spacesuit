@@ -58,8 +58,9 @@ automated_by:
   - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::cancelled_launch_inputs_are_collected_without_restart_or_blocking_status
   - crates/spacesuit-provider-docker/src/provider.rs::tests::interrupted_runtime_authentication_inspects_without_republishing
   - images/base/context-injector.rs::tests::inspection_preserves_outputs_and_rejects_incomplete_or_changed_state
-  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_preserves_environment_work_and_three_attempt_limit
-  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_is_atomic_scoped_and_keeps_the_total_deadline
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_preserves_environment_work_and_request_identity
+  - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_is_atomic_scoped_and_bounds_each_execution
+  - crates/spacesuit-cli/src/commands/foundation/launch.rs::tests::managed_launch_retries_reported_failure_and_replays_lost_reply
   - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_readmits_quota_and_preserves_private_selection
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_retry_preserves_edited_workspace_after_service_failure
   - crates/spacesuit-provider-docker/tests/runtime_owned_launch.rs::live_controller_cancellation_preserves_started_service_and_saved_work
@@ -132,7 +133,7 @@ and remaining gaps; test intent does not duplicate that progress log.
 | I02 | Run same prepared definition via local shared orchestration and Controller. Compare normalized plan, actual image, projections, storage, services and cleanup; allow only allocated IDs/transport observations to differ. | R04 |
 | I03 | Inject crash before/after each journal checkpoint and provider effect, including lost Docker success. Reopen and reconcile original IDs, resource count and quota. No duplicate workspace or model turn. | R05 |
 | I04 | Stall clone/engine reply. Health/status and cancel complete within 2 seconds on the local test fixture; bounded queue rejects overflow; unrelated existing client remains usable. | R05,R12 |
-| I05 | Cancel before allocation, during acquisition and after services start. Prove absence before releasing quota, otherwise exact retained state and visible disposition. Retry never creates a new identity. | R05 |
+| I05 | Run launch again after a reported failure or lost reply, including after an earlier attempt deadline. Reconcile the same environment and give each explicit attempt a bounded execution window. Stop creation before allocation, during acquisition and after services start; prove absence before releasing quota, otherwise preserve exact retained state. Normal removal is the user cleanup action. | R05 |
 | I06 | Launch two environments from one project and one from another. Write distinct files/thread sentinels; verify no shared writable workspace/Codex home or undeclared credential sharing. An explicitly selected live auth file is the only configured shared-auth exception. | R03,R08,R09,R13 |
 | I07 | Stop during active work and with archived/approval-waiting tasks. No task-read/Idle barrier; restart same compute retains saved files/history and intentional stop stays stopped. | R07,R08 |
 | I08 | Delete running, stopped and already-absent compute, fault after each removal. Only exact remaining owned resources are reconciled; project and unrelated files survive. | R07 |

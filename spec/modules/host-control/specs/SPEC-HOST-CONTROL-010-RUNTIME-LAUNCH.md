@@ -153,18 +153,18 @@ opens Desktop config or requires a Desktop SSH key. A runtime environment can
 be ready for Radio/Remote with no Desktop attachment; a later local connection
 adds its own authorized public key through existing owner administration.
 
-For migrated default-allow environments the Controller is the sole lifecycle
-writer, including native launch/stop/delete. Do not run a second in-process
-fallback when it is unavailable. Local-only installations without an enabled
-Controller execute the same code against their local store. Strong-mode
+For default-allow environments the Controller is the sole lifecycle writer,
+including CLI launch/stop/delete with locally prepared inputs. Do not run a
+second in-process fallback when it is unavailable. Strong-mode
 environments continue to use the native enforcement adapter and their current
 ownership store. Existing strong worker requests become a thin adapter to that
 shared code, with no new orchestration or authority.
 
-Default-allow configurations requiring unavailable client-only inputs remain
-native-owned until those inputs become runtime-available and are explicitly
-adopted. Engine-accessible live mounts do not impose native ownership. These
-environments are not automatically migrated merely because a Controller exists.
+Default-allow configurations requiring unavailable client-only inputs need host
+preparation before the Controller can execute them. Missing runtime capability
+does not authorize a native writer. Engine-accessible live mounts do not impose
+native ownership. Existing native environments require the specified explicit
+adoption; a Controller's presence alone is not a migration.
 A changed configuration that would
 move an already migrated environment back to native ownership is rejected as
 an ownership transition requiring explicit migration, rather than starting a
@@ -194,20 +194,25 @@ use a bounded queue of 16 admitted operations and one executor thread, existing
 state and bounded progress messages. The owner loop commits state and answers
 status/cancel; the executor cannot write the store directly. No whole-launch
 mutex may block health or cancel while clone/engine I/O is stalled. An operation
-has a 30-minute total deadline and bounded provider calls; elapsed deadline
+attempt has a 30-minute deadline and bounded provider calls; elapsed deadline
 with possible effects is retained/uncertain, never absence. Test cancellation
 between every effect. Existing network heartbeat execution must remain independent
 of long launch work on the native strong adapter.
 
 Reusing one request ID with different content is a conflict. Repeating the same
-request returns its current state or immutable receipt. Explicit retry keeps
-the environment identity and existing maximum-three-attempt policy. Cancel
+request returns its current state or immutable receipt. Running launch again
+explicitly requests retry through the Controller and preserves the environment
+identity. Each new explicit attempt gets a fresh execution deadline; replay of
+that request never extends it. There is no lifetime attempt-count lockout;
+existing bounded receipt history and admission quotas remain enforced. Cancel
 before effects releases reservation; cancel after possible effects inspects
 and retains owned state, releasing quota only for proven absence. Creation has
 no prompt, so no model message is replayable as a provisioning recovery step.
 After cancellation inspection settles, explicit retry can resume that same
-creation within its original attempt/deadline limits. Pending inspection blocks
+creation with a fresh attempt deadline. Pending inspection blocks
 retry. Replaying an earlier cancellation cannot cancel the resumed attempt.
+The CLI exposes this through normal launch and confirmed removal, with a clear
+failure and actionable next step. It does not require user recovery commands.
 
 ## 6. Hub enrollment, clients and deletion
 

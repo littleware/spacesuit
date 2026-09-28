@@ -75,22 +75,26 @@ must preserve the relevant existing tests before moving execution ownership.
 
 ## Interfaces and activation delta
 
-### Proposed native recovery command mapping (awaiting owner decision)
+### Owner-directed launch recovery and ownership
 
-WP-024 requires explicit retry and cancellation of retained launch operations.
-The existing `recover inspect/apply` commands finalize native journal records;
-they do not dispatch the Controller's existing v5 retry/cancel requests.
-Proposed mapping: `spacesuit recover retry` and `spacesuit recover cancel`,
-using the existing project/environment/session selectors. They apply only to
-Controller-owned creations, persist the exact pending request in the existing
-native locator before dispatch, and return the existing typed runtime receipt.
-Cancellation preserves observed resources; deletion remains the separate
-confirmed remove operation. Retry is explicit and reuses the assigned operation
-and environment. No new protocol operation, service, store or dependency.
-The command/interface amendment is not implementation authorization until the
-owner accepts it; existing native inspection/finalization remains supported.
+On 2026-09-28 the owner reaffirmed that the Controller owns environment
+management and the CLI only prepares host inputs, sends requests and connects
+clients. Routing existing mutations is already authorized. Native strong-network
+enforcement remains the staged exception; it does not justify a second
+default-allow lifecycle owner, including for locally prepared inputs.
 
-### Proposed retained mutation requests (awaiting owner decision)
+A failed launch reports its cause. Another `spacesuit launch` is the user's
+explicit retry: the CLI uses the existing private retry request, and the
+Controller reconciles the same environment and any retained effects. A lost
+reply replays the saved request. A failure during that invocation is reported,
+not retried indefinitely. Each explicit attempt receives its own bounded
+execution window; prior failures do not impose a lifetime three-attempt or
+expired-deadline lockout. Existing receipt/storage quotas still apply.
+Normal confirmed removal handles an unwanted environment, including unfinished
+creation. Internal cancellation is an implementation detail of stopping work;
+no separate retry/cancel command or user recovery ceremony is added.
+
+### Accepted retained mutation routing
 
 The accepted scope preserves selected-component removal and explicit compute
 reconfiguration. The current private Controller interface can preview component
@@ -119,8 +123,9 @@ references. Do not add a service, database, dependency, generic mutation engine
 or new native command. Implementation touches the existing core Controller,
 Docker administration/executor, CLI routing and their direct contracts/tests.
 Verify current component-selection boundaries, storage-preserving rebuild,
-publication without disruption and interrupted-operation recovery. This proposal
-does not authorize implementation until accepted by the owner.
+publication without disruption and interrupted-operation recovery. The owner
+explicitly confirmed this routing on 2026-09-28 as part of the already-approved
+Controller ownership. Implementation is authorized within these boundaries.
 
 ### Accepted receipt amendment
 

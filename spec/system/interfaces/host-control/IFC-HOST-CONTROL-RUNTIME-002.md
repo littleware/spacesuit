@@ -170,15 +170,18 @@ idempotent local metadata cleanup without reconnecting or repeating deletion.
 This private inventory never enters the public control unions.
 
 Retry acknowledgements are immutable and reuse the original creation/environment
-identity. A retry does not reset the total deadline or the maximum of three
-attempts. Retained work keeps its applied publication, provider effect identities
+identity. Each explicit retry receives a fresh bounded execution window; replay
+of its request never extends the window or starts another attempt. Prior failed
+attempts do not create a lifetime attempt-count or expired-deadline lockout.
+Existing receipt-history quotas still bound retained metadata. Retained work
+keeps its applied publication, provider effect identities
 and completed journal steps. A proven no-effect retry reclaims quota and, for a
 latest-based creation, selects the latest published definition. An explicit private
 publication remains exact; if its released inputs were collected, retry reports
 input-unavailable rather than substituting the registered definition.
 Cancellation blocks retry until its resource observation settles. Explicit retry
 then clears that attempt's cancellation while preserving the original identity,
-deadline and attempt bound. An old cancellation key returns current state without
+and resource ownership. An old cancellation key returns current state without
 cancelling the new attempt; cancelling it requires a new request key.
 
 Credentials are separately provisioned with project/environment and consumer

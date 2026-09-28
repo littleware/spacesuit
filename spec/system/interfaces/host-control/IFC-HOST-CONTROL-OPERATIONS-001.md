@@ -35,8 +35,8 @@ publishes inputs without creating an environment; status reports safe
 capability/revision; unregister refuses live environment/operation references.
 Native managed launch prepares/publishes and invokes the same runtime lifecycle.
 With autoUpdate false an operation-scoped definition leaves remote latest
-unchanged. Local-only execution uses that lifecycle in process. No migrated
-environment silently falls back to a native writer. Optional Desktop/native
+unchanged. Locally prepared default-allow inputs still execute through the
+Controller, with no native lifecycle writer. Optional Desktop/native
 client attachment follows runtime readiness. Existing error/ownership and
 destructive-confirmation rules remain. `init` still writes its frozen manifest;
 registration is a separate post-init step only for a complete valid project
@@ -49,7 +49,12 @@ reference in its existing environment-state record. The referenced private
 locator binds the native project/session and selected target to one retained
 launch request and its Controller-assigned environment. It may also retain
 local Desktop-declaration ownership, whether Remote pairing was offered, and an
-outstanding retained-lifecycle request until its Controller reply is confirmed.
+outstanding retained-lifecycle or launch-retry request until its Controller reply
+is confirmed. Repeating normal launch after failure requests one explicit retry
+of the same environment; a lost reply replays the saved request. The invocation
+reports any new failure without an automatic retry loop. Normal confirmed
+removal handles an unwanted or unfinished environment. No recovery subcommand
+is required for either action.
 Persist the request before admission so a lost reply or native exit replays the
 same creation. Record its Controller-assigned operation/environment identities
 on the first admitted reply. Status reads that operation and current environment

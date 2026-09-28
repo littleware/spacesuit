@@ -14,8 +14,8 @@ spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 automated_by:
 - crates/spacesuit-core/src/backend/facade.rs::tests::file_effect_requires_durable_intent_and_preserves_uncertain_publication
 - crates/spacesuit-cli/src/commands/foundation/launch.rs::tests::client_connection_is_independent_of_publication_success
-- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_preserves_environment_work_and_three_attempt_limit
-- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_is_atomic_scoped_and_keeps_the_total_deadline
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_preserves_environment_work_and_request_identity
+- crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_is_atomic_scoped_and_bounds_each_execution
 - crates/spacesuit-core/tests/runtime_launch_contract.rs::c08_retry_readmits_quota_and_preserves_private_selection
 - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_retry_socket_scope_and_replay_survive_reopening
 - crates/spacesuit-provider-docker/src/bin/runtime_controller/tests.rs::runtime_public_cancellation_before_effect_replays_without_launching

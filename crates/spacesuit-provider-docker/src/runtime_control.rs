@@ -715,7 +715,7 @@ impl RuntimeJournalAppend {
         self,
         controller: &mut RuntimeController,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         now_ms: u64,
     ) -> Result<(), spacesuit_core::runtime_control::RuntimeLaunchReason> {
         let result = controller.append_runtime_launch_event(operation, attempt, self.event, now_ms);
@@ -1374,7 +1374,7 @@ struct DockerRuntimeBackendState {
 pub struct DockerRuntimeLaunchCheckpoint {
     operation_id: Id,
     // Provider identities stay with retained work across explicit retries.
-    attempt: u8,
+    attempt: u32,
     project_id: Id,
     environment_id: Id,
     environment_instance_id: EnvironmentInstanceId,
@@ -3561,7 +3561,7 @@ impl DockerRuntimeControllerService {
     pub fn runtime_launch_cancellation_requested(
         &self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
     ) -> Result<bool, RuntimeLaunchReason> {
         self.controller
             .runtime_launch_cancellation_requested(operation, attempt)
@@ -3570,7 +3570,7 @@ impl DockerRuntimeControllerService {
     pub fn settle_runtime_launch_cancellation(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         observed: RuntimeLaunchDisposition,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         self.backend
@@ -3584,7 +3584,7 @@ impl DockerRuntimeControllerService {
     pub fn fail_runtime_launch(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         reason: RuntimeLaunchReason,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         self.backend
@@ -3601,7 +3601,7 @@ impl DockerRuntimeControllerService {
     pub fn complete_runtime_launch(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         now_ms: u64,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         let (execution, checkpoint) = self.runtime_launch_execution(operation, now_ms)?;
@@ -3863,7 +3863,7 @@ impl DockerRuntimeControllerService {
     pub fn commit_runtime_launch_event(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         append: RuntimeJournalAppend,
         now_ms: u64,
     ) -> Result<(), RuntimeLaunchReason> {

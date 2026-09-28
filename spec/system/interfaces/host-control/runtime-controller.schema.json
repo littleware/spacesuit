@@ -1999,7 +1999,7 @@
         "attempt": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 3
+          "maximum": 4294967295
         },
         "cancellationRequested": {
           "type": "boolean"

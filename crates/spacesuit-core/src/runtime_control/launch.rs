@@ -249,7 +249,7 @@ pub struct RuntimeLaunchReceipt {
     pub environment_id: Id,
     pub definition_revision: u64,
     pub stage: RuntimeLaunchStage,
-    pub attempt: u8,
+    pub attempt: u32,
     pub cancellation_requested: bool,
     pub disposition: RuntimeLaunchDisposition,
     pub retryable: bool,
@@ -347,10 +347,10 @@ impl RuntimeLaunchReceipt {
         };
         if self.contract_version != VERSION
             || !(1..=9_007_199_254_740_991).contains(&self.definition_revision)
-            || !(1..=3).contains(&self.attempt)
+            || self.attempt == 0
             || self.disposition != disposition
             || self.reason.is_some() != failed
-            || (self.retryable && (!failed || self.attempt == 3))
+            || (self.retryable && !failed)
             || (has_session
                 && matches!(self.stage, ServicesReady | Completed)
                 && self.session_endpoint.is_none())
@@ -462,7 +462,7 @@ pub struct RuntimeLaunchExecution {
     pub effects_started: bool,
     pub inputs: super::PreparedProjectInputReader,
     pub journal: Vec<JournalRecord>,
-    effect_attempt: u8,
+    effect_attempt: u32,
 }
 
 /// One accepted creation, kept in the existing protected Controller state.
@@ -492,13 +492,13 @@ pub(super) struct RuntimeLaunchRecord {
     /// Retained work keeps its provider identities and completed journal steps
     /// across explicit retries. Only a retry with no effects starts a new set.
     #[serde(default = "first_attempt")]
-    pub effect_attempt: u8,
-    /// At most two immutable retry acknowledgements, sharing the receipt budget.
+    pub effect_attempt: u32,
+    /// Immutable retry acknowledgements share the existing bounded receipt budget.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retry_receipts: BTreeMap<Id, RuntimeLaunchReceipt>,
 }
 
-fn first_attempt() -> u8 {
+fn first_attempt() -> u32 {
     1
 }
 
@@ -508,7 +508,7 @@ impl RuntimeController {
     pub fn runtime_launch_cancellation_requested(
         &self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
     ) -> Result<bool, RuntimeLaunchReason> {
         self.state
             .runtime_launches
@@ -573,7 +573,7 @@ impl RuntimeController {
     pub fn append_runtime_launch_event(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         event: JournalEvent,
         now_ms: u64,
     ) -> Result<JournalRecord, RuntimeLaunchReason> {
@@ -667,7 +667,7 @@ impl RuntimeController {
     pub fn checkpoint_runtime_launch(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         checkpoint: RuntimeLaunchCheckpoint,
         now_ms: u64,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
@@ -720,7 +720,7 @@ impl RuntimeController {
     pub fn validate_runtime_launch_checkpoint(
         &self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         checkpoint: &RuntimeLaunchCheckpoint,
         now_ms: u64,
     ) -> Result<(), RuntimeLaunchReason> {
@@ -1062,7 +1062,7 @@ impl RuntimeController {
         if !record.can_retry() {
             return Err(OperationConflict);
         }
-        if now_ms < record.admitted_at_ms || now_ms >= record.deadline_ms {
+        if now_ms < record.admitted_at_ms {
             return Err(RuntimeUnavailable);
         }
         self.validate_launch_request_key(&request_key)?;
@@ -1119,7 +1119,15 @@ impl RuntimeController {
             .runtime_launches
             .get_mut(operation)
             .expect("selected launch");
-        retried.receipt.attempt += 1;
+        retried.receipt.attempt = retried
+            .receipt
+            .attempt
+            .checked_add(1)
+            .ok_or(OperationConflict)?;
+        retried.admitted_at_ms = now_ms;
+        retried.deadline_ms = now_ms
+            .checked_add(OPERATION_TIMEOUT_MS)
+            .ok_or(OperationConflict)?;
         if !record.reserves() {
             retried.effect_attempt = retried.receipt.attempt;
             retried.effects_started = false;
@@ -1156,8 +1164,8 @@ impl RuntimeController {
             AppliedDefinitionOwner::Operation(operation.clone()),
         )
         .map_err(|_| InputUnavailable)?;
-        // Keep the original total deadline. An interrupted save is reconciled
-        // through the existing store; it cannot allocate a fourth attempt.
+        // Commit the attempt and its deadline together. Replaying this request
+        // returns its acknowledgement above without extending execution time.
         self.store.save(&next).map_err(|_| RuntimeUnavailable)?;
         self.state = next;
         Ok(receipt)
@@ -1254,7 +1262,7 @@ impl RuntimeController {
     pub fn settle_runtime_launch_cancellation(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         observed: RuntimeLaunchDisposition,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         use RuntimeLaunchDisposition::*;
@@ -1333,7 +1341,7 @@ impl RuntimeController {
     pub fn fail_runtime_launch(
         &mut self,
         operation: &Id,
-        attempt: u8,
+        attempt: u32,
         reason: RuntimeLaunchReason,
     ) -> Result<RuntimeLaunchReceipt, RuntimeLaunchReason> {
         let record = self
@@ -1413,8 +1421,7 @@ impl RuntimeController {
 
 impl RuntimeLaunchRecord {
     fn can_retry(&self) -> bool {
-        self.receipt.attempt < 3
-            && (!self.receipt.cancellation_requested || self.cancellation_observation.is_some())
+        (!self.receipt.cancellation_requested || self.cancellation_observation.is_some())
             && matches!(
                 self.receipt.stage,
                 RuntimeLaunchStage::FailedNoEffect
@@ -1450,7 +1457,7 @@ impl RuntimeLaunchRecord {
 impl RuntimeLaunchExecution {
     /// The provider identity stays with retained work, while receipt.attempt
     /// counts explicit retries. This prevents replaying completed setup writes.
-    pub fn effect_attempt(&self) -> u8 {
+    pub fn effect_attempt(&self) -> u32 {
         self.effect_attempt
     }
 
@@ -1462,7 +1469,7 @@ impl RuntimeLaunchExecution {
     }
 }
 
-fn effect_prefix(operation: &Id, attempt: u8) -> String {
+fn effect_prefix(operation: &Id, attempt: u32) -> String {
     format!("{operation}-{attempt}-")
 }
 
@@ -1613,7 +1620,8 @@ pub(super) fn validate_launches(state: &DurableControllerState) -> Result<(), Ho
             || !valid_progress(record)
             || receipt.operation != RuntimeLaunchOperation::CreateRuntimeEnvironment
             || !(1..=receipt.attempt).contains(&record.effect_attempt)
-            || record.retry_receipts.len() != usize::from(receipt.attempt.saturating_sub(1))
+            || Some(record.retry_receipts.len())
+                != usize::try_from(receipt.attempt.saturating_sub(1)).ok()
             || (receipt.retryable && !record.can_retry())
         {
             return Err(invalid());

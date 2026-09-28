@@ -260,8 +260,16 @@ Creation and operation receipts now share core validation across CLI and public
 clients, including exact operation identity and the accepted latest-versus-exact
 publication retry semantics. Both native and managed launch also use the same
 optional Desktop declaration handler; declaration errors do not abort launch.
-The proposed native retry/cancel command mapping in `plan.md` awaits owner
-direction and is not implemented.
+The owner's 2026-09-28 clarification makes normal launch the retry surface and
+normal removal the cleanup surface. The CLI remains a request/client adapter;
+Controller routing of existing mutations is authorized. Complete this within
+T005, preserving the current task order and the native strong-network exception.
+Normal launch now dispatches one Controller retry for an already failed creation
+and retains its request through lost replies. New failure is reported to the
+caller. Controller retry gives each explicit attempt a fresh bounded deadline
+while preserving environment/resources and immutable request acknowledgements.
+The runtime contract and CLI regression suites pass; this does not complete
+retained component mutations, the ownership cutover or full live acceptance.
 Remote pair/status/disable now route Controller-owned selections through the
 existing authenticated SSH endpoint and shared app-server request handler.
 The isolated Windows Docker check uses the host's OpenSSH client to read actual
@@ -300,8 +308,9 @@ recording without changing lifecycle ownership or adding a protocol operation.
   - Interfaces: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001]
   - Tests: [TC-CON-HOST-CONTROL-003, TC-INT-HOST-CONTROL-001, TC-SEC-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-002]
 - Steps:
-  1. Native CLI requests the same managed lifecycle; local-only mode executes the
-     shared code in process. Migrated mode has no silent native fallback.
+  1. Native CLI requests the Controller-owned lifecycle, including for locally
+     prepared inputs. It owns no default-allow lifecycle and has no silent native
+     fallback. Retain only the staged native strong-network execution adapter.
   2. Replace default-allow worker availability with project capability. Implement
      durable per-creation Hub key preparation, exact session enrollment and
      Ready/first-message semantics using existing Radio/session code.

@@ -275,7 +275,7 @@ fn retained_response(
 
 struct ActiveLaunch {
     operation: Id,
-    attempt: u8,
+    attempt: u32,
     journal: Receiver<RuntimeJournalAppend>,
     checkpoints: Receiver<LaunchCheckpointCommit>,
     cancellation_inspection: bool,

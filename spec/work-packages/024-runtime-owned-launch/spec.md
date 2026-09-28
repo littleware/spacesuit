@@ -51,6 +51,13 @@ CLI and Slack use one lifecycle implementation. Network policy selects an
 enforcement implementation within that lifecycle; it does not select another
 launcher. Project registration outlives environment deletion.
 
+The owner's 2026-09-28 clarification confirms Controller ownership of environment
+management. The CLI prepares host inputs and forwards commands; local inputs do
+not authorize a native default-allow lifecycle. After a launch failure, the user
+fixes the reported cause and runs launch again. The Controller reconciles the
+same environment. Normal removal discards unwanted state; separate recovery
+retry/cancel commands are not part of this flow.
+
 ## Owner-selected delivery boundary
 
 The owner's follow-up on 2026-09-26 selects two stages: runtime-owned
@@ -107,8 +114,9 @@ remove the final strong-mode compatibility adapter only in the second stage.
   and publish their prepared image during registration.
 - A configuration requiring an unavailable client path, interactive credential
   helper, or other unavailable runtime capability is visibly not remotely launchable.
-  Local use remains supported through the same orchestrator and local input
-  preparation. The configuration is never silently weakened.
+  The host can prepare local inputs for the Controller; unavailable runtime
+  capabilities remain explicit errors. The configuration is never silently
+  weakened or executed by a fallback native default-allow owner.
 - Docker-engine-accessible RO/RW mounts remain remotely launchable with no
   native launcher. Kubernetes volume sharing, credential refresh services and
   cloud-provider authentication tests are outside this amendment.
@@ -198,6 +206,9 @@ competing strong restart path.
 
 ## MODIFIED
 
+- ADR-025 incorporates the owner's 2026-09-28 clarification: the Controller
+  owns default-allow lifecycle even for local use; the CLI only prepares inputs
+  and forwards requests. Normal launch and removal provide user recovery.
 - ADR-022's bounded supersession note and HLR-PLATFORM-008's execution scope.
 - FR-HOST-CONTROL-009-RUNTIME-CONTROLLER and
   SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER retain native-strong adaptation and

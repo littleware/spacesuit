@@ -6,6 +6,39 @@ qualification is not. No installed runtime,
 user environment, real credential or
 registration has been changed by this implementation work.
 
+## Owner clarification and launch retry
+
+On 2026-09-28 the owner reaffirmed Controller ownership, approved routing the
+existing component-removal/reconfiguration operations, and directed normal
+launch and removal to be the user recovery surfaces. The earlier pending
+command proposals are superseded; no further approval is needed for that routing.
+The canonical design now excludes a native default-allow lifecycle even for
+local use. Completing that cutover remains T005-T007 work.
+
+Amendments to `12173c6` remove the runtime creation's lifetime attempt cap and
+expired-deadline rejection. Each explicit retry has a fresh bounded execution
+window; replay keeps its original acknowledgement and deadline. Existing
+receipt quotas, cancellation settlement and owned-resource reconciliation stay
+enforced. Normal CLI launch retries an already failed creation through the
+Controller, retaining the pending request before dispatch. A lost reply replays
+that request; a new failure is reported without an automatic retry loop.
+
+- Trusted bootstrap on `12173c6` plus the initial contract amendments: passed,
+  exit 0, 400451 ms, using the accepted base and enforcement digest below.
+- Windows: `cargo test --locked -p spacesuit-core --test runtime_launch_contract
+  --quiet` passed all 53 tests (9.19 s); `cargo test --locked -p spacesuit-cli
+  --all-targets --quiet` passed 162 command tests and eight setup tests (42.45 s
+  and 0.28 s), with four existing live fixtures ignored. Core/provider/CLI
+  all-target/all-feature Clippy with warnings denied passed (28.79 s).
+- Cached Linux builder: `cargo test --offline --locked -p
+  spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet` passed
+  all 21 tests (1.52 s); provider all-target/all-feature Clippy with warnings
+  denied passed (45.25 s). The disposable builder exited and was removed.
+- Six focused specification checks, formatting and diff checks passed after
+  recording the directly amended ADR in the package's modification list.
+- These are contract and command-routing checks. They do not qualify the full
+  installed CLI/Hub/Slack journey or complete the retained mutation routing.
+
 ## Entry evidence
 
 - Owner instruction, 2026-09-26: fully implement and test PR #165, using the
@@ -49,7 +82,7 @@ Consolidation targets within the existing task order:
 | Existing surface | Required final disposition |
 |---|---|
 | Provider lifecycle and Controller execution | One orchestration over existing shared effects; preserve bounded execution and owner-committed recovery |
-| CLI activation | Host capture/build and client attachment around that lifecycle; local-only operation uses the same implementation |
+| CLI activation | Host capture/build and client attachment around Controller requests; no native default-allow lifecycle owner |
 | CLI Fresh worker and native lifecycle records | Remove default-allow delegation and duplicate authority after migration; retain necessary native strong/host-dependent ownership |
 | Hub/Controller routing | Coordinated v5 cutover with existing session enrollment; no permanent parallel default-allow authority |
 | Tests and evidence | Verify consolidated behavior, retain all accepted acceptance requirements and concise evidence |

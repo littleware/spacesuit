@@ -279,6 +279,8 @@ struct RuntimeEnvironmentLocator {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     operation_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch_retry: Option<RuntimeOperationRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     retained_request: Option<RuntimeControllerRequest>,
     #[serde(default)]
     radio_credential_pending: bool,
@@ -306,6 +308,18 @@ impl RuntimeEnvironmentLocator {
         self.request
             .validate()
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if let Some(request) = &self.launch_retry {
+            request
+                .validate()
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            if request.operation != RuntimeOperationKind::RetryRuntimeEnvironment
+                || request.runtime_id != self.request.runtime_id
+                || request.project_id != self.request.project_id
+                || Some(&request.operation_id) != self.operation_id.as_ref()
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+        }
         if let Some(request) = &self.retained_request {
             request
                 .validate()
@@ -375,7 +389,8 @@ impl RuntimeEnvironmentLocator {
         &mut self,
         store: &OperationsStore,
         state: &mut EnvironmentStateRecord,
-        admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
+        retry_failed: bool,
+        mut admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
     ) -> Result<RuntimeLaunchReceipt, CommandError> {
         if self.radio_credential_pending {
             return Err(HostControlError::invalid(
@@ -383,9 +398,68 @@ impl RuntimeEnvironmentLocator {
             )
             .into());
         }
-        wait_managed_launch(&self.request.clone(), admin, |receipt| {
+        let initial = if self.launch_retry.is_none() {
+            let response = admin(AdminRequest::LaunchRuntime {
+                request: self.request.clone(),
+            })
+            .or_else(|_| {
+                admin(AdminRequest::LaunchRuntime {
+                    request: self.request.clone(),
+                })
+            })?;
+            let receipt = runtime_launch_receipt(response)?;
+            receipt.validate_for_creation(&self.request)?;
+            self.record_admission(store, state, &receipt)?;
+            if retry_failed && receipt.retryable {
+                self.launch_retry = Some(RuntimeOperationRequest {
+                    contract_version: self.request.contract_version.clone(),
+                    operation: RuntimeOperationKind::RetryRuntimeEnvironment,
+                    runtime_id: self.request.runtime_id.clone(),
+                    project_id: self.request.project_id.clone(),
+                    operation_id: receipt.operation_id,
+                    idempotency_key: project::operation_key("launch-retry")?,
+                });
+                self.save(store, state)?;
+                None
+            } else {
+                Some(receipt)
+            }
+        } else {
+            None
+        };
+        let initial = match initial {
+            Some(receipt) => receipt,
+            None => {
+                let request = self
+                    .launch_retry
+                    .as_ref()
+                    .ok_or_else(HostControlError::partial_state)?;
+                let response = admin(AdminRequest::RetryRuntimeLaunch {
+                    request: request.clone(),
+                })
+                .or_else(|_| {
+                    admin(AdminRequest::RetryRuntimeLaunch {
+                        request: request.clone(),
+                    })
+                })?;
+                let receipt = runtime_launch_receipt(response)?;
+                receipt
+                    .validate_for_operation(request, self.request.session_public_key.is_some())?;
+                receipt
+            }
+        };
+        let receipt = wait_managed_launch(&self.request.clone(), initial, admin, |receipt| {
             self.record_admission(store, state, receipt)
-        })
+        })?;
+        if self.launch_retry.take().is_some() {
+            self.save(store, state)?;
+        }
+        if let Some(reason) = receipt.reason {
+            return Err(HostControlError::invalid(format!(
+                "runtime launch failed: {reason:?}; resolve the cause and run spacesuit launch again, or remove the environment"
+            )).into());
+        }
+        Ok(receipt)
     }
 
     fn prepare_radio_credential(
@@ -968,7 +1042,7 @@ fn managed_project(
             locator.prepare_radio_credential(&store, &mut state, prepare_credential)?;
         // Replay the saved creation before publishing: replacing an unclaimed
         // latest definition can collect the inputs this request still needs.
-        locator.resume_launch(&store, &mut state, &mut admin)?;
+        locator.resume_launch(&store, &mut state, true, &mut admin)?;
     }
     let publication = if existing_locator.is_none()
         || prepared.configuration.project_registration_auto_update()
@@ -1016,6 +1090,7 @@ fn managed_project(
             },
             environment_id: None,
             operation_id: None,
+            launch_retry: None,
             retained_request: None,
             radio_credential_pending: prepared.configuration.radio_enabled(),
             desktop_declaration: None,
@@ -1028,7 +1103,7 @@ fn managed_project(
         if radio_credential.is_none() {
             locator.save(&store, &mut state)?;
         }
-        locator.resume_launch(&store, &mut state, &mut admin)?;
+        locator.resume_launch(&store, &mut state, false, &mut admin)?;
     }
     locator.retained_lifecycle(
         &system,
@@ -1113,19 +1188,10 @@ fn managed_session_credential_ref(
 
 fn wait_managed_launch(
     request: &RuntimeLaunchRequest,
+    mut receipt: RuntimeLaunchReceipt,
     mut admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
     mut admitted: impl FnMut(&RuntimeLaunchReceipt) -> Result<(), CommandError>,
 ) -> Result<RuntimeLaunchReceipt, CommandError> {
-    let initial = admin(AdminRequest::LaunchRuntime {
-        request: request.clone(),
-    })
-    .or_else(|_| {
-        admin(AdminRequest::LaunchRuntime {
-            request: request.clone(),
-        })
-    })?;
-    let mut receipt = runtime_launch_receipt(initial)?;
-    receipt.validate_for_creation(request)?;
     let mut selected = None;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
     loop {
@@ -1138,18 +1204,12 @@ fn wait_managed_launch(
         }
         selected = Some(identity);
         admitted(&receipt)?;
-        if receipt.stage == RuntimeLaunchStage::Completed {
+        if receipt.stage == RuntimeLaunchStage::Completed || receipt.reason.is_some() {
             return Ok(receipt);
-        }
-        if let Some(reason) = receipt.reason {
-            return Err(HostControlError::invalid(format!(
-                "runtime launch retained its result: {reason:?}"
-            ))
-            .into());
         }
         if std::time::Instant::now() >= deadline {
             return Err(HostControlError::invalid(
-                "runtime launch is still retained; reconnect to inspect its result",
+                "runtime launch is still running; run spacesuit launch again to resume waiting, or remove the environment",
             )
             .into());
         }
@@ -1174,7 +1234,7 @@ fn runtime_launch_receipt(response: AdminResponse) -> Result<RuntimeLaunchReceip
         AdminResponse::RuntimeLaunch { receipt } => receipt,
         AdminResponse::RuntimeLaunchFailed { reason } => {
             return Err(HostControlError::invalid(format!(
-                "runtime launch is unavailable: {reason:?}"
+                "runtime launch is unavailable: {reason:?}; resolve the cause and run spacesuit launch again"
             ))
             .into());
         }
@@ -2188,6 +2248,7 @@ mod tests {
             },
             environment_id: None,
             operation_id: None,
+            launch_retry: None,
             retained_request: None,
             radio_credential_pending: false,
             desktop_declaration: None,
@@ -2257,7 +2318,7 @@ mod tests {
         let mut reopened = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
         assert!(
             reopened
-                .resume_launch(&store, &mut state, |_| {
+                .resume_launch(&store, &mut state, true, |_| {
                     panic!("launch cannot precede retained credential preparation")
                 })
                 .is_err()
@@ -2361,7 +2422,7 @@ mod tests {
         let mut calls = 0;
         let creation = reopened.request.clone();
         let result = reopened
-            .resume_launch(&store, &mut state, |request| {
+            .resume_launch(&store, &mut state, true, |request| {
                 calls += 1;
                 match request {
                     AdminRequest::LaunchRuntime { request } => {
@@ -2391,7 +2452,7 @@ mod tests {
         assert_eq!(resumed.request, creation);
         assert_eq!(
             resumed
-                .resume_launch(&store, &mut state, |request| {
+                .resume_launch(&store, &mut state, true, |request| {
                     let AdminRequest::LaunchRuntime { request } = request else {
                         panic!("completed creation must replay its saved request")
                     };
@@ -2406,14 +2467,13 @@ mod tests {
         let mut crossed = complete.clone();
         crossed.project_id = Id::new("another-project").unwrap();
         assert!(
-            wait_managed_launch(
-                &reopened.request,
-                |_| Ok(AdminResponse::RuntimeLaunch {
-                    receipt: crossed.clone()
-                }),
-                |_| panic!("crossed scope cannot be recorded")
-            )
-            .is_err()
+            reopened
+                .resume_launch(&store, &mut state, true, |_| Ok(
+                    AdminResponse::RuntimeLaunch {
+                        receipt: crossed.clone()
+                    }
+                ))
+                .is_err()
         );
         assert_eq!(reopened.operation_id.as_ref(), Some(&complete.operation_id));
         assert_eq!(
@@ -2576,6 +2636,116 @@ mod tests {
             verdict: spacesuit_core::operations::CompatibilityVerdict::Compatible,
         });
         assert!(native_graph.validate().is_err());
+    }
+
+    // TC-INT-HOST-CONTROL-001 I03/I05/I13: another launch resumes failed
+    // creation, and lost replies retain one request and environment identity.
+    #[test]
+    fn managed_launch_retries_reported_failure_and_replays_lost_reply() {
+        use super::*;
+        use spacesuit_core::runtime_control::{
+            RuntimeLaunchDisposition, RuntimeLaunchOperation, RuntimeLaunchReason,
+        };
+        let (_directory, store, mut state, mut locator) = managed_fixture();
+        let local_id = state.environment_id.clone();
+        let mut failed = RuntimeLaunchReceipt {
+            contract_version: "5.0.0".into(),
+            operation: RuntimeLaunchOperation::CreateRuntimeEnvironment,
+            runtime_id: locator.request.runtime_id.clone(),
+            project_id: locator.request.project_id.clone(),
+            idempotency_key: locator.request.idempotency_key.clone(),
+            operation_id: Id::new("runtime-operation").unwrap(),
+            environment_id: Id::new("runtime-environment").unwrap(),
+            definition_revision: 1,
+            stage: RuntimeLaunchStage::FailedRetained,
+            attempt: 1,
+            cancellation_requested: false,
+            disposition: RuntimeLaunchDisposition::Retained,
+            retryable: true,
+            reason: Some(RuntimeLaunchReason::FailedRetained),
+            session_endpoint: None,
+        };
+        let error = locator
+            .resume_launch(&store, &mut state, false, |request| {
+                assert!(matches!(request, AdminRequest::LaunchRuntime { .. }));
+                Ok(AdminResponse::RuntimeLaunch {
+                    receipt: failed.clone(),
+                })
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("run spacesuit launch again"));
+        for successful in [false, true] {
+            let mut pending = None;
+            let mut locator = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+            assert!(
+                locator
+                    .resume_launch(&store, &mut state, true, |request| {
+                        match request {
+                            AdminRequest::LaunchRuntime { .. } => {
+                                Ok(AdminResponse::RuntimeLaunch {
+                                    receipt: failed.clone(),
+                                })
+                            }
+                            AdminRequest::RetryRuntimeLaunch { request } => {
+                                assert_eq!(request.operation_id, failed.operation_id);
+                                let saved = store
+                                    .read_environment(&failed.project_id, &local_id)
+                                    .unwrap()
+                                    .unwrap();
+                                assert_eq!(
+                                    RuntimeEnvironmentLocator::read(&store, &saved)
+                                        .unwrap()
+                                        .launch_retry
+                                        .as_ref(),
+                                    Some(&request)
+                                );
+                                if let Some(previous) = &pending {
+                                    assert_eq!(&request, previous);
+                                }
+                                pending = Some(request);
+                                Err(HostControlError::backend_failure(true))
+                            }
+                            _ => panic!("unexpected launch request"),
+                        }
+                    })
+                    .is_err()
+            );
+            let request = pending.unwrap();
+            let mut locator = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+            let mut completed = failed.clone();
+            completed.attempt = failed.attempt + 1;
+            let result = locator.resume_launch(&store, &mut state, true, |sent| match sent {
+                AdminRequest::RetryRuntimeLaunch { request: sent } => {
+                    assert_eq!(sent, request);
+                    let mut receipt = completed.clone();
+                    receipt.operation = RuntimeLaunchOperation::RetryRuntimeEnvironment;
+                    receipt.idempotency_key = request.idempotency_key.clone();
+                    receipt.stage = RuntimeLaunchStage::Admitted;
+                    receipt.disposition = RuntimeLaunchDisposition::Reserved;
+                    receipt.reason = None;
+                    receipt.retryable = false;
+                    Ok(AdminResponse::RuntimeLaunch { receipt })
+                }
+                AdminRequest::RuntimeLaunchStatus { request } => {
+                    completed.operation = RuntimeLaunchOperation::ObserveOperation;
+                    completed.idempotency_key = request.idempotency_key;
+                    if successful {
+                        completed.stage = RuntimeLaunchStage::Completed;
+                        completed.reason = None;
+                        completed.retryable = false;
+                    }
+                    Ok(AdminResponse::RuntimeLaunch {
+                        receipt: completed.clone(),
+                    })
+                }
+                _ => panic!("waiting for one attempt cannot start another"),
+            });
+            assert_eq!(result.is_ok(), successful);
+            let saved = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+            assert!(saved.launch_retry.is_none());
+            assert_eq!(saved.environment_id.as_ref(), Some(&failed.environment_id));
+            failed.attempt = completed.attempt;
+        }
     }
 
     // TC-INT-HOST-CONTROL-001 I08/I13: consent and the original deletion

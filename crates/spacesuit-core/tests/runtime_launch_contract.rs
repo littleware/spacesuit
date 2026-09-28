@@ -575,7 +575,7 @@ fn c08_runtime_failure_preserves_effect_uncertainty_and_releases_only_absence() 
 // retries retain allocation and all realized intent, including unfinished and
 // completed effects. A proven no-effect retry may consume the latest publication.
 #[test]
-fn c08_retry_preserves_environment_work_and_three_attempt_limit() {
+fn c08_retry_preserves_environment_work_and_request_identity() {
     for phase in 0..3 {
         let fixture = Fixture::new();
         let quota = RuntimeControllerQuota {
@@ -656,7 +656,7 @@ fn c08_retry_preserves_environment_work_and_three_attempt_limit() {
         let job = controller
             .runtime_launch_execution(&admitted.operation_id)
             .unwrap();
-        assert_eq!(job.deadline_ms, initial.deadline_ms);
+        assert_eq!(job.deadline_ms, initial.deadline_ms + 5);
         assert_eq!(job.environment_instance_id, initial.environment_instance_id);
         assert_eq!(job.request.definition_revision, retry.definition_revision);
         assert_eq!(job.journal, prior.journal);
@@ -752,36 +752,34 @@ fn c08_retry_preserves_environment_work_and_three_attempt_limit() {
                 .unwrap(),
             retry
         );
-        let third = controller
-            .retry_runtime_launch(
-                &id("runtime"),
-                &id("project"),
-                &admitted.operation_id,
-                id("retry-3"),
-                109,
-            )
-            .unwrap();
-        assert_eq!(third.attempt, 3);
-        assert_eq!(third.environment_id, admitted.environment_id);
-        let failed = controller
-            .fail_runtime_launch(
-                &admitted.operation_id,
-                3,
-                RuntimeLaunchReason::RuntimeUnavailable,
-            )
-            .unwrap();
-        assert!(!failed.retryable);
+        let mut failed = failed;
+        for attempt in 3..=6 {
+            let now = initial.deadline_ms + u64::from(attempt) * 100;
+            let retried = controller
+                .retry_runtime_launch(
+                    &id("runtime"),
+                    &id("project"),
+                    &admitted.operation_id,
+                    id(&format!("retry-{attempt}")),
+                    now,
+                )
+                .unwrap();
+            assert_eq!(retried.attempt, attempt);
+            assert_eq!(retried.environment_id, admitted.environment_id);
+            let execution = controller
+                .runtime_launch_execution(&admitted.operation_id)
+                .unwrap();
+            assert_eq!(execution.deadline_ms - now, initial.deadline_ms - 100);
+            failed = controller
+                .fail_runtime_launch(
+                    &admitted.operation_id,
+                    attempt,
+                    RuntimeLaunchReason::RuntimeUnavailable,
+                )
+                .unwrap();
+            assert!(failed.retryable);
+        }
         let before = fixture.state();
-        assert_eq!(
-            controller.retry_runtime_launch(
-                &id("runtime"),
-                &id("project"),
-                &admitted.operation_id,
-                id("retry-4"),
-                110
-            ),
-            Err(RuntimeLaunchReason::OperationConflict)
-        );
         assert_eq!(
             controller.cancel_runtime_launch(
                 &id("runtime"),
@@ -814,9 +812,9 @@ fn c08_retry_preserves_environment_work_and_three_attempt_limit() {
 }
 
 // C05/C08/C09: retry acknowledgement is atomic, keeps private/public scope,
-// and cannot reset the original operation deadline or bypass cancellation.
+// and gives each explicit attempt a bounded execution window.
 #[test]
-fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
+fn c08_retry_is_atomic_scoped_and_bounds_each_execution() {
     for has_session in [true, false] {
         let fixture = Fixture::new();
         let mut controller = fixture.open();
@@ -887,13 +885,6 @@ fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
                 id("retry"),
                 99,
             ),
-            (
-                id("runtime"),
-                id("project"),
-                admitted.operation_id.clone(),
-                id("retry"),
-                deadline,
-            ),
         ] {
             assert!(
                 controller
@@ -943,7 +934,7 @@ fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
                 &id("project"),
                 &admitted.operation_id,
                 id("retry"),
-                103,
+                deadline + 103,
             )
             .unwrap();
         assert_eq!(retried.attempt, 2);
@@ -952,7 +943,7 @@ fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
                 .runtime_launch_execution(&admitted.operation_id)
                 .unwrap()
                 .deadline_ms,
-            deadline
+            deadline + 103 + (deadline - 100)
         );
         controller
             .cancel_native_runtime_launch(
@@ -968,7 +959,7 @@ fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
                 &id("project"),
                 &admitted.operation_id,
                 id("after-cancel"),
-                104,
+                deadline + 104,
             )
             .unwrap();
         assert_eq!(third.attempt, 3);
@@ -981,19 +972,7 @@ fn c08_retry_is_atomic_scoped_and_keeps_the_total_deadline() {
                 id("cancel-third"),
             )
             .unwrap();
-        assert!(!cancelled.retryable);
-        let before = fixture.state();
-        assert_eq!(
-            controller.retry_native_runtime_launch(
-                &id("runtime"),
-                &id("project"),
-                &admitted.operation_id,
-                id("fourth"),
-                105
-            ),
-            Err(RuntimeLaunchReason::OperationConflict)
-        );
-        assert_eq!(fixture.state(), before);
+        assert!(cancelled.retryable);
         drop(controller);
         let mut controller = fixture.open();
         assert_eq!(
@@ -1464,7 +1443,7 @@ fn c08_cancellation_preserves_identity_and_requires_resource_observation() {
                     .runtime_launch_execution(&admitted.operation_id)
                     .unwrap();
                 assert_eq!(resumed.environment_instance_id, job.environment_instance_id);
-                assert_eq!(resumed.deadline_ms, job.deadline_ms);
+                assert_eq!(resumed.deadline_ms, job.deadline_ms + 12);
                 assert_eq!(
                     resumed.effect_id("ensure").unwrap() == job.effect_id("ensure").unwrap(),
                     observed != Disposition::Absent
