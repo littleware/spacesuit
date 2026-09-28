@@ -285,7 +285,7 @@ pub(crate) enum RemoteLifecycleRegistration {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReconciliationTransport {
+pub(crate) enum ReconciliationTransport {
     Socket,
     OneShot,
 }
@@ -1203,7 +1203,7 @@ pub(crate) fn unregister_controller_before_replacement(
     })
 }
 
-fn observe_controller_registration(
+pub(crate) fn observe_controller_registration(
     system: &DockerRadioSystem,
     transport: ReconciliationTransport,
     project_id: &Id,

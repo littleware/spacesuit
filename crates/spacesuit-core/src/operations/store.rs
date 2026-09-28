@@ -196,6 +196,7 @@ impl OperationsStore {
     ) -> Result<(), HostControlError> {
         expected.validate()?;
         if expected.lifecycle != LifecycleState::Absent
+            || expected.runtime_owner.is_some()
             || expected.plan_fingerprint.is_some()
             || expected.backend.is_some()
             || expected.image.is_some()

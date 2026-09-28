@@ -27,7 +27,7 @@ pub use controller::{
 };
 pub use definition::{
     PreparedEmptyInput, PreparedProjectDefinition, PreparedProjectInputs, PreparedRuntimeOutput,
-    PreparedRuntimeProjection,
+    PreparedRuntimeProjection, runtime_inputs_require_native_owner,
 };
 pub use launch::{
     CreateRuntimeOperation, CreateRuntimeRequest, RuntimeLaunchCheckpoint,

@@ -488,6 +488,9 @@ pub struct EnvironmentStateRecord {
     pub schema: String,
     pub project_id: Id,
     pub environment_id: Id,
+    /// Native client locator only; lifecycle state belongs to its Controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_owner: Option<ContractRecordReference>,
     pub lifecycle: LifecycleState,
     pub plan_fingerprint: Option<Digest>,
     pub resolved_schemas: ResolvedSchemaVersions,
@@ -518,6 +521,7 @@ impl EnvironmentStateRecord {
             schema: ENVIRONMENT_STATE_SCHEMA.to_owned(),
             project_id,
             environment_id,
+            runtime_owner: None,
             lifecycle,
             plan_fingerprint,
             resolved_schemas,
@@ -534,6 +538,21 @@ impl EnvironmentStateRecord {
 
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.resolved_schemas.validate()?;
+        if let Some(owner) = &self.runtime_owner {
+            owner.validate()?;
+            if owner.interface_id.as_str() != "IFC-HOST-CONTROL-OPERATIONS-001"
+                || owner.contract_version != "5.0.0"
+                || owner.record_type.as_str() != "runtime-environment-locator"
+                || owner.record_id != self.environment_id
+                || self.backend.is_some()
+                || self.image.is_some()
+                || !self.resources.is_empty()
+            {
+                return Err(HostControlError::invalid(
+                    "runtime locator cannot grant native lifecycle ownership",
+                ));
+            }
+        }
         if let Some(value) = &self.backend {
             value.evidence.validate()?;
         }

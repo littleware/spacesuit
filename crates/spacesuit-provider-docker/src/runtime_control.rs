@@ -159,13 +159,10 @@ impl DockerFoundationProvider {
             .clone()
             .into_document()
             .map_err(|_| InputUnavailable)?;
-        if configuration.network_control_enabled()
-            || configuration.private_engine_access() != "deny"
-            || definition
-                .live_bindings
-                .iter()
-                .any(|binding| !binding.source().starts_with('/'))
-        {
+        if spacesuit_core::runtime_control::runtime_inputs_require_native_owner(
+            &configuration,
+            &definition.live_bindings,
+        ) {
             return Err(HostDependent);
         }
         let observed_at = now.to_string();

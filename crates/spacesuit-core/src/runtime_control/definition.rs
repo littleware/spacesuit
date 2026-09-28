@@ -24,6 +24,19 @@ use crate::{
 
 use super::{PublicationObject, PublicationObjectKind, RuntimeControllerQuota};
 
+/// Execution placement depends on the selected definition, not the project's
+/// latest advertised capability or the native client's presence.
+pub fn runtime_inputs_require_native_owner(
+    configuration: &crate::configuration::ConfigurationDocument,
+    bindings: &[RuntimeLiveBinding],
+) -> bool {
+    configuration.network_control_enabled()
+        || configuration.private_engine_access() != "deny"
+        || bindings
+            .iter()
+            .any(|binding| !binding.source().starts_with('/'))
+}
+
 /// Only the private publication object carries this data. Neither Hub requests
 /// nor public status responses may contain the configuration or engine paths.
 #[derive(Clone, Deserialize, Serialize)]

@@ -62,6 +62,38 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 native managed requests, based on `10503ed` plus this amendment:
+
+- New eligible no-Radio native selections publish through the existing input
+  capture and request Controller creation. Existing native environments retain
+  their current owner. Exact selected inputs determine native requirements,
+  including operation-scoped publications; latest project capability is not a
+  substitute for this decision. Controller, provider and CLI share the check.
+- The existing native environment state references a small private locator:
+  local selection, exact creation/pending lifecycle request and client metadata.
+  It carries no native resource graph. Persist before admission; lost replies
+  reuse the original request. Native mutation and inert cleanup reject the
+  managed locator. Stop and relaunch use existing Controller stop/restart.
+  Recovery confirms current facts after settling an earlier pending request.
+- Desktop declaration and native-client setup reuse their existing paths.
+  Healthy authenticated SSH attachment does not require Controller liveness or
+  matching publication revisions. No real Desktop or Hub entry was created.
+- `cargo test --locked -p spacesuit-cli --bin spacesuit managed_requests_survive -- --nocapture`:
+  passes, including reopened creation identity, lost acknowledgements,
+  stop/restart request recovery and crossed-project/ownership rejection.
+  The full CLI suite passes (158 passed, four existing ignored, 42.04 s).
+  Core `runtime_control::` and `operations::` unit filters pass (74 and 40).
+  CLI/core/provider all-target/all-feature Clippy passes with warnings denied;
+  formatting, diff and six focused specification checks pass.
+- This adds approximately 697 production Rust and 217 test lines, including
+  comments/formatting, with no new module, store, process or dependency. It is
+  partial client routing, not completed shared orchestration or live acceptance.
+  Remaining T005 work includes list/status/removal and explicit failure/rebuild
+  handling, healthy native reconnect, operation-scoped reference cleanup,
+  local-only execution and Hub/Radio enrollment. Migration remains T006.
+  Unit-test directories are removed by their fixtures; no Docker fixture or
+  user runtime was changed in this step.
+
 T005 optional client attachment, verified at `71468d2` plus this amendment:
 
 - Private Controller administration retains the selected public key before SSH

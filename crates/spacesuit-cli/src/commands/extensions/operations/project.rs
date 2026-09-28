@@ -219,20 +219,35 @@ impl StopCommand {
             .ok_or_else(|| {
                 HostControlError::invalid("the selected environment no longer exists")
             })?;
-        let record = stop_environment(&store, &mut state)?;
+        let (instance, environment_id, generation) = if state.runtime_owner.is_some() {
+            let (instance, receipt) =
+                crate::commands::foundation::stop_managed_environment(&store, &mut state)?;
+            (
+                instance,
+                receipt.environment_id,
+                receipt
+                    .environment_generation
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?,
+            )
+        } else {
+            let record = stop_environment(&store, &mut state)?;
+            (
+                record.environment_instance_id().clone(),
+                state.environment_id.clone(),
+                record.environment_generation(),
+            )
+        };
         match self.format {
             OperationFormat::Human => println!(
                 "environment {} id={} generation={} stopped; durable workspace and Codex session retained",
-                record.environment_instance_id(),
-                state.environment_id,
-                record.environment_generation(),
+                instance, environment_id, generation,
             ),
             OperationFormat::Json => print_json(&json!({
                 "schema": "spacesuit.stop/v1",
                 "projectId": state.project_id,
-                "environmentInstance": record.environment_instance_id(),
-                "environmentId": state.environment_id,
-                "environmentGeneration": record.environment_generation(),
+                "environmentInstance": instance,
+                "environmentId": environment_id,
+                "environmentGeneration": generation,
                 "lifecycle": "stopped",
             })),
         }

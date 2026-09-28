@@ -210,7 +210,11 @@ administration: retain the authorized public key before SSH preparation and
 return inspected connection facts without giving the CLI lifecycle authority.
 That Controller path now passes scoped persistence/retry tests and a real
 headless-launch/SSH/restart check preserving process, host key and edited files.
-The CLI consumer and Hub routing remain unimplemented; this is component evidence.
+The CLI now consumes that path for new eligible no-Radio environments, retaining
+only native selection/client metadata and replayable requests. Stop and relaunch
+use the Controller's retained lifecycle. Scoped state/retry checks pass; this is
+not a qualified CLI journey. Managed list/status/remove/reconfigure and failure
+recovery, local-only orchestration and Hub routing still need completion.
 
 - Depends on: [T004]
 - Impacts:

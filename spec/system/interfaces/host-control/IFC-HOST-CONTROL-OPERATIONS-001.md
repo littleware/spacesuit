@@ -44,6 +44,19 @@ and already-enabled runtime. Offline skeleton creation is not registration.
 All CLI/core/Controller/Hub consumers update together; WP-024 defines migration
 and rollback without replacing healthy compute or blocking client attachment.
 
+A managed native session retains `runtimeOwner`, an immutable contract-record
+reference in its existing environment-state record. The referenced private
+locator binds the native project/session and selected target to one retained
+launch request and its Controller-assigned environment. It may also retain
+local Desktop-declaration ownership, whether Remote pairing was offered, and an
+outstanding retained-lifecycle request until its Controller reply is confirmed.
+Persist the request before admission so a lost reply or native exit replays the
+same creation. The locator carries no provider resource graph, lifecycle profile,
+applied policy or revision gate for healthy attachment. Native resource/image/
+backend fields remain empty, and native mutation or inert-record cleanup cannot
+consume this record. Controller observation determines current lifecycle facts;
+T006 transfers existing native environments explicitly, without auto-adoption.
+
 The schema is the public native-command and shared backend control boundary. It
 publishes stable IDs and closed discriminated `ColorMode`, `Operation`, `OperationScope`, `OperationRequest`,
 `InitOperation`, `InitializationFileManifest`, `InitializationManifest`,

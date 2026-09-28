@@ -128,6 +128,14 @@ fn recover_endpoint(
     let state = store
         .read_environment(&selector.project_id, &selector.environment_id)?
         .ok_or_else(|| invalid("the SSH environment is absent; run spacesuit launch explicitly"))?;
+    if state.runtime_owner.is_some() {
+        return super::launch::managed_ssh_endpoint(
+            &store,
+            &state,
+            selector,
+            &prepared.canonical_root,
+        );
+    }
     if state.lifecycle != LifecycleState::Ready {
         return Err(invalid(
             "the SSH environment is not ready; run spacesuit launch explicitly",

@@ -23,7 +23,7 @@ use super::desktop_ssh::{
 };
 use crate::commands::{
     CommandError,
-    runtime::{ActiveDockerEnvironment, DesktopDeclaration, DesktopDeclarationOwnership},
+    runtime::{DesktopDeclaration, DesktopDeclarationOwnership},
 };
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -33,7 +33,8 @@ const APPLY_CONFIG_URL: &str = "codex://codex-app/apply-config";
 pub(super) fn register(
     alias: &str,
     label: &str,
-    active: &mut ActiveDockerEnvironment,
+    previous: Option<&DesktopDeclaration>,
+    mut record: impl FnMut(DesktopDeclaration) -> Result<(), CommandError>,
 ) -> Result<(), CommandError> {
     let home = codex_home()?;
     ensure_directory(&home, true)?;
@@ -42,14 +43,13 @@ pub(super) fn register(
         &directory,
         alias,
         label,
-        active
-            .desktop_declaration()
+        previous
             .filter(|declaration| declaration.directory == directory)
             .map(|declaration| declaration.ownership),
     )?;
     // A crash before this write leaves unknown ownership, which cleanup
     // conservatively preserves. Never adopt an existing manual declaration.
-    active.record_desktop_declaration(DesktopDeclaration {
+    record(DesktopDeclaration {
         directory,
         ownership,
     })?;

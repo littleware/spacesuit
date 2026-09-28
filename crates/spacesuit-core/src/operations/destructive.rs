@@ -172,7 +172,7 @@ impl DestructivePreview {
         state: &EnvironmentStateRecord,
         authorization_id: &Id,
     ) -> Result<Self, HostControlError> {
-        if state.lifecycle != LifecycleState::Stopped {
+        if state.runtime_owner.is_some() || state.lifecycle != LifecycleState::Stopped {
             return Err(HostControlError::invalid(
                 "cleanup requires the selected environment to be stopped",
             ));

@@ -808,13 +808,7 @@ impl RuntimeController {
             .configuration
             .into_document()
             .map_err(|_| InputUnavailable)?;
-        if configuration.network_control_enabled()
-            || configuration.private_engine_access() != "deny"
-            || definition
-                .live_bindings
-                .iter()
-                .any(|binding| !binding.source().starts_with('/'))
-        {
+        if super::runtime_inputs_require_native_owner(&configuration, &definition.live_bindings) {
             return Err(HostDependent);
         }
         if request.source_ref.is_some() && !configuration.workspace_is_remote() {

@@ -2508,6 +2508,15 @@ fn activate_for_project_with_configuration(
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
+    if prior_state
+        .as_ref()
+        .is_some_and(|state| state.runtime_owner.is_some())
+    {
+        return Err(HostControlError::invalid(
+            "this environment is owned by the Runtime Controller",
+        )
+        .into());
+    }
     let mut prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
     let local_fresh_claim = if fresh.is_none() {
         prior_operation_record

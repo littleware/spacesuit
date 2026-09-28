@@ -29,7 +29,7 @@ pub use init::InitCommand;
 pub(crate) use launch::{
     CodexClientConnections, LaunchedProject, PreparedProject, RadioLaunchStatus, activate_clients,
     activate_prepared_project, activate_prepared_project_locked, prepare_project,
-    resolve_project_root,
+    resolve_project_root, stop_managed_environment,
 };
 pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use ssh_prepare::SshPrepareCommand;
@@ -138,10 +138,10 @@ mod tests {
 
     use super::{super::Cli, init::apply_resolved};
 
-    struct TestDirectory(PathBuf);
+    pub(super) struct TestDirectory(PathBuf);
 
     impl TestDirectory {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
                 "spacesuit-cli-wp003-test-{}-{}",
@@ -153,7 +153,7 @@ mod tests {
             Self(path)
         }
 
-        fn path(&self) -> &std::path::Path {
+        pub(super) fn path(&self) -> &std::path::Path {
             &self.0
         }
     }

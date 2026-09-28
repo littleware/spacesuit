@@ -105,8 +105,14 @@ impl ProjectCommand {
                 }
             }
             ProjectOperation::Register(_) => {
-                let receipt =
-                    register_project(&project, target, PublicationMode::PublishLatest, &mut admin)?;
+                let published = register_project(
+                    &project,
+                    target,
+                    PublicationMode::PublishLatest,
+                    false,
+                    &mut admin,
+                )?;
+                let receipt = published.receipt;
                 if arguments.format == foundation::LaunchOutputFormat::Json {
                     print_json(&receipt)?;
                 } else {
@@ -123,12 +129,18 @@ impl ProjectCommand {
     }
 }
 
-fn register_project(
+pub(super) struct NativePublication {
+    pub(super) receipt: PublicationReceipt,
+    pub(super) requires_native_owner: bool,
+}
+
+pub(super) fn register_project(
     project: &foundation::PreparedProject,
     target: DockerTarget,
     mode: PublicationMode,
+    rebuild: bool,
     admin: impl FnMut(Request) -> Result<Response, HostControlError>,
-) -> Result<PublicationReceipt, CommandError> {
+) -> Result<NativePublication, CommandError> {
     let prepared = runtime::prepare_native_project(
         target,
         &project.canonical_root,
@@ -144,7 +156,7 @@ fn register_project(
         &prepared.target,
         &prepared.local_project_root,
         platform,
-        false,
+        rebuild,
     )?;
     let receipt = publish(
         &project.configuration,
@@ -174,7 +186,7 @@ pub(super) fn register_after_init(root: &Path) -> Result<Option<PublicationRecei
     else {
         return Ok(None);
     };
-    register_project(&project, target, mode, admin).map(Some)
+    register_project(&project, target, mode, false, admin).map(|published| Some(published.receipt))
 }
 
 fn init_registration_mode(
@@ -198,7 +210,7 @@ fn init_registration_mode(
     Ok(Some(mode))
 }
 
-fn native_publication_mode(configuration: &ConfigurationDocument) -> PublicationMode {
+pub(super) fn native_publication_mode(configuration: &ConfigurationDocument) -> PublicationMode {
     if configuration.project_registration_auto_update() {
         PublicationMode::PublishLatest
     } else {
@@ -285,7 +297,7 @@ fn publish(
     authentication: Option<&AuthenticationSnapshot>,
     mode: PublicationMode,
     mut admin: impl FnMut(Request) -> Result<Response, HostControlError>,
-) -> Result<PublicationReceipt, HostControlError> {
+) -> Result<NativePublication, HostControlError> {
     let project_id = Id::new(configuration.project_id())?;
     let expected = status(&project_id, &mut admin)?
         .capability
@@ -305,6 +317,11 @@ fn publish(
     )?;
     let mut provider = DockerFoundationProvider::new(target.clone());
     provider.resolve_runtime_live_sources(&mut captured)?;
+    let requires_native_owner =
+        spacesuit_core::runtime_control::runtime_inputs_require_native_owner(
+            configuration,
+            &captured.definition().live_bindings,
+        );
     let begin = captured.begin_request(operation_key("publish")?, expected)?;
     let begin_reply = match admin(Request::BeginProjectPublication(begin.clone())) {
         Ok(reply) => reply,
@@ -364,7 +381,10 @@ fn publish(
             ));
         }
     }
-    result
+    result.map(|receipt| NativePublication {
+        receipt,
+        requires_native_owner,
+    })
 }
 
 fn publication_reply(response: Response) -> Result<PublicationReceipt, HostControlError> {
@@ -376,7 +396,7 @@ fn publication_reply(response: Response) -> Result<PublicationReceipt, HostContr
     }
 }
 
-fn operation_key(operation: &str) -> Result<Id, HostControlError> {
+pub(super) fn operation_key(operation: &str) -> Result<Id, HostControlError> {
     let mut bytes = [0_u8; 16];
     getrandom::getrandom(&mut bytes)
         .map_err(|_| HostControlError::invalid("project operation identity is unavailable"))?;
@@ -612,7 +632,8 @@ mod tests {
             mode,
             |request| exchange(&mut controller, request),
         )
-        .unwrap();
+        .unwrap()
+        .receipt;
         assert_eq!(
             init_registration_mode(&configuration, DockerRadioHubStatus::Healthy, |request| {
                 assert!(matches!(request, Request::ProjectStatus(_)));
@@ -653,7 +674,8 @@ mod tests {
             PublicationMode::LaunchOnly,
             |request| exchange(&mut controller, request),
         )
-        .unwrap();
+        .unwrap()
+        .receipt;
         assert_eq!(first.definition_revision, Some(1));
         let (configuration, prepared) = fixture.prepare(b"changed local bytes");
         let local = publish(
@@ -666,7 +688,8 @@ mod tests {
             PublicationMode::LaunchOnly,
             |request| exchange(&mut controller, request),
         )
-        .unwrap();
+        .unwrap()
+        .receipt;
         assert_eq!(local.definition_revision, Some(2));
         assert_eq!(
             controller.published_project_revision(&first.project_id),
@@ -691,7 +714,8 @@ mod tests {
             PublicationMode::PublishLatest,
             |request| exchange(&mut controller, request),
         )
-        .unwrap();
+        .unwrap()
+        .receipt;
         assert_eq!(
             controller.published_project_revision(&first.project_id),
             latest.definition_revision
@@ -706,7 +730,8 @@ mod tests {
             PublicationMode::PublishLatest,
             |request| exchange(&mut controller, request),
         )
-        .unwrap();
+        .unwrap()
+        .receipt;
         assert_eq!(identical.definition_revision, latest.definition_revision);
         controller
             .unregister_project(&UnregisterProjectRequest {
@@ -764,7 +789,8 @@ mod tests {
                 Ok(response)
             },
         )
-        .unwrap();
+        .unwrap()
+        .receipt;
         assert_eq!(commits.len(), 2);
         assert_eq!(commits[0], commits[1]);
         assert_eq!(receipt.definition_revision, Some(1));
@@ -786,7 +812,8 @@ mod tests {
             PublicationMode::PublishLatest,
             |request| exchange(&mut controller, request),
         )
-        .unwrap();
+        .unwrap()
+        .receipt;
         let (configuration, prepared) = fixture.prepare(b"not committed");
         let mut writes = 0;
         let mut aborts = 0;
