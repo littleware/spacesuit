@@ -62,6 +62,24 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 runtime-created first-message handoff, tested as amendments to `481203f`:
+
+- Extended the existing Hub handoff test to cover both reused and newly created
+  environments, without duplicating its message assertions. Runtime creation
+  records the approved v5 receipt, reopens the Hub before enrollment, and uses
+  that enrolled route for blank Ready and exactly one first native turn.
+  Delayed pre-Ready input remains rejected; the resulting thread binding persists.
+- `cargo test --offline --locked -p spacesuit-radio --lib
+  hub::tests::creation_handoff_blocks_history_and_delayed_input_then_starts_one_durable_native_turn
+  -- --exact --nocapture`: passed on Linux (one test, both paths, 0.97 s).
+  This uses local simulated Slack/session traffic and synthetic keys, with no
+  online model call, user Hub change or Desktop registration. Actual
+  Controller-to-Hub SSH and the live Slack/Remote journey remain unverified.
+- `cargo clippy --offline --locked -p spacesuit-radio --all-targets --all-features
+  -- -D warnings`: passed on Linux (70 s). Six focused specification checks,
+  formatting and diff checks passed. The test removes its synthetic state;
+  its bounded builder container was automatically removed and verified absent.
+
 T005 native command routing, tested as amendments to `ec43828`:
 
 - `exec` and headless `codex` now use the same managed project preparation as
@@ -2526,7 +2544,7 @@ does not complete a case that also depends on runtime execution or migration.
 | I06 | passed | Windows: two environments from one project and one from another retain distinct workspace/Codex-home volumes, saved file bytes and real empty app-server threads across Controller restart and neighboring deletion. No credentials provisioned; explicit live-auth binding remains I15. |
 | I07 | partial | Live Controller stop/restart works with a suspended app-server and preserves compute, workspace/Codex-home files and official project; intentional stop/replay survive reopening. Actual active/archived/approval-waiting client tasks remain T005. |
 | I08 | partial | Public Controller deletion passes for running/stopped/absent compute and both volumes; replay/project/host-source preservation and metadata-write recovery pass. Three-environment/two-project deletion preserves unrelated backend records, files and threads. Before/after every individual physical removal, journal reopen finishes the exact remaining graph once. Hub/client teardown remains. |
-| I09 | unverified | Hub/session enrollment and recovery |
+| I09 | unverified | Retained-key enrollment and first-message behavior pass across Hub reopening for reused and runtime-created routes. Actual Controller-to-Hub SSH and live Slack/Remote recovery remain unverified. |
 | I10 | passed | Windows: all four workspace/Codex-home container/volume pairs preserve only exact owned volume bytes after external removal. Controller restart/observation never recreates compute; explicit Fresh uses independent storage; selected cleanup preserves the new environment and project. |
 | I11 | passed | Windows Controller admission preserves typed missing-image/input reasons across restart, cancellation proves absence and source paths stay absent. Existing exact-image, engine-loss and foreign-resource provider tests verify read-only rejection and scoped cleanup. |
 | I12 | unverified | In-place adoption with live work |

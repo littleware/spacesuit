@@ -20605,6 +20605,17 @@ mod tests {
 
     #[test]
     fn creation_handoff_blocks_history_and_delayed_input_then_starts_one_durable_native_turn() {
+        for runtime_created in [false, true] {
+            verify_creation_handoff(runtime_created);
+        }
+    }
+
+    fn verify_creation_handoff(runtime_created: bool) {
+        use spacesuit_core::runtime_control::{
+            CreateRuntimeOperation, CreateRuntimeRequest, RuntimeLaunchDisposition,
+            RuntimeLaunchOperation, RuntimeLaunchReceipt, RuntimeLaunchStage,
+            RuntimeSessionEndpoint, RuntimeSessionKind,
+        };
         use std::net::{TcpListener, TcpStream};
         use tungstenite::{Message, WebSocket, protocol::Role};
 
@@ -20677,19 +20688,48 @@ mod tests {
             }
         }
 
-        let test_name = "creation-ready-first-native-turn";
+        let test_name = if runtime_created {
+            "runtime-creation-ready-first-native-turn"
+        } else {
+            "creation-ready-first-native-turn"
+        };
         let config = config(test_name);
         let mut runtime = HubRuntime::open(&config).unwrap();
         let registration = raw_slack_provider();
         let project = project();
-        let environment = environment();
+        let mut environment = environment();
         let root_id = RadioId::new("1700000000.000001").unwrap();
         let observed = current_radio_timestamp().unwrap();
         let mut state = HubState::new();
         state.local_enable();
         state.register_provider(registration.clone()).unwrap();
         state.register_project(project.clone()).unwrap();
-        state.bind_environment(None, environment.clone()).unwrap();
+        let target = if runtime_created {
+            let credential_ref = environment.session.credential_ref.clone();
+            let public_key = runtime
+                .ssh_credentials
+                .ensure_identity(&credential_ref)
+                .unwrap();
+            HubCreationTarget::Runtime {
+                request: Box::new(CreateRuntimeRequest {
+                    contract_version: "5.0.0".into(),
+                    operation: CreateRuntimeOperation::Create,
+                    runtime_id: HostControlId::new("runtime-1").unwrap(),
+                    project_id: HostControlId::new(project.project_id.as_str()).unwrap(),
+                    definition_revision: 1,
+                    idempotency_key: HostControlId::new("creation-first-native-turn").unwrap(),
+                    source_ref: None,
+                    session_public_key: public_key,
+                }),
+                credential_ref,
+            }
+        } else {
+            state.bind_environment(None, environment.clone()).unwrap();
+            HubCreationTarget::Reuse {
+                environment_id: environment.environment_id.clone(),
+                route_revision: HubState::creation_route_revision(&environment).unwrap(),
+            }
+        };
         let job = HubCreationJob {
             job_id: RadioId::new("creation-first-native-turn").unwrap(),
             content_digest: Digest::of_text("create a blank task"),
@@ -20704,13 +20744,10 @@ mod tests {
             project_channel_registration_id: project.project_channel_registration_id.clone(),
             conversation_id: project.conversation_id.clone(),
             admitted_at: observed.clone(),
-            target: HubCreationTarget::Reuse {
-                environment_id: environment.environment_id.clone(),
-                route_revision: HubState::creation_route_revision(&environment).unwrap(),
-            },
+            target,
             progress: HubCreationProgress::Admitted,
             provider_thread_id: None,
-            environment_id: Some(environment.environment_id.clone()),
+            environment_id: (!runtime_created).then(|| environment.environment_id.clone()),
             runtime_operation_id: None,
             provider_attachment_id: None,
             retry_key: None,
@@ -20725,6 +20762,65 @@ mod tests {
         state
             .record_creation_root(&job.job_id, root_id.clone())
             .unwrap();
+        if let HubCreationTarget::Runtime { request, .. } = &job.target {
+            let host_key = runtime
+                .ssh_credentials
+                .ensure_identity(&RadioId::new("creation-host-key").unwrap())
+                .unwrap();
+            state.mark_creation_dispatched(&job.job_id).unwrap();
+            let receipt = RuntimeLaunchReceipt {
+                contract_version: "5.0.0".into(),
+                operation: RuntimeLaunchOperation::CreateRuntimeEnvironment,
+                runtime_id: request.runtime_id.clone(),
+                project_id: request.project_id.clone(),
+                idempotency_key: request.idempotency_key.clone(),
+                operation_id: HostControlId::new("creation-operation").unwrap(),
+                environment_id: HostControlId::new(environment.environment_id.as_str()).unwrap(),
+                definition_revision: request.definition_revision,
+                stage: RuntimeLaunchStage::Completed,
+                attempt: 1,
+                cancellation_requested: false,
+                disposition: RuntimeLaunchDisposition::Retained,
+                retryable: false,
+                reason: None,
+                session_endpoint: Some(RuntimeSessionEndpoint {
+                    kind: RuntimeSessionKind::DockerPrivateSession,
+                    container_id: HostControlId::new(environment.session.host.as_str()).unwrap(),
+                    network_id: HostControlId::new("creation-network").unwrap(),
+                    port: environment.session.port,
+                    host_public_key: host_key,
+                    user: environment.session.user.as_str().to_owned(),
+                    environment_generation: environment.environment_generation,
+                    app_server_instance_id: HostControlId::new(
+                        environment.app_server_instance_id.as_str(),
+                    )
+                    .unwrap(),
+                    app_server_process_generation: environment.app_server_process_generation,
+                    plan_fingerprint: environment.plan_fingerprint.clone(),
+                    codex_release: environment.driver_compatibility.runtime_version.clone(),
+                    codex_runtime_digest: environment.driver_compatibility.runtime_digest.clone(),
+                    architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
+                }),
+            };
+            state
+                .record_creation_result(
+                    &job.job_id,
+                    &RuntimeControllerRemoteRequest::CreateRuntime((**request).clone()),
+                    RuntimeControllerRemoteReceipt::Launch(receipt),
+                )
+                .unwrap();
+            runtime.commit(state).unwrap();
+            drop(runtime);
+            runtime = HubRuntime::open(&config).unwrap();
+            let retained = runtime.state.creation_job(&job.job_id).unwrap().clone();
+            runtime.enroll_runtime_creation(&retained).unwrap();
+            environment = runtime
+                .state
+                .environment(&environment.environment_id)
+                .unwrap()
+                .clone();
+            state = runtime.state.clone();
+        }
         let attachment_id = RadioId::new("creation-first-attachment").unwrap();
         let attachment = HubProviderAttachment {
             provider_attachment_id: attachment_id.clone(),

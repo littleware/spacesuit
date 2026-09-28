@@ -284,6 +284,11 @@ The parity audit also identified managed `codex update`, configured automatic
 updates and `auth refresh` as remaining routing work. The Controller has no
 network access; these mutations must retain its ownership without granting a
 new network capability or reverting to a native lifecycle writer.
+The existing first-message handoff test now also starts with zero environments,
+records a runtime receipt, reopens the Hub and enrolls the retained session.
+Both runtime-created and reused routes keep Ready blank, reject delayed
+pre-Ready input and bind exactly one first native turn. This is local protocol
+evidence; actual Controller-to-Hub SSH and live Slack/Remote remain unqualified.
 
 - Depends on: [T004]
 - Impacts:
