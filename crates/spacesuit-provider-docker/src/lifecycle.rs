@@ -31,8 +31,8 @@ use spacesuit_core::{
         ProjectionError, ProjectionFile, SecretBytes,
     },
     workspace::{
-        GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspaceError, WorkspaceRef,
-        prepare_workspace,
+        GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspaceError, WorkspacePlan,
+        WorkspaceRef, prepare_workspace,
     },
 };
 
@@ -166,7 +166,9 @@ pub enum DockerLaunchCompute {
     Unrestricted {
         request: Box<EnsureWorkspaceRequest>,
         intent_digest: Digest,
+        workspace_checkpoint: Option<Box<WorkspacePlan>>,
     },
+    Retained(Box<DockerResourceSet>),
     AdmittedStrong(Box<DockerResourceSet>),
 }
 
@@ -318,6 +320,7 @@ pub fn realize_launch_workspace<E: From<HostControlError>>(
     compute: DockerLaunchCompute,
     prior: Option<&DockerLaunchHistory>,
     content: DockerLaunchContent,
+    mut commit_workspace: impl FnMut(&DockerResourceSet) -> Result<(), E>,
     mut commit_service: impl FnMut(
         &DockerResourceSet,
         &CodexRuntimeIdentity,
@@ -330,14 +333,44 @@ pub fn realize_launch_workspace<E: From<HostControlError>>(
         DockerLaunchCompute::Unrestricted {
             request,
             intent_digest,
-        } => ensure_started_workspace(
-            provider,
-            journal,
-            *request,
-            intent_digest,
-            operation_identity,
-            clock,
-        )?,
+            workspace_checkpoint,
+        } => {
+            let recovered = if let Some(workspace) = workspace_checkpoint.as_deref() {
+                recover_workspace_start(
+                    provider,
+                    journal,
+                    &request,
+                    &intent_digest,
+                    workspace,
+                    operation_identity,
+                    clock,
+                )?
+            } else {
+                None
+            };
+            match recovered {
+                Some(resources) => resources,
+                None => ensure_started_workspace(
+                    provider,
+                    journal,
+                    *request,
+                    intent_digest,
+                    operation_identity,
+                    clock,
+                )?,
+            }
+        }
+        DockerLaunchCompute::Retained(resources) => {
+            if !resources.running
+                || resources.target_fingerprint != *provider.target().fingerprint()
+                || resources.network_access != DockerNetworkAccess::Unrestricted
+            {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            // Retained creation resumes preparation on this exact compute.
+            // It must never ensure/recreate an externally removed workspace.
+            *resources
+        }
         DockerLaunchCompute::AdmittedStrong(resources) => {
             if !resources.running
                 || resources.network_access != DockerNetworkAccess::Isolated
@@ -348,6 +381,7 @@ pub fn realize_launch_workspace<E: From<HostControlError>>(
             *resources
         }
     };
+    commit_workspace(&resources)?;
     let files = reconcile_launch_content(
         provider,
         journal,
@@ -359,6 +393,130 @@ pub fn realize_launch_workspace<E: From<HostControlError>>(
         clock,
     )?;
     Ok(DockerLaunchWorkspace { resources, files })
+}
+
+// Inspect an interrupted start against the pinned acquisition before another
+// mutation can be admitted. This preserves the original checkout and compute.
+#[allow(clippy::too_many_arguments)]
+fn recover_workspace_start(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut impl OperationJournal,
+    request: &EnsureWorkspaceRequest,
+    intent_digest: &Digest,
+    workspace: &WorkspacePlan,
+    operation_identity: &mut impl FnMut(&str, usize) -> Result<Id, HostControlError>,
+    clock: &mut impl FnMut() -> String,
+) -> Result<Option<DockerResourceSet>, HostControlError> {
+    provider.retain_workspace_checkpoint(workspace.clone());
+    let start = operation_identity("start-workspace", journal.records().len())?;
+    let last_start = journal
+        .records()
+        .iter()
+        .rev()
+        .find_map(|record| match &record.event {
+            JournalEvent::Intent { operation_id, .. }
+            | JournalEvent::ProviderObserved { operation_id, .. }
+            | JournalEvent::Terminal { operation_id, .. }
+                if operation_id == &start =>
+            {
+                Some(&record.event)
+            }
+            _ => None,
+        });
+    if last_start.is_none_or(|event| matches!(event, JournalEvent::Terminal { .. })) {
+        return Ok(None);
+    }
+    let ensure = operation_identity("ensure-workspace", journal.records().len())?;
+    let resources = provider
+        .inspect_prepared_runtime_workspace(
+            &ProviderRequest {
+                idempotency_key: Id::new(format!("{ensure}-key"))?,
+                operation_id: ensure,
+                intent_digest: intent_digest.clone(),
+                payload: request.clone(),
+            },
+            workspace,
+        )
+        .map_err(|_| HostControlError::partial_state())?;
+    settle_workspace_start(&start, &resources, journal, clock)?;
+    Ok(resources.running.then_some(resources))
+}
+
+/// Settle only this launch's unfinished start after exact provider inspection.
+/// A live process is retained, and an absent process permits the next start;
+/// neither outcome recreates compute or rewrites the workspace.
+fn settle_workspace_start(
+    operation: &Id,
+    resources: &DockerResourceSet,
+    journal: &mut impl OperationJournal,
+    clock: &mut impl FnMut() -> String,
+) -> Result<(), HostControlError> {
+    use spacesuit_core::host_control::{ProviderDisposition, TerminalDisposition};
+    let mut observation = None;
+    let mut request = None;
+    for record in journal.records() {
+        match &record.event {
+            JournalEvent::Intent {
+                operation_id,
+                idempotency_key,
+                intent_digest,
+            } if operation_id == operation => {
+                request = Some(ProviderRequest {
+                    operation_id: operation.clone(),
+                    idempotency_key: idempotency_key.clone(),
+                    intent_digest: intent_digest.clone(),
+                    payload: (),
+                });
+                observation = None;
+            }
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition,
+                ..
+            } if operation_id == operation => observation = Some(*disposition),
+            _ => (),
+        }
+    }
+    let request = request.ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if resources.running && observation != Some(ProviderDisposition::Succeeded) {
+        let receipt = Digest::of_json(&serde_json::json!(resources))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        return crate::lifecycle::record_launch_effect(journal, request, clock, || {
+            Ok(((), receipt))
+        });
+    }
+    if observation.is_none() {
+        journal.append(
+            &clock(),
+            JournalEvent::ProviderObserved {
+                operation_id: operation.clone(),
+                disposition: if resources.running {
+                    ProviderDisposition::Succeeded
+                } else {
+                    ProviderDisposition::Failed
+                },
+                receipt_digest: resources
+                    .running
+                    .then(|| Digest::of_json(&serde_json::json!(resources)))
+                    .transpose()
+                    .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            },
+        )?;
+    }
+    journal.append(
+        &clock(),
+        JournalEvent::Terminal {
+            operation_id: operation.clone(),
+            disposition: if observation == Some(ProviderDisposition::Succeeded)
+                || (observation.is_none() && resources.running)
+            {
+                TerminalDisposition::Succeeded
+            } else {
+                TerminalDisposition::Failed
+            },
+        },
+    )?;
+    Ok(())
 }
 
 /// Preserve a running service unless its captured inputs changed on the same

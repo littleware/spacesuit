@@ -62,6 +62,43 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 shared workspace orchestration, tested as amendments to `96ae8e5`:
+
+- Native and Controller creation now use `realize_launch_workspace` for compute,
+  interrupted-start inspection and captured-content materialization. The caller
+  commits exact resources before writes. Retained creation resumes those resources
+  without ensuring replacement compute. Controller-specific recovery moved into
+  that shared function; no new module, process, store or dependency was added.
+- Existing rejected-intent coverage now checks both the resource checkpoint and
+  the content intent: rejection permits only read-only discovery, with no write.
+- Windows: `cargo test --locked -p spacesuit-provider-docker --lib --quiet`:
+  240 passed/one existing ignored (8.35 s); CLI `--all-targets --quiet`: 160 command
+  tests passed/four existing ignored (42.32 s), eight setup tests passed (0.26 s).
+  Core `--test runtime_launch_contract --quiet`: 53 passed (8.74 s). Core,
+  provider and CLI all-target/all-feature Clippy passed with warnings denied.
+- Linux: Controller binary tests 21 passed (1.48 s), Controller build and provider
+  all-target/all-feature Clippy passed. The cached builder had 2 CPUs, 4 GiB and
+  no engine socket. Controller binary SHA-256:
+  `e423a6e7091b452f63daafc07578a2fa67ef3182e144ae7072c62b3b0043f504`.
+- Windows local Docker: `cargo test --locked -p spacesuit-provider-docker --test
+  docker_foundation_smoke native_docker_foundation_preserves_the_local_workspace
+  -- --ignored --exact --nocapture --test-threads=1`: passed (40.88 s).
+  With the same flags, test target `runtime_owned_launch`:
+  `live_controller_native_launch_consumes_retained_inputs_without_hub` passed
+  (43.38 s); `live_controller_launch_recovery_preserves_started_service_and_saved_work`
+  passed (46.08 s). They verify captured file bytes, actual project registration,
+  authenticated process/thread inspection and later file edits across restart.
+  Losing the service-start reply preserves the same live process and saved work.
+- Used the previously recorded exact cached development and Controller images;
+  only the newly built Controller binary was overlaid. Exact fixture container,
+  network and anonymous-volume queries are empty; synthetic files were removed.
+  Automatic review rejected a combined run/cleanup command before execution.
+  Separate test execution and cleanup of inspected exact IDs succeeded.
+
+The common workspace phase is qualified; overall service/client orchestration,
+the actual CLI/Hub journey and T006-T008 remain incomplete. No real Hub/Desktop
+registration, user workload, credential, paid job or model call was involved.
+
 T005 native Radio routing, based on `2e44ad3`:
 
 - New eligible Radio-enabled CLI launches now use Controller creation. The

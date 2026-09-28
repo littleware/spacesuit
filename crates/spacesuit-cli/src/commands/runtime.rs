@@ -3010,6 +3010,11 @@ fn activate_for_project_with_configuration(
         } else {
             (
                 spacesuit_provider_docker::DockerLaunchCompute::Unrestricted {
+                    workspace_checkpoint: fresh
+                        .as_ref()
+                        .and_then(|operation| operation.workspace.clone())
+                        .or_else(|| ensure.workspace.local_plan().cloned())
+                        .map(Box::new),
                     request: Box::new(ensure),
                     intent_digest: ensure_intent,
                 },
@@ -3040,6 +3045,7 @@ fn activate_for_project_with_configuration(
             context: context_injection,
             requirements: managed_codex_requirements,
         },
+        |_| Ok(()),
         |resources, runtime, process| -> Result<(), CommandError> {
             let prior = prior_operation_record
                 .as_mut()

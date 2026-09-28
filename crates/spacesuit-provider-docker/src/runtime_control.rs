@@ -287,7 +287,7 @@ impl DockerFoundationProvider {
         clock: &mut impl FnMut() -> jiff::Timestamp,
     ) -> Result<
         (
-            DockerRuntimeLaunchPreparation,
+            Option<spacesuit_core::projections::AuthenticationSnapshot>,
             DockerRuntimeLaunchCheckpoint,
         ),
         RuntimeLaunchReason,
@@ -328,12 +328,6 @@ impl DockerFoundationProvider {
             self.prepare_runtime_launch(execution, &discovery, retained.as_ref(), clock())?;
         if let Some(checkpoint) = &retained {
             self.retain_workspace_checkpoint(checkpoint.workspace.clone());
-            if checkpoint.resources.is_some() {
-                // Later phases inspect these exact resources. Repeating ensure
-                // here could recreate externally removed compute, which is not
-                // permitted by retained-service recovery.
-                return Ok((prepared, checkpoint.clone()));
-            }
         }
         let mut operation_identity = |step: &str, _sequence: usize| execution.effect_id(step);
         let mut timestamp = || clock().to_string();
@@ -457,61 +451,30 @@ impl DockerFoundationProvider {
             "definition":prepared.definition.configuration, "image":prepared.definition.image_identity,
             "workspace":checkpoint.workspace, "target":self.target().fingerprint(),
         })).map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
-        let start = execution
-            .effect_id("start-workspace")
-            .map_err(runtime_launch_effect_error)?;
-        let last_start = journal
-            .records()
-            .iter()
-            .rev()
-            .find_map(|record| match &record.event {
-                JournalEvent::Intent { operation_id, .. }
-                | JournalEvent::ProviderObserved { operation_id, .. }
-                | JournalEvent::Terminal { operation_id, .. }
-                    if operation_id == &start =>
-                {
-                    Some(&record.event)
-                }
-                _ => None,
-            });
-        if last_start.is_some_and(|event| !matches!(event, JournalEvent::Terminal { .. })) {
-            // Another mutation cannot be admitted while start is unsettled.
-            // Inspect original resources first, without repeating ensure.
-            let ensure = execution
-                .effect_id("ensure-workspace")
-                .map_err(runtime_launch_effect_error)?;
-            let resources = self
-                .inspect_prepared_runtime_workspace(
-                    &ProviderRequest {
-                        idempotency_key: Id::new(format!("{ensure}-key"))
-                            .map_err(runtime_launch_effect_error)?,
-                        operation_id: ensure,
-                        intent_digest: intent_digest.clone(),
-                        payload: prepared.request.clone(),
-                    },
-                    &checkpoint.workspace,
-                )
-                .map_err(|_| RuntimeLaunchReason::Uncertain)?;
-            settle_runtime_workspace_start(&start, &resources, journal, &mut timestamp)
-                .map_err(runtime_launch_effect_error)?;
-            if resources.running {
-                checkpoint = checkpoint.with_resources(resources);
-                commit(checkpoint.clone())?;
-                return Ok((prepared, checkpoint));
+        let compute = if let Some(resources) = checkpoint.resources() {
+            crate::DockerLaunchCompute::Retained(Box::new(resources.clone()))
+        } else {
+            crate::DockerLaunchCompute::Unrestricted {
+                request: Box::new(prepared.request),
+                intent_digest,
+                workspace_checkpoint: Some(Box::new(checkpoint.workspace.clone())),
             }
-        }
-        let resources = crate::ensure_started_workspace(
+        };
+        crate::realize_launch_workspace::<RuntimeLaunchReason>(
             self,
             journal,
-            prepared.request.clone(),
-            intent_digest,
+            compute,
+            None,
+            prepared.content,
+            |resources| {
+                checkpoint = checkpoint.clone().with_resources(resources.clone());
+                commit(checkpoint.clone())
+            },
+            |_, _, _| Err(RuntimeLaunchReason::OperationConflict),
             &mut operation_identity,
             &mut timestamp,
-        )
-        .map_err(runtime_launch_effect_error)?;
-        checkpoint = checkpoint.with_resources(resources);
-        commit(checkpoint.clone())?;
-        Ok((prepared, checkpoint))
+        )?;
+        Ok((prepared.authentication, checkpoint))
     }
 
     /// Finish a newly realized workspace using the shared native service steps.
@@ -520,7 +483,7 @@ impl DockerFoundationProvider {
     pub fn realize_runtime_services(
         &mut self,
         execution: &RuntimeLaunchExecution,
-        prepared: DockerRuntimeLaunchPreparation,
+        authentication: Option<spacesuit_core::projections::AuthenticationSnapshot>,
         checkpoint: &DockerRuntimeLaunchCheckpoint,
         journal: &mut impl OperationJournal,
         clock: &mut impl FnMut() -> jiff::Timestamp,
@@ -531,16 +494,7 @@ impl DockerFoundationProvider {
             .ok_or(RuntimeLaunchReason::OperationConflict)?;
         let mut identity = |step: &str, _sequence: usize| execution.effect_id(step);
         let mut timestamp = || clock().to_string();
-        self.materialize_launch_inputs(
-            journal,
-            resources,
-            &[],
-            prepared.content,
-            &mut identity,
-            &mut timestamp,
-        )
-        .map_err(runtime_launch_effect_error)?;
-        if let Some(authentication) = prepared.authentication {
+        if let Some(authentication) = authentication {
             let operation = execution
                 .effect_id("seed-authentication")
                 .map_err(runtime_launch_effect_error)?;
@@ -741,95 +695,8 @@ impl DockerFoundationProvider {
     }
 }
 
-/// Settle only this launch's unfinished start after exact provider inspection.
-/// A live process is retained, and an absent process permits the next start;
-/// neither outcome recreates compute or rewrites the workspace.
-fn settle_runtime_workspace_start(
-    operation: &Id,
-    resources: &DockerResourceSet,
-    journal: &mut impl OperationJournal,
-    clock: &mut impl FnMut() -> String,
-) -> Result<(), HostControlError> {
-    use spacesuit_core::host_control::{ProviderDisposition, TerminalDisposition};
-    let mut observation = None;
-    let mut request = None;
-    for record in journal.records() {
-        match &record.event {
-            JournalEvent::Intent {
-                operation_id,
-                idempotency_key,
-                intent_digest,
-            } if operation_id == operation => {
-                request = Some(ProviderRequest {
-                    operation_id: operation.clone(),
-                    idempotency_key: idempotency_key.clone(),
-                    intent_digest: intent_digest.clone(),
-                    payload: (),
-                });
-                observation = None;
-            }
-            JournalEvent::ProviderObserved {
-                operation_id,
-                disposition,
-                ..
-            } if operation_id == operation => observation = Some(*disposition),
-            _ => (),
-        }
-    }
-    let request = request.ok_or_else(HostControlError::provider_contract_mismatch)?;
-    if resources.running && observation != Some(ProviderDisposition::Succeeded) {
-        let receipt = Digest::of_json(&serde_json::json!(resources))
-            .map_err(|_| HostControlError::provider_contract_mismatch())?;
-        return crate::lifecycle::record_launch_effect(journal, request, clock, || {
-            Ok(((), receipt))
-        });
-    }
-    if observation.is_none() {
-        journal.append(
-            &clock(),
-            JournalEvent::ProviderObserved {
-                operation_id: operation.clone(),
-                disposition: if resources.running {
-                    ProviderDisposition::Succeeded
-                } else {
-                    ProviderDisposition::Failed
-                },
-                receipt_digest: resources
-                    .running
-                    .then(|| Digest::of_json(&serde_json::json!(resources)))
-                    .transpose()
-                    .map_err(|_| HostControlError::provider_contract_mismatch())?,
-            },
-        )?;
-    }
-    journal.append(
-        &clock(),
-        JournalEvent::Terminal {
-            operation_id: operation.clone(),
-            disposition: if observation == Some(ProviderDisposition::Succeeded)
-                || (observation.is_none() && resources.running)
-            {
-                TerminalDisposition::Succeeded
-            } else {
-                TerminalDisposition::Failed
-            },
-        },
-    )?;
-    Ok(())
-}
-
 fn runtime_launch_effect_error(error: HostControlError) -> RuntimeLaunchReason {
-    use spacesuit_core::host_control::HostControlErrorCode;
-    match error.code {
-        HostControlErrorCode::PartialState => RuntimeLaunchReason::Uncertain,
-        HostControlErrorCode::ProviderContractMismatch => RuntimeLaunchReason::OwnershipMismatch,
-        HostControlErrorCode::BackendFailure
-            if error.category == spacesuit_core::host_control::ErrorCategory::Prerequisite =>
-        {
-            RuntimeLaunchReason::HostDependent
-        }
-        _ => RuntimeLaunchReason::RuntimeUnavailable,
-    }
+    error.into()
 }
 
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";
@@ -1693,7 +1560,7 @@ impl DockerRuntimeLaunchCheckpoint {
             session_endpoint: self.readiness.as_ref().filter(|ready| ready.radio_authorized_public_key.is_some()).map(|readiness| {
                 let resources = self.resources.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?;
                 let runtime = self.codex_runtime.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?;
-                Ok(spacesuit_core::runtime_control::RuntimeSessionEndpoint {
+                Ok::<_, RuntimeLaunchReason>(spacesuit_core::runtime_control::RuntimeSessionEndpoint {
                     kind: spacesuit_core::runtime_control::RuntimeSessionKind::DockerPrivateSession,
                     container_id: resources.container_ownership.resource_id.clone(),
                     network_id: resources.network_ownership.as_ref().ok_or(RuntimeLaunchReason::OwnershipMismatch)?.resource_id.clone(),
@@ -6983,46 +6850,64 @@ mod tests {
     #[test]
     fn i03_runtime_services_do_not_start_after_rejected_intent() {
         use crate::provider::runtime_input_tests::launch_input_provider;
-        let fixture = LaunchCheckpointFixture::new();
-        let mut service = fixture.open();
-        let job = fixture.admit(&mut service);
-        let (mut provider, calls) = launch_input_provider(target(), None);
-        let prepared = provider
-            .prepare_runtime_launch(
+        for accept_resources in [false, true] {
+            let fixture = LaunchCheckpointFixture::new();
+            let mut service = fixture.open();
+            let job = fixture.admit(&mut service);
+            let (mut provider, calls) = launch_input_provider(target(), None);
+            let prepared = provider
+                .prepare_runtime_launch(
+                    &job,
+                    &launch_discovery(),
+                    None,
+                    jiff::Timestamp::from_millisecond(102).unwrap(),
+                )
+                .unwrap();
+            let input = DockerRuntimeLaunchCheckpoint::inputs(
                 &job,
-                &launch_discovery(),
-                None,
-                jiff::Timestamp::from_millisecond(102).unwrap(),
-            )
-            .unwrap();
-        let input = DockerRuntimeLaunchCheckpoint::inputs(
-            &job,
-            prepared.plan.fingerprint().clone(),
-            prepared.request.image.digest(),
-            prepared.request.workspace.local_plan().unwrap().clone(),
-        );
-        let checkpoint = input.clone().with_resources(fixture.resources(&input));
-        let expected = job.effect_id("materialize-files").unwrap();
-        let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
-        let worker = std::thread::spawn(move || {
-            provider.realize_runtime_services(
-                &job,
-                prepared,
-                &checkpoint,
-                &mut journal,
-                &mut || jiff::Timestamp::from_millisecond(102).unwrap(),
-            )
-        });
-        let intent = events.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(
-            matches!(intent.event(), JournalEvent::Intent {operation_id, ..} if operation_id == &expected)
-        );
-        intent.reject(HostControlError::backend_failure(false));
-        assert_eq!(
-            worker.join().unwrap().unwrap_err(),
-            RuntimeLaunchReason::RuntimeUnavailable
-        );
-        assert!(calls.lock().unwrap().is_empty());
+                prepared.plan.fingerprint().clone(),
+                prepared.request.image.digest(),
+                prepared.request.workspace.local_plan().unwrap().clone(),
+            );
+            let checkpoint = input.clone().with_resources(fixture.resources(&input));
+            let expected = job.effect_id("materialize-files").unwrap();
+            let (mut journal, events) = RuntimeExecutionJournal::from_records(job.journal.clone());
+            let worker = std::thread::spawn(move || {
+                provider.realize_runtime_workspace(
+                    &job,
+                    Some(checkpoint),
+                    &mut journal,
+                    |_| {
+                        if accept_resources {
+                            Ok(())
+                        } else {
+                            Err(RuntimeLaunchReason::RuntimeUnavailable)
+                        }
+                    },
+                    &mut || jiff::Timestamp::from_millisecond(102).unwrap(),
+                )
+            });
+            if accept_resources {
+                let intent = events.recv_timeout(Duration::from_secs(2)).unwrap();
+                assert!(
+                    matches!(intent.event(), JournalEvent::Intent {operation_id, ..} if operation_id == &expected)
+                );
+                intent.reject(HostControlError::backend_failure(false));
+            }
+            assert_eq!(
+                worker.join().unwrap().unwrap_err(),
+                RuntimeLaunchReason::RuntimeUnavailable
+            );
+            assert_eq!(
+                calls.lock().unwrap().len(),
+                2,
+                "only read-only discovery precedes the denied checkpoint or content intent"
+            );
+            assert!(matches!(
+                events.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected)
+            ));
+        }
     }
 
     #[test]

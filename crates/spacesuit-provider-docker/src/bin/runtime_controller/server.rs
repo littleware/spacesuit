@@ -1015,7 +1015,7 @@ impl Owner {
                     ));
                 }
                 let mut clock = jiff::Timestamp::now;
-                let (prepared, checkpoint) = provider.realize_runtime_workspace(
+                let (authentication, checkpoint) = provider.realize_runtime_workspace(
                     &execution,
                     retained,
                     &mut journal,
@@ -1033,7 +1033,7 @@ impl Owner {
                 provider
                     .realize_runtime_services(
                         &execution,
-                        prepared,
+                        authentication,
                         &checkpoint,
                         &mut journal,
                         &mut clock,

@@ -166,6 +166,22 @@ pub enum RuntimeLaunchReason {
     Uncertain,
 }
 
+impl From<HostControlError> for RuntimeLaunchReason {
+    fn from(error: HostControlError) -> Self {
+        use crate::host_control::{ErrorCategory, HostControlErrorCode};
+        match error.code {
+            HostControlErrorCode::PartialState => Self::Uncertain,
+            HostControlErrorCode::ProviderContractMismatch => Self::OwnershipMismatch,
+            HostControlErrorCode::BackendFailure
+                if error.category == ErrorCategory::Prerequisite =>
+            {
+                Self::HostDependent
+            }
+            _ => Self::RuntimeUnavailable,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum RuntimeSessionKind {
     #[serde(rename = "docker-private-session")]

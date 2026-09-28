@@ -759,6 +759,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
         &mut provider,
         &mut journal,
         DockerLaunchCompute::Unrestricted {
+            workspace_checkpoint: Some(Box::new(plan.clone())),
             request: Box::new(
                 EnsureWorkspaceRequest::new(
                     owner.clone(),
@@ -781,6 +782,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
             context: prepared.context_injection,
             requirements: prepared.managed_codex_requirements,
         },
+        |_| Ok(()),
         |_, _, _| panic!("a fresh workspace has no prior service to commit"),
         &mut |kind, sequence| Id::new(format!("{kind}-{sequence}")),
         &mut || TIMESTAMP.to_owned(),

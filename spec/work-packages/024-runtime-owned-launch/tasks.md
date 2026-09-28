@@ -238,6 +238,12 @@ dispatch and registers the inspected connection through existing Hub enrollment.
 Deletion retires the matching Hub route/key after Controller-confirmed absence;
 failed cleanup preserves the native locator for retry. Key replay and recovery
 checks pass; the complete live CLI/Hub journey remains unverified.
+Native and Controller workspace creation now call the same workspace/content
+orchestration, including interrupted-start inspection and the durable resource
+checkpoint before file writes. Windows native and isolated Controller checks
+preserve captured files, process identity and saved work across restart and
+interrupted service start. Overall service/client orchestration still needs
+consolidation; this does not complete the single-lifecycle requirement.
 
 - Depends on: [T004]
 - Impacts:
