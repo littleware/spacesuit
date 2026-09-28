@@ -392,9 +392,41 @@ pub(super) fn verify_connection(
     endpoint: &DockerDesktopSshEndpoint,
     configuration: &Path,
 ) -> Result<(), CommandError> {
+    let outcome = connection_command(alias, endpoint, configuration)?
+        .arg("codex app-server proxy </dev/null >/dev/null && printf spacesuit-ssh-ready")
+        .run_supervised(
+            None,
+            SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
+            CancellationToken::default(),
+        )?;
+    if outcome.termination != SupervisedTermination::Natural
+        || outcome.process != (NativeProcessTermination::Exit { exit_code: 0 })
+        || outcome.stdout != b"spacesuit-ssh-ready"
+    {
+        return Err(HostControlError::invalid(
+            "Desktop SSH authentication or execution failed; the environment is not ready for SSH clients",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub(super) fn app_server_proxy_command(
+    alias: &str,
+    endpoint: &DockerDesktopSshEndpoint,
+    configuration: &Path,
+) -> Result<NativeCommand, CommandError> {
+    Ok(connection_command(alias, endpoint, configuration)?.arg("codex app-server proxy"))
+}
+
+fn connection_command(
+    alias: &str,
+    endpoint: &DockerDesktopSshEndpoint,
+    configuration: &Path,
+) -> Result<NativeCommand, CommandError> {
     super::ssh_prepare::socket_address(endpoint)?;
     let ssh = find_ssh_program("ssh")?;
-    let outcome = ssh_command(&ssh)
+    Ok(ssh_command(&ssh)
         .args([OsString::from("-F"), configuration.as_os_str().to_owned()])
         .args([
             "-T",
@@ -425,23 +457,7 @@ pub(super) fn verify_connection(
             "-o",
             "PermitLocalCommand=no",
             alias,
-            "codex app-server proxy </dev/null >/dev/null && printf spacesuit-ssh-ready",
-        ])
-        .run_supervised(
-            None,
-            SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
-            CancellationToken::default(),
-        )?;
-    if outcome.termination != SupervisedTermination::Natural
-        || outcome.process != (NativeProcessTermination::Exit { exit_code: 0 })
-        || outcome.stdout != b"spacesuit-ssh-ready"
-    {
-        return Err(HostControlError::invalid(
-            "Desktop SSH authentication or execution failed; the environment is not ready for SSH clients",
-        )
-        .into());
-    }
-    Ok(())
+        ]))
 }
 
 pub(super) fn selector_alias(selector: &ConnectionSelector) -> String {

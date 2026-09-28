@@ -175,7 +175,7 @@ impl Fixture {
             access,
         )
     }
-    fn docker(&self, args: &[&str], input: Option<Vec<u8>>) -> SupervisedProcessOutcome {
+    fn docker_command(&self, args: &[&str]) -> NativeCommand {
         let mut command = NativeCommand::new("docker")
             .unwrap()
             .args(["--context", &self.docker_context])
@@ -192,7 +192,12 @@ impl Fixture {
                 command = command.env(name, value);
             }
         }
-        let result = command
+        command
+    }
+
+    fn docker(&self, args: &[&str], input: Option<Vec<u8>>) -> SupervisedProcessOutcome {
+        let result = self
+            .docker_command(args)
             .run_supervised(
                 input,
                 SupervisionLimits::new(1024 * 1024, 1024 * 1024, Duration::from_secs(30)).unwrap(),
@@ -1773,38 +1778,61 @@ fn verify_client_attachment(
         ],
         Some(pinned.into_bytes()),
     ));
+    let ssh = |command: &str| {
+        fixture.docker_command(&[
+            "exec",
+            "-i",
+            "--user",
+            resources.runtime_user.as_str(),
+            container,
+            "ssh",
+            "-F",
+            "/dev/null",
+            "-i",
+            "/tmp/wp024-client/key",
+            "-p",
+            "2222",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "UserKnownHostsFile=/tmp/wp024-client/known_hosts",
+            "-o",
+            "ConnectTimeout=5",
+            "127.0.0.1",
+            command,
+        ])
+    };
     let read_workspace = || {
-        let read = fixture.docker(
-            &[
-                "exec",
-                "--user",
-                resources.runtime_user.as_str(),
-                container,
-                "ssh",
-                "-F",
-                "/dev/null",
-                "-i",
-                "/tmp/wp024-client/key",
-                "-p",
-                "2222",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "IdentitiesOnly=yes",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "UserKnownHostsFile=/tmp/wp024-client/known_hosts",
-                "-o",
-                "ConnectTimeout=5",
-                "127.0.0.1",
-                "cat /workspace/canary",
-            ],
-            None,
-        );
+        let read = ssh("cat /workspace/canary")
+            .run_supervised(
+                None,
+                SupervisionLimits::new(4096, 4096, Duration::from_secs(15)).unwrap(),
+                CancellationToken::default(),
+            )
+            .unwrap();
         assert_success(&read);
         assert_eq!(read.stdout, b"edited-after-launch");
     };
+    let remote_status = || {
+        let results = spacesuit_provider_docker::app_server_requests_via_proxy(
+            ssh("codex app-server proxy"),
+            &[("remoteControl/status/read", json!({}))],
+        )
+        .unwrap();
+        let status = spacesuit_core::codex::RemoteStatus::from_response(&results[0]).unwrap();
+        assert_eq!(status.state(), "disabled");
+        assert_eq!(status.environment_id(), None);
+    };
+    read_workspace();
+    remote_status();
+    // Existing authenticated clients remain usable while lifecycle ownership is
+    // offline. No native resource record or new admission is needed to connect.
+    assert_success(&fixture.docker(&["stop", "--timeout", "1", fixture.controller_id()], None));
+    remote_status();
     read_workspace();
     fixture.restart_controller();
     let DockerControllerAdminResponse::RuntimeClient {
@@ -1817,6 +1845,7 @@ fn verify_client_attachment(
     assert_eq!(retried.process, *process);
     assert_eq!(retried.resources, *resources);
     read_workspace();
+    remote_status();
 }
 
 fn verify_controller_native_launch(scenario: LiveLaunch) {

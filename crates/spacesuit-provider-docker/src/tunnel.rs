@@ -43,9 +43,29 @@ pub fn app_server_requests(
     process: &AppServerProcess,
     requests: &[(&str, Value)],
 ) -> Result<Vec<Value>, CodexError> {
-    let mut connection = provider
+    let connection = provider
         .open_app_server_proxy(resources, process)
         .map_err(|_| transport_error("the running app-server is unavailable"))?;
+    requests_on_connection(connection, requests)
+}
+
+/// Use an already authorized native proxy command, such as an exact SSH endpoint.
+/// The child exists only for these requests; protocol bounds and secret handling
+/// are the same as the Docker connection above.
+pub fn app_server_requests_via_proxy(
+    command: NativeCommand,
+    requests: &[(&str, Value)],
+) -> Result<Vec<Value>, CodexError> {
+    let child = command
+        .spawn_piped()
+        .map_err(|_| transport_error("the app-server proxy could not start"))?;
+    requests_on_connection(DockerProxyConnection::from_child(child), requests)
+}
+
+fn requests_on_connection(
+    mut connection: DockerProxyConnection,
+    requests: &[(&str, Value)],
+) -> Result<Vec<Value>, CodexError> {
     let stdin = connection
         .take_stdin()
         .ok_or_else(|| transport_error("app-server proxy stdin is unavailable"))?;

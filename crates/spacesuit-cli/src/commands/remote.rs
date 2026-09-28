@@ -68,36 +68,6 @@ impl RemoteCommand {
             .ok_or_else(|| {
                 HostControlError::invalid("launch the selected session before using Remote")
             })?;
-        let record = runtime::load_docker_operation_record(&store, &state)?;
-        let generation = record.app_server_process_generation().ok_or_else(|| {
-            HostControlError::invalid("the selected session has no running app-server")
-        })?;
-        let identity = record.codex_runtime().ok_or_else(|| {
-            HostControlError::invalid("the selected session has no Codex runtime")
-        })?;
-        let mut provider = if record.resources().network_access == DockerNetworkAccess::Isolated {
-            super::foundation::existing_network_controller(&prepared, &target.session.selected())?
-                .provider()?
-        } else {
-            DockerFoundationProvider::new(record.target().clone())
-        };
-        let mut journal = store.open_or_create_journal(&project_id, &environment_id)?;
-        let inspection = AppServerRequest::new(
-            record.resources().clone(),
-            Id::new(format!("app-server-{environment_id}"))?,
-            generation,
-            identity.runtime_digest.clone(),
-        )?;
-        let response = runtime::invoke_foundation(
-            &mut provider,
-            &mut journal,
-            "inspect-remote-app-server",
-            Digest::of_text("inspect-remote-app-server"),
-            DockerFoundationRequest::InspectAppServer(inspection),
-        )?;
-        let DockerFoundationResponse::AppServer(process) = response.payload else {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        };
         let requests = match self.action {
             RemoteAction::Pair(_) => vec![
                 ("remoteControl/enable", json!({})),
@@ -106,8 +76,50 @@ impl RemoteCommand {
             RemoteAction::Status(_) => vec![("remoteControl/status/read", json!({}))],
             RemoteAction::Disable(_) => vec![("remoteControl/disable", json!({}))],
         };
-        let mut results =
-            app_server_requests(&mut provider, record.resources(), &process, &requests)?;
+        let mut results = if state.runtime_owner.is_some() {
+            super::foundation::managed_app_server_requests(
+                &store,
+                &state,
+                &prepared.canonical_root,
+                &requests,
+            )?
+        } else {
+            let record = runtime::load_docker_operation_record(&store, &state)?;
+            let generation = record.app_server_process_generation().ok_or_else(|| {
+                HostControlError::invalid("the selected session has no running app-server")
+            })?;
+            let identity = record.codex_runtime().ok_or_else(|| {
+                HostControlError::invalid("the selected session has no Codex runtime")
+            })?;
+            let mut provider = if record.resources().network_access == DockerNetworkAccess::Isolated
+            {
+                super::foundation::existing_network_controller(
+                    &prepared,
+                    &target.session.selected(),
+                )?
+                .provider()?
+            } else {
+                DockerFoundationProvider::new(record.target().clone())
+            };
+            let mut journal = store.open_or_create_journal(&project_id, &environment_id)?;
+            let inspection = AppServerRequest::new(
+                record.resources().clone(),
+                Id::new(format!("app-server-{environment_id}"))?,
+                generation,
+                identity.runtime_digest.clone(),
+            )?;
+            let response = runtime::invoke_foundation(
+                &mut provider,
+                &mut journal,
+                "inspect-remote-app-server",
+                Digest::of_text("inspect-remote-app-server"),
+                DockerFoundationRequest::InspectAppServer(inspection),
+            )?;
+            let DockerFoundationResponse::AppServer(process) = response.payload else {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            };
+            app_server_requests(&mut provider, record.resources(), &process, &requests)?
+        };
         let result = results
             .pop()
             .ok_or_else(HostControlError::provider_contract_mismatch)?;

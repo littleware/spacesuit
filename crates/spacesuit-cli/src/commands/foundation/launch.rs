@@ -1200,6 +1200,34 @@ pub(super) fn managed_ssh_endpoint(
     Ok(ssh.endpoint().clone())
 }
 
+pub(crate) fn managed_app_server_requests(
+    store: &OperationsStore,
+    state: &EnvironmentStateRecord,
+    root: &Path,
+    requests: &[(&str, serde_json::Value)],
+) -> Result<Vec<serde_json::Value>, CommandError> {
+    let _guard = super::lock_environment_set(store)?;
+    let state = store
+        .read_environment(&state.project_id, &state.environment_id)?
+        .ok_or_else(|| HostControlError::invalid("the selected environment is absent"))?;
+    let locator = RuntimeEnvironmentLocator::read(store, &state)?;
+    let selector = super::ssh_prepare::ConnectionSelector::new(
+        root,
+        state.project_id.clone(),
+        state.environment_id.clone(),
+        locator.session,
+    )?;
+    let endpoint = managed_ssh_endpoint(store, &state, &selector, root)?;
+    let command = desktop_ssh::app_server_proxy_command(
+        &desktop_ssh::selector_alias(&selector),
+        &endpoint,
+        &desktop_ssh::endpoint_configuration(&selector)?,
+    )?;
+    Ok(spacesuit_provider_docker::app_server_requests_via_proxy(
+        command, requests,
+    )?)
+}
+
 impl LaunchCommand {
     #[must_use]
     pub fn normalize(self) -> LaunchRequest {

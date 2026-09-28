@@ -62,6 +62,34 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 managed Remote commands, tested as amendments to `828ce43`:
+
+- `remote pair/status/disable` use the existing authenticated SSH endpoint for
+  Controller-owned selections; both transports share one bounded app-server
+  request handler. Selection is reread under the existing native lock. Healthy
+  SSH requires no Controller request or current-publication comparison. No new
+  service, store, command, protocol or dependency was added.
+- `cargo test --locked -p spacesuit-cli --bin spacesuit -- --test-threads=2`:
+  160 passed/four existing ignored (41.21 s). Provider/CLI all-target/all-feature
+  Clippy passed with warnings denied (22.64 s). Earlier checks on this slice:
+  provider library 240 passed/one ignored; Linux Controller 21 passed and Linux
+  provider Clippy passed; provider runtime code has not changed since those checks.
+- `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch
+  live_controller_native_launch_consumes_retained_inputs_without_hub --
+  --ignored --exact --nocapture --test-threads=1`: passed (40.41 s). Actual
+  Remote status and edited workspace bytes remain readable over authenticated
+  SSH before/during Controller downtime and after restart/reattachment. Process,
+  resource and host-key identities remain unchanged. Controller binary SHA-256:
+  `080b19cbf24d51eddfff4cb716ccef09c017290482bcc667b7a0518940820bb2`.
+- The first fixture attempted Remote disable without ChatGPT credentials and
+  was rejected for missing sign-in; status needs no account and passed. This
+  check uses Docker exec to SSH inside the disposable workload. It does not
+  qualify Windows-native SSH selection, signed-in pairing/disable, a model task,
+  or the full CLI/Hub journey. Those acceptance claims remain pending.
+- Final fixture-target Clippy, formatting/diff and six focused specification
+  checks passed. Both fixture graphs, Controller state volumes and synthetic
+  source files were removed; no user registration or credential was used.
+
 T005 client consistency, tested as amendments to `dc796e2`:
 
 - CLI and public clients share creation/operation receipt validation. Polling

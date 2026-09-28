@@ -827,6 +827,10 @@ pub struct DockerProxyConnection {
 }
 
 impl DockerProxyConnection {
+    pub(crate) fn from_child(child: Child) -> Self {
+        Self { child }
+    }
+
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
         self.child.stdin.take()
     }

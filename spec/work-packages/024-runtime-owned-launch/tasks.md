@@ -259,6 +259,12 @@ publication retry semantics. Both native and managed launch also use the same
 optional Desktop declaration handler; declaration errors do not abort launch.
 The proposed native retry/cancel command mapping in `plan.md` awaits owner
 direction and is not implemented.
+Remote pair/status/disable now route Controller-owned selections through the
+existing authenticated SSH endpoint and shared app-server request handler.
+The isolated Windows Docker check reads actual Remote status and workspace
+bytes with the Controller stopped, then after restart, preserving the service
+and SSH identity. Pairing/disable with a ChatGPT account, Windows-native SSH
+selection and the complete CLI/Hub journey remain unqualified.
 
 - Depends on: [T004]
 - Impacts:
