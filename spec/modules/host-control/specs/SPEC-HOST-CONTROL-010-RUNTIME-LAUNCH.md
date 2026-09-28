@@ -235,6 +235,14 @@ client. Failure of optional Desktop integration does not undo a Ready runtime.
 Remote pairing continues through the existing explicit operation; the design
 does not promise silent account pairing.
 
+For `launch --connect` against a healthy retained managed SSH endpoint, attach
+without requesting a lifecycle transition. Attempt enabled publication separately;
+report a failed update before opening the client and return that failure after
+the client exits successfully. Do not claim that newly requested settings were
+applied to the running environment. An explicit rebuild still requires the
+lifecycle owner. Both native transports use the same client tunnel and pairing
+logic; the SSH transport carries no native lifecycle authority.
+
 Stop/Delete preserve current Hub route fencing and actual worker-I/O release;
 they do not wait for agent completion, archived tasks, approvals or delivery.
 Delete uses the existing full removal graph from Controller-owned records,

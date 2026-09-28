@@ -116,7 +116,25 @@ impl PreparedNativeClient {
     ) -> Result<(), CommandError> {
         let arguments = self.remote_arguments(&host_workspace)?;
         let tunnel = RemoteTunnel::start(provider, resources, process, host_workspace)?;
-        let exit = tunnel.run_native_client(&self.installed.path, &arguments)?;
+        self.run_with_tunnel(&tunnel, &arguments)
+    }
+
+    pub(super) fn run_with_proxy(
+        &self,
+        command: NativeCommand,
+        host_workspace: PathBuf,
+    ) -> Result<(), CommandError> {
+        let arguments = self.remote_arguments(&host_workspace)?;
+        let tunnel = RemoteTunnel::start_with_proxy(command, host_workspace)?;
+        self.run_with_tunnel(&tunnel, &arguments)
+    }
+
+    fn run_with_tunnel(
+        &self,
+        tunnel: &RemoteTunnel,
+        arguments: &ArgumentPassthrough,
+    ) -> Result<(), CommandError> {
+        let exit = tunnel.run_native_client(&self.installed.path, arguments)?;
         if exit.exit_code == Some(0) {
             Ok(())
         } else {

@@ -170,8 +170,20 @@ pub(crate) fn pair_on_launch(
     explicit: bool,
     connect: bool,
 ) -> Result<bool, CommandError> {
+    pair_on_connection(explicit, connect, |requests| {
+        Ok(app_server_requests(provider, resources, process, requests)?)
+    })
+}
+
+pub(crate) fn pair_on_connection(
+    explicit: bool,
+    connect: bool,
+    mut request: impl FnMut(
+        &[(&str, serde_json::Value)],
+    ) -> Result<Vec<serde_json::Value>, CommandError>,
+) -> Result<bool, CommandError> {
     if !explicit {
-        let available = automatic_pairing_available(provider, resources, process);
+        let available = automatic_pairing_available(&mut request);
         match available {
             Ok(Some(true)) => return Ok(true),
             Ok(Some(false)) => {}
@@ -190,16 +202,10 @@ pub(crate) fn pair_on_launch(
             return Ok(true);
         }
     }
-    let result = app_server_requests(
-        provider,
-        resources,
-        process,
-        &[
-            ("remoteControl/enable", json!({})),
-            ("remoteControl/pairing/start", json!({"manualCode":true})),
-        ],
-    )
-    .map_err(CommandError::from)
+    let result = request(&[
+        ("remoteControl/enable", json!({})),
+        ("remoteControl/pairing/start", json!({"manualCode":true})),
+    ])
     .and_then(|responses| {
         RemotePairing::from_response(
             responses
@@ -232,19 +238,14 @@ pub(crate) fn pair_on_launch(
 
 // None: cannot offer; Some(true): already paired; Some(false): offer now.
 fn automatic_pairing_available(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    process: &AppServerProcess,
+    request: &mut impl FnMut(
+        &[(&str, serde_json::Value)],
+    ) -> Result<Vec<serde_json::Value>, CommandError>,
 ) -> Result<Option<bool>, CommandError> {
-    let responses = app_server_requests(
-        provider,
-        resources,
-        process,
-        &[
-            ("account/read", json!({"refreshToken":false})),
-            ("remoteControl/status/read", json!({})),
-        ],
-    )?;
+    let responses = request(&[
+        ("account/read", json!({"refreshToken":false})),
+        ("remoteControl/status/read", json!({})),
+    ])?;
     if !can_pair_account(&responses[0]) {
         return Ok(None);
     }
@@ -252,15 +253,10 @@ fn automatic_pairing_available(
     let Some(environment_id) = status.environment_id() else {
         return Ok(Some(false));
     };
-    let clients = app_server_requests(
-        provider,
-        resources,
-        process,
-        &[(
-            "remoteControl/client/list",
-            json!({"environmentId":environment_id,"limit":1}),
-        )],
-    )?;
+    let clients = request(&[(
+        "remoteControl/client/list",
+        json!({"environmentId":environment_id,"limit":1}),
+    )])?;
     let data = clients[0]
         .get("data")
         .and_then(serde_json::Value::as_array)

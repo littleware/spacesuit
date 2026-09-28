@@ -53,7 +53,7 @@ pub fn app_server_requests(
 /// The child exists only for these requests; protocol bounds and secret handling
 /// are the same as the Docker connection above.
 pub fn app_server_requests_via_proxy(
-    command: NativeCommand,
+    command: &NativeCommand,
     requests: &[(&str, Value)],
 ) -> Result<Vec<Value>, CodexError> {
     let child = command
@@ -282,9 +282,16 @@ pub struct RemoteTunnel {
     shutdown: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<CodexError>>>,
     worker: Option<JoinHandle<()>>,
-    provider: Arc<Mutex<DockerFoundationProvider>>,
-    resources: Arc<DockerResourceSet>,
-    process: Arc<Mutex<AppServerProcess>>,
+    target: Arc<TunnelTarget>,
+}
+
+enum TunnelTarget {
+    Docker {
+        provider: Arc<Mutex<DockerFoundationProvider>>,
+        resources: Arc<DockerResourceSet>,
+        process: Arc<Mutex<AppServerProcess>>,
+    },
+    Proxy(NativeCommand),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -304,14 +311,37 @@ impl RemoteTunnel {
                 "the app-server is not ready for a Remote tunnel",
             ));
         }
+        provider
+            .validate_app_server_proxy_target(&resources, &process)
+            .map_err(|_| transport_error("the app-server Remote target is not verified"))?;
+        Self::start_with_target(
+            TunnelTarget::Docker {
+                provider: Arc::new(Mutex::new(provider)),
+                resources: Arc::new(resources),
+                process: Arc::new(Mutex::new(process)),
+            },
+            host_workspace,
+        )
+    }
+
+    /// Connect through an already authorized command, retaining the same local
+    /// authentication, path mapping and client-bound lifetime as the Docker path.
+    pub fn start_with_proxy(
+        command: NativeCommand,
+        host_workspace: PathBuf,
+    ) -> Result<Self, CodexError> {
+        Self::start_with_target(TunnelTarget::Proxy(command), host_workspace)
+    }
+
+    fn start_with_target(
+        target: TunnelTarget,
+        host_workspace: PathBuf,
+    ) -> Result<Self, CodexError> {
         if !host_workspace.is_absolute() || !host_workspace.is_dir() {
             return Err(transport_error(
                 "the native host workspace is unavailable for Remote path metadata",
             ));
         }
-        provider
-            .validate_app_server_proxy_target(&resources, &process)
-            .map_err(|_| transport_error("the app-server Remote target is not verified"))?;
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .map_err(|_| transport_error("host-loopback Remote bind failed"))?;
         listener
@@ -332,20 +362,14 @@ impl RemoteTunnel {
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_failure = Arc::clone(&failure);
         let worker_host_workspace = host_workspace.clone();
-        let provider = Arc::new(Mutex::new(provider));
-        let resources = Arc::new(resources);
-        let process = Arc::new(Mutex::new(process));
-        let worker_provider = Arc::clone(&provider);
-        let worker_resources = Arc::clone(&resources);
-        let worker_process = Arc::clone(&process);
+        let target = Arc::new(target);
+        let worker_target = Arc::clone(&target);
         let worker = thread::Builder::new()
             .name("spacesuit-codex-remote".to_owned())
             .spawn(move || {
                 if let Err(error) = accept_loop(
                     listener,
-                    worker_provider,
-                    worker_resources,
-                    worker_process,
+                    worker_target,
                     worker_host_workspace,
                     worker_token,
                     worker_shutdown,
@@ -362,9 +386,7 @@ impl RemoteTunnel {
             shutdown,
             failure,
             worker: Some(worker),
-            provider,
-            resources,
-            process,
+            target,
         })
     }
 
@@ -389,15 +411,24 @@ impl RemoteTunnel {
     /// the exact app-server used by subsequent authenticated connections.
     pub fn retarget(&self, successor: AppServerProcess) -> Result<(), CodexError> {
         self.check_health()?;
-        let mut current = self
-            .process
+        let TunnelTarget::Docker {
+            provider,
+            resources,
+            process,
+        } = self.target.as_ref()
+        else {
+            return Err(transport_error(
+                "the SSH endpoint owns its app-server selection",
+            ));
+        };
+        let mut current = process
             .lock()
             .map_err(|_| transport_error("the Remote target is unavailable"))?;
         require_process_successor(&current, &successor)?;
-        self.provider
+        provider
             .lock()
             .map_err(|_| transport_error("the Remote provider is unavailable"))?
-            .validate_app_server_proxy_target(&self.resources, &successor)
+            .validate_app_server_proxy_target(resources, &successor)
             .map_err(|_| transport_error("the successor Remote target is not verified"))?;
         *current = successor;
         Ok(())
@@ -535,18 +566,14 @@ impl Drop for RemoteTunnel {
 #[allow(clippy::result_large_err)] // Required by tungstenite's server callback signature.
 fn accept_loop(
     listener: TcpListener,
-    provider: Arc<Mutex<DockerFoundationProvider>>,
-    resources: Arc<DockerResourceSet>,
-    process: Arc<Mutex<AppServerProcess>>,
+    target: Arc<TunnelTarget>,
     host_workspace: PathBuf,
     token: Arc<SecretToken>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<(), CodexError> {
     let host_workspace = Arc::new(host_workspace);
     serve_accepted_connections(listener, Arc::clone(&shutdown), move |stream| {
-        let provider = Arc::clone(&provider);
-        let resources = Arc::clone(&resources);
-        let process = Arc::clone(&process);
+        let target = Arc::clone(&target);
         let token = Arc::clone(&token);
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_workspace = Arc::clone(&host_workspace);
@@ -580,24 +607,46 @@ fn accept_loop(
                     .get_mut()
                     .set_read_timeout(Some(Duration::from_millis(20)))
                     .map_err(|_| ConnectionWorkerFailure::Local)?;
-                let attached_process = process
-                    .lock()
-                    .map_err(|_| ConnectionWorkerFailure::Local)?
-                    .clone();
-                let connection = provider
-                    .lock()
-                    .map_err(|_| {
-                        ConnectionWorkerFailure::Shared(transport_error(
-                            "app-server proxy provider is unavailable",
-                        ))
-                    })?
-                    .reopen_app_server_proxy(&resources, &attached_process)
-                    .map_err(|_| ConnectionWorkerFailure::Local)?;
+                let (connection, attached_generation) = match target.as_ref() {
+                    TunnelTarget::Docker {
+                        provider,
+                        resources,
+                        process,
+                    } => {
+                        let attached = process
+                            .lock()
+                            .map_err(|_| ConnectionWorkerFailure::Local)?
+                            .clone();
+                        let connection = provider
+                            .lock()
+                            .map_err(|_| {
+                                ConnectionWorkerFailure::Shared(transport_error(
+                                    "app-server proxy provider is unavailable",
+                                ))
+                            })?
+                            .reopen_app_server_proxy(resources, &attached)
+                            .map_err(|_| ConnectionWorkerFailure::Local)?;
+                        (connection, Some(attached.process_generation))
+                    }
+                    TunnelTarget::Proxy(command) => (
+                        DockerProxyConnection::from_child(
+                            command
+                                .spawn_piped()
+                                .map_err(|_| ConnectionWorkerFailure::Local)?,
+                        ),
+                        None,
+                    ),
+                };
                 bridge(websocket, connection, &worker_workspace, || {
                     worker_shutdown.load(Ordering::Acquire)
-                        || process.lock().map_or(true, |current| {
-                            current.process_generation != attached_process.process_generation
-                        })
+                        || match target.as_ref() {
+                            TunnelTarget::Docker { process, .. } => {
+                                process.lock().map_or(true, |current| {
+                                    Some(current.process_generation) != attached_generation
+                                })
+                            }
+                            TunnelTarget::Proxy(_) => false,
+                        }
                 })
                 .map_err(|_| ConnectionWorkerFailure::Local)
             })

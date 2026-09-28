@@ -113,7 +113,7 @@ impl NativeCommand {
 
     /// Spawn without a shell with all three standard streams piped. The
     /// trusted caller owns the returned child and must drain both outputs.
-    pub fn spawn_piped(self) -> Result<Child, HostControlError> {
+    pub fn spawn_piped(&self) -> Result<Child, HostControlError> {
         let mut command = self.as_std_command();
         hide_captured_subprocess_window(&mut command);
         command

@@ -419,6 +419,21 @@ pub(super) fn app_server_proxy_command(
     Ok(connection_command(alias, endpoint, configuration)?.arg("codex app-server proxy"))
 }
 
+pub(super) fn verified_saved_endpoint(
+    selector: &ConnectionSelector,
+) -> Result<Option<DockerDesktopSshEndpoint>, CommandError> {
+    let Some(endpoint) = saved_endpoint(selector)? else {
+        return Ok(None);
+    };
+    Ok(verify_connection(
+        &selector_alias(selector),
+        &endpoint,
+        &endpoint_configuration(selector)?,
+    )
+    .is_ok()
+    .then_some(endpoint))
+}
+
 fn connection_command(
     alias: &str,
     endpoint: &DockerDesktopSshEndpoint,

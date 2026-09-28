@@ -1183,14 +1183,7 @@ pub(super) fn managed_ssh_endpoint(
     }
     // An authenticated existing connection needs neither Controller liveness
     // nor a comparison against current publication/configuration revisions.
-    if let Some(endpoint) = desktop_ssh::saved_endpoint(selector)?
-        && desktop_ssh::verify_connection(
-            &desktop_ssh::selector_alias(selector),
-            &endpoint,
-            &desktop_ssh::endpoint_configuration(selector)?,
-        )
-        .is_ok()
-    {
+    if let Some(endpoint) = desktop_ssh::verified_saved_endpoint(selector)? {
         return Ok(endpoint);
     }
     let system = DockerRadioSystem::open(locator.target.clone(), radio::radio_system_root()?)?;
@@ -1224,8 +1217,119 @@ pub(crate) fn managed_app_server_requests(
         &desktop_ssh::endpoint_configuration(&selector)?,
     )?;
     Ok(spacesuit_provider_docker::app_server_requests_via_proxy(
-        command, requests,
+        &command, requests,
     )?)
+}
+
+fn connect_existing_managed_project(
+    prepared: &PreparedProject,
+    request: &LaunchRequest,
+    client: &native_client::PreparedNativeClient,
+) -> Result<bool, CommandError> {
+    if request.rebuild {
+        return Ok(false);
+    }
+    let store = OperationsStore::for_current_user()?;
+    let guard = super::lock_environment_set(&store)?;
+    let project_id = Id::new(prepared.configuration.project_id())?;
+    let local_id = Id::new(spacesuit_core::environment::derive_environment_id(
+        project_id.as_str(),
+        &request.environment_instance,
+    )?)?;
+    let Some(mut state) = store
+        .read_environment(&project_id, &local_id)?
+        .filter(|state| state.runtime_owner.is_some())
+    else {
+        return Ok(false);
+    };
+    let mut locator = RuntimeEnvironmentLocator::read(&store, &state)?;
+    let selector = super::ssh_prepare::ConnectionSelector::new(
+        &prepared.canonical_root,
+        project_id,
+        local_id,
+        locator.session.clone(),
+    )?;
+    let Some(endpoint) = desktop_ssh::verified_saved_endpoint(&selector)? else {
+        return Ok(false);
+    };
+    let command = desktop_ssh::app_server_proxy_command(
+        &desktop_ssh::selector_alias(&selector),
+        &endpoint,
+        &desktop_ssh::endpoint_configuration(&selector)?,
+    )?;
+    let publication = (|| {
+        if prepared.configuration.project_registration_auto_update() {
+            if runtime::selected_target(&prepared.configuration)? != locator.target {
+                return Err(HostControlError::invalid(
+                    "the selected publication runtime differs from this environment's owner",
+                )
+                .into());
+            }
+            let system =
+                DockerRadioSystem::open(locator.target.clone(), radio::radio_system_root()?)?;
+            project::register_project(
+                prepared,
+                locator.target.clone(),
+                project::native_publication_mode(&prepared.configuration),
+                false,
+                |request| system.controller_admin(&request),
+            )?;
+        }
+        Ok(())
+    })();
+    drop(guard);
+    finish_managed_connection(publication, || {
+        offer_managed_pairing(request, &mut locator, &mut state, |requests| {
+            Ok(spacesuit_provider_docker::app_server_requests_via_proxy(
+                &command, requests,
+            )?)
+        })?;
+        client.run_with_proxy(command, prepared.canonical_root.clone())
+    })?;
+    Ok(true)
+}
+
+fn finish_managed_connection(
+    publication: Result<(), CommandError>,
+    connect: impl FnOnce() -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
+    if let Err(error) = &publication {
+        eprintln!(
+            "Project publication failed: {error}. Connecting to the running environment with its applied settings."
+        );
+    }
+    connect()?;
+    // Connecting succeeds independently; the command still reports its failed
+    // update instead of claiming that current settings were published/applied.
+    publication
+}
+
+fn offer_managed_pairing(
+    request: &LaunchRequest,
+    locator: &mut RuntimeEnvironmentLocator,
+    state: &mut EnvironmentStateRecord,
+    app_server: impl FnMut(&[(&str, serde_json::Value)]) -> Result<Vec<serde_json::Value>, CommandError>,
+) -> Result<(), CommandError> {
+    if !request.can_offer_pairing() || (!request.pair && locator.remote_pairing_offered) {
+        return Ok(());
+    }
+    let attempt = (|| {
+        if remote::pair_on_connection(request.pair, request.connect, app_server)? {
+            let store = OperationsStore::for_current_user()?;
+            let _guard = super::lock_environment_set(&store)?;
+            if store
+                .read_environment(&state.project_id, &state.environment_id)?
+                .as_ref()
+                != Some(state)
+            {
+                return Err(HostControlError::partial_state().into());
+            }
+            locator.remote_pairing_offered = true;
+            locator.save(&store, state)?;
+        }
+        Ok(())
+    })();
+    finish_pairing_attempt(attempt, request.pair)
 }
 
 impl LaunchCommand {
@@ -1252,7 +1356,6 @@ impl LaunchCommand {
         let project_root = resolve_project_root(request.project_root.as_deref())?;
         let overrides = request.overrides.resolve(&project_root);
         let prepared = prepare_project(&project_root, &overrides)?;
-        runtime::validate_activation_configuration(&prepared.configuration, request.rebuild)?;
         let host_workspace = prepared.canonical_root.clone();
         let statusline = prepared.configuration.codex_statusline();
         let native_client = request
@@ -1265,41 +1368,30 @@ impl LaunchCommand {
                 )
             })
             .transpose()?;
+        if let Some(client) = &native_client
+            && connect_existing_managed_project(&prepared, &request, client)?
+        {
+            return Ok(());
+        }
+        runtime::validate_activation_configuration(&prepared.configuration, request.rebuild)?;
         if let Some(mut managed) = managed_project(&prepared, &request)? {
             let connection = &managed.connection;
             let mut provider = spacesuit_provider_docker::DockerFoundationProvider::new(
                 managed.locator.target.clone(),
             );
-            if request.can_offer_pairing() {
-                let attempt = (|| {
-                    if (request.pair || !managed.locator.remote_pairing_offered)
-                        && remote::pair_on_launch(
-                            &mut provider,
-                            &connection.resources,
-                            &connection.process,
-                            request.pair,
-                            request.connect,
-                        )?
-                    {
-                        let store = OperationsStore::for_current_user()?;
-                        let _guard = super::lock_environment_set(&store)?;
-                        if store
-                            .read_environment(
-                                &managed.state.project_id,
-                                &managed.state.environment_id,
-                            )?
-                            .as_ref()
-                            != Some(&managed.state)
-                        {
-                            return Err(HostControlError::partial_state().into());
-                        }
-                        managed.locator.remote_pairing_offered = true;
-                        managed.locator.save(&store, &mut managed.state)?;
-                    }
-                    Ok(())
-                })();
-                finish_pairing_attempt(attempt, request.pair)?;
-            }
+            offer_managed_pairing(
+                &request,
+                &mut managed.locator,
+                &mut managed.state,
+                |requests| {
+                    Ok(spacesuit_provider_docker::app_server_requests(
+                        &mut provider,
+                        &connection.resources,
+                        &connection.process,
+                        requests,
+                    )?)
+                },
+            )?;
             if let Some(client) = native_client {
                 return client.run_with_environment(
                     provider,
@@ -1946,6 +2038,30 @@ mod tests {
         CommandError, LaunchResult, LaunchResultKind, RadioLaunchStatus,
         RemoteLifecycleLaunchStatus, human_launch_result,
     };
+
+    #[test]
+    fn client_connection_is_independent_of_publication_success() {
+        for failed_publication in [false, true] {
+            let mut connected = false;
+            let publication = if failed_publication {
+                Err(HostControlError::invalid("publication unavailable").into())
+            } else {
+                Ok(())
+            };
+            let result = super::finish_managed_connection(publication, || {
+                connected = true;
+                Ok(())
+            });
+            assert!(connected);
+            assert_eq!(result.is_err(), failed_publication);
+        }
+        assert!(
+            super::finish_managed_connection(Ok(()), || {
+                Err(HostControlError::invalid("connection unavailable").into())
+            })
+            .is_err()
+        );
+    }
 
     fn managed_fixture() -> (
         super::super::tests::TestDirectory,

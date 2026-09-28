@@ -265,6 +265,11 @@ The isolated Windows Docker check reads actual Remote status and workspace
 bytes with the Controller stopped, then after restart, preserving the service
 and SSH identity. Pairing/disable with a ChatGPT account, Windows-native SSH
 selection and the complete CLI/Hub journey remain unqualified.
+Retained `launch --connect` now uses a healthy saved SSH endpoint without a
+lifecycle request. Enabled publication is still attempted; failure is reported
+before connection and returned after client exit. Both transports share the
+existing tunnel and pairing logic. The command sequencing test passes; full
+native interactive acceptance remains pending.
 
 - Depends on: [T004]
 - Impacts:

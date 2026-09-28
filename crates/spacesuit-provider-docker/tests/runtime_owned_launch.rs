@@ -1819,7 +1819,7 @@ fn verify_client_attachment(
     };
     let remote_status = || {
         let results = spacesuit_provider_docker::app_server_requests_via_proxy(
-            ssh("codex app-server proxy"),
+            &ssh("codex app-server proxy"),
             &[("remoteControl/status/read", json!({}))],
         )
         .unwrap();
@@ -1827,12 +1827,36 @@ fn verify_client_attachment(
         assert_eq!(status.state(), "disabled");
         assert_eq!(status.environment_id(), None);
     };
+    let tunnel = spacesuit_provider_docker::RemoteTunnel::start_with_proxy(
+        ssh("codex app-server proxy"),
+        std::path::Path::new(&fixture.engine_canary_source)
+            .parent()
+            .unwrap()
+            .to_owned(),
+    )
+    .unwrap();
+    let docker_tunnel = spacesuit_provider_docker::RemoteTunnel::start(
+        DockerFoundationProvider::new(
+            DockerTarget::new(DockerProduct::DockerDesktop, &fixture.docker_context).unwrap(),
+        ),
+        resources.clone(),
+        process.clone(),
+        std::path::Path::new(&fixture.engine_canary_source)
+            .parent()
+            .unwrap()
+            .to_owned(),
+    )
+    .unwrap();
+    verify_tunnel_status(&docker_tunnel);
+    drop(docker_tunnel);
     read_workspace();
     remote_status();
+    verify_tunnel_status(&tunnel);
     // Existing authenticated clients remain usable while lifecycle ownership is
     // offline. No native resource record or new admission is needed to connect.
     assert_success(&fixture.docker(&["stop", "--timeout", "1", fixture.controller_id()], None));
     remote_status();
+    verify_tunnel_status(&tunnel);
     read_workspace();
     fixture.restart_controller();
     let DockerControllerAdminResponse::RuntimeClient {
@@ -1846,6 +1870,75 @@ fn verify_client_attachment(
     assert_eq!(retried.resources, *resources);
     read_workspace();
     remote_status();
+    verify_tunnel_status(&tunnel);
+}
+
+fn verify_tunnel_status(tunnel: &spacesuit_provider_docker::RemoteTunnel) {
+    use tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
+    let connect = |token: &str| {
+        let stream =
+            std::net::TcpStream::connect(tunnel.endpoint().strip_prefix("ws://").unwrap()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        let mut request = tunnel.endpoint().into_client_request().unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        tungstenite::client(request, stream).map_err(Box::new)
+    };
+    let unauthorized = connect("wrong-token").unwrap_err();
+    assert!(
+        matches!(*unauthorized, tungstenite::HandshakeError::Failure(
+        tungstenite::Error::Http(response)) if response.status() == tungstenite::http::StatusCode::UNAUTHORIZED)
+    );
+    let (mut socket, _) = connect(tunnel.auth_token()).unwrap();
+    for (id, method, params) in [
+        (
+            1,
+            "initialize",
+            json!({"clientInfo":{"name":"spacesuit-fixture","version":"1"},"capabilities":{"experimentalApi":true}}),
+        ),
+        (2, "remoteControl/status/read", json!({})),
+    ] {
+        socket
+            .send(Message::Text(
+                json!({"id":id,"method":method,"params":params})
+                    .to_string()
+                    .into(),
+            ))
+            .unwrap();
+        loop {
+            let Message::Text(text) = socket.read().unwrap() else {
+                continue;
+            };
+            let response: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if response["id"] != id {
+                continue;
+            }
+            assert!(response.get("error").is_none());
+            if id == 2 {
+                let status =
+                    spacesuit_core::codex::RemoteStatus::from_response(&response["result"])
+                        .unwrap();
+                assert_eq!(status.state(), "disabled");
+            }
+            break;
+        }
+        if id == 1 {
+            socket
+                .send(Message::Text(
+                    json!({"method":"initialized"}).to_string().into(),
+                ))
+                .unwrap();
+        }
+    }
+    socket.close(None).unwrap();
+    tunnel.check_health().unwrap();
 }
 
 fn verify_controller_native_launch(scenario: LiveLaunch) {

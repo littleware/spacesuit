@@ -62,32 +62,41 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
-T005 managed Remote commands, tested as amendments to `828ce43`:
+T005 managed client attachment, tested as amendments to `5fab0b7`:
 
 - `remote pair/status/disable` use the existing authenticated SSH endpoint for
   Controller-owned selections; both transports share one bounded app-server
   request handler. Selection is reread under the existing native lock. Healthy
   SSH requires no Controller request or current-publication comparison. No new
   service, store, command, protocol or dependency was added.
-- `cargo test --locked -p spacesuit-cli --bin spacesuit -- --test-threads=2`:
-  160 passed/four existing ignored (41.21 s). Provider/CLI all-target/all-feature
-  Clippy passed with warnings denied (22.64 s). Earlier checks on this slice:
-  provider library 240 passed/one ignored; Linux Controller 21 passed and Linux
-  provider Clippy passed; provider runtime code has not changed since those checks.
+- Healthy retained `launch --connect` similarly sends no lifecycle request.
+  Enabled publication is attempted separately; its failure is visible before
+  connecting and returned after a successful client exit. The command sequencing
+  test proves that failed publication does not skip connection or become success.
+  Both transports share the existing tunnel and pairing logic, including local
+  authentication, path mapping, connection bounds and client-bound lifetime.
+- `cargo test --locked -p spacesuit-core --lib process:: --quiet`: eight passed.
+  `cargo test --locked -p spacesuit-provider-docker --lib --quiet`: 240 passed,
+  one ignored (7.77 s). `cargo test --locked -p spacesuit-cli --all-targets
+  --quiet`: 161 command tests passed/four ignored (41.25 s), eight setup tests
+  passed (0.29 s). Linux Controller: 21 passed (1.55 s). Core/provider/CLI
+  all-target/all-feature Clippy passed with warnings denied; Linux provider
+  Clippy passed after correcting the test helper's large error representation.
 - `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch
   live_controller_native_launch_consumes_retained_inputs_without_hub --
-  --ignored --exact --nocapture --test-threads=1`: passed (40.41 s). Actual
-  Remote status and edited workspace bytes remain readable over authenticated
-  SSH before/during Controller downtime and after restart/reattachment. Process,
-  resource and host-key identities remain unchanged. Controller binary SHA-256:
-  `080b19cbf24d51eddfff4cb716ccef09c017290482bcc667b7a0518940820bb2`.
+  --ignored --exact --nocapture --test-threads=1`: passed (43.06 s). Both Docker
+  and SSH tunnels reject an incorrect local token and return actual Remote
+  status. SSH tunnel requests and edited workspace reads also pass during
+  Controller downtime and after restart/reattachment, preserving process,
+  resource and host-key identities. Controller binary SHA-256:
+  `66db8997845ced4807bc1f12e11ef773255df958354c0331be50b61b363d8eea`.
 - The first fixture attempted Remote disable without ChatGPT credentials and
   was rejected for missing sign-in; status needs no account and passed. This
   check uses Docker exec to SSH inside the disposable workload. It does not
-  qualify Windows-native SSH selection, signed-in pairing/disable, a model task,
+  qualify Windows-native SSH selection/TUI use, signed-in pairing/disable, a model task,
   or the full CLI/Hub journey. Those acceptance claims remain pending.
 - Final fixture-target Clippy, formatting/diff and six focused specification
-  checks passed. Both fixture graphs, Controller state volumes and synthetic
+  checks passed. The fixture graphs, Controller state volumes and synthetic
   source files were removed; no user registration or credential was used.
 
 T005 client consistency, tested as amendments to `dc796e2`:
@@ -2444,7 +2453,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion, cancellation and scoped three-attempt retry pass; remaining effect boundaries and full lifecycle integration remain |
 | C09 | unverified | Public create/status/cancel/retry framing, private native isolation and restart replay pass; complete v5 capability/client boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
-| C11 | unverified | Healthy connection independent of lifecycle state |
+| C11 | partial | Shared authenticated Docker/SSH tunnels pass; SSH status/workspace reads survive Controller downtime/restart, and failed publication still permits the client callback. Full native selection/TUI and recorded-revision acceptance remain pending. |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |
