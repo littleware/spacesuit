@@ -5,12 +5,10 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::json;
 use spacesuit_core::{
-    backend::ProviderFailure,
+    backend::{ProviderFailure, ProviderRequest, invoke_recorded_effect},
     configuration::{ConfigurationDocument, Digest},
     environment::EnvironmentInstanceId,
-    host_control::{
-        HostControlError, Id, Journal, JournalEvent, ProviderDisposition, TerminalDisposition,
-    },
+    host_control::{HostControlError, Id, Journal},
     operations::{EnvironmentStateRecord, LifecycleState, OperationsStore},
     projections::{
         AuthenticationCapture, AuthenticationMaterialization, AuthenticationSnapshot,
@@ -871,66 +869,27 @@ pub(crate) fn journaled_provider_mutation<T: Serialize>(
 ) -> Result<T, CommandError> {
     let operation_id = Id::new(format!("{kind}-{}", journal.records().len()))?;
     let idempotency_key = Id::new(format!("{operation_id}-key"))?;
-    journal.append(
-        Timestamp::now().to_string(),
-        JournalEvent::Intent {
-            operation_id: operation_id.clone(),
+    Ok(invoke_recorded_effect(
+        journal,
+        ProviderRequest {
+            operation_id,
             idempotency_key,
             intent_digest,
+            payload: (),
         },
-    )?;
-    match mutation() {
-        Ok(receipt) => {
-            let receipt_digest =
-                Digest::of_json(&serde_json::to_value(&receipt).map_err(|_| {
-                    HostControlError::invalid("provider receipt could not be serialized")
-                })?)?;
-            journal.append(
-                Timestamp::now().to_string(),
-                JournalEvent::ProviderObserved {
-                    operation_id: operation_id.clone(),
-                    disposition: ProviderDisposition::Succeeded,
-                    receipt_digest: Some(receipt_digest),
-                },
-            )?;
-            journal.append(
-                Timestamp::now().to_string(),
-                JournalEvent::Terminal {
-                    operation_id,
-                    disposition: TerminalDisposition::Succeeded,
-                },
-            )?;
-            Ok(receipt)
-        }
-        Err(failure) => {
-            let provider_disposition = if failure.may_have_mutated {
-                ProviderDisposition::Partial
-            } else {
-                ProviderDisposition::Failed
-            };
-            let terminal_disposition = if failure.may_have_mutated {
-                TerminalDisposition::Partial
-            } else {
-                TerminalDisposition::Failed
-            };
-            journal.append(
-                Timestamp::now().to_string(),
-                JournalEvent::ProviderObserved {
-                    operation_id: operation_id.clone(),
-                    disposition: provider_disposition,
-                    receipt_digest: None,
-                },
-            )?;
-            journal.append(
-                Timestamp::now().to_string(),
-                JournalEvent::Terminal {
-                    operation_id,
-                    disposition: terminal_disposition,
-                },
-            )?;
-            Err(provider_failure(failure))
-        }
-    }
+        &mut || Timestamp::now().to_string(),
+        || {
+            let receipt = mutation()?;
+            let receipt_digest = serde_json::to_value(&receipt)
+                .map_err(|_| ())
+                .and_then(|value| Digest::of_json(&value).map_err(|_| ()))
+                .map_err(|()| ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: true,
+                })?;
+            Ok((receipt, receipt_digest))
+        },
+    )?)
 }
 
 fn print_json(value: &impl Serialize) {

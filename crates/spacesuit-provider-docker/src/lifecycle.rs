@@ -11,7 +11,7 @@ use spacesuit_core::{
     },
     backend::{
         OperationJournal, Provider, ProviderFailure, ProviderRequest, ProviderResponse,
-        ProviderStatus, invoke_recorded_operation,
+        ProviderStatus, invoke_recorded_effect, invoke_recorded_operation,
     },
     configuration::{
         ConfigurationDocument, ConfigurationError, Digest, GpuFunctionConfiguration,
@@ -203,38 +203,6 @@ pub enum DockerLaunchCompute {
 pub struct DockerLaunchWorkspace {
     pub resources: DockerResourceSet,
     pub files: Vec<DockerProjectionFileRecord>,
-}
-
-/// Use the existing provider journal for launch helpers whose private, consumed
-/// inputs cannot be put in the cloneable foundation request enum. The closure
-/// runs only after durable intent acknowledgement; it returns a redacted receipt.
-pub(crate) fn record_launch_effect<T>(
-    journal: &mut impl OperationJournal,
-    request: ProviderRequest<()>,
-    clock: &mut impl FnMut() -> String,
-    effect: impl FnOnce() -> Result<(T, Digest), ProviderFailure>,
-) -> Result<T, HostControlError> {
-    struct Effect<F>(Option<F>);
-    impl<T, F: FnOnce() -> Result<(T, Digest), ProviderFailure>> Provider for Effect<F> {
-        type Request = ();
-        type Response = T;
-
-        fn invoke(
-            &mut self,
-            request: ProviderRequest<()>,
-        ) -> Result<ProviderResponse<T>, ProviderFailure> {
-            let (payload, digest) = self.0.take().expect("one recorded provider invocation")()?;
-            Ok(ProviderResponse {
-                operation_id: request.operation_id,
-                idempotency_key: request.idempotency_key,
-                status: ProviderStatus::Succeeded,
-                receipt_digest: Some(digest),
-                payload,
-            })
-        }
-    }
-    invoke_recorded_operation(&mut Effect(Some(effect)), journal, request, clock)
-        .map(|response| response.payload)
 }
 
 /// Recover a completed setup step from its exact intent and success receipt.
@@ -509,9 +477,7 @@ fn settle_workspace_start(
     if resources.running && observation != Some(ProviderDisposition::Succeeded) {
         let receipt = Digest::of_json(&serde_json::json!(resources))
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
-        return crate::lifecycle::record_launch_effect(journal, request, clock, || {
-            Ok(((), receipt))
-        });
+        return invoke_recorded_effect(journal, request, clock, || Ok(((), receipt)));
     }
     if observation.is_none() {
         journal.append(
@@ -664,9 +630,9 @@ impl DockerFoundationProvider {
                 }
                 // Record the inspected outcome through the same owner journal;
                 // losing this acknowledgement still cannot cause another write.
-                record_launch_effect(journal, files, clock, || Ok(((), files_digest)))?;
+                invoke_recorded_effect(journal, files, clock, || Ok(((), files_digest)))?;
             } else {
-                record_launch_effect(journal, files, clock, || {
+                invoke_recorded_effect(journal, files, clock, || {
                     self.reconcile_projection_files(resources, prior, content.files)?;
                     Ok(((), files_digest))
                 })?;
@@ -678,9 +644,9 @@ impl DockerFoundationProvider {
             if launch_effect_needs_inspection(journal, &context.operation_id) {
                 self.inspect_context_injection(resources, content.context)
                     .map_err(|_| HostControlError::partial_state())?;
-                record_launch_effect(journal, context, clock, || Ok(((), context_digest)))?;
+                invoke_recorded_effect(journal, context, clock, || Ok(((), context_digest)))?;
             } else {
-                record_launch_effect(journal, context, clock, || {
+                invoke_recorded_effect(journal, context, clock, || {
                     self.publish_context_injection(resources, content.context)?;
                     Ok(((), context_digest))
                 })?;
@@ -694,7 +660,7 @@ impl DockerFoundationProvider {
                 self.inspect_codex_managed_requirements(resources, content.requirements.as_ref())
                     .map_err(|_| HostControlError::partial_state())?;
             }
-            record_launch_effect(journal, requirements, clock, || {
+            invoke_recorded_effect(journal, requirements, clock, || {
                 if !inspected {
                     self.reconcile_codex_managed_requirements(resources, content.requirements)?;
                 }
@@ -776,7 +742,7 @@ pub fn realize_launch_services<E: From<HostControlError>>(
         payload: (),
     };
     if !completed_launch_effect(journal, &request, &intent, clock)? {
-        record_launch_effect(journal, request, clock, || {
+        invoke_recorded_effect(journal, request, clock, || {
             crate::ensure_app_server_project::<HostControlError>(
                 &resources.environment_id,
                 project_label,
@@ -916,7 +882,7 @@ fn settle_app_server_start(
         if !saved_success && process.running && process.process_generation == generation {
             let receipt = Digest::of_json(&serde_json::json!(process))
                 .map_err(|_| HostControlError::provider_contract_mismatch())?;
-            record_launch_effect(journal, request, clock, || Ok(((), receipt)))?;
+            invoke_recorded_effect(journal, request, clock, || Ok(((), receipt)))?;
             continue;
         }
         if !saved_success && !process.running && process.pid.is_some() {
@@ -1526,7 +1492,7 @@ impl DockerFoundationProvider {
             if !completed_launch_effect(journal, &stop_request, &receipt, clock)? {
                 // The exact owned compute is already stopped/absent. Settle a
                 // lost stop acknowledgement before admitting the removal effect.
-                record_launch_effect(journal, stop_request, clock, || Ok(((), receipt)))?;
+                invoke_recorded_effect(journal, stop_request, clock, || Ok(((), receipt)))?;
             }
         }
         execute_workspace_removal(

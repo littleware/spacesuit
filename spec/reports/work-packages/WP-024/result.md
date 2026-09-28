@@ -62,6 +62,37 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 shared mutation journal, tested as amendments to `a211f06`:
+
+- Moved the existing consumed-input effect helper into the core backend facade.
+  Native projection/authentication mutations and Controller launch now use it,
+  removing duplicate intent/receipt/terminal recording. No protocol operation,
+  process, store or dependency was added. Production Rust shrank by about 60
+  lines. The file-effect test covers durable intent and lost acknowledgements;
+  possible publication remains uncertain and is never reported as absent.
+- Windows: `cargo test --locked -p spacesuit-core --lib backend::facade::tests
+  --quiet` passed five tests (0.22 s); `cargo test --locked -p spacesuit-cli
+  --all-targets --quiet` passed 161 command tests and eight setup tests (40.76 s
+  and 0.27 s), with four existing live fixtures ignored; `cargo test --locked
+  -p spacesuit-provider-docker --lib --quiet` passed 240 tests (7.70 s), with
+  one existing live fixture ignored. Core/provider/CLI all-target/all-feature
+  Clippy with warnings denied passed (26.14 s).
+- Cached Linux builder: `cargo test --offline --locked -p
+  spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet` passed
+  all 21 tests (1.52 s); provider all-target/all-feature Clippy with warnings
+  denied passed (45.05 s). Six focused specification checks, formatting and
+  diff checks passed. The builder was automatically removed and verified
+  absent. No live workload, account or installed runtime was used.
+- Remaining live-test constraint: the private CLI administration targets
+  `spacesuit-runtime-controller`, and the provider's Hub network attachment
+  targets `spacesuit-radio-hub`. Both names belong to running user services on
+  this host. A second fixture on the same engine would not be isolated. A
+  generic nested Docker engine also fails the current Docker Desktop/OrbStack
+  product check. Full CLI/Hub acceptance therefore needs an isolated supported
+  engine or an explicitly approved temporary use of the installation; neither
+  is presently available. Do not falsify engine facts or add production test
+  switches to bypass this boundary. Component checks do not close live acceptance.
+
 T005 runtime-created first-message handoff, tested as amendments to `481203f`:
 
 - Extended the existing Hub handoff test to cover both reused and newly created

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     backend::{
         OperationJournal, Provider, ProviderFailure, ProviderRequest, ProviderResponse,
-        ProviderStatus,
+        ProviderStatus, invoke_recorded_effect,
     },
     configuration::Digest,
     environment::EnvironmentInstanceId,
@@ -343,37 +343,32 @@ impl DockerFoundationProvider {
             )
             .map_err(runtime_launch_effect_error)?
             {
-                crate::lifecycle::record_launch_effect(
-                    journal,
-                    input_request,
-                    &mut timestamp,
-                    || {
-                        match self.check_runtime_project_inputs(&prepared.definition, &operation) {
-                            Ok(()) => Ok(((), prepared.definition.image_identity.clone())),
-                            Err(reason) => {
-                                unavailable = Some(match reason {
-                                    ProjectUnavailableReason::ImageUnavailable => {
-                                        RuntimeLaunchReason::ImageUnavailable
-                                    }
-                                    ProjectUnavailableReason::HostDependent => {
-                                        RuntimeLaunchReason::HostDependent
-                                    }
-                                    ProjectUnavailableReason::CredentialUnavailable => {
-                                        RuntimeLaunchReason::CredentialUnavailable
-                                    }
-                                    _ => RuntimeLaunchReason::InputUnavailable,
-                                });
-                                Err(ProviderFailure {
-                                    retryable: true,
-                                    // Engine loss may leave the exact availability
-                                    // probe retained; never treat it as proven absence.
-                                    may_have_mutated: reason
-                                        == ProjectUnavailableReason::RuntimeUnavailable,
-                                })
-                            }
+                invoke_recorded_effect(journal, input_request, &mut timestamp, || {
+                    match self.check_runtime_project_inputs(&prepared.definition, &operation) {
+                        Ok(()) => Ok(((), prepared.definition.image_identity.clone())),
+                        Err(reason) => {
+                            unavailable = Some(match reason {
+                                ProjectUnavailableReason::ImageUnavailable => {
+                                    RuntimeLaunchReason::ImageUnavailable
+                                }
+                                ProjectUnavailableReason::HostDependent => {
+                                    RuntimeLaunchReason::HostDependent
+                                }
+                                ProjectUnavailableReason::CredentialUnavailable => {
+                                    RuntimeLaunchReason::CredentialUnavailable
+                                }
+                                _ => RuntimeLaunchReason::InputUnavailable,
+                            });
+                            Err(ProviderFailure {
+                                retryable: true,
+                                // Engine loss may leave the exact availability
+                                // probe retained; never treat it as proven absence.
+                                may_have_mutated: reason
+                                    == ProjectUnavailableReason::RuntimeUnavailable,
+                            })
                         }
-                    },
-                )
+                    }
+                })
                 .map_err(|error| {
                     if error.code == HostControlErrorCode::PartialState {
                         RuntimeLaunchReason::Uncertain
@@ -405,23 +400,17 @@ impl DockerFoundationProvider {
                     intent_digest: source_request.intent_digest.clone(),
                     payload: (),
                 };
-                crate::lifecycle::record_launch_effect(
-                    journal,
-                    recorded_request,
-                    &mut timestamp,
-                    || {
-                        let workspace =
-                            self.resolve_workspace_checkpoint(&source_request, None, false)?;
-                        let digest =
-                            Digest::of_json(&serde_json::json!(workspace)).map_err(|_| {
-                                ProviderFailure {
-                                    retryable: false,
-                                    may_have_mutated: true,
-                                }
-                            })?;
-                        Ok((workspace, digest))
-                    },
-                )
+                invoke_recorded_effect(journal, recorded_request, &mut timestamp, || {
+                    let workspace =
+                        self.resolve_workspace_checkpoint(&source_request, None, false)?;
+                    let digest = Digest::of_json(&serde_json::json!(workspace)).map_err(|_| {
+                        ProviderFailure {
+                            retryable: false,
+                            may_have_mutated: true,
+                        }
+                    })?;
+                    Ok((workspace, digest))
+                })
                 .map_err(runtime_launch_effect_error)?
             };
             let checkpoint = DockerRuntimeLaunchCheckpoint::inputs(
@@ -535,7 +524,7 @@ impl DockerFoundationProvider {
             "resources": resources, "sessionKey": execution.request.session_public_key,
         }))
         .map_err(|_| RuntimeLaunchReason::InputUnavailable)?;
-        let ssh = crate::lifecycle::record_launch_effect(
+        let ssh = invoke_recorded_effect(
             journal,
             ProviderRequest {
                 operation_id: execution
@@ -607,7 +596,7 @@ impl DockerFoundationProvider {
         {
             return Err(HostControlError::partial_state());
         }
-        crate::lifecycle::record_launch_effect(journal, request, clock, || {
+        invoke_recorded_effect(journal, request, clock, || {
             if !inspected {
                 self.seed_codex_authentication(resources, authentication, None)?;
             }
@@ -849,16 +838,11 @@ mod execution_tests {
                 };
                 let executor = thread::spawn(move || {
                     let result = if private_helper {
-                        crate::lifecycle::record_launch_effect(
-                            &mut remote,
-                            request("create"),
-                            &mut clock,
-                            || {
-                                provider.invoke(request("create")).map(|response| {
-                                    (response.payload, response.receipt_digest.unwrap())
-                                })
-                            },
-                        )
+                        invoke_recorded_effect(&mut remote, request("create"), &mut clock, || {
+                            provider.invoke(request("create")).map(|response| {
+                                (response.payload, response.receipt_digest.unwrap())
+                            })
+                        })
                     } else {
                         invoke_recorded_operation(
                             &mut provider,

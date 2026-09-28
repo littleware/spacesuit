@@ -289,6 +289,10 @@ records a runtime receipt, reopens the Hub and enrolls the retained session.
 Both runtime-created and reused routes keep Ready blank, reject delayed
 pre-Ready input and bind exactly one first native turn. This is local protocol
 evidence; actual Controller-to-Hub SSH and live Slack/Remote remain unqualified.
+Native projection/authentication mutations and Controller launch effects now
+use the same core journal helper. Durable intent precedes file effects and lost
+post-effect acknowledgements remain uncertain; this removes duplicate terminal
+recording without changing lifecycle ownership or adding a protocol operation.
 
 - Depends on: [T004]
 - Impacts:

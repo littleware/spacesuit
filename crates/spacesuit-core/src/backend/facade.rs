@@ -1,9 +1,10 @@
+use crate::configuration::Digest;
 use crate::host_control::{
     ErrorCategory, HostControlError, HostControlErrorCode, Journal, JournalEvent, JournalRecord,
     ProviderDisposition, TerminalDisposition,
 };
 
-use super::{Provider, ProviderRequest, ProviderResponse, ProviderStatus};
+use super::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus};
 
 /// Journal access used by shared lifecycle execution. Native calls write directly;
 /// the Controller executor asks its state owner to commit each append instead.
@@ -80,6 +81,37 @@ pub fn invoke_recorded_operation<P: Provider>(
         });
     }
     result
+}
+
+/// Record a consumed-input effect through the same durable provider boundary.
+/// Private inputs stay in the closure; only its redacted receipt is journaled.
+pub fn invoke_recorded_effect<T>(
+    journal: &mut impl OperationJournal,
+    request: ProviderRequest<()>,
+    clock: &mut impl FnMut() -> String,
+    effect: impl FnOnce() -> Result<(T, Digest), ProviderFailure>,
+) -> Result<T, HostControlError> {
+    struct Effect<F>(Option<F>);
+    impl<T, F: FnOnce() -> Result<(T, Digest), ProviderFailure>> Provider for Effect<F> {
+        type Request = ();
+        type Response = T;
+
+        fn invoke(
+            &mut self,
+            request: ProviderRequest<()>,
+        ) -> Result<ProviderResponse<T>, ProviderFailure> {
+            let (payload, digest) = self.0.take().expect("one recorded provider invocation")()?;
+            Ok(ProviderResponse {
+                operation_id: request.operation_id,
+                idempotency_key: request.idempotency_key,
+                status: ProviderStatus::Succeeded,
+                receipt_digest: Some(digest),
+                payload,
+            })
+        }
+    }
+    invoke_recorded_operation(&mut Effect(Some(effect)), journal, request, clock)
+        .map(|response| response.payload)
 }
 
 /// Journal a typed provider call and reject any response that does not echo
@@ -273,12 +305,87 @@ mod tests {
         backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
         configuration::Digest,
         host_control::{
-            HostControlErrorCode, Id, Journal, JournalEvent, TerminalDisposition,
-            test_support::TestDirectory,
+            HostControlError, HostControlErrorCode, Id, Journal, JournalEvent, JournalRecord,
+            TerminalDisposition, test_support::TestDirectory,
         },
     };
 
-    use super::{invoke, invoke_recorded_operation};
+    use super::{OperationJournal, invoke, invoke_recorded_effect, invoke_recorded_operation};
+
+    // TC-CON-HOST-CONTROL-003 C08: consumed-input effects require durable intent;
+    // losing an acknowledgement after file publication cannot prove no effect.
+    #[test]
+    fn file_effect_requires_durable_intent_and_preserves_uncertain_publication() {
+        struct FaultJournal {
+            journal: Journal,
+            fail_at: Option<usize>,
+            appends: usize,
+        }
+        impl OperationJournal for FaultJournal {
+            fn records(&self) -> &[JournalRecord] {
+                self.journal.records()
+            }
+            fn append(&mut self, at: &str, event: JournalEvent) -> Result<(), HostControlError> {
+                let failed = self.fail_at == Some(self.appends);
+                self.appends += 1;
+                if failed {
+                    return Err(HostControlError::backend_failure(false));
+                }
+                self.journal.append(at, event).map(|_| ())
+            }
+        }
+        for fail_at in [None, Some(0), Some(1), Some(2)] {
+            let directory = TestDirectory::new();
+            let path = directory.path().join("journal.jsonl");
+            let output = directory.path().join("published");
+            let mut journal = FaultJournal {
+                journal: Journal::open(&path).unwrap(),
+                fail_at,
+                appends: 0,
+            };
+            let request = request();
+            let result = invoke_recorded_effect(
+                &mut journal,
+                ProviderRequest {
+                    operation_id: request.operation_id.clone(),
+                    idempotency_key: request.idempotency_key.clone(),
+                    intent_digest: request.intent_digest.clone(),
+                    payload: (),
+                },
+                &mut || "2026-09-27T10:00:00Z".to_owned(),
+                || {
+                    let durable = Journal::open(&path).unwrap();
+                    assert!(matches!(
+                        &durable.records().last().unwrap().event,
+                        JournalEvent::Intent { operation_id, .. }
+                            if operation_id == &request.operation_id
+                    ));
+                    std::fs::write(&output, b"applied").unwrap();
+                    Ok(("applied", Digest::of_text("applied")))
+                },
+            );
+            assert_eq!(output.exists(), fail_at != Some(0));
+            match fail_at {
+                None => assert_eq!(result.unwrap(), "applied"),
+                Some(0) => assert_eq!(
+                    result.unwrap_err().code,
+                    HostControlErrorCode::BackendFailure
+                ),
+                _ => assert_eq!(result.unwrap_err().code, HostControlErrorCode::PartialState),
+            }
+            let durable = Journal::open(&path).unwrap();
+            assert_eq!(
+                durable.records().iter().any(|record| matches!(
+                    record.event,
+                    JournalEvent::Terminal {
+                        disposition: TerminalDisposition::Succeeded,
+                        ..
+                    }
+                )),
+                fail_at.is_none()
+            );
+        }
+    }
 
     struct RecordedProvider {
         journal_path: std::path::PathBuf,
