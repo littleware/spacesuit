@@ -266,6 +266,58 @@ fn required_reason<'de, D: serde::Deserializer<'de>>(
 }
 
 impl RuntimeLaunchReceipt {
+    pub fn validate_for_creation(
+        &self,
+        request: &RuntimeLaunchRequest,
+    ) -> Result<(), HostControlError> {
+        let invalid = || HostControlError::invalid("runtime receipt does not match creation");
+        request.validate().map_err(|_| invalid())?;
+        self.validate_for_session(request.session_public_key.is_some())?;
+        // Replay follows the original creation identity. Only a latest-based
+        // creation may select newer inputs on an explicit, no-effect retry.
+        let revision_matches = self.definition_revision == request.definition_revision
+            || (request.publication_id.is_none()
+                && self.attempt > 1
+                && self.definition_revision > request.definition_revision);
+        if self.operation != RuntimeLaunchOperation::CreateRuntimeEnvironment
+            || self.runtime_id != request.runtime_id
+            || self.project_id != request.project_id
+            || self.idempotency_key != request.idempotency_key
+            || !revision_matches
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    pub fn validate_for_operation(
+        &self,
+        request: &RuntimeOperationRequest,
+        has_session: bool,
+    ) -> Result<(), HostControlError> {
+        let invalid = || HostControlError::invalid("runtime receipt does not match operation");
+        request.validate().map_err(|_| invalid())?;
+        self.validate_for_session(has_session)?;
+        let operation = match request.operation {
+            RuntimeOperationKind::ObserveOperation => RuntimeLaunchOperation::ObserveOperation,
+            RuntimeOperationKind::CancelRuntimeEnvironment => {
+                RuntimeLaunchOperation::CancelRuntimeEnvironment
+            }
+            RuntimeOperationKind::RetryRuntimeEnvironment => {
+                RuntimeLaunchOperation::RetryRuntimeEnvironment
+            }
+        };
+        if self.operation != operation
+            || self.runtime_id != request.runtime_id
+            || self.project_id != request.project_id
+            || self.operation_id != request.operation_id
+            || self.idempotency_key != request.idempotency_key
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.validate_for_session(true)
     }

@@ -34,6 +34,17 @@ pub(super) fn register(
     alias: &str,
     label: &str,
     previous: Option<&DesktopDeclaration>,
+    record: impl FnMut(DesktopDeclaration) -> Result<(), CommandError>,
+) {
+    if let Err(error) = try_register(alias, label, previous, record) {
+        eprintln!("The environment is ready, but Desktop registration was not completed: {error}");
+    }
+}
+
+fn try_register(
+    alias: &str,
+    label: &str,
+    previous: Option<&DesktopDeclaration>,
     mut record: impl FnMut(DesktopDeclaration) -> Result<(), CommandError>,
 ) -> Result<(), CommandError> {
     let home = codex_home()?;

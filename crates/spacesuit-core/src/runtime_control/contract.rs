@@ -582,29 +582,10 @@ impl RuntimeControllerRemoteReceipt {
         self.validate()?;
         let matches = match (self, request) {
             (Self::Launch(receipt), RuntimeControllerRemoteRequest::CreateRuntime(request)) => {
-                receipt.operation == super::RuntimeLaunchOperation::CreateRuntimeEnvironment
-                    && receipt.project_id == request.project_id
-                    // Creation replay returns current progress. A clean retry
-                    // may select a newer publication under the same identity.
-                    && (receipt.definition_revision == request.definition_revision
-                        || (receipt.attempt > 1
-                            && receipt.definition_revision > request.definition_revision))
+                return receipt.validate_for_creation(&request.clone().into());
             }
             (Self::Launch(receipt), RuntimeControllerRemoteRequest::RuntimeOperation(request)) => {
-                let operation = match request.operation {
-                    super::RuntimeOperationKind::ObserveOperation => {
-                        super::RuntimeLaunchOperation::ObserveOperation
-                    }
-                    super::RuntimeOperationKind::CancelRuntimeEnvironment => {
-                        super::RuntimeLaunchOperation::CancelRuntimeEnvironment
-                    }
-                    super::RuntimeOperationKind::RetryRuntimeEnvironment => {
-                        super::RuntimeLaunchOperation::RetryRuntimeEnvironment
-                    }
-                };
-                receipt.operation == operation
-                    && receipt.project_id == request.project_id
-                    && receipt.operation_id == request.operation_id
+                return receipt.validate_for_operation(request, true);
             }
             (Self::Retained(receipt), RuntimeControllerRemoteRequest::Retained(request)) => {
                 return receipt.validate_for_request(request);

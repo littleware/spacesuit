@@ -99,6 +99,11 @@ fn c04_native_launch_selects_private_inputs_without_publishing_or_hub_authority(
     let admitted = controller
         .admit_native_runtime_launch(request.clone(), 100)
         .unwrap();
+    admitted.validate_for_creation(&request).unwrap();
+    let mut changed_inputs = admitted.clone();
+    changed_inputs.attempt = 2;
+    changed_inputs.definition_revision += 1;
+    assert!(changed_inputs.validate_for_creation(&request).is_err());
     assert_eq!(
         controller.published_project_revision(&id("project")),
         Some(1)
@@ -143,6 +148,20 @@ fn c04_native_launch_selects_private_inputs_without_publishing_or_hub_authority(
         )
         .unwrap();
     assert_eq!(observed.environment_id, admitted.environment_id);
+    let observation = spacesuit_core::runtime_control::RuntimeOperationRequest {
+        contract_version: "5.0.0".into(),
+        operation: spacesuit_core::runtime_control::RuntimeOperationKind::ObserveOperation,
+        runtime_id: request.runtime_id.clone(),
+        project_id: request.project_id.clone(),
+        operation_id: admitted.operation_id.clone(),
+        idempotency_key: id("private-status"),
+    };
+    observed
+        .validate_for_operation(&observation, false)
+        .unwrap();
+    let mut crossed = observation.clone();
+    crossed.operation_id = independent.operation_id;
+    assert!(observed.validate_for_operation(&crossed, false).is_err());
     assert_eq!(fixture.state(), before);
     let mut changed = request;
     changed.publication_id = None;

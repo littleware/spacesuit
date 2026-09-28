@@ -75,6 +75,23 @@ must preserve the relevant existing tests before moving execution ownership.
 
 ## Interfaces and activation delta
 
+### Proposed native recovery command mapping (awaiting owner decision)
+
+WP-024 requires explicit retry and cancellation of retained launch operations.
+The existing `recover inspect/apply` commands finalize native journal records;
+they do not dispatch the Controller's existing v5 retry/cancel requests.
+Proposed mapping: `spacesuit recover retry` and `spacesuit recover cancel`,
+using the existing project/environment/session selectors. They apply only to
+Controller-owned creations, persist the exact pending request in the existing
+native locator before dispatch, and return the existing typed runtime receipt.
+Cancellation preserves observed resources; deletion remains the separate
+confirmed remove operation. Retry is explicit and reuses the assigned operation
+and environment. No new protocol operation, service, store or dependency.
+The command/interface amendment is not implementation authorization until the
+owner accepts it; existing native inspection/finalization remains supported.
+
+### Accepted receipt amendment
+
 On 2026-09-27 the owner approved a bounded amendment to the unreleased v5
 launch receipt: include the existing SSH user, environment/app-server identity
 and generations, plan fingerprint, Codex release/digest and architecture.

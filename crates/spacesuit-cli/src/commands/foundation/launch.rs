@@ -733,19 +733,18 @@ fn observe_managed_environment(
     let Some(operation_id) = &locator.operation_id else {
         return Ok(status);
     };
-    let receipt = checked_launch_receipt(
-        &locator.request,
-        admin(AdminRequest::RuntimeLaunchStatus {
-            request: RuntimeOperationRequest {
-                contract_version: "5.0.0".into(),
-                operation: RuntimeOperationKind::ObserveOperation,
-                runtime_id: locator.request.runtime_id.clone(),
-                project_id: state.project_id.clone(),
-                operation_id: operation_id.clone(),
-                idempotency_key: locator.request.idempotency_key.clone(),
-            },
-        })?,
-    )?;
+    let request = RuntimeOperationRequest {
+        contract_version: "5.0.0".into(),
+        operation: RuntimeOperationKind::ObserveOperation,
+        runtime_id: locator.request.runtime_id.clone(),
+        project_id: state.project_id.clone(),
+        operation_id: operation_id.clone(),
+        idempotency_key: locator.request.idempotency_key.clone(),
+    };
+    let receipt = runtime_launch_receipt(admin(AdminRequest::RuntimeLaunchStatus {
+        request: request.clone(),
+    })?)?;
+    receipt.validate_for_operation(&request, locator.request.session_public_key.is_some())?;
     if &receipt.operation_id != operation_id || receipt.environment_id != status.environment_id {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
@@ -988,7 +987,7 @@ fn managed_project(
         RadioLaunchStatus::disabled()
     };
     let previous_declaration = locator.desktop_declaration.clone();
-    if let Err(error) = super::desktop_project::register(
+    super::desktop_project::register(
         desktop_ssh.host_alias(),
         prepared.configuration.project_id(),
         previous_declaration.as_ref(),
@@ -996,9 +995,7 @@ fn managed_project(
             locator.desktop_declaration = Some(declaration);
             locator.save(&store, &mut state)
         },
-    ) {
-        eprintln!("The environment is ready, but Desktop registration was not completed: {error}");
-    }
+    );
     drop(guard);
     Ok(Some(ManagedProject {
         connection,
@@ -1057,11 +1054,11 @@ fn wait_managed_launch(
             request: request.clone(),
         })
     })?;
-    let mut response = initial;
+    let mut receipt = runtime_launch_receipt(initial)?;
+    receipt.validate_for_creation(request)?;
     let mut selected = None;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
     loop {
-        let receipt = checked_launch_receipt(request, response)?;
         let identity = (receipt.operation_id.clone(), receipt.environment_id.clone());
         if selected
             .as_ref()
@@ -1087,23 +1084,22 @@ fn wait_managed_launch(
             .into());
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
-        response = admin(AdminRequest::RuntimeLaunchStatus {
-            request: RuntimeOperationRequest {
-                contract_version: "5.0.0".into(),
-                operation: RuntimeOperationKind::ObserveOperation,
-                runtime_id: request.runtime_id.clone(),
-                project_id: request.project_id.clone(),
-                operation_id: receipt.operation_id,
-                idempotency_key: request.idempotency_key.clone(),
-            },
-        })?;
+        let observation = RuntimeOperationRequest {
+            contract_version: "5.0.0".into(),
+            operation: RuntimeOperationKind::ObserveOperation,
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
+            operation_id: receipt.operation_id,
+            idempotency_key: request.idempotency_key.clone(),
+        };
+        receipt = runtime_launch_receipt(admin(AdminRequest::RuntimeLaunchStatus {
+            request: observation.clone(),
+        })?)?;
+        receipt.validate_for_operation(&observation, request.session_public_key.is_some())?;
     }
 }
 
-fn checked_launch_receipt(
-    request: &RuntimeLaunchRequest,
-    response: AdminResponse,
-) -> Result<RuntimeLaunchReceipt, CommandError> {
+fn runtime_launch_receipt(response: AdminResponse) -> Result<RuntimeLaunchReceipt, CommandError> {
     let receipt = match response {
         AdminResponse::RuntimeLaunch { receipt } => receipt,
         AdminResponse::RuntimeLaunchFailed { reason } => {
@@ -1114,14 +1110,6 @@ fn checked_launch_receipt(
         }
         _ => return Err(HostControlError::provider_contract_mismatch().into()),
     };
-    receipt.validate_for_session(request.session_public_key.is_some())?;
-    if receipt.runtime_id != request.runtime_id
-        || receipt.project_id != request.project_id
-        || receipt.idempotency_key != request.idempotency_key
-        || receipt.definition_revision != request.definition_revision
-    {
-        return Err(HostControlError::provider_contract_mismatch().into());
-    }
     Ok(receipt)
 }
 
@@ -1828,7 +1816,7 @@ pub(super) fn activate_environment_clients(
         &project_label,
         previous_declaration.as_ref(),
         |declaration| active.record_desktop_declaration(declaration),
-    )?;
+    );
     let (radio, remote_lifecycle) = match radio_preparation {
         RadioPreparation::Disabled => (
             RadioLaunchStatus::disabled(),
@@ -2121,9 +2109,9 @@ mod tests {
                     AdminRequest::RuntimeLaunchStatus { request } => {
                         assert_eq!(request.operation_id, complete.operation_id);
                         assert_eq!(request.project_id, creation.project_id);
-                        Ok(AdminResponse::RuntimeLaunch {
-                            receipt: complete.clone(),
-                        })
+                        let mut observed = complete.clone();
+                        observed.operation = RuntimeLaunchOperation::ObserveOperation;
+                        Ok(AdminResponse::RuntimeLaunch { receipt: observed })
                     }
                     _ => panic!("unexpected owner operation"),
                 }
@@ -2252,9 +2240,9 @@ mod tests {
                         panic!("status must not create or mutate")
                     };
                     assert_eq!(Some(&request.operation_id), reopened.operation_id.as_ref());
-                    Ok(AdminResponse::RuntimeLaunch {
-                        receipt: complete.clone(),
-                    })
+                    let mut observed = complete.clone();
+                    observed.operation = RuntimeLaunchOperation::ObserveOperation;
+                    Ok(AdminResponse::RuntimeLaunch { receipt: observed })
                 },
                 |environment| {
                     assert_eq!(environment, &complete.environment_id);
@@ -2292,6 +2280,7 @@ mod tests {
             .is_err()
         );
         let mut failed = complete.clone();
+        failed.operation = RuntimeLaunchOperation::ObserveOperation;
         failed.stage = RuntimeLaunchStage::FailedRetained;
         failed.reason = Some(spacesuit_core::runtime_control::RuntimeLaunchReason::FailedRetained);
         failed.retryable = true;

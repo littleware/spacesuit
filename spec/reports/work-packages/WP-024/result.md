@@ -62,6 +62,25 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 client consistency, tested as amendments to `dc796e2`:
+
+- CLI and public clients share creation/operation receipt validation. Polling
+  requires the requested operation identity and response kind. Creation replay
+  preserves an exact private publication; only latest-based creation can follow
+  a newer revision after explicit retry. Existing private-admission, public-wire
+  and native recovery tests exercise these boundaries.
+- Native and managed launch share optional Desktop declaration handling.
+  Declaration failures are reported without aborting the environment launch;
+  ownership checks and the known Desktop cache-removal limitation are unchanged.
+- Windows launch contracts: 53 passed (8.27 s); core library: 293 passed
+  (4.14 s); Radio library: 380 passed/one ignored (5.65 s). CLI after both changes:
+  160 command tests passed/four ignored (40.86 s), eight setup tests passed
+  (0.29 s). Core/Radio/CLI Clippy passed with warnings denied (33.16 s), as did
+  final CLI Clippy (22.86 s), formatting and six focused specification checks.
+  No live fixture, account or user registration used.
+- Explicit native retry/cancel commands are proposed in `plan.md`, awaiting
+  owner direction; this slice does not implement those commands or complete T005.
+
 T005 retained native launch, tested as amendments to `76230e4`:
 
 - Resume the durable creation request before auto-publication can supersede

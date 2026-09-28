@@ -253,6 +253,12 @@ Managed relaunch now resumes its saved creation before automatic publication
 can replace unclaimed inputs. With auto-update disabled, retained relaunch
 does not upload unused launch-only inputs. Native restart/request replay and
 the core applied-input tests pass; full CLI acceptance remains pending.
+Creation and operation receipts now share core validation across CLI and public
+clients, including exact operation identity and the accepted latest-versus-exact
+publication retry semantics. Both native and managed launch also use the same
+optional Desktop declaration handler; declaration errors do not abort launch.
+The proposed native retry/cancel command mapping in `plan.md` awaits owner
+direction and is not implemented.
 
 - Depends on: [T004]
 - Impacts:
