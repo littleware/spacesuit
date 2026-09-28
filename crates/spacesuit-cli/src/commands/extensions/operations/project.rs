@@ -85,7 +85,7 @@ struct ListReport {
 }
 
 impl ListCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
+    pub fn run(self) -> Result<(), CommandError> {
         let store = OperationsStore::for_current_user()?;
         let (scope, project_ids) = match (self.config, self.project) {
             (None, None) => ("global", store.project_ids()?),
@@ -106,7 +106,8 @@ impl ListCommand {
                 if !store.project_ids()?.contains(&project_id) {
                     return Err(HostControlError::invalid(
                         "the selected project has no recorded environment",
-                    ));
+                    )
+                    .into());
                 }
                 ("project", vec![project_id])
             }
@@ -123,6 +124,17 @@ impl ListCommand {
                             "listed environment state disappeared during inspection",
                         )
                     })?;
+                if state.runtime_owner.is_some() {
+                    let status = foundation::managed_environment_status(&store, &state)?;
+                    environments.push(ListedEnvironment {
+                        environment_instance: Some(status.session),
+                        environment_id: status.environment_id,
+                        environment_generation: status.environment_generation,
+                        lifecycle: status.lifecycle,
+                        updated_at: spacesuit_core::operations::current_timestamp(),
+                    });
+                    continue;
+                }
                 let record = if state.lifecycle == LifecycleState::Absent {
                     None
                 } else {

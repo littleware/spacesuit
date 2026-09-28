@@ -105,22 +105,29 @@ pub struct StatusCommand {
 }
 
 impl StatusCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
-        let (_store, state) = selected_state(
+    pub fn run(self) -> Result<(), CommandError> {
+        let (store, state) = selected_state(
             &self.config,
             &self.project,
             &self.environment,
             &self.session,
         )?;
-        let report = EnvironmentCompatibilityReport::from_state(
+        let mut report = EnvironmentCompatibilityReport::from_state(
             &VersionReport::current()?,
             &state,
             current_timestamp(),
         )?;
+        let lifecycle = if state.runtime_owner.is_some() {
+            let status = crate::commands::foundation::managed_environment_status(&store, &state)?;
+            report.environment_id = status.environment_id;
+            status.lifecycle
+        } else {
+            state.lifecycle
+        };
         match self.format {
             StatusFormat::Human => println!(
                 "environment {} project={} lifecycle={:?} compatibility={:?}",
-                report.environment_id, state.project_id, state.lifecycle, report.verdict
+                report.environment_id, state.project_id, lifecycle, report.verdict
             ),
             StatusFormat::Json => println!(
                 "{}",
@@ -1726,26 +1733,32 @@ pub(super) fn selected_state(
             )?
         }
     };
-    let state = store
-        .read_environment(&project_id, &environment_id)?
-        .map_or_else(
-            || {
-                EnvironmentStateRecord::new(
-                    project_id,
-                    environment_id,
-                    LifecycleState::Absent,
-                    None,
-                    ResolvedSchemaVersions::current(),
-                    None,
-                    None,
-                    None,
-                    None,
-                    Vec::new(),
-                    current_timestamp(),
-                )
-            },
-            Ok,
+    let mut selected = store.read_environment(&project_id, &environment_id)?;
+    if selected.is_none() && environment.is_some() {
+        selected = crate::commands::foundation::find_managed_environment(
+            &store,
+            &project_id,
+            &environment_id,
         )?;
+    }
+    let state = selected.map_or_else(
+        || {
+            EnvironmentStateRecord::new(
+                project_id,
+                environment_id,
+                LifecycleState::Absent,
+                None,
+                ResolvedSchemaVersions::current(),
+                None,
+                None,
+                None,
+                None,
+                Vec::new(),
+                current_timestamp(),
+            )
+        },
+        Ok,
+    )?;
     Ok((store, state))
 }
 

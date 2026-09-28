@@ -275,13 +275,18 @@ struct RuntimeEnvironmentLocator {
     request: RuntimeLaunchRequest,
     environment_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    operation_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     retained_request: Option<RuntimeControllerRequest>,
     desktop_declaration: Option<runtime::DesktopDeclaration>,
     remote_pairing_offered: bool,
 }
 
 impl RuntimeEnvironmentLocator {
-    fn read(store: &OperationsStore, state: &EnvironmentStateRecord) -> Result<Self, CommandError> {
+    fn read(
+        store: &OperationsStore,
+        state: &EnvironmentStateRecord,
+    ) -> Result<Self, HostControlError> {
         state.validate()?;
         let reference = state
             .runtime_owner
@@ -313,7 +318,8 @@ impl RuntimeEnvironmentLocator {
                 return Err(HostControlError::provider_contract_mismatch());
             }
         }
-        if self.request.project_id != state.project_id
+        if (self.operation_id.is_some() && self.environment_id.is_none())
+            || self.request.project_id != state.project_id
             || self.request.runtime_id.as_str() != radio::LOCAL_RUNTIME_ID
             || state.environment_id.as_str()
                 != spacesuit_core::environment::derive_environment_id(
@@ -327,6 +333,31 @@ impl RuntimeEnvironmentLocator {
                 .is_some_and(|declaration| !declaration.directory.is_absolute())
         {
             return Err(HostControlError::provider_contract_mismatch());
+        }
+        Ok(())
+    }
+
+    fn record_admission(
+        &mut self,
+        store: &OperationsStore,
+        state: &mut EnvironmentStateRecord,
+        receipt: &RuntimeLaunchReceipt,
+    ) -> Result<(), CommandError> {
+        if self
+            .environment_id
+            .as_ref()
+            .is_some_and(|id| id != &receipt.environment_id)
+            || self
+                .operation_id
+                .as_ref()
+                .is_some_and(|id| id != &receipt.operation_id)
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        if self.operation_id.is_none() {
+            self.environment_id = Some(receipt.environment_id.clone());
+            self.operation_id = Some(receipt.operation_id.clone());
+            self.save(store, state)?;
         }
         Ok(())
     }
@@ -456,6 +487,124 @@ impl RuntimeEnvironmentLocator {
         self.save(store, state)?;
         Ok(receipt)
     }
+}
+
+pub(crate) fn find_managed_environment(
+    store: &OperationsStore,
+    project_id: &Id,
+    environment_id: &Id,
+) -> Result<Option<EnvironmentStateRecord>, HostControlError> {
+    let mut selected = None;
+    for state in store.environment_states(project_id)? {
+        if state.runtime_owner.is_some()
+            && RuntimeEnvironmentLocator::read(store, &state)?
+                .environment_id
+                .as_ref()
+                == Some(environment_id)
+        {
+            if selected.is_some() {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            selected = Some(state);
+        }
+    }
+    Ok(selected)
+}
+
+pub(crate) struct ManagedEnvironmentStatus {
+    pub session: spacesuit_core::environment::EnvironmentInstanceId,
+    pub environment_id: Id,
+    pub environment_generation: Option<u64>,
+    pub lifecycle: LifecycleState,
+}
+
+pub(crate) fn managed_environment_status(
+    store: &OperationsStore,
+    state: &EnvironmentStateRecord,
+) -> Result<ManagedEnvironmentStatus, CommandError> {
+    let locator = RuntimeEnvironmentLocator::read(store, state)?;
+    let system = DockerRadioSystem::open(locator.target.clone(), radio::radio_system_root()?)?;
+    observe_managed_environment(
+        &locator,
+        state,
+        |request| system.controller_admin(&request),
+        |environment| {
+            radio::observe_controller_environment(
+                &system,
+                radio::ReconciliationTransport::Socket,
+                environment,
+            )
+        },
+    )
+}
+
+fn observe_managed_environment(
+    locator: &RuntimeEnvironmentLocator,
+    state: &EnvironmentStateRecord,
+    mut admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
+    mut observe: impl FnMut(&Id) -> Result<Option<RuntimeControllerReceipt>, CommandError>,
+) -> Result<ManagedEnvironmentStatus, CommandError> {
+    let mut status = ManagedEnvironmentStatus {
+        session: locator.session.clone(),
+        environment_id: locator
+            .environment_id
+            .clone()
+            .unwrap_or_else(|| state.environment_id.clone()),
+        environment_generation: None,
+        lifecycle: LifecycleState::Creating,
+    };
+    // Before an acknowledged admission only the local launch intent is known.
+    let Some(operation_id) = &locator.operation_id else {
+        return Ok(status);
+    };
+    let receipt = checked_launch_receipt(
+        &locator.request,
+        admin(AdminRequest::RuntimeLaunchStatus {
+            request: RuntimeOperationRequest {
+                contract_version: "5.0.0".into(),
+                operation: RuntimeOperationKind::ObserveOperation,
+                runtime_id: locator.request.runtime_id.clone(),
+                project_id: state.project_id.clone(),
+                operation_id: operation_id.clone(),
+                idempotency_key: locator.request.idempotency_key.clone(),
+            },
+        })?,
+    )?;
+    if &receipt.operation_id != operation_id || receipt.environment_id != status.environment_id {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    match receipt.stage {
+        RuntimeLaunchStage::Completed => {
+            if let Some(receipt) = observe(&status.environment_id)? {
+                receipt.validate()?;
+                if receipt.outcome != RuntimeControllerOutcome::Observed
+                    || receipt.runtime_id != locator.request.runtime_id
+                    || receipt.environment_id != status.environment_id
+                    || receipt
+                        .project_id
+                        .as_ref()
+                        .is_some_and(|id| id != &state.project_id)
+                {
+                    return Err(HostControlError::provider_contract_mismatch().into());
+                }
+                status.lifecycle = if receipt.project_id.is_none() {
+                    LifecycleState::Absent
+                } else if receipt.running == Some(true) {
+                    LifecycleState::Ready
+                } else {
+                    LifecycleState::Stopped
+                };
+                status.environment_generation = receipt.environment_generation;
+            } else {
+                status.lifecycle = LifecycleState::Absent;
+            }
+        }
+        RuntimeLaunchStage::FailedNoEffect
+        | RuntimeLaunchStage::FailedRetained
+        | RuntimeLaunchStage::Uncertain => status.lifecycle = LifecycleState::Failed,
+        _ => {}
+    }
+    Ok(status)
 }
 
 pub(crate) fn stop_managed_environment(
@@ -591,6 +740,7 @@ fn managed_project(
                 publication_id: Some(publication.publication_id),
             },
             environment_id: None,
+            operation_id: None,
             retained_request: None,
             desktop_declaration: None,
             remote_pairing_offered: false,
@@ -598,16 +748,9 @@ fn managed_project(
         locator.save(&store, &mut state)?;
         locator
     };
-    let receipt = wait_managed_launch(&locator.request, &mut admin)?;
-    if locator
-        .environment_id
-        .as_ref()
-        .is_some_and(|id| id != &receipt.environment_id)
-    {
-        return Err(HostControlError::provider_contract_mismatch().into());
-    }
-    locator.environment_id = Some(receipt.environment_id);
-    locator.save(&store, &mut state)?;
+    wait_managed_launch(&locator.request.clone(), &mut admin, |receipt| {
+        locator.record_admission(&store, &mut state, receipt)
+    })?;
     locator.retained_lifecycle(
         &system,
         &store,
@@ -640,8 +783,9 @@ fn managed_project(
 fn wait_managed_launch(
     request: &RuntimeLaunchRequest,
     mut admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
+    mut admitted: impl FnMut(&RuntimeLaunchReceipt) -> Result<(), CommandError>,
 ) -> Result<RuntimeLaunchReceipt, CommandError> {
-    let admitted = admin(AdminRequest::LaunchRuntime {
+    let initial = admin(AdminRequest::LaunchRuntime {
         request: request.clone(),
     })
     .or_else(|_| {
@@ -649,28 +793,11 @@ fn wait_managed_launch(
             request: request.clone(),
         })
     })?;
-    let mut response = admitted;
+    let mut response = initial;
     let mut selected = None;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
     loop {
-        let receipt = match response {
-            AdminResponse::RuntimeLaunch { receipt } => receipt,
-            AdminResponse::RuntimeLaunchFailed { reason } => {
-                return Err(HostControlError::invalid(format!(
-                    "runtime launch is unavailable: {reason:?}"
-                ))
-                .into());
-            }
-            _ => return Err(HostControlError::provider_contract_mismatch().into()),
-        };
-        receipt.validate_for_session(request.session_public_key.is_some())?;
-        if receipt.runtime_id != request.runtime_id
-            || receipt.project_id != request.project_id
-            || receipt.idempotency_key != request.idempotency_key
-            || receipt.definition_revision != request.definition_revision
-        {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
+        let receipt = checked_launch_receipt(request, response)?;
         let identity = (receipt.operation_id.clone(), receipt.environment_id.clone());
         if selected
             .as_ref()
@@ -679,6 +806,7 @@ fn wait_managed_launch(
             return Err(HostControlError::provider_contract_mismatch().into());
         }
         selected = Some(identity);
+        admitted(&receipt)?;
         if receipt.stage == RuntimeLaunchStage::Completed {
             return Ok(receipt);
         }
@@ -706,6 +834,31 @@ fn wait_managed_launch(
             },
         })?;
     }
+}
+
+fn checked_launch_receipt(
+    request: &RuntimeLaunchRequest,
+    response: AdminResponse,
+) -> Result<RuntimeLaunchReceipt, CommandError> {
+    let receipt = match response {
+        AdminResponse::RuntimeLaunch { receipt } => receipt,
+        AdminResponse::RuntimeLaunchFailed { reason } => {
+            return Err(HostControlError::invalid(format!(
+                "runtime launch is unavailable: {reason:?}"
+            ))
+            .into());
+        }
+        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+    };
+    receipt.validate_for_session(request.session_public_key.is_some())?;
+    if receipt.runtime_id != request.runtime_id
+        || receipt.project_id != request.project_id
+        || receipt.idempotency_key != request.idempotency_key
+        || receipt.definition_revision != request.definition_revision
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    Ok(receipt)
 }
 
 fn attach_managed_client(
@@ -1563,18 +1716,30 @@ mod tests {
                 publication_id: Some(Id::new("published-inputs").unwrap()),
             },
             environment_id: None,
+            operation_id: None,
             retained_request: None,
             desktop_declaration: None,
             remote_pairing_offered: false,
         };
         locator.save(&store, &mut state).unwrap();
+        assert_eq!(
+            observe_managed_environment(
+                &locator,
+                &state,
+                |_| panic!("an unacknowledged intent cannot be observed by admitting it"),
+                |_| panic!("an unacknowledged intent has no environment to inspect"),
+            )
+            .unwrap()
+            .lifecycle,
+            LifecycleState::Creating
+        );
         drop(store);
         let store = OperationsStore::open(&root).unwrap();
-        let state = store
+        let mut state = store
             .read_environment(&state.project_id, &state.environment_id)
             .unwrap()
             .unwrap();
-        let reopened = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+        let mut reopened = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
         assert_eq!(reopened.request, locator.request);
         let complete = RuntimeLaunchReceipt {
             contract_version: "5.0.0".into(),
@@ -1594,43 +1759,65 @@ mod tests {
             session_endpoint: None,
         };
         let mut calls = 0;
-        let result = wait_managed_launch(&reopened.request, |request| {
-            calls += 1;
-            match request {
-                AdminRequest::LaunchRuntime { request } => {
-                    assert_eq!(request, reopened.request);
-                    if calls == 1 {
-                        return Err(HostControlError::backend_failure(true));
+        let creation = reopened.request.clone();
+        let result = wait_managed_launch(
+            &creation,
+            |request| {
+                calls += 1;
+                match request {
+                    AdminRequest::LaunchRuntime { request } => {
+                        assert_eq!(request, creation);
+                        if calls == 1 {
+                            return Err(HostControlError::backend_failure(true));
+                        }
+                        let mut admitted = complete.clone();
+                        admitted.stage = RuntimeLaunchStage::Admitted;
+                        admitted.disposition = RuntimeLaunchDisposition::Reserved;
+                        Ok(AdminResponse::RuntimeLaunch { receipt: admitted })
                     }
-                    let mut admitted = complete.clone();
-                    admitted.stage = RuntimeLaunchStage::Admitted;
-                    admitted.disposition = RuntimeLaunchDisposition::Reserved;
-                    Ok(AdminResponse::RuntimeLaunch { receipt: admitted })
+                    AdminRequest::RuntimeLaunchStatus { request } => {
+                        assert_eq!(request.operation_id, complete.operation_id);
+                        assert_eq!(request.project_id, creation.project_id);
+                        Ok(AdminResponse::RuntimeLaunch {
+                            receipt: complete.clone(),
+                        })
+                    }
+                    _ => panic!("unexpected owner operation"),
                 }
-                AdminRequest::RuntimeLaunchStatus { request } => {
-                    assert_eq!(request.operation_id, complete.operation_id);
-                    assert_eq!(request.project_id, reopened.request.project_id);
-                    Ok(AdminResponse::RuntimeLaunch {
-                        receipt: complete.clone(),
-                    })
-                }
-                _ => panic!("unexpected owner operation"),
-            }
-        })
+            },
+            |receipt| reopened.record_admission(&store, &mut state, receipt),
+        )
         .unwrap();
         assert_eq!(calls, 3);
         assert_eq!(result.environment_id, complete.environment_id);
         let mut crossed = complete.clone();
         crossed.project_id = Id::new("another-project").unwrap();
         assert!(
-            wait_managed_launch(&reopened.request, |_| Ok(AdminResponse::RuntimeLaunch {
-                receipt: crossed.clone()
-            }))
+            wait_managed_launch(
+                &reopened.request,
+                |_| Ok(AdminResponse::RuntimeLaunch {
+                    receipt: crossed.clone()
+                }),
+                |_| panic!("crossed scope cannot be recorded")
+            )
             .is_err()
         );
-        let mut state = state;
-        let mut reopened = reopened;
-        reopened.environment_id = Some(complete.environment_id.clone());
+        assert_eq!(reopened.operation_id.as_ref(), Some(&complete.operation_id));
+        assert_eq!(
+            find_managed_environment(&store, &state.project_id, &complete.environment_id)
+                .unwrap()
+                .unwrap(),
+            state
+        );
+        assert!(
+            find_managed_environment(
+                &store,
+                &state.project_id,
+                &Id::new("unrelated-environment").unwrap()
+            )
+            .unwrap()
+            .is_none()
+        );
         for (operation, lifecycle, outcome, running) in [
             (
                 RuntimeControllerOperation::StopEnvironment,
@@ -1700,6 +1887,32 @@ mod tests {
                     })
                 })
                 .unwrap();
+            let observed = observe_managed_environment(
+                &reopened,
+                &state,
+                |request| {
+                    let AdminRequest::RuntimeLaunchStatus { request } = request else {
+                        panic!("status must not create or mutate")
+                    };
+                    assert_eq!(Some(&request.operation_id), reopened.operation_id.as_ref());
+                    Ok(AdminResponse::RuntimeLaunch {
+                        receipt: complete.clone(),
+                    })
+                },
+                |environment| {
+                    assert_eq!(environment, &complete.environment_id);
+                    let mut current = receipt.clone();
+                    current.outcome = RuntimeControllerOutcome::Observed;
+                    Ok(Some(current))
+                },
+            )
+            .unwrap();
+            assert_eq!(observed.lifecycle, lifecycle);
+            assert_eq!(observed.environment_id, complete.environment_id);
+            assert_eq!(
+                observed.environment_generation,
+                receipt.environment_generation
+            );
             let saved = store
                 .read_environment(&state.project_id, &state.environment_id)
                 .unwrap()
@@ -1712,6 +1925,32 @@ mod tests {
                     .is_none()
             );
         }
+        assert!(
+            observe_managed_environment(
+                &reopened,
+                &state,
+                |_| Err(HostControlError::backend_failure(true)),
+                |_| panic!("unavailable creation status cannot establish readiness"),
+            )
+            .is_err()
+        );
+        let mut failed = complete.clone();
+        failed.stage = RuntimeLaunchStage::FailedRetained;
+        failed.reason = Some(spacesuit_core::runtime_control::RuntimeLaunchReason::FailedRetained);
+        failed.retryable = true;
+        let observed = observe_managed_environment(
+            &reopened,
+            &state,
+            |_| {
+                Ok(AdminResponse::RuntimeLaunch {
+                    receipt: failed.clone(),
+                })
+            },
+            |_| panic!("an unfinished creation has no retained registration"),
+        )
+        .unwrap();
+        assert_eq!(observed.lifecycle, LifecycleState::Failed);
+        assert_eq!(observed.environment_generation, None);
         let mut absent = state.clone();
         absent.lifecycle = LifecycleState::Absent;
         assert!(store.remove_inert_environment(&absent).is_err());

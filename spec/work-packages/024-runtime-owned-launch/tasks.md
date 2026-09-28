@@ -213,8 +213,10 @@ headless-launch/SSH/restart check preserving process, host key and edited files.
 The CLI now consumes that path for new eligible no-Radio environments, retaining
 only native selection/client metadata and replayable requests. Stop and relaunch
 use the Controller's retained lifecycle. Scoped state/retry checks pass; this is
-not a qualified CLI journey. Managed list/status/remove/reconfigure and failure
-recovery, local-only orchestration and Hub routing still need completion.
+not a qualified CLI journey. Managed list/status now query the retained creation
+and current Controller facts; exact Controller IDs resolve to the native locator.
+Managed remove/reconfigure and failure recovery, local-only orchestration and Hub
+routing still need completion.
 
 - Depends on: [T004]
 - Impacts:

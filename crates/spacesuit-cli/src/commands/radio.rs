@@ -1267,7 +1267,7 @@ fn controller_environment_capability(
     })
 }
 
-fn observe_controller_environment(
+pub(crate) fn observe_controller_environment(
     system: &DockerRadioSystem,
     transport: ReconciliationTransport,
     environment_id: &Id,

@@ -51,7 +51,11 @@ launch request and its Controller-assigned environment. It may also retain
 local Desktop-declaration ownership, whether Remote pairing was offered, and an
 outstanding retained-lifecycle request until its Controller reply is confirmed.
 Persist the request before admission so a lost reply or native exit replays the
-same creation. The locator carries no provider resource graph, lifecycle profile,
+same creation. Record its Controller-assigned operation/environment identities
+on the first admitted reply. Status reads that operation and current environment
+facts without admitting creation; exact environment selection resolves this
+locator as well as the local project/session selection.
+The locator carries no provider resource graph, lifecycle profile,
 applied policy or revision gate for healthy attachment. Native resource/image/
 backend fields remain empty, and native mutation or inert-record cleanup cannot
 consume this record. Controller observation determines current lifecycle facts;

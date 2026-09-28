@@ -62,6 +62,27 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 managed observation, based on `5e4b4ee` plus this amendment:
+
+- Persist the assigned operation/environment on the first admitted reply, before
+  waiting for completion. Exact environment selection resolves the local session
+  locator without copying provider authority. List/status query creation progress
+  and current environment facts; a completed creation does not imply it remains
+  running. Pending, failed and unavailable observations cannot claim readiness.
+  An unacknowledged local intent stays Creating without admitting a new operation.
+- `cargo test --locked -p spacesuit-cli --bin spacesuit --quiet`: 158 passed,
+  four existing ignored (39.97 s). The focused `managed_requests_survive` test
+  also passes after final review (0.39 s), checking stable selection, read-only
+  observation, current stopped/running facts and failed/unavailable progress.
+  CLI all-target/all-feature Clippy, formatting, diff and six focused
+  specification checks pass. These are deterministic checks, not live acceptance.
+- Approximately 178 production and 86 test Rust lines added, including formatting;
+  existing request validation and Controller observation are reused. No new
+  module, service, store or dependency; test-owned directories are removed.
+  Managed removal still needs its owner-held resource preview and confirmation;
+  optional client attachment must not be used to obtain a removal inventory.
+  No installed runtime, Docker fixture or user registration was changed.
+
 T005 native managed requests, based on `10503ed` plus this amendment:
 
 - New eligible no-Radio native selections publish through the existing input
