@@ -215,8 +215,16 @@ only native selection/client metadata and replayable requests. Stop and relaunch
 use the Controller's retained lifecycle. Scoped state/retry checks pass; this is
 not a qualified CLI journey. Managed list/status now query the retained creation
 and current Controller facts; exact Controller IDs resolve to the native locator.
-Managed remove/reconfigure and failure recovery, local-only orchestration and Hub
-routing still need completion.
+Selected-component removal, reconfiguration and failure recovery, local-only
+orchestration and Hub routing still need completion.
+Full managed removal now requests the owner's read-only inventory, rechecks
+native confirmation and sends the existing Controller Delete request. The local
+locator persists through lost replies and failed client cleanup, then an Absent
+marker permits metadata-only recovery. Focused recovery and Windows regression
+checks pass. Real Windows-to-Controller preview, deletion and completed-deletion
+replay pass across Controller restart; project registration and the host canary
+survive. This is not full CLI/Hub acceptance. Selected-component removal and the
+remaining T005 routing are not complete.
 
 - Depends on: [T004]
 - Impacts:

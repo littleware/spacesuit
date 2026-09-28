@@ -62,6 +62,50 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 managed full removal, based on `645cc71` plus this amendment:
+
+- The private admin preview reads existing Controller-owned resources without
+  provider effects or optional client attachment. Native confirmation is
+  rechecked before the existing full Delete request; a partial selection cannot
+  authorize full deletion. Unknown registrations are not proof of absence.
+  A same-scope completed deletion receipt permits local cleanup after a lost
+  reply. The original request remains durable until client cleanup succeeds;
+  a final Absent marker permits interrupted metadata cleanup without the runtime.
+- `cargo test --locked -p spacesuit-cli --bin spacesuit managed_ --quiet`:
+  two passed (0.40 s), including changed consent, lost replies, interrupted local
+  cleanup and preservation of another environment. The provider test
+  `i08_runtime_deletion_reconciles_metadata_and_rejects_foreign_receipts` passes
+  (1.37 s), including read-only scoped preview and completed-deletion evidence.
+- `cargo test --locked -p spacesuit-cli --bin spacesuit --quiet`: 159 passed,
+  four existing ignored (41.14 s). Core `operations::`: 40 passed (0.35 s).
+  CLI/core/provider all-target/all-feature Clippy passes with warnings denied;
+  six focused specification checks, formatting and diff checks pass. The Linux
+  provider deletion test also passes (1.38 s), followed by
+  `cargo build --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller --quiet`
+  and provider all-target/all-feature Clippy. The cached builder was limited to
+  two CPUs/4 GiB; its temporary container was automatically removed.
+- Built the existing Windows live target with
+  `cargo test --locked -p spacesuit-provider-docker --test runtime_owned_launch --no-run`;
+  ran `target/debug/deps/runtime_owned_launch-c0a11c930543af34.exe live_controller_deletes_running_environment --exact --ignored --test-threads=1 --nocapture`
+  against one fresh, explicitly selected fixture. Passed (31.91 s): private
+  preview, exact compute/network/volume removal, completed deletion replay after
+  Controller restart, retained project registration and host canary. The Linux
+  Controller binary SHA-256 was
+  `95ef7a720630d479bb0b7d15e4d8bc3d1e2849d7edc3453a602252cb58415451`;
+  the cached Controller image was
+  `sha256:0fe74c224d063907351a1122f7aa55a2316b008efb128971bf75cf52c86b55d3`.
+  The workload used the cached base plus the existing current context helper,
+  task-image `sha256:4e9e2644047ec818fcb8545a52c6d8f2630b3d93d0dbd6f7abf018e87769fc51`.
+  Exact ownership queries were empty after product deletion; removed the fixture
+  Controller, anonymous state volume, derived helper image and temporary files.
+  This verifies the real private socket and Controller deletion, not the whole
+  installed CLI/Hub journey or Desktop cache cleanup.
+- Approximately 329 production Rust and 277 test lines added, including
+  comments/formatting, with no new module, service, store or dependency.
+  Full managed CLI acceptance, selected-component removal, reconfiguration,
+  failed-creation handling and shared local-only/Hub routing remain open.
+  No installed executable, real credential or user registration was changed.
+
 T005 managed observation, based on `5e4b4ee` plus this amendment:
 
 - Persist the assigned operation/environment on the first admitted reply, before

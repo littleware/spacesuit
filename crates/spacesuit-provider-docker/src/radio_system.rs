@@ -678,6 +678,7 @@ fn decode_controller_admin_response(
         | DockerControllerAdminResponse::ProjectUnregistered(_)
         | DockerControllerAdminResponse::ProjectStatus(_) => true,
         DockerControllerAdminResponse::RuntimeClient { .. }
+        | DockerControllerAdminResponse::RuntimeRemovalPreview { .. }
         | DockerControllerAdminResponse::RuntimeLaunch { .. } => true,
         DockerControllerAdminResponse::Failed { .. }
         | DockerControllerAdminResponse::RuntimeLaunchFailed { .. } => false,

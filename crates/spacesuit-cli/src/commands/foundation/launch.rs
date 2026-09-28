@@ -6,7 +6,8 @@ use std::{
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use spacesuit_core::operations::{
-    EnvironmentStateRecord, ResolvedSchemaVersions, current_timestamp,
+    DestructiveOperation, DestructivePreview, DurabilityScope, EnvironmentStateRecord,
+    OperationScope, ResolvedSchemaVersions, current_timestamp,
 };
 use spacesuit_core::runtime_control::{
     CreateRuntimeOperation, RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerControlRequest,
@@ -23,8 +24,8 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{AppServerProcess, CodexRuntimeIdentity};
 use spacesuit_provider_docker::{
     DockerControllerAdminRequest as AdminRequest, DockerControllerAdminResponse as AdminResponse,
-    DockerRadioHubStatus, DockerRadioSystem, DockerRuntimeClientConnection,
-    DockerRuntimeClientRequest, DockerTarget,
+    DockerControllerEnvironmentFence, DockerRadioHubStatus, DockerRadioSystem,
+    DockerRuntimeClientConnection, DockerRuntimeClientRequest, DockerTarget,
 };
 
 use crate::commands::{CommandError, project, radio, remote, runtime};
@@ -313,6 +314,7 @@ impl RuntimeEnvironmentLocator {
                     request.operation,
                     RuntimeControllerOperation::StopEnvironment
                         | RuntimeControllerOperation::RestartEnvironment
+                        | RuntimeControllerOperation::DeleteEnvironment
                 )
             {
                 return Err(HostControlError::provider_contract_mismatch());
@@ -458,15 +460,30 @@ impl RuntimeEnvironmentLocator {
         let control_request = RuntimeControllerControlRequest::Runtime {
             request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
         };
-        let response = control(&control_request).or_else(|_| control(&control_request))?;
-        let RuntimeControllerControlResponse::Runtime { receipt } = response else {
-            return Err(HostControlError::backend_failure(true).into());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
+        let receipt = loop {
+            let response = control(&control_request).or_else(|_| control(&control_request))?;
+            let RuntimeControllerControlResponse::Runtime { receipt } = response else {
+                return Err(HostControlError::backend_failure(true).into());
+            };
+            let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            };
+            receipt.validate_for_request(request)?;
+            if receipt.outcome != RuntimeControllerOutcome::Pending {
+                break receipt;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(HostControlError::invalid(
+                    "runtime removal is still retained; repeat the command to inspect its result",
+                )
+                .into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
         };
-        let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        };
-        receipt.validate_for_request(request)?;
         match receipt.outcome {
+            // Retain the request until local client cleanup has also completed.
+            RuntimeControllerOutcome::Deleted => return Ok(receipt),
             RuntimeControllerOutcome::StoppedRetained => state.lifecycle = LifecycleState::Stopped,
             RuntimeControllerOutcome::Restarted => state.lifecycle = LifecycleState::Ready,
             RuntimeControllerOutcome::Failed => {
@@ -487,6 +504,143 @@ impl RuntimeEnvironmentLocator {
         self.save(store, state)?;
         Ok(receipt)
     }
+
+    fn removal_preview(
+        &self,
+        mut scopes: Vec<DurabilityScope>,
+        mut admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
+    ) -> Result<(Option<DockerControllerEnvironmentFence>, DestructivePreview), CommandError> {
+        let environment_id = self
+            .environment_id
+            .as_ref()
+            .ok_or_else(HostControlError::partial_state)?;
+        scopes.sort();
+        scopes.dedup();
+        let AdminResponse::RuntimeRemovalPreview {
+            runtime_id,
+            fence,
+            preview,
+        } = admin(AdminRequest::PreviewRuntimeRemoval {
+            runtime_id: self.request.runtime_id.clone(),
+            project_id: self.request.project_id.clone(),
+            environment_id: environment_id.clone(),
+            scopes: scopes.clone(),
+        })?
+        else {
+            return Err(HostControlError::destructive_refused().into());
+        };
+        if runtime_id != self.request.runtime_id
+            || preview.operation != DestructiveOperation::Remove
+            || preview.scope
+                != (OperationScope::Environment {
+                    project_id: self.request.project_id.clone(),
+                    environment_id: environment_id.clone(),
+                })
+            || preview.selected_scopes != scopes
+            || fence.as_ref().is_some_and(|fence| {
+                fence.profile_generation == 0 || fence.environment_generation == 0
+            })
+            || (fence.is_none() && !preview.candidates.is_empty())
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        Ok((fence, *preview))
+    }
+
+    fn remove(
+        &mut self,
+        store: &OperationsStore,
+        state: &mut EnvironmentStateRecord,
+        expected: &DestructivePreview,
+        mut admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
+        mut control: impl FnMut(
+            &RuntimeControllerControlRequest,
+        ) -> Result<RuntimeControllerControlResponse, HostControlError>,
+        mut detach: impl FnMut(&Self, &EnvironmentStateRecord) -> Result<(), CommandError>,
+    ) -> Result<(), CommandError> {
+        if self.retained_request.as_ref().is_some_and(|request| {
+            request.operation != RuntimeControllerOperation::DeleteEnvironment
+        }) {
+            self.complete_retained_request(store, state, &mut control)?;
+        }
+        let (fence, current) =
+            self.removal_preview(expected.selected_scopes.clone(), &mut admin)?;
+        if let Some(fence) = fence {
+            if current != *expected
+                || current
+                    .candidates
+                    .iter()
+                    .any(|candidate| !candidate.selected)
+            {
+                return Err(HostControlError::destructive_refused().into());
+            }
+            if self.retained_request.is_none() {
+                self.retained_request = Some(RuntimeControllerRequest {
+                    contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.into(),
+                    operation: RuntimeControllerOperation::DeleteEnvironment,
+                    runtime_id: self.request.runtime_id.clone(),
+                    project_id: Some(state.project_id.clone()),
+                    environment_id: self
+                        .environment_id
+                        .clone()
+                        .ok_or_else(HostControlError::partial_state)?,
+                    profile_generation: Some(fence.profile_generation),
+                    expected_environment_generation: Some(fence.environment_generation),
+                    idempotency_key: project::operation_key("remove")?,
+                    retain_state: Some(false),
+                });
+                self.save(store, state)?;
+            }
+        }
+        if self.retained_request.is_some() {
+            self.complete_retained_request(store, state, &mut control)?;
+        }
+        detach(self, state)?;
+        self.retained_request = None;
+        state.lifecycle = LifecycleState::Absent;
+        self.save(store, state)?;
+        store.remove_runtime_locator(state)?;
+        Ok(())
+    }
+}
+
+pub(crate) fn managed_removal_preview(
+    store: &OperationsStore,
+    state: &EnvironmentStateRecord,
+    scopes: Vec<DurabilityScope>,
+) -> Result<DestructivePreview, CommandError> {
+    let locator = RuntimeEnvironmentLocator::read(store, state)?;
+    let system = DockerRadioSystem::open(locator.target.clone(), radio::radio_system_root()?)?;
+    locator
+        .removal_preview(scopes, |request| system.controller_admin(&request))
+        .map(|(_, preview)| preview)
+}
+
+pub(crate) fn remove_managed_environment(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    preview: &DestructivePreview,
+) -> Result<(), CommandError> {
+    if state.lifecycle == LifecycleState::Absent {
+        return store.remove_runtime_locator(state).map_err(Into::into);
+    }
+    let mut locator = RuntimeEnvironmentLocator::read(store, state)?;
+    let system = DockerRadioSystem::open(locator.target.clone(), radio::radio_system_root()?)?;
+    locator.remove(
+        store,
+        state,
+        preview,
+        |request| system.controller_admin(&request),
+        |request| system.controller_request(request),
+        |locator, state| {
+            desktop_ssh::unregister(
+                &state.project_id,
+                &locator.session,
+                &state.environment_id,
+                locator.desktop_declaration.as_ref(),
+            )
+        },
+    )
 }
 
 pub(crate) fn find_managed_environment(
@@ -1668,12 +1822,13 @@ mod tests {
         RemoteLifecycleLaunchStatus, human_launch_result,
     };
 
-    // C11/I03/I13: native restarts replay the retained request, including a
-    // lost acknowledgement; the local locator never grants native ownership.
-    #[test]
-    fn managed_requests_survive_client_exit_and_preserve_controller_identity() {
+    fn managed_fixture() -> (
+        super::super::tests::TestDirectory,
+        super::OperationsStore,
+        super::EnvironmentStateRecord,
+        super::RuntimeEnvironmentLocator,
+    ) {
         use super::*;
-        use spacesuit_core::runtime_control::{RuntimeLaunchDisposition, RuntimeLaunchOperation};
         let directory = super::super::tests::TestDirectory::new();
         let root = directory.path().join("state");
         let store = OperationsStore::open(&root).unwrap();
@@ -1722,6 +1877,17 @@ mod tests {
             remote_pairing_offered: false,
         };
         locator.save(&store, &mut state).unwrap();
+        (directory, store, state, locator)
+    }
+
+    // C11/I03/I13: native restarts replay the retained request, including a
+    // lost acknowledgement; the local locator never grants native ownership.
+    #[test]
+    fn managed_requests_survive_client_exit_and_preserve_controller_identity() {
+        use super::*;
+        use spacesuit_core::runtime_control::{RuntimeLaunchDisposition, RuntimeLaunchOperation};
+        let (directory, store, state, locator) = managed_fixture();
+        let root = directory.path().join("state");
         assert_eq!(
             observe_managed_environment(
                 &locator,
@@ -1962,6 +2128,161 @@ mod tests {
             verdict: spacesuit_core::operations::CompatibilityVerdict::Compatible,
         });
         assert!(native_graph.validate().is_err());
+    }
+
+    // TC-INT-HOST-CONTROL-001 I08/I13: consent and the original deletion
+    // survive lost replies and interrupted client/metadata cleanup.
+    #[test]
+    fn managed_removal_rechecks_consent_and_retries_local_cleanup() {
+        use super::*;
+        let (_directory, store, mut state, mut locator) = managed_fixture();
+        locator.environment_id = Some(Id::new("runtime-environment").unwrap());
+        state.lifecycle = LifecycleState::Ready;
+        locator.save(&store, &mut state).unwrap();
+        let mut neighbor = state.clone();
+        neighbor.environment_id = Id::new("another-environment").unwrap();
+        neighbor.runtime_owner = None;
+        store.write_environment(&neighbor).unwrap();
+        let preview = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            OperationScope::Environment {
+                project_id: state.project_id.clone(),
+                environment_id: locator.environment_id.clone().unwrap(),
+            },
+            Some(Digest::of_text("confirmed-plan")),
+            vec![
+                DurabilityScope::Compute,
+                DurabilityScope::Workspace,
+                DurabilityScope::CodexSession,
+                DurabilityScope::Engine,
+            ],
+            &[],
+        )
+        .unwrap();
+        let present = AdminResponse::RuntimeRemovalPreview {
+            runtime_id: locator.request.runtime_id.clone(),
+            fence: Some(DockerControllerEnvironmentFence {
+                profile_id: Id::new("runtime-profile").unwrap(),
+                profile_generation: 1,
+                environment_generation: 1,
+            }),
+            preview: Box::new(preview.clone()),
+        };
+        let mut changed = preview.clone();
+        changed.plan_fingerprint = Some(Digest::of_text("changed-plan"));
+        assert!(
+            locator
+                .remove(
+                    &store,
+                    &mut state,
+                    &changed,
+                    |_| Ok(present.clone()),
+                    |_| panic!("changed consent cannot delete"),
+                    |_, _| panic!("changed consent cannot detach"),
+                )
+                .is_err()
+        );
+        assert!(locator.retained_request.is_none());
+        assert!(
+            locator
+                .remove(
+                    &store,
+                    &mut state,
+                    &preview,
+                    |_| Ok(present.clone()),
+                    |_| Err(HostControlError::backend_failure(true)),
+                    |_, _| panic!("unknown deletion cannot detach"),
+                )
+                .is_err()
+        );
+        let request = locator.retained_request.clone().unwrap();
+        let response = RuntimeControllerControlResponse::Runtime {
+            receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(
+                RuntimeControllerReceipt {
+                    contract_version: request.contract_version.clone(),
+                    idempotency_key: request.idempotency_key.clone(),
+                    outcome: RuntimeControllerOutcome::Deleted,
+                    runtime_id: request.runtime_id.clone(),
+                    project_id: request.project_id.clone(),
+                    environment_id: request.environment_id.clone(),
+                    environment_generation: request.expected_environment_generation,
+                    app_server_process_generation: None,
+                    running: Some(false),
+                    retained_workspace: Some(false),
+                    retained_codex_home: Some(false),
+                    ownership_fingerprint: None,
+                    error_code: None,
+                    retryable: None,
+                },
+            )),
+        };
+        let empty = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            preview.scope.clone(),
+            None,
+            preview.selected_scopes.clone(),
+            &[],
+        )
+        .unwrap();
+        let absent = AdminResponse::RuntimeRemovalPreview {
+            runtime_id: locator.request.runtime_id.clone(),
+            fence: None,
+            preview: Box::new(empty.clone()),
+        };
+        let original = RuntimeControllerControlRequest::Runtime {
+            request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
+        };
+        for detach_succeeds in [false, true] {
+            let mut reopened = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+            assert_eq!(reopened.retained_request.as_ref(), Some(&request));
+            let result = reopened.remove(
+                &store,
+                &mut state,
+                &empty,
+                |_| Ok(absent.clone()),
+                |sent| {
+                    assert_eq!(sent, &original);
+                    Ok(response.clone())
+                },
+                |_, saved| {
+                    assert_eq!(saved.lifecycle, LifecycleState::Ready);
+                    if detach_succeeds {
+                        Ok(())
+                    } else {
+                        Err(HostControlError::backend_failure(true).into())
+                    }
+                },
+            );
+            assert_eq!(result.is_ok(), detach_succeeds);
+            assert_eq!(
+                store
+                    .read_environment(&state.project_id, &state.environment_id)
+                    .unwrap()
+                    .is_none(),
+                detach_succeeds
+            );
+        }
+        assert_eq!(
+            store
+                .read_environment(&neighbor.project_id, &neighbor.environment_id)
+                .unwrap(),
+            Some(neighbor)
+        );
+
+        // Resume the final metadata step even if its immutable record was
+        // removed before an interrupted state-file deletion.
+        locator.retained_request = None;
+        locator.save(&store, &mut state).unwrap();
+        store
+            .remove_contract_record(state.runtime_owner.as_ref().unwrap())
+            .unwrap();
+        remove_managed_environment(&store, &mut state, &empty).unwrap();
+        assert!(
+            store
+                .read_environment(&state.project_id, &state.environment_id)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

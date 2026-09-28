@@ -194,9 +194,26 @@ impl OperationsStore {
         &self,
         expected: &EnvironmentStateRecord,
     ) -> Result<(), HostControlError> {
+        self.remove_environment_metadata(expected, false)
+    }
+
+    /// Finish only local metadata after Controller deletion and client cleanup.
+    /// The absent marker survives interruption between record and state removal.
+    pub fn remove_runtime_locator(
+        &self,
+        expected: &EnvironmentStateRecord,
+    ) -> Result<(), HostControlError> {
+        self.remove_environment_metadata(expected, true)
+    }
+
+    fn remove_environment_metadata(
+        &self,
+        expected: &EnvironmentStateRecord,
+        runtime_owned: bool,
+    ) -> Result<(), HostControlError> {
         expected.validate()?;
         if expected.lifecycle != LifecycleState::Absent
-            || expected.runtime_owner.is_some()
+            || expected.runtime_owner.is_some() != runtime_owned
             || expected.plan_fingerprint.is_some()
             || expected.backend.is_some()
             || expected.image.is_some()
@@ -282,6 +299,9 @@ impl OperationsStore {
                 ));
             }
         };
+        if let Some(reference) = &actual.runtime_owner {
+            self.remove_contract_record(reference)?;
+        }
         if journal_exists {
             fs::remove_file(&journal_path)
                 .map_err(|error| HostControlError::io("operation journal removal", &error))?;

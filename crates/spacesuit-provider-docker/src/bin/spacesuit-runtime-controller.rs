@@ -238,6 +238,16 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::PreviewRuntimeRemoval {
+            runtime_id,
+            project_id,
+            environment_id,
+            scopes,
+        } => service
+            .preview_runtime_removal(&runtime_id, &project_id, &environment_id, scopes)
+            .unwrap_or_else(|error| DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            }),
         DockerControllerAdminRequest::AttachRuntimeClient { request } => service
             .prepare_client_attachment(&request)
             .and_then(|job| {

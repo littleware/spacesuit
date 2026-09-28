@@ -2327,7 +2327,24 @@ fn delete_registered_environment(
     resources: &spacesuit_provider_docker::DockerResourceSet,
 ) {
     use spacesuit_core::runtime_control::*;
+    use spacesuit_provider_docker::DockerControllerAdminResponse;
     let before = fixture.backend_state();
+    let preview_request = json!({
+        "kind":"preview-runtime-removal", "runtimeId":fixture.installation_id,
+        "projectId":resources.owner_id, "environmentId":resources.environment_id,
+        "scopes":["compute", "workspace", "codex-session", "engine"]
+    });
+    let DockerControllerAdminResponse::RuntimeRemovalPreview { fence, preview, .. } =
+        fixture.admin(&preview_request)
+    else {
+        panic!("expected owned removal preview")
+    };
+    assert!(fence.is_some());
+    assert!(!preview.candidates.is_empty());
+    assert_eq!(
+        preview.selected_candidates().count(),
+        preview.candidates.len()
+    );
     let RuntimeControllerControlResponse::Healthy { capability } =
         fixture.controller_request("request", &RuntimeControllerControlRequest::Health)
     else {
@@ -2386,6 +2403,13 @@ fn delete_registered_environment(
     };
     fixture.restart_controller();
     assert_eq!(invoke(), deleted);
+    let DockerControllerAdminResponse::RuntimeRemovalPreview { fence, preview, .. } =
+        fixture.admin(&preview_request)
+    else {
+        panic!("expected completed removal preview")
+    };
+    assert!(fence.is_none());
+    assert!(preview.candidates.is_empty());
     let backend = fixture.backend_state();
     let realization =
         before["environments"][resources.environment_id.as_str()]["realizationDigest"]

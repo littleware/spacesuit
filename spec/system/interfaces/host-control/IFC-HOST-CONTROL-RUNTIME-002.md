@@ -150,6 +150,19 @@ writes on the Controller. The existing bounded private admin framing applies;
 neither this request nor its provider-private reply enters the public unions.
 Existing authorized connections require no attachment request to keep running.
 
+Private `kind: preview-runtime-removal` reads the Controller's owned cleanup
+inventory, selecting `runtimeId`, `projectId`, `environmentId` and existing
+durability `scopes`. It performs no provider effect or client attachment. The
+`runtime-removal-preview` reply echoes `runtimeId` and contains the existing
+typed `preview` and registration `fence`. A null fence with an empty preview
+requires a completed, same-scope Controller deletion receipt; an unknown
+environment is not proof of absence. Native confirmation freezes that inventory,
+rechecks it before the existing closed Delete operation, and cannot broaden a
+partial selection into full removal. The locator remains until Controller
+deletion and local client cleanup succeed. Its final Absent marker permits
+idempotent local metadata cleanup without reconnecting or repeating deletion.
+This private inventory never enters the public control unions.
+
 Retry acknowledgements are immutable and reuse the original creation/environment
 identity. A retry does not reset the total deadline or the maximum of three
 attempts. Retained work keeps its applied publication, provider effect identities

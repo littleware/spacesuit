@@ -3353,6 +3353,107 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    /// Read the owner's existing cleanup inventory without provider effects.
+    pub fn preview_runtime_removal(
+        &self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        scopes: Vec<spacesuit_core::operations::DurabilityScope>,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        use spacesuit_core::operations::{
+            DestructiveOperation, DestructivePreview, DurabilityScope, OperationScope,
+            ResourceActivity,
+        };
+        if scopes.is_empty()
+            || scopes.len() > 4
+            || scopes.iter().any(|scope| {
+                !matches!(
+                    scope,
+                    DurabilityScope::Compute
+                        | DurabilityScope::Workspace
+                        | DurabilityScope::CodexSession
+                        | DurabilityScope::Engine
+                )
+            })
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        let (fence, plan, mut observations) = if let Some((receipt, _)) =
+            self.controller.completed_runtime_deletion(environment_id)
+        {
+            if &receipt.runtime_id != runtime_id || receipt.project_id.as_ref() != Some(project_id)
+            {
+                return Err(HostControlError::destructive_refused());
+            }
+            (None, None, Vec::new())
+        } else {
+            if !self.controller.runtime_manages_environment(environment_id) {
+                return Err(HostControlError::destructive_refused());
+            }
+            let environment = self
+                .controller
+                .environment(environment_id)
+                .ok_or_else(HostControlError::partial_state)?;
+            let profile = self
+                .controller
+                .profile(&environment.profile_id)
+                .ok_or_else(HostControlError::partial_state)?;
+            if &profile.runtime_id != runtime_id || &profile.project_id != project_id {
+                return Err(HostControlError::destructive_refused());
+            }
+            let owned = self
+                .backend
+                .state
+                .environments
+                .get(environment_id)
+                .ok_or_else(HostControlError::partial_state)?;
+            let realization = self
+                .backend
+                .realization(profile)
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            if !realization.accepts_resources(&owned.resources)
+                || owned.environment_generation != environment.environment_generation
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            (
+                Some(DockerControllerEnvironmentFence {
+                    profile_id: profile.profile_id.clone(),
+                    profile_generation: profile.generation,
+                    environment_generation: environment.environment_generation,
+                }),
+                Some(realization.plan_fingerprint),
+                crate::lifecycle::resource_observations(&owned.resources)?,
+            )
+        };
+        for observation in &mut observations {
+            observation.activity = ResourceActivity::Inactive;
+        }
+        let preview = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            OperationScope::Environment {
+                project_id: project_id.clone(),
+                environment_id: environment_id.clone(),
+            },
+            plan,
+            scopes,
+            &observations,
+        )?;
+        let requested = observations
+            .iter()
+            .filter(|resource| preview.selected_scopes.contains(&resource.durability.scope))
+            .count();
+        if preview.selected_candidates().count() != requested {
+            return Err(HostControlError::destructive_refused());
+        }
+        Ok(DockerControllerAdminResponse::RuntimeRemovalPreview {
+            runtime_id: runtime_id.clone(),
+            fence,
+            preview: Box::new(preview),
+        })
+    }
+
     pub fn admit_retained_execution(
         &mut self,
         request: RuntimeControllerRequest,
@@ -5588,6 +5689,13 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    #[serde(rename_all = "camelCase")]
+    PreviewRuntimeRemoval {
+        runtime_id: Id,
+        project_id: Id,
+        environment_id: Id,
+        scopes: Vec<spacesuit_core::operations::DurabilityScope>,
+    },
     AttachRuntimeClient {
         request: DockerRuntimeClientRequest,
     },
@@ -5747,6 +5855,12 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    #[serde(rename_all = "camelCase")]
+    RuntimeRemovalPreview {
+        runtime_id: Id,
+        fence: Option<DockerControllerEnvironmentFence>,
+        preview: Box<spacesuit_core::operations::DestructivePreview>,
+    },
     RuntimeClient {
         connection: Box<DockerRuntimeClientConnection>,
     },
@@ -7140,6 +7254,7 @@ mod tests {
         use spacesuit_core::host_control::{
             JournalEvent, ProviderDisposition, TerminalDisposition,
         };
+        use spacesuit_core::operations::{DurabilityScope, OperationScope};
         for boundary in 0..3 {
             let fixture = LaunchCheckpointFixture::new();
             let mut service = fixture.open();
@@ -7162,6 +7277,67 @@ mod tests {
                 idempotency_key: Id::new("remove-runtime").unwrap(),
                 retain_state: Some(false),
             };
+            let scopes = vec![
+                DurabilityScope::Compute,
+                DurabilityScope::Workspace,
+                DurabilityScope::CodexSession,
+                DurabilityScope::Engine,
+            ];
+            let before_preview =
+                fs::read(fixture.root.join("controller/controller-state.json")).unwrap();
+            let DockerControllerAdminResponse::RuntimeRemovalPreview { fence, preview, .. } =
+                service
+                    .preview_runtime_removal(
+                        &request.runtime_id,
+                        &launch.request.project_id,
+                        &request.environment_id,
+                        scopes.clone(),
+                    )
+                    .unwrap()
+            else {
+                panic!("expected removal preview")
+            };
+            assert_eq!(
+                fence.unwrap().environment_generation,
+                environment.environment_generation
+            );
+            assert_eq!(
+                preview.scope,
+                OperationScope::Environment {
+                    project_id: launch.request.project_id.clone(),
+                    environment_id: request.environment_id.clone(),
+                }
+            );
+            assert!(!preview.candidates.is_empty());
+            assert_eq!(
+                preview.selected_candidates().count(),
+                preview.candidates.len()
+            );
+            assert!(
+                service
+                    .preview_runtime_removal(
+                        &request.runtime_id,
+                        &Id::new("other-project").unwrap(),
+                        &request.environment_id,
+                        scopes.clone()
+                    )
+                    .is_err()
+            );
+            assert!(
+                service
+                    .preview_runtime_removal(
+                        &request.runtime_id,
+                        &launch.request.project_id,
+                        &Id::new("unknown-environment").unwrap(),
+                        scopes.clone()
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                fs::read(fixture.root.join("controller/controller-state.json")).unwrap(),
+                before_preview
+            );
+            assert!(fixture.fake.lock().unwrap().calls.is_empty());
             assert_eq!(
                 service.handle(request.clone()).unwrap().outcome,
                 RuntimeControllerOutcome::Pending
@@ -7282,6 +7458,30 @@ mod tests {
             );
             let deleted = service.handle(request.clone()).unwrap();
             assert_eq!(deleted.outcome, RuntimeControllerOutcome::Deleted);
+            let DockerControllerAdminResponse::RuntimeRemovalPreview { fence, preview, .. } =
+                service
+                    .preview_runtime_removal(
+                        &request.runtime_id,
+                        &launch.request.project_id,
+                        &request.environment_id,
+                        scopes.clone(),
+                    )
+                    .unwrap()
+            else {
+                panic!("expected completed removal preview")
+            };
+            assert!(fence.is_none());
+            assert!(preview.candidates.is_empty());
+            assert!(
+                service
+                    .preview_runtime_removal(
+                        &request.runtime_id,
+                        &Id::new("other-project").unwrap(),
+                        &request.environment_id,
+                        scopes
+                    )
+                    .is_err()
+            );
             drop(service);
             let mut reopened = fixture.open();
             assert_eq!(reopened.handle(request).unwrap(), deleted);

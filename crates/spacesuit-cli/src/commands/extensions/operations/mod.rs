@@ -804,14 +804,17 @@ fn run_project_remove(
         })?;
     let (full_removal, components) = remove_component_selection(components);
     validate_removal_state(&state, &components)?;
-    let removal_preview = environment_remove_preview(&state, &components)?;
+    let removal_preview = prepared_environment_remove_preview(&store, &state, &components)?;
+    let OperationScope::Environment { environment_id, .. } = &removal_preview.scope else {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    };
     let selected_resource_count = removal_preview.selected_candidates().count();
     let retained_resources = removal_preview.candidates.len() - selected_resource_count;
     let preview = serde_json::json!({
         "schema": "spacesuit.remove-preview/v1",
         "mode": "environment",
         "projectId": state.project_id,
-        "environmentId": state.environment_id,
+        "environmentId": environment_id,
         "lifecycle": state.lifecycle,
         "session": selected_session,
         "fullRemoval": full_removal,
@@ -841,7 +844,7 @@ fn run_project_remove(
         "schema": "spacesuit.remove/v1",
         "mode": "environment",
         "projectId": state.project_id,
-        "environmentId": state.environment_id,
+        "environmentId": environment_id,
         "fullRemoval": full_removal,
         "components": components,
         "preview": preview,
@@ -876,7 +879,7 @@ fn run_remove_all(
     }
     let environment_previews = states
         .iter()
-        .map(|state| environment_remove_preview(state, &components))
+        .map(|state| prepared_environment_remove_preview(&store, state, &components))
         .collect::<Result<Vec<_>, _>>()?;
     let preview = serde_json::json!({
         "schema": "spacesuit.remove-preview/v1",
@@ -1024,6 +1027,12 @@ fn remove_environment(
     full_removal: bool,
     delete_claim: Option<&DeleteClaim>,
 ) -> Result<(), CommandError> {
+    if state.runtime_owner.is_some() {
+        if !full_removal || delete_claim.is_some() {
+            return Err(HostControlError::invalid("Controller-owned component removal requires the runtime's scoped cleanup operation").into());
+        }
+        return crate::commands::foundation::remove_managed_environment(store, state, preview);
+    }
     if state.lifecycle == LifecycleState::Absent {
         require_current_remove_preview(state, preview)?;
         if full_removal {
@@ -1120,6 +1129,26 @@ fn radio_cleanup_credential(
         (Some(_), false) | (None, true) => {
             Err(HostControlError::provider_contract_mismatch().into())
         }
+    }
+}
+
+fn prepared_environment_remove_preview(
+    store: &OperationsStore,
+    state: &EnvironmentStateRecord,
+    components: &BTreeSet<RemoveComponent>,
+) -> Result<DestructivePreview, CommandError> {
+    if state.runtime_owner.is_some() && state.lifecycle != LifecycleState::Absent {
+        crate::commands::foundation::managed_removal_preview(
+            store,
+            state,
+            components
+                .iter()
+                .copied()
+                .map(DurabilityScope::from)
+                .collect(),
+        )
+    } else {
+        environment_remove_preview(state, components)
     }
 }
 
@@ -1236,7 +1265,7 @@ fn validate_removal_state(
     state: &EnvironmentStateRecord,
     components: &BTreeSet<RemoveComponent>,
 ) -> Result<(), CommandError> {
-    if state.lifecycle == LifecycleState::Absent {
+    if state.lifecycle == LifecycleState::Absent || state.runtime_owner.is_some() {
         return Ok(());
     }
     if !matches!(
