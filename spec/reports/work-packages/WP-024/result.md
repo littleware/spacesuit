@@ -62,6 +62,24 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 native credential preparation, tested as amendments to `0605a30`:
+
+- Save the existing native creation locator before Hub key preparation, retaining
+  whether the credential is still pending. A lost Hub reply reopens the same
+  creation/key reference; dispatch requires its public key to be committed first.
+  Existing committed credentials require no extra locator write on reconnect.
+- Extended `managed_radio_launch_replays_the_retained_hub_identity` to check
+  failed local persistence, lost credential replies and restart before dispatch,
+  plus its existing key/reference substitution boundaries. No new test target,
+  service, dependency or store. This is deterministic command recovery evidence,
+  not actual Hub/Slack enrollment qualification.
+- `cargo test --locked -p spacesuit-cli --all-targets --quiet`: 161 command
+  tests passed/four existing live tests ignored (41.54 s); eight setup tests
+  passed (0.28 s). `cargo clippy --locked -p spacesuit-cli --all-targets
+  --all-features -- -D warnings`: passed (25.15 s). Six focused specification
+  checks, formatting and diff checks passed. Test-local state was removed;
+  no live Hub, credential, installed runtime or user environment was changed.
+
 T005 managed client attachment, tested through amendments to `1388e03`:
 
 - `remote pair/status/disable` use the existing authenticated SSH endpoint for

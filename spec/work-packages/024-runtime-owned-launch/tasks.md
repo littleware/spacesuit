@@ -235,6 +235,9 @@ Focused restart/key/route tests pass. Actual Controller-to-Hub SSH and the live
 Slack/Remote journey remain unqualified; this is not full T005 acceptance.
 Native Radio-enabled creation now retains the Hub public key before Controller
 dispatch and registers the inspected connection through existing Hub enrollment.
+The native locator also records pending credential preparation before asking the
+Hub to allocate that key. A lost reply resumes the same identity before launch;
+failed local persistence prevents key allocation or dispatch.
 Deletion retires the matching Hub route/key after Controller-confirmed absence;
 failed cleanup preserves the native locator for retry. Key replay and recovery
 checks pass; the complete live CLI/Hub journey remains unverified.

@@ -279,6 +279,8 @@ struct RuntimeEnvironmentLocator {
     operation_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retained_request: Option<RuntimeControllerRequest>,
+    #[serde(default)]
+    radio_credential_pending: bool,
     desktop_declaration: Option<runtime::DesktopDeclaration>,
     remote_pairing_offered: bool,
 }
@@ -320,7 +322,11 @@ impl RuntimeEnvironmentLocator {
                 return Err(HostControlError::provider_contract_mismatch());
             }
         }
-        if (self.operation_id.is_some() && self.environment_id.is_none())
+        if (self.radio_credential_pending
+            && (self.request.session_public_key.is_some()
+                || self.operation_id.is_some()
+                || self.environment_id.is_some()))
+            || (self.operation_id.is_some() && self.environment_id.is_none())
             || self.request.project_id != state.project_id
             || self.request.runtime_id.as_str() != radio::LOCAL_RUNTIME_ID
             || state.environment_id.as_str()
@@ -370,9 +376,40 @@ impl RuntimeEnvironmentLocator {
         state: &mut EnvironmentStateRecord,
         admin: impl FnMut(AdminRequest) -> Result<AdminResponse, HostControlError>,
     ) -> Result<RuntimeLaunchReceipt, CommandError> {
+        if self.radio_credential_pending {
+            return Err(HostControlError::invalid(
+                "the retained launch requires its Hub session credential before dispatch",
+            )
+            .into());
+        }
         wait_managed_launch(&self.request.clone(), admin, |receipt| {
             self.record_admission(store, state, receipt)
         })
+    }
+
+    fn prepare_radio_credential(
+        &mut self,
+        store: &OperationsStore,
+        state: &mut EnvironmentStateRecord,
+        prepare: impl FnOnce(
+            &spacesuit_radio::RadioId,
+            bool,
+        ) -> Result<radio::RadioEnvironmentCredential, CommandError>,
+    ) -> Result<Option<radio::RadioEnvironmentCredential>, CommandError> {
+        if !self.radio_credential_pending && self.request.session_public_key.is_none() {
+            return Ok(None);
+        }
+        // Persist the chosen creation before the Hub can allocate its key. A
+        // lost key reply reopens this identity, rather than allocating another.
+        if self.radio_credential_pending {
+            self.save(store, state)?;
+        }
+        let credential = managed_session_credential(&mut self.request, prepare)?;
+        if self.radio_credential_pending {
+            self.radio_credential_pending = false;
+            self.save(store, state)?;
+        }
+        Ok(Some(credential))
     }
 
     fn save(
@@ -854,7 +891,9 @@ fn managed_project(
             )
             .into());
         }
-        if locator.request.session_public_key.is_some() != prepared.configuration.radio_enabled() {
+        if (locator.radio_credential_pending || locator.request.session_public_key.is_some())
+            != prepared.configuration.radio_enabled()
+        {
             return Err(HostControlError::invalid(
                 "changing this environment's Radio attachment requires reconfiguration",
             )
@@ -887,7 +926,23 @@ fn managed_project(
             current_timestamp(),
         )?,
     };
+    let prepare_credential = |credential_ref: &spacesuit_radio::RadioId, retained| {
+        radio::ensure_project_for_launch(
+            &prepared.configuration,
+            prepared.configuration.project_id(),
+        )?;
+        radio::prepare_environment_credential(
+            &prepared.configuration,
+            credential_ref,
+            retained,
+            None,
+        )?
+        .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
+    };
+    let mut radio_credential = None;
     if let Some(locator) = &mut existing_locator {
+        radio_credential =
+            locator.prepare_radio_credential(&store, &mut state, prepare_credential)?;
         // Replay the saved creation before publishing: replacing an unclaimed
         // latest definition can collect the inputs this request still needs.
         locator.resume_launch(&store, &mut state, &mut admin)?;
@@ -915,16 +970,6 @@ fn managed_project(
         // unclaimed launch-only publication each time the client reconnects.
         None
     };
-    radio::ensure_project_for_launch(&prepared.configuration, prepared.configuration.project_id())?;
-    let prepare_credential = |credential_ref: &spacesuit_radio::RadioId, retained| {
-        radio::prepare_environment_credential(
-            &prepared.configuration,
-            credential_ref,
-            retained,
-            None,
-        )?
-        .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
-    };
     let new_locator = existing_locator.is_none();
     let mut locator = if let Some(locator) = existing_locator {
         locator
@@ -949,17 +994,17 @@ fn managed_project(
             environment_id: None,
             operation_id: None,
             retained_request: None,
+            radio_credential_pending: prepared.configuration.radio_enabled(),
             desktop_declaration: None,
             remote_pairing_offered: false,
         }
     };
-    let radio_credential = prepared
-        .configuration
-        .radio_enabled()
-        .then(|| managed_session_credential(&mut locator.request, prepare_credential))
-        .transpose()?;
     if new_locator {
-        locator.save(&store, &mut state)?;
+        radio_credential =
+            locator.prepare_radio_credential(&store, &mut state, prepare_credential)?;
+        if radio_credential.is_none() {
+            locator.save(&store, &mut state)?;
+        }
         locator.resume_launch(&store, &mut state, &mut admin)?;
     }
     locator.retained_lifecycle(
@@ -2114,6 +2159,7 @@ mod tests {
             environment_id: None,
             operation_id: None,
             retained_request: None,
+            radio_credential_pending: false,
             desktop_declaration: None,
             remote_pairing_offered: false,
         };
@@ -2128,7 +2174,8 @@ mod tests {
     fn managed_radio_launch_replays_the_retained_hub_identity() {
         use super::*;
         use base64::Engine as _;
-        let (_directory, store, mut state, mut locator) = managed_fixture();
+        let (directory, store, mut state, mut locator) = managed_fixture();
+        locator.radio_credential_pending = true;
         let key = |byte| {
             let mut bytes = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
             bytes.extend([byte; 32]);
@@ -2138,16 +2185,63 @@ mod tests {
             )
         };
         let original_key = key(7);
-        let credential = managed_session_credential(&mut locator.request, |reference, retained| {
-            assert!(!retained);
-            Ok(radio::RadioEnvironmentCredential {
-                credential_ref: reference.clone(),
-                public_key: format!("{original_key} fixture\n").into_bytes(),
-            })
-        })
-        .unwrap();
-        locator.save(&store, &mut state).unwrap();
+        let credential = radio::RadioEnvironmentCredential {
+            credential_ref: managed_session_credential_ref(&locator.request).unwrap(),
+            public_key: format!("{original_key} fixture\n").into_bytes(),
+        };
+        // Failure to persist intent must prevent credential allocation.
+        let blocked_root = directory.path().join("blocked-state");
+        let blocked_store = OperationsStore::open(&blocked_root).unwrap();
+        std::fs::write(&blocked_root, b"unavailable store").unwrap();
+        assert!(
+            locator
+                .prepare_radio_credential(&blocked_store, &mut state, |_, _| panic!(
+                    "credential allocation requires durable intent"
+                ),)
+                .is_err()
+        );
+
+        let project = state.project_id.clone();
+        let environment = state.environment_id.clone();
+        // The Hub may allocate the key even when its acknowledgement is lost.
+        assert!(
+            locator
+                .prepare_radio_credential(&store, &mut state, |reference, retained| {
+                    let saved = store
+                        .read_environment(&project, &environment)
+                        .unwrap()
+                        .unwrap();
+                    let pending = RuntimeEnvironmentLocator::read(&store, &saved).unwrap();
+                    assert!(pending.radio_credential_pending);
+                    assert!(pending.request.session_public_key.is_none());
+                    assert_eq!(
+                        &managed_session_credential_ref(&pending.request).unwrap(),
+                        reference
+                    );
+                    assert_eq!(reference, &credential.credential_ref);
+                    assert!(!retained);
+                    Err(HostControlError::backend_failure(true).into())
+                })
+                .is_err()
+        );
         let mut reopened = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+        assert!(
+            reopened
+                .resume_launch(&store, &mut state, |_| {
+                    panic!("launch cannot precede retained credential preparation")
+                })
+                .is_err()
+        );
+        let recovered = reopened
+            .prepare_radio_credential(&store, &mut state, |reference, retained| {
+                assert_eq!(reference, &credential.credential_ref);
+                assert!(!retained);
+                Ok(credential.clone())
+            })
+            .unwrap();
+        assert_eq!(recovered, Some(credential.clone()));
+        let mut reopened = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+        assert!(!reopened.radio_credential_pending);
         assert_eq!(
             reopened.request.session_public_key.as_deref(),
             Some(original_key.as_str())
