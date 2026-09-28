@@ -633,6 +633,17 @@ pub(crate) fn remove_managed_environment(
         |request| system.controller_admin(&request),
         |request| system.controller_request(request),
         |locator, state| {
+            if locator.request.session_public_key.is_some() {
+                radio::unregister_managed_environment(
+                    &system,
+                    &state.project_id,
+                    locator
+                        .environment_id
+                        .as_ref()
+                        .ok_or_else(HostControlError::partial_state)?,
+                    &managed_session_credential_ref(&locator.request)?,
+                )?;
+            }
             desktop_ssh::unregister(
                 &state.project_id,
                 &locator.session,
@@ -787,6 +798,7 @@ struct ManagedProject {
     desktop_ssh: desktop_ssh::DesktopSshRegistration,
     locator: RuntimeEnvironmentLocator,
     state: EnvironmentStateRecord,
+    radio: RadioLaunchStatus,
 }
 
 fn managed_project(
@@ -807,7 +819,6 @@ fn managed_project(
     // Existing native environments keep their owner until explicit adoption.
     if existing.is_none()
         && (prepared.configuration.network_control_enabled()
-            || prepared.configuration.radio_enabled()
             || previous.as_ref().is_some_and(|state| {
                 state.lifecycle != LifecycleState::Absent
                     || state.image.is_some()
@@ -816,16 +827,30 @@ fn managed_project(
     {
         return Ok(None);
     }
-    if existing.is_some()
-        && (prepared.configuration.network_control_enabled()
-            || prepared.configuration.radio_enabled())
-    {
+    if existing.is_some() && prepared.configuration.network_control_enabled() {
         return Err(HostControlError::invalid(
-            "this Controller-owned environment requires an explicit ownership or Radio transition",
+            "this Controller-owned environment requires an explicit ownership transition for strong networking",
         )
         .into());
     }
     let target = runtime::selected_target(&prepared.configuration)?;
+    let existing_locator = existing
+        .map(|state| RuntimeEnvironmentLocator::read(&store, state))
+        .transpose()?;
+    if let Some(locator) = &existing_locator {
+        if locator.target != target || locator.session != request.environment_instance {
+            return Err(HostControlError::invalid(
+                "the native selection belongs to a different runtime target",
+            )
+            .into());
+        }
+        if locator.request.session_public_key.is_some() != prepared.configuration.radio_enabled() {
+            return Err(HostControlError::invalid(
+                "changing this environment's Radio attachment requires reconfiguration",
+            )
+            .into());
+        }
+    }
     let system = DockerRadioSystem::open(target.clone(), radio::radio_system_root()?)?;
     match system.runtime_controller_status()? {
         DockerRadioHubStatus::Healthy => {}
@@ -851,6 +876,7 @@ fn managed_project(
         };
     }
     let publication = publication.receipt;
+    radio::ensure_project_for_launch(&prepared.configuration, prepared.configuration.project_id())?;
     let mut state = match previous {
         Some(state) => state,
         None => EnvironmentStateRecord::new(
@@ -867,17 +893,20 @@ fn managed_project(
             current_timestamp(),
         )?,
     };
-    let mut locator = if state.runtime_owner.is_some() {
-        let locator = RuntimeEnvironmentLocator::read(&store, &state)?;
-        if locator.target != target || locator.session != request.environment_instance {
-            return Err(HostControlError::invalid(
-                "the native selection belongs to a different runtime target",
-            )
-            .into());
-        }
+    let prepare_credential = |credential_ref: &spacesuit_radio::RadioId, retained| {
+        radio::prepare_environment_credential(
+            &prepared.configuration,
+            credential_ref,
+            retained,
+            None,
+        )?
+        .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
+    };
+    let new_locator = existing_locator.is_none();
+    let mut locator = if let Some(locator) = existing_locator {
         locator
     } else {
-        let locator = RuntimeEnvironmentLocator {
+        RuntimeEnvironmentLocator {
             target,
             session: request.environment_instance.clone(),
             request: RuntimeLaunchRequest {
@@ -898,10 +927,16 @@ fn managed_project(
             retained_request: None,
             desktop_declaration: None,
             remote_pairing_offered: false,
-        };
-        locator.save(&store, &mut state)?;
-        locator
+        }
     };
+    let radio_credential = prepared
+        .configuration
+        .radio_enabled()
+        .then(|| managed_session_credential(&mut locator.request, prepare_credential))
+        .transpose()?;
+    if new_locator {
+        locator.save(&store, &mut state)?;
+    }
     wait_managed_launch(&locator.request.clone(), &mut admin, |receipt| {
         locator.record_admission(&store, &mut state, receipt)
     })?;
@@ -913,6 +948,22 @@ fn managed_project(
     )?;
     let (connection, desktop_ssh) =
         attach_managed_client(&locator, &state, &prepared.canonical_root, &mut admin)?;
+    let radio = if let Some(credential) = radio_credential {
+        radio::register_environment(
+            &credential,
+            prepared.configuration.project_id(),
+            &connection.resources.environment_id,
+            connection.environment_generation,
+            &connection.plan_fingerprint,
+            &connection.runtime,
+            &connection.process,
+            &connection.ssh,
+            locator.session.is_default(),
+        )?;
+        RadioLaunchStatus::ready()
+    } else {
+        RadioLaunchStatus::disabled()
+    };
     let previous_declaration = locator.desktop_declaration.clone();
     if let Err(error) = super::desktop_project::register(
         desktop_ssh.host_alias(),
@@ -931,7 +982,43 @@ fn managed_project(
         desktop_ssh,
         locator,
         state,
+        radio,
     }))
+}
+
+fn managed_session_credential(
+    request: &mut RuntimeLaunchRequest,
+    prepare: impl FnOnce(
+        &spacesuit_radio::RadioId,
+        bool,
+    ) -> Result<radio::RadioEnvironmentCredential, CommandError>,
+) -> Result<radio::RadioEnvironmentCredential, CommandError> {
+    let credential_ref = managed_session_credential_ref(request)?;
+    let credential = prepare(&credential_ref, request.session_public_key.is_some())?;
+    let public_key =
+        spacesuit_core::runtime_control::normalize_ed25519_public_key(&credential.public_key)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if credential.credential_ref != credential_ref
+        || request
+            .session_public_key
+            .as_ref()
+            .is_some_and(|key| key != &public_key)
+    {
+        return Err(HostControlError::invalid(
+            "the Hub's retained session credential is unavailable; recover it before retrying this launch",
+        ).into());
+    }
+    // The locator is committed before dispatch. Replays must use that same key,
+    // even if the admission reply or subsequent Hub enrollment was interrupted.
+    request.session_public_key = Some(public_key);
+    Ok(credential)
+}
+
+fn managed_session_credential_ref(
+    request: &RuntimeLaunchRequest,
+) -> Result<spacesuit_radio::RadioId, CommandError> {
+    spacesuit_radio::RadioId::new(format!("creation-{}", request.idempotency_key))
+        .map_err(Into::into)
 }
 
 fn wait_managed_launch(
@@ -1187,7 +1274,7 @@ impl LaunchCommand {
                 &connection.runtime,
                 &connection.process,
                 &managed.desktop_ssh,
-                RadioLaunchStatus::disabled(),
+                managed.radio,
                 RemoteLifecycleLaunchStatus::ready(),
                 None,
                 request.environment_instance.clone(),
@@ -1878,6 +1965,75 @@ mod tests {
         };
         locator.save(&store, &mut state).unwrap();
         (directory, store, state, locator)
+    }
+
+    // TC-INT-HOST-CONTROL-001 I09 / TC-SEC-HOST-CONTROL-001 S09:
+    // a native launch retains the Hub's public key before dispatch, and a
+    // restart recovers that exact identity without receiving private material.
+    #[test]
+    fn managed_radio_launch_replays_the_retained_hub_identity() {
+        use super::*;
+        use base64::Engine as _;
+        let (_directory, store, mut state, mut locator) = managed_fixture();
+        let key = |byte| {
+            let mut bytes = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+            bytes.extend([byte; 32]);
+            format!(
+                "ssh-ed25519 {}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            )
+        };
+        let original_key = key(7);
+        let credential = managed_session_credential(&mut locator.request, |reference, retained| {
+            assert!(!retained);
+            Ok(radio::RadioEnvironmentCredential {
+                credential_ref: reference.clone(),
+                public_key: format!("{original_key} fixture\n").into_bytes(),
+            })
+        })
+        .unwrap();
+        locator.save(&store, &mut state).unwrap();
+        let mut reopened = RuntimeEnvironmentLocator::read(&store, &state).unwrap();
+        assert_eq!(
+            reopened.request.session_public_key.as_deref(),
+            Some(original_key.as_str())
+        );
+        let original_request = reopened.request.clone();
+        let recovered = managed_session_credential(&mut reopened.request, |reference, retained| {
+            assert!(retained);
+            assert_eq!(reference, &credential.credential_ref);
+            Ok(credential.clone())
+        })
+        .unwrap();
+        assert_eq!(recovered, credential);
+        assert_eq!(reopened.request, original_request);
+        for replacement in [
+            radio::RadioEnvironmentCredential {
+                credential_ref: credential.credential_ref.clone(),
+                public_key: key(8).into_bytes(),
+            },
+            radio::RadioEnvironmentCredential {
+                credential_ref: spacesuit_radio::RadioId::new("different-credential").unwrap(),
+                public_key: original_key.as_bytes().to_vec(),
+            },
+        ] {
+            assert!(
+                managed_session_credential(&mut reopened.request, |_, _| Ok(replacement)).is_err()
+            );
+            assert_eq!(reopened.request, original_request);
+        }
+        assert!(
+            managed_session_credential(&mut reopened.request, |_, _| {
+                Err(HostControlError::backend_failure(true).into())
+            })
+            .is_err()
+        );
+        assert_eq!(
+            RuntimeEnvironmentLocator::read(&store, &state)
+                .unwrap()
+                .request,
+            original_request
+        );
     }
 
     // C11/I03/I13: native restarts replay the retained request, including a

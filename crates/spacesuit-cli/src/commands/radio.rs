@@ -1432,6 +1432,48 @@ pub(crate) fn unregister_removed_environment(
     })
 }
 
+/// The Controller has already confirmed deletion. Retire only the matching
+/// Hub route/key; no native resource graph or lifecycle authority is needed.
+pub(crate) fn unregister_managed_environment(
+    system: &DockerRadioSystem,
+    project_id: &Id,
+    environment_id: &Id,
+    credential_ref: &RadioId,
+) -> Result<(), CommandError> {
+    let transport = required_reconciliation_transport(system.hub_status()?)?;
+    let project = RadioId::new(project_id.as_str())?;
+    let environment = RadioId::new(environment_id.as_str())?;
+    let route = existing_environment_route_via(system, transport, &environment)?;
+    let generation = route
+        .as_ref()
+        .map_or(1, |route| route.environment_generation);
+    let expected_route = validate_environment_unregistration_route(
+        route.as_ref(),
+        &project,
+        &environment,
+        generation,
+        credential_ref,
+    )?;
+    if let Some(route) = &route {
+        mark_environment_route_unavailable(system, transport, route)?;
+    }
+    require_accepted_action(
+        quiescent_admin_json(
+            system,
+            transport,
+            "unregister-environment",
+            Some(&json!({
+                "projectId": project,
+                "environmentId": environment,
+                "expectedRouteGeneration": expected_route,
+                "expectedEnvironmentGeneration": generation,
+                "expectedCredentialRef": credential_ref,
+            })),
+        )?,
+        "unregister-environment",
+    )
+}
+
 fn removal_active_credential(
     route: Option<&HubEnvironmentRoute>,
     current: &RadioId,

@@ -62,6 +62,33 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
+T005 native Radio routing, based on `2e44ad3`:
+
+- New eligible Radio-enabled CLI launches now use Controller creation. The
+  existing Hub administration prepares the session key; the native locator
+  commits its public half before dispatch. Restart recovers the same credential
+  reference/key, and a crossed or replaced key cannot change that launch.
+  Existing Hub registration consumes the Controller's inspected connection
+  facts; private keys never cross into the native locator or Controller.
+- Confirmed managed deletion uses existing Hub administration to retire the
+  matching route/key. Failed Hub/client cleanup retains the locator for retry.
+  This introduces no new interface, service, store or dependency. Existing native
+  ownership and strong-mode placement remain until their explicit migration.
+- Windows: `cargo test --locked -p spacesuit-cli --all-targets --quiet`
+  passed 160 command tests (41.91 s) and eight setup tests (0.29 s), with four
+  existing live fixtures ignored. CLI all-target/all-feature Clippy with
+  warnings denied passed. After consolidating credential preparation, the
+  three `managed_` command tests passed again (0.41 s).
+- Six focused specification checks, formatting and diff checks passed. No
+  disposable container, real credential, Hub/Slack/Desktop registration,
+  installed runtime, paid job or online model call was created or changed.
+- These are routing/key-binding/recovery component checks, not live CLI/Hub
+  acceptance. The actual private-network journey needs an isolated installation:
+  the existing provider attaches to the installation's named Hub, and this
+  engine has a live user Hub. It was not used as a qualification fixture.
+  T005, including shared orchestration and the actual Slack/Remote journey,
+  remains incomplete; T006-T008 remain pending.
+
 T005 v5 capabilities and Hub enrollment, based on `6153e9f`:
 
 - Owner approved the bounded non-secret receipt amendment on 2026-09-27.

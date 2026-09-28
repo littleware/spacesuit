@@ -210,7 +210,7 @@ administration: retain the authorized public key before SSH preparation and
 return inspected connection facts without giving the CLI lifecycle authority.
 That Controller path now passes scoped persistence/retry tests and a real
 headless-launch/SSH/restart check preserving process, host key and edited files.
-The CLI now consumes that path for new eligible no-Radio environments, retaining
+The CLI now consumes that path for new eligible environments, retaining
 only native selection/client metadata and replayable requests. Stop and relaunch
 use the Controller's retained lifecycle. Scoped state/retry checks pass; this is
 not a qualified CLI journey. Managed list/status now query the retained creation
@@ -233,6 +233,11 @@ receipt amendment supplies inspected connection facts; enrollment reuses the
 current session protocol and never overwrites later service recovery facts.
 Focused restart/key/route tests pass. Actual Controller-to-Hub SSH and the live
 Slack/Remote journey remain unqualified; this is not full T005 acceptance.
+Native Radio-enabled creation now retains the Hub public key before Controller
+dispatch and registers the inspected connection through existing Hub enrollment.
+Deletion retires the matching Hub route/key after Controller-confirmed absence;
+failed cleanup preserves the native locator for retry. Key replay and recovery
+checks pass; the complete live CLI/Hub journey remains unverified.
 
 - Depends on: [T004]
 - Impacts:
