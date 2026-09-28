@@ -62,7 +62,7 @@ remains required before merge; user runtimes remain untouched.
 
 ## Implementation verification
 
-T005 managed client attachment, tested as amendments to `5fab0b7`:
+T005 managed client attachment, tested through amendments to `1388e03`:
 
 - `remote pair/status/disable` use the existing authenticated SSH endpoint for
   Controller-owned selections; both transports share one bounded app-server
@@ -90,11 +90,19 @@ T005 managed client attachment, tested as amendments to `5fab0b7`:
   Controller downtime and after restart/reattachment, preserving process,
   resource and host-key identities. Controller binary SHA-256:
   `66db8997845ced4807bc1f12e11ef773255df958354c0331be50b61b363d8eea`.
-- The first fixture attempted Remote disable without ChatGPT credentials and
-  was rejected for missing sign-in; status needs no account and passed. This
-  check uses Docker exec to SSH inside the disposable workload. It does not
-  qualify Windows-native SSH selection/TUI use, signed-in pairing/disable, a model task,
-  or the full CLI/Hub journey. Those acceptance claims remain pending.
+- The same live command was then extended to use Windows OpenSSH 9.5p1 from
+  the host against the Controller's published loopback port: passed (41.24 s).
+  A disposable native key and pinned host key authenticated workspace reads,
+  Remote status and tunnel requests before/during Controller downtime and after
+  restart. The initial run failed before connection because the test's minimal
+  subprocess environment omitted Windows SSH inputs; using the same environment
+  allowlist as the native launcher fixed the fixture. No production change.
+  Target Clippy passed with warnings denied (19.61 s). Both disposable graphs,
+  Controller state volumes and local key/source files were removed.
+- An earlier fixture attempted Remote disable without ChatGPT credentials and
+  was rejected for missing sign-in; status needs no account and passed. Native
+  SSH is now exercised, but CLI environment selection/TUI use, signed-in
+  pairing/disable, a model task and the full CLI/Hub journey remain unqualified.
 - Final fixture-target Clippy, formatting/diff and six focused specification
   checks passed. The fixture graphs, Controller state volumes and synthetic
   source files were removed; no user registration or credential was used.
@@ -2453,7 +2461,7 @@ does not complete a case that also depends on runtime execution or migration.
 | C08 | unverified | Durable admission/checkpoints, terminal failure, interrupted completion, cancellation and scoped three-attempt retry pass; remaining effect boundaries and full lifecycle integration remain |
 | C09 | unverified | Public create/status/cancel/retry framing, private native isolation and restart replay pass; complete v5 capability/client boundary checks pending |
 | C10 | unverified | Typed ref selection without policy import |
-| C11 | partial | Shared authenticated Docker/SSH tunnels pass; SSH status/workspace reads survive Controller downtime/restart, and failed publication still permits the client callback. Full native selection/TUI and recorded-revision acceptance remain pending. |
+| C11 | partial | Shared authenticated Docker/SSH tunnels pass; Windows-native SSH status/workspace reads survive Controller downtime/restart, and failed publication still permits the client callback. Full native selection/TUI and recorded-revision acceptance remain pending. |
 | C12 | unverified | Native strong capability and no fallback |
 | I01 | partial | Windows local-only and two synthetic SSH Git projects launch from retained inputs after copied sources are removed, with exact Git selection and official app-server projects. Native worker/Hub are absent; full Hub enrollment remains T005. |
 | I02 | unverified | Shared workspace effects pass with direct/delegated journaling; full Controller equivalence remains |

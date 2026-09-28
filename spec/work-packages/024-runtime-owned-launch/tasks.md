@@ -261,10 +261,10 @@ The proposed native retry/cancel command mapping in `plan.md` awaits owner
 direction and is not implemented.
 Remote pair/status/disable now route Controller-owned selections through the
 existing authenticated SSH endpoint and shared app-server request handler.
-The isolated Windows Docker check reads actual Remote status and workspace
-bytes with the Controller stopped, then after restart, preserving the service
-and SSH identity. Pairing/disable with a ChatGPT account, Windows-native SSH
-selection and the complete CLI/Hub journey remain unqualified.
+The isolated Windows Docker check uses the host's OpenSSH client to read actual
+Remote status and workspace bytes with the Controller stopped, then after
+restart, preserving the service and SSH identity. Pairing/disable with a ChatGPT
+account, CLI environment selection and the complete CLI/Hub journey remain unqualified.
 Retained `launch --connect` now uses a healthy saved SSH endpoint without a
 lifecycle request. Enabled publication is still attempted; failure is reported
 before connection and returned after client exit. Both transports share the

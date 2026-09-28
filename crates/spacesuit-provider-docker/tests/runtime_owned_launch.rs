@@ -9,6 +9,9 @@
 //! Run: cargo test --locked -p spacesuit-provider-docker --test
 //! runtime_owned_launch live_ -- --ignored --test-threads=1.
 //! Use each fixture serially, including across Windows and Linux test processes.
+//! The client-attachment case runs on the Docker host with native OpenSSH and
+//! owns a disposable client-ssh directory beside the canary; it never imports
+//! a connection into Desktop or modifies the user's SSH configuration.
 //! Controller cases require controller: { container_id, image }.
 //! Supply a fresh disposable Controller running this checkout's Linux binary,
 //! with --runtime-id equal to installation_id and label
@@ -175,17 +178,18 @@ impl Fixture {
             access,
         )
     }
-    fn docker_command(&self, args: &[&str]) -> NativeCommand {
-        let mut command = NativeCommand::new("docker")
-            .unwrap()
-            .args(["--context", &self.docker_context])
-            .args(args.iter().copied());
+    fn native_command(&self, program: &str) -> NativeCommand {
+        let mut command = NativeCommand::new(program).unwrap();
         for name in [
             "PATH",
             "PATHEXT",
             "SystemRoot",
+            "WINDIR",
             "USERPROFILE",
             "HOME",
+            "TEMP",
+            "TMP",
+            "ProgramData",
             "DOCKER_CONFIG",
         ] {
             if let Some(value) = std::env::var_os(name) {
@@ -193,6 +197,12 @@ impl Fixture {
             }
         }
         command
+    }
+
+    fn docker_command(&self, args: &[&str]) -> NativeCommand {
+        self.native_command("docker")
+            .args(["--context", &self.docker_context])
+            .args(args.iter().copied())
     }
 
     fn docker(&self, args: &[&str], input: Option<Vec<u8>>) -> SupervisedProcessOutcome {
@@ -409,7 +419,7 @@ fn assert_success(result: &SupervisedProcessOutcome) {
     assert_eq!(
         result.process,
         NativeProcessTermination::Exit { exit_code: 0 },
-        "fixture Docker command failed: {}",
+        "fixture command failed: {}",
         String::from_utf8_lossy(&result.stderr)
     );
 }
@@ -1740,11 +1750,24 @@ fn verify_client_attachment(
     use spacesuit_provider_docker::{
         DockerControllerAdminRequest, DockerControllerAdminResponse, DockerRuntimeClientRequest,
     };
-    let container = resources.container_ownership.resource_id.as_str();
-    let key = fixture.docker(&["exec", "--user", resources.runtime_user.as_str(), container,
-        "sh", "-c", "umask 077; mkdir /tmp/wp024-client; ssh-keygen -q -t ed25519 -N '' -C '' -f /tmp/wp024-client/key && cat /tmp/wp024-client/key.pub"], None);
+    let client = std::path::Path::new(&fixture.engine_canary_source)
+        .parent()
+        .unwrap()
+        .join("client-ssh");
+    std::fs::create_dir(&client).unwrap();
+    let key_path = client.join("key");
+    let key = fixture
+        .native_command("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "", "-f"])
+        .arg(&key_path)
+        .run_supervised(
+            None,
+            SupervisionLimits::new(4096, 4096, Duration::from_secs(15)).unwrap(),
+            CancellationToken::default(),
+        )
+        .unwrap();
     assert_success(&key);
-    let public_key = String::from_utf8(key.stdout)
+    let public_key = std::fs::read_to_string(client.join("key.pub"))
         .unwrap()
         .split_whitespace()
         .take(2)
@@ -1765,46 +1788,56 @@ fn verify_client_attachment(
     };
     assert_eq!(connection.resources, *resources);
     assert_eq!(connection.process, *process);
-    let pinned = format!("[127.0.0.1]:2222 {}\n", connection.ssh.host_public_key);
-    assert_success(&fixture.docker(
-        &[
-            "exec",
-            "-i",
-            "--user",
-            resources.runtime_user.as_str(),
-            container,
-            "tee",
-            "/tmp/wp024-client/known_hosts",
-        ],
-        Some(pinned.into_bytes()),
-    ));
+    let endpoint = &connection.ssh.endpoint;
+    assert_eq!(endpoint.host_address, "127.0.0.1");
+    assert_ne!(endpoint.host_port, 0);
+    let known_hosts = client.join("known_hosts");
+    std::fs::write(
+        &known_hosts,
+        format!("wp024-client {}\n", connection.ssh.host_public_key),
+    )
+    .unwrap();
+    let configuration = client.join("config");
+    std::fs::write(&configuration, b"").unwrap();
     let ssh = |command: &str| {
-        fixture.docker_command(&[
-            "exec",
-            "-i",
-            "--user",
-            resources.runtime_user.as_str(),
-            container,
-            "ssh",
-            "-F",
-            "/dev/null",
-            "-i",
-            "/tmp/wp024-client/key",
-            "-p",
-            "2222",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "IdentitiesOnly=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "UserKnownHostsFile=/tmp/wp024-client/known_hosts",
-            "-o",
-            "ConnectTimeout=5",
-            "127.0.0.1",
-            command,
-        ])
+        fixture
+            .native_command("ssh")
+            .arg("-F")
+            .arg(&configuration)
+            .arg("-i")
+            .arg(&key_path)
+            .args([
+                "-T",
+                "-l",
+                endpoint.runtime_user.as_str(),
+                "-p",
+                &endpoint.host_port.to_string(),
+                "-o",
+                "ProxyCommand=none",
+                "-o",
+                "ProxyJump=none",
+                "-o",
+                "HostKeyAlias=wp024-client",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "IdentityAgent=none",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                &format!(
+                    "UserKnownHostsFile=\"{}\"",
+                    known_hosts.to_str().unwrap().replace('\\', "/")
+                ),
+                "-o",
+                "GlobalKnownHostsFile=none",
+                "-o",
+                "ConnectTimeout=5",
+                &endpoint.host_address,
+                command,
+            ])
     };
     let read_workspace = || {
         let read = ssh("cat /workspace/canary")
@@ -1871,6 +1904,11 @@ fn verify_client_attachment(
     read_workspace();
     remote_status();
     verify_tunnel_status(&tunnel);
+    drop(tunnel);
+    for name in ["key", "key.pub", "known_hosts", "config"] {
+        std::fs::remove_file(client.join(name)).unwrap();
+    }
+    std::fs::remove_dir(&client).unwrap();
 }
 
 fn verify_tunnel_status(tunnel: &spacesuit_provider_docker::RemoteTunnel) {
