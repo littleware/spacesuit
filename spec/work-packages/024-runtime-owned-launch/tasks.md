@@ -56,11 +56,14 @@ complete ownership transfer; specification validation remains an entry check.
   workspace start, workspace credential selection and projection delivery are
   extracted from the CLI into the provider. Private prepared registration and
   project register/list/unregister commands are wired, including existing Hub
-  enrollment with zero environments. Auth live/copy selection and the default-on
-  registration preference are implemented at the input layer. Launch refresh,
-  Controller lifecycle ownership and client routing remain unfinished. Changes
-  have been formatted and diff-reviewed; no compilation or product verification
-  has run.
+  enrollment with zero environments. Native launch now refreshes registration by
+  default using its existing captured inputs and image; disabling auto-update
+  preserves the saved definition. Shared workspace policy/source selection and
+  saved-input request construction are implemented. The existing SSH provider
+  now exposes Hub-only readiness without requiring a Desktop key. Controller
+  execution, full lifecycle ownership and client routing remain unfinished.
+  Changes have been formatted and diff-reviewed; no compilation or product
+  verification has run.
 
 ### T003 - Route all clients through Controller ownership
 

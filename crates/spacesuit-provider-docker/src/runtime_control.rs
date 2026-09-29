@@ -147,7 +147,7 @@ pub struct DockerEnvironmentReadinessRegistration {
     pub app_server_runtime_digest: Digest,
     pub ssh_endpoint: DockerDesktopSshEndpoint,
     pub ssh_host_public_key: String,
-    pub desktop_authorized_public_key: String,
+    pub desktop_authorized_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio_authorized_public_key: Option<String>,
 }
@@ -162,7 +162,7 @@ impl DockerEnvironmentReadinessRegistration {
         Self::for_clients(
             process,
             ssh,
-            desktop_authorized_public_key,
+            Some(desktop_authorized_public_key),
             Some(radio_authorized_public_key),
         )
     }
@@ -170,13 +170,16 @@ impl DockerEnvironmentReadinessRegistration {
     pub fn for_clients(
         process: &AppServerProcess,
         ssh: &DockerDesktopSshReady,
-        desktop_authorized_public_key: &[u8],
+        desktop_authorized_public_key: Option<&[u8]>,
         radio_authorized_public_key: Option<&[u8]>,
     ) -> Result<Self, HostControlError> {
-        let desktop_authorized_public_key =
-            normalize_ed25519_public_key(desktop_authorized_public_key).ok_or_else(|| {
-                HostControlError::invalid("desktop SSH public key is not an exact Ed25519 key")
-            })?;
+        let desktop_authorized_public_key = desktop_authorized_public_key
+            .map(|key| {
+                normalize_ed25519_public_key(key).ok_or_else(|| {
+                    HostControlError::invalid("desktop SSH public key is not an exact Ed25519 key")
+                })
+            })
+            .transpose()?;
         let radio_authorized_public_key = radio_authorized_public_key
             .map(|key| {
                 normalize_ed25519_public_key(key).ok_or_else(|| {
@@ -211,9 +214,12 @@ impl DockerEnvironmentReadinessRegistration {
         let exact_host_key = normalize_ed25519_public_key(self.ssh_host_public_key.as_bytes())
             .as_deref()
             == Some(self.ssh_host_public_key.as_str());
-        let exact_desktop_key =
-            normalize_ed25519_public_key(self.desktop_authorized_public_key.as_bytes()).as_deref()
-                == Some(self.desktop_authorized_public_key.as_str());
+        let exact_desktop_key = self
+            .desktop_authorized_public_key
+            .as_ref()
+            .is_none_or(|key| {
+                normalize_ed25519_public_key(key.as_bytes()).as_deref() == Some(key.as_str())
+            });
         let exact_radio_key = self.radio_authorized_public_key.as_ref().is_none_or(|key| {
             normalize_ed25519_public_key(key.as_bytes()).as_deref() == Some(key.as_str())
         });
@@ -223,9 +229,11 @@ impl DockerEnvironmentReadinessRegistration {
             || !exact_host_key
             || !exact_desktop_key
             || !exact_radio_key
-            || self.radio_authorized_public_key.as_ref()
-                == Some(&self.desktop_authorized_public_key)
-            || self.ssh_host_public_key == self.desktop_authorized_public_key
+            || (self.desktop_authorized_public_key.is_none()
+                && self.radio_authorized_public_key.is_none())
+            || (self.desktop_authorized_public_key.is_some()
+                && self.radio_authorized_public_key == self.desktop_authorized_public_key)
+            || self.desktop_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
             || self.radio_authorized_public_key.as_ref() == Some(&self.ssh_host_public_key)
         {
             return Err(HostControlError::invalid(
@@ -657,7 +665,10 @@ impl DockerLifecycle for DockerFoundationProvider {
             self,
             resources,
             process,
-            readiness.desktop_authorized_public_key.as_bytes(),
+            readiness
+                .desktop_authorized_public_key
+                .as_deref()
+                .map(str::as_bytes),
             readiness
                 .radio_authorized_public_key
                 .as_deref()
@@ -3772,7 +3783,7 @@ mod tests {
         let original_resources = fixture.fake.lock().unwrap().environments.clone();
         let original_processes = fixture.fake.lock().unwrap().app_servers.clone();
         let mut repaired = import.readiness.clone();
-        repaired.desktop_authorized_public_key = public_key(8);
+        repaired.desktop_authorized_public_key = Some(public_key(8));
         repaired.radio_authorized_public_key = Some(public_key(9));
         repaired.ssh_host_public_key = public_key(10);
         let result = fixture
@@ -4590,7 +4601,7 @@ mod tests {
                 runtime_user: resources.runtime_user.clone(),
             },
             ssh_host_public_key: public_key(key_seed),
-            desktop_authorized_public_key: public_key(key_seed.saturating_add(1)),
+            desktop_authorized_public_key: Some(public_key(key_seed.saturating_add(1))),
             radio_authorized_public_key: Some(public_key(key_seed.saturating_add(2))),
         }
     }
@@ -5015,7 +5026,7 @@ mod tests {
             remote_only
         );
         for key in [
-            original.desktop_authorized_public_key,
+            original.desktop_authorized_public_key.unwrap(),
             original.ssh_host_public_key,
             "invalid".to_owned(),
         ] {
@@ -6227,7 +6238,7 @@ mod tests {
         let persisted = fs::read_to_string(root.join("docker/docker-runtime-state.json")).unwrap();
         assert!(persisted.contains("\"appServerProcessGeneration\":7"));
         assert!(persisted.contains(&readiness.ssh_host_public_key));
-        assert!(persisted.contains(&readiness.desktop_authorized_public_key));
+        assert!(persisted.contains(readiness.desktop_authorized_public_key.as_deref().unwrap()));
         assert!(persisted.contains(readiness.radio_authorized_public_key.as_deref().unwrap()));
         assert!(!persisted.contains("\"pid\""));
         assert!(!persisted.contains("socketPath"));

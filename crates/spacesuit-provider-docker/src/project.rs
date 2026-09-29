@@ -14,7 +14,10 @@ use spacesuit_core::{
 };
 use zeroize::Zeroizing;
 
-use crate::{ContainerImage, DevContainerAttachIdentity, DockerTarget};
+use crate::{
+    ContainerImage, DevContainerAttachIdentity, DockerResourceSet, DockerTarget,
+    EnsureWorkspaceRequest,
+};
 
 /// One bounded private admin transfer, including base64 file data and metadata.
 pub use spacesuit_core::runtime_control::MAX_PREPARED_PROJECT_BYTES;
@@ -97,6 +100,85 @@ impl DockerPreparedProject {
             self.dev_container_attach.config_file().to_owned(),
         )?;
         Ok(())
+    }
+
+    /// Build the same request used by native strong-mode orchestration from the
+    /// saved configuration and selected inputs. No host paths are reread here.
+    pub fn workspace_request(
+        &self,
+        target: &DockerTarget,
+        instance: &spacesuit_core::environment::EnvironmentInstanceId,
+        source_ref: Option<&spacesuit_core::workspace::WorkspaceRef>,
+        prior: Option<&DockerResourceSet>,
+        rebuild: bool,
+    ) -> Result<EnsureWorkspaceRequest, HostControlError> {
+        use crate::lifecycle::{
+            configure_workspace_request, configured_private_engine_plan,
+            configured_runtime_security, creation_nonce,
+        };
+        let environment = spacesuit_core::environment::PreparedEnvironment::from_configuration(
+            &self.configuration,
+            instance,
+        )
+        .map_err(|error| HostControlError::invalid(error.to_string()))?;
+        let workspace = self
+            .workspace
+            .clone()
+            .with_source_ref(source_ref)
+            .map_err(|error| HostControlError::invalid(error.to_string()))?;
+        let owner = Id::new(self.configuration.project_id())?;
+        let environment_id = Id::new(environment.environment_id())?;
+        let nonce = creation_nonce(
+            &owner,
+            &environment_id,
+            workspace.workspace_id(),
+            target.fingerprint(),
+        )?;
+        let request = EnsureWorkspaceRequest::new(
+            owner.clone(),
+            environment_id.clone(),
+            nonce,
+            self.image.clone(),
+            environment.runtime_user(),
+            workspace,
+        )?
+        .with_dev_container_attach(self.dev_container_attach.clone())
+        .with_projections(
+            self.projections.mounts.clone(),
+            self.projections.environment.clone(),
+        )?;
+        let ingress = self
+            .configuration
+            .radio_enabled()
+            .then(spacesuit_core::network_control::PrivateControlIngress::radio_hub_ssh)
+            .transpose()
+            .map_err(|error| HostControlError::invalid(error.to_string()))?;
+        let mut request = configure_workspace_request(
+            request,
+            &self.configuration,
+            &environment,
+            target,
+            configured_runtime_security(&self.configuration, target)?,
+            configured_private_engine_plan(&self.configuration)?,
+            ingress,
+        )?;
+        if let Some(prior) = prior {
+            if prior.target_fingerprint != *target.fingerprint()
+                || prior.owner_id != owner
+                || prior.environment_id != environment_id
+                || prior.environment_instance_id != *instance
+            {
+                return Err(HostControlError::invalid(
+                    "prior workspace belongs to another environment",
+                ));
+            }
+            request = request.with_prior_resources(prior.clone());
+            if rebuild {
+                request = request
+                    .with_prior_replaceable_compute_ownership(prior.container_ownership.clone());
+            }
+        }
+        Ok(request)
     }
 
     pub fn capability(&self) -> Result<FreshTemplateCapability, HostControlError> {

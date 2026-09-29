@@ -1703,7 +1703,7 @@ fn register_lifecycle_profile(
         let readiness = DockerEnvironmentReadinessRegistration::for_clients(
             process,
             ssh,
-            desktop_authorized_public_key,
+            Some(desktop_authorized_public_key),
             credential.map(|credential| credential.public_key.as_slice()),
         )?;
         let import = if let Some(claim) = &fresh_claim {

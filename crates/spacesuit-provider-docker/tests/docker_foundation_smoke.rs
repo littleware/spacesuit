@@ -3824,7 +3824,7 @@ fn start_and_prove_hub_session(
         .start_environment_ssh(
             resources,
             &process,
-            &desktop_key,
+            Some(&desktop_key),
             Some((&identity.public_key, environment_generation)),
         )
         .unwrap();

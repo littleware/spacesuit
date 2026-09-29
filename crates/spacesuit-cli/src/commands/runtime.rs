@@ -59,12 +59,12 @@ use spacesuit_core::{
         DeleteClaim, RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome,
         RuntimeControllerReceipt,
     },
-    workspace::{GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, prepare_workspace},
+    workspace::{GitRemoteKind, PreparedWorkspace, prepare_workspace},
 };
 use spacesuit_provider_docker::lifecycle::{
-    accept_foundation_response, configure_engine_authority, configured_gpus,
-    configured_private_engine_plan, configured_runtime_security, invoke_foundation_response,
-    require_success,
+    accept_foundation_response, configure_workspace_request, configured_gpus,
+    configured_private_engine_plan, configured_runtime_security, creation_nonce,
+    invoke_foundation_response, require_success,
 };
 pub(crate) use spacesuit_provider_docker::lifecycle::{invoke_foundation, workspace_response};
 use spacesuit_provider_docker::{
@@ -2230,7 +2230,7 @@ impl ActiveDockerEnvironment {
             .start_environment_ssh(
                 &self.resources,
                 process,
-                desktop_authorized_public_key,
+                Some(desktop_authorized_public_key),
                 radio_session,
             )
             .map_err(provider_failure)
@@ -2650,15 +2650,16 @@ pub(crate) fn prepare_registered_project(
     Ok(project)
 }
 
-pub(crate) fn register_prepared_project(
-    project_root: &Path,
-    configuration: &ConfigurationDocument,
-    rebuild: bool,
-) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
+fn registration_runtime() -> Result<
+    (
+        spacesuit_provider_docker::DockerRadioSystem,
+        spacesuit_core::runtime_control::RuntimeControllerCapabilitySnapshot,
+    ),
+    CommandError,
+> {
     use spacesuit_core::runtime_control::{
         RuntimeControllerControlRequest, RuntimeControllerControlResponse,
     };
-    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
     let system = super::radio::radio_system()?;
     system.ensure_runtime_controller(None)?;
     let RuntimeControllerControlResponse::Healthy { capability } =
@@ -2666,6 +2667,47 @@ pub(crate) fn register_prepared_project(
     else {
         return Err(HostControlError::backend_failure(true).into());
     };
+    Ok((system, capability))
+}
+
+fn publish_registered_project(
+    system: &spacesuit_provider_docker::DockerRadioSystem,
+    project: spacesuit_provider_docker::DockerPreparedProject,
+) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    let request = DockerControllerAdminRequest::RegisterProject {
+        project: Box::new(project),
+    };
+    let DockerControllerAdminResponse::ProjectRegistered {
+        project: capability,
+    } = system.controller_admin(&request)?
+    else {
+        return Err(HostControlError::backend_rejected(
+            "project registration was rejected".to_owned(),
+        )
+        .into());
+    };
+    let DockerControllerAdminRequest::RegisterProject { project } = request else {
+        unreachable!()
+    };
+    if let Err(error) = super::radio::ensure_project_for_launch(
+        &project.configuration,
+        project.configuration.project_id(),
+    ) {
+        eprintln!(
+            "Project definition saved, but Hub enrollment is incomplete. Correct the reported cause and register the project again."
+        );
+        return Err(error);
+    }
+    Ok(capability)
+}
+
+pub(crate) fn register_prepared_project(
+    project_root: &Path,
+    configuration: &ConfigurationDocument,
+    rebuild: bool,
+) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
+    let (system, capability) = registration_runtime()?;
     let project = prepare_registered_project(
         project_root,
         configuration.clone(),
@@ -2673,24 +2715,7 @@ pub(crate) fn register_prepared_project(
         capability.installation_quota,
         rebuild,
     )?;
-    let response = system.controller_admin(&DockerControllerAdminRequest::RegisterProject {
-        project: Box::new(project),
-    })?;
-    let DockerControllerAdminResponse::ProjectRegistered { project } = response else {
-        return Err(HostControlError::backend_rejected(
-            "project registration was rejected".to_owned(),
-        )
-        .into());
-    };
-    if let Err(error) =
-        super::radio::ensure_project_for_launch(configuration, configuration.project_id())
-    {
-        eprintln!(
-            "Project definition saved, but Hub enrollment is incomplete. Correct the reported cause and register the project again."
-        );
-        return Err(error);
-    }
-    Ok(project)
+    publish_registered_project(&system, project)
 }
 
 fn activate_for_project_with_configuration(
@@ -2717,6 +2742,8 @@ fn activate_for_project_with_configuration(
         discovery,
     } = prepare_runtime_projections(&mut provider, &target, &configuration, &local_project_root)?;
     let projection_sources_digest = projection_sources_digest(&configuration, &projections)?;
+    let registration_inputs = (configuration.project_registration_auto_update() && fresh.is_none())
+        .then(|| projections.clone());
     let PreparedProjectionSet {
         mounts: projection_mounts,
         environment: projection_environment,
@@ -2739,36 +2766,22 @@ fn activate_for_project_with_configuration(
         },
         None => None,
     };
-    let mut workspace = prepare_workspace(&configuration, &plan)?;
-    if let Some(reference) = fresh
-        .as_ref()
-        .and_then(|operation| operation.claim.source_ref.as_ref())
-    {
-        let PreparedWorkspace::Remote(intent) = &workspace else {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        };
-        workspace = PreparedWorkspace::Remote(
-            RemoteWorkspaceIntent::new(
-                intent.workspace_id(),
-                intent.repository().canonical_remote().clone(),
-                intent.repository().credential_handle().map(str::to_owned),
-                Some(reference.clone()),
-                intent.submodules(),
-                intent.lfs(),
-            )?
-            .with_clone_depth(intent.shallow(), intent.depth())?,
-        );
-    }
+    let registered_workspace = prepare_workspace(&configuration, &plan)?;
+    let workspace = registered_workspace.clone().with_source_ref(
+        fresh
+            .as_ref()
+            .and_then(|operation| operation.claim.source_ref.as_ref()),
+    )?;
     spacesuit_provider_docker::lifecycle::configure_workspace_credentials(
         &mut provider,
         &workspace,
         &projection_files,
         &mut forwarded_secrets,
     )?;
-    for credential_id in git_context_credential_ids {
+    for credential_id in &git_context_credential_ids {
         if let Some(position) = forwarded_secrets
             .iter()
-            .position(|secret| secret.projection_id().as_str() == credential_id)
+            .position(|secret| secret.projection_id().as_str() == credential_id.as_str())
         {
             let _ = forwarded_secrets.remove(position);
         }
@@ -2850,6 +2863,37 @@ fn activate_for_project_with_configuration(
         &discovery,
         rebuild,
     )?;
+    if let Some(mut projections) = registration_inputs {
+        // Reuse this launch's capture and image. Registration neither reads
+        // credentials again nor changes the currently running environment.
+        let (system, capability) = registration_runtime()?;
+        let workspace_credential = registered_workspace
+            .remote_intent()
+            .and_then(|intent| intent.repository().credential_handle());
+        projections.forwarded_secrets.retain(|secret| {
+            !git_context_credential_ids.contains(secret.projection_id().as_str())
+                || Some(secret.projection_id().as_str()) == workspace_credential
+        });
+        projections.authentication = None;
+        let project = spacesuit_provider_docker::DockerPreparedProject {
+            runtime_id: capability.runtime_id,
+            target_fingerprint: target.fingerprint().clone(),
+            configuration: configuration.clone(),
+            plan_fingerprint: plan.fingerprint().clone(),
+            image: image.clone(),
+            workspace: registered_workspace,
+            projections,
+            authentication: if live_authentication {
+                None
+            } else {
+                authentication.clone()
+            },
+            dev_container_attach: DevContainerAttachIdentity::for_project_root(project_root)?,
+            project_quota: capability.installation_quota,
+        };
+        project.validate(&project.runtime_id, &target)?;
+        publish_registered_project(&system, project)?;
+    }
     // A CLI upgrade does not recreate an unchanged retained container solely
     // to install the newly qualified default policy. Rebuilds opt into it.
     if !rebuild
@@ -3009,7 +3053,7 @@ fn activate_for_project_with_configuration(
     if live_authentication {
         authentication = None;
     }
-    let mut ensure = EnsureWorkspaceRequest::new(
+    let ensure = EnsureWorkspaceRequest::new(
         owner_id.clone(),
         environment_id.clone(),
         creation_nonce,
@@ -3017,22 +3061,17 @@ fn activate_for_project_with_configuration(
         environment.runtime_user(),
         workspace,
     )?
-    .with_environment_instance(environment.instance_id().clone())
-    .with_storage(configuration.storage())
     .with_dev_container_attach(DevContainerAttachIdentity::for_project_root(project_root)?)
     .with_projections(projection_mounts, projection_environment)?;
-    if let Some(resources) = environment.resources() {
-        ensure = ensure.with_runtime_resources(resources.clone())?;
-    }
-    if !strong_network_control {
-        ensure = ensure.with_unrestricted_network();
-    }
-    if !strong_network_control && let Some(route) = private_control_ingress.clone() {
-        ensure = ensure.with_private_control_ingress(route)?;
-    }
-    ensure = ensure.with_runtime_security(runtime_security)?;
-    ensure = ensure.with_gpus(configured_gpus(&configuration)?)?;
-    ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
+    let mut ensure = configure_workspace_request(
+        ensure,
+        &configuration,
+        &environment,
+        &target,
+        runtime_security,
+        private_engine_plan,
+        private_control_ingress.clone(),
+    )?;
     if let Some(prior) = prior_operation_record.as_ref().filter(|record| {
         record.target == target
             && record.resources.environment_instance_id == *environment.instance_id()
@@ -3651,21 +3690,6 @@ fn compose_default_image_reference(project_root: &Path) -> Result<String, HostCo
 
 fn compose_project_image_reference(project_id: &str) -> String {
     format!("spacesuit-project:{project_id}")
-}
-
-fn creation_nonce(
-    owner_id: &Id,
-    environment_id: &Id,
-    workspace_id: &str,
-    target_fingerprint: &Digest,
-) -> Result<Id, CommandError> {
-    let identity = Digest::of_json(&json!({
-        "owner": owner_id,
-        "environment": environment_id,
-        "workspace": workspace_id,
-        "target": target_fingerprint,
-    }))?;
-    Id::new(format!("creation-{}", &identity.as_str()[7..31])).map_err(Into::into)
 }
 
 pub(crate) fn store_docker_operation_record(

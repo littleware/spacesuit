@@ -3497,7 +3497,7 @@ done
         process: &AppServerProcess,
         authorized_public_key: &[u8],
     ) -> Result<DockerDesktopSshReady, ProviderFailure> {
-        self.start_environment_ssh(recorded, process, authorized_public_key, None)
+        self.start_environment_ssh(recorded, process, Some(authorized_public_key), None)
     }
 
     /// Start the one environment SSH service used by official clients and,
@@ -3508,13 +3508,13 @@ done
         &mut self,
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
-        desktop_authorized_public_key: &[u8],
+        desktop_authorized_public_key: Option<&[u8]>,
         radio_session: Option<(&[u8], u64)>,
     ) -> Result<DockerDesktopSshReady, ProviderFailure> {
         self.ensure_environment_ssh(
             recorded,
             process,
-            Some(desktop_authorized_public_key),
+            desktop_authorized_public_key,
             radio_session,
             None,
         )
@@ -3810,7 +3810,7 @@ done
         &mut self,
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
-        desktop_authorized_public_key: &[u8],
+        desktop_authorized_public_key: Option<&[u8]>,
         radio_authorized_public_key: Option<&[u8]>,
         environment_generation: u64,
         expected_host_public_key: &str,
@@ -3818,7 +3818,7 @@ done
         self.ensure_environment_ssh(
             recorded,
             process,
-            Some(desktop_authorized_public_key),
+            desktop_authorized_public_key,
             radio_authorized_public_key.map(|key| (key, environment_generation)),
             Some(expected_host_public_key),
         )

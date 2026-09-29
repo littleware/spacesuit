@@ -15,6 +15,7 @@ use spacesuit_core::{
         GpuVendorConfiguration, RuntimeHostNamespace, RuntimeSeccompConfiguration,
         RuntimeUserNamespaceConfiguration,
     },
+    environment::PreparedEnvironment,
     host_control::{
         HostControlError, HostControlErrorCode, Id, Journal, JournalEvent, TerminalDisposition,
     },
@@ -184,6 +185,51 @@ pub fn configured_private_engine_plan(
         }
         _ => Err(HostControlError::provider_contract_mismatch()),
     }
+}
+
+/// Complete the common workspace policy for both Controller-owned launches and
+/// the native strong-network path. Strong admission stays with its host owner.
+pub fn configure_workspace_request(
+    mut request: EnsureWorkspaceRequest,
+    configuration: &ConfigurationDocument,
+    environment: &PreparedEnvironment,
+    target: &DockerTarget,
+    runtime_security: DockerRuntimeSecurityIntent,
+    private_engine_plan: Option<DockerPrivateEnginePlan>,
+    private_control_ingress: Option<spacesuit_core::network_control::PrivateControlIngress>,
+) -> Result<EnsureWorkspaceRequest, HostControlError> {
+    request = request
+        .with_environment_instance(environment.instance_id().clone())
+        .with_storage(configuration.storage());
+    if let Some(resources) = environment.resources() {
+        request = request.with_runtime_resources(resources.clone())?;
+    }
+    if !configuration.network_control_enabled() {
+        request = request.with_unrestricted_network();
+        if let Some(route) = private_control_ingress {
+            request = request.with_private_control_ingress(route)?;
+        }
+    }
+    request = request.with_runtime_security(runtime_security)?;
+    request = request.with_gpus(configured_gpus(configuration)?)?;
+    configure_engine_authority(request, configuration, target, private_engine_plan)
+}
+
+/// Stable across repeated launch attempts for the same owned workspace.
+pub fn creation_nonce(
+    owner_id: &Id,
+    environment_id: &Id,
+    workspace_id: &str,
+    target_fingerprint: &Digest,
+) -> Result<Id, HostControlError> {
+    let identity = Digest::of_json(&serde_json::json!({
+        "owner": owner_id,
+        "environment": environment_id,
+        "workspace": workspace_id,
+        "target": target_fingerprint,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    Id::new(format!("creation-{}", &identity.as_str()[7..31]))
 }
 
 pub fn invoke_foundation(
