@@ -61,9 +61,9 @@ And returns redacted identities while the launcher exits
 ```gherkin
 Given the owner selects a runtime and enables remote lifecycle locally
 And host control deploys the Runtime Controller with the selected runtime authority and private Hub channel
-When a later local spacesuit launch succeeds
-Then host control registers only that exact launched environment for observe and retained stop and for restart only when it uses default-allow networking
-And disabling remote lifecycle removes that privileged resident authority without stopping running environments
+When a project is privately registered before any environment exists
+Then authorized Hub controls can launch it through the Controller and manage only its owned environments
+And disabling remote lifecycle removes Hub access without stopping environments or disabling Controller-owned local lifecycle
 And no provider credential enters the Controller
 ```
 
