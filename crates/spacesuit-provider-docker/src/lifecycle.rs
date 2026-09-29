@@ -401,6 +401,24 @@ fn ensure_started_workspace_with(
     )?)
 }
 
+pub(crate) fn launch_operation_id(
+    request: &spacesuit_core::runtime_control::CreateFreshRequest,
+) -> Result<Id, HostControlError> {
+    let digest = spacesuit_core::runtime_control::RuntimeControllerRemoteRequest::CreateFresh(
+        request.clone(),
+    )
+    .digest()?;
+    Id::new(format!("runtime-launch-{}", &digest.as_str()[7..39]))
+}
+
+pub(crate) fn effect_identity(operation: &Id, kind: &str) -> Result<(Id, Id), HostControlError> {
+    let identity = Digest::of_text(&format!("{operation}:{kind}"));
+    Ok((
+        Id::new(format!("effect-{}", &identity.as_str()[7..39]))?,
+        Id::new(format!("effect-key-{}", &identity.as_str()[7..39]))?,
+    ))
+}
+
 /// Invoke an effect under an already journaled Controller operation. Child
 /// identities are deterministic; there is no second operation journal.
 pub(crate) fn invoke_effect(
@@ -410,11 +428,11 @@ pub(crate) fn invoke_effect(
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
     use spacesuit_core::backend::Provider;
-    let identity = Digest::of_text(&format!("{}:{kind}", operation.operation_id));
+    let (operation_id, idempotency_key) = effect_identity(&operation.operation_id, kind)?;
     let response = provider
         .invoke(ProviderRequest {
-            operation_id: Id::new(format!("effect-{}", &identity.as_str()[7..39]))?,
-            idempotency_key: Id::new(format!("effect-key-{}", &identity.as_str()[7..39]))?,
+            operation_id,
+            idempotency_key,
             intent_digest: operation.intent_digest.clone(),
             payload,
         })

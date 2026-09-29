@@ -688,6 +688,13 @@ trait DockerLifecycle: Send {
         resources: &DockerResourceSet,
     ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure>;
 
+    fn remove_creation_resources(
+        &mut self,
+        project: &Id,
+        instance: &spacesuit_core::environment::EnvironmentInstanceId,
+        effects: &[(Id, Id)],
+    ) -> Result<(), ProviderFailure>;
+
     fn fresh_resources_absent(
         &mut self,
         _project: &Id,
@@ -981,6 +988,15 @@ impl DockerLifecycle for DockerFoundationProvider {
         resources: &DockerResourceSet,
     ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure> {
         DockerFoundationProvider::remaining_resources(self, resources)
+    }
+
+    fn remove_creation_resources(
+        &mut self,
+        project: &Id,
+        instance: &spacesuit_core::environment::EnvironmentInstanceId,
+        effects: &[(Id, Id)],
+    ) -> Result<(), ProviderFailure> {
+        DockerFoundationProvider::remove_creation_resources(self, project, instance, effects)
     }
 
     fn fresh_resources_absent(
@@ -1393,6 +1409,17 @@ impl DockerRuntimeBackend {
         self.store.save(&next)?;
         self.state = next;
         Ok(true)
+    }
+
+    fn remove_environment_inputs(&self, name: &str) -> Result<(), HostControlError> {
+        let inputs = self.store.root.join("environment-inputs");
+        let input = inputs.join(format!("{name}.json"));
+        reject_irregular_file(&input)?;
+        match fs::remove_file(&input) {
+            Ok(()) => sync_directory(&inputs),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(storage_failure(&error)),
+        }
     }
 
     fn realization(
@@ -1909,6 +1936,116 @@ impl RuntimeBackend for DockerRuntimeBackend {
             == crate::DockerNetworkAccess::Isolated)
     }
 
+    fn remove_creation(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        instance: &spacesuit_core::environment::EnvironmentInstanceId,
+        attempts: &[spacesuit_core::runtime_control::CreateFreshRequest],
+    ) -> Result<(), RuntimeBackendFailure> {
+        let project = request.project_id.as_ref().ok_or_else(definitive_failure)?;
+        if request.creation_idempotency_key.is_none()
+            || attempts.is_empty()
+            || spacesuit_core::environment::derive_environment_id(project.as_str(), instance)
+                .map_err(|_| definitive_failure())?
+                != request.environment_id.as_str()
+            || self.state.pending.is_some()
+        {
+            return Err(definitive_failure());
+        }
+        let effects = attempts
+            .iter()
+            .map(|attempt| {
+                if attempt.project_id != *project || attempt.runtime_id != request.runtime_id {
+                    return Err(definitive_failure());
+                }
+                crate::lifecycle::launch_operation_id(attempt)
+                    .and_then(|operation| {
+                        crate::lifecycle::effect_identity(&operation, "ensure-workspace")
+                    })
+                    .map_err(|_| definitive_failure())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let environment = self
+            .state
+            .environments
+            .get(&request.environment_id)
+            .cloned();
+        let realization = environment
+            .as_ref()
+            .map(|environment| {
+                let realization = self
+                    .state
+                    .realizations
+                    .get(&environment.realization_digest)
+                    .cloned()
+                    .ok_or_else(definitive_failure)?;
+                if environment.resources.network_access == crate::DockerNetworkAccess::Isolated
+                    || environment.resources.environment_instance_id != *instance
+                {
+                    return Err(definitive_failure());
+                }
+                self.validate_environment_unregistration(
+                    &request.runtime_id,
+                    project,
+                    &request.environment_id,
+                    &realization.profile_id,
+                    realization.profile_generation,
+                    environment.environment_generation,
+                )
+                .map_err(|_| definitive_failure())?;
+                Ok(realization)
+            })
+            .transpose()?;
+        if let Some(environment) = &environment
+            && environment.readiness.radio_authorized_public_key.is_some()
+        {
+            self.provider
+                .fence_hub_route(
+                    project,
+                    &request.environment_id,
+                    environment.environment_generation,
+                    &request.idempotency_key,
+                )
+                .map_err(|_| unavailable_failure())?;
+        }
+        self.provider
+            .remove_creation_resources(project, instance, &effects)
+            .map_err(|failure| RuntimeBackendFailure {
+                retryable: failure.retryable,
+                may_have_mutated: failure.may_have_mutated,
+            })?;
+        if let Some(environment) = &environment
+            && environment.readiness.radio_authorized_public_key.is_some()
+        {
+            self.provider
+                .remove_hub_route(
+                    project,
+                    &request.environment_id,
+                    environment.environment_generation,
+                )
+                .map_err(|_| uncertain_failure())?;
+        }
+        self.remove_environment_inputs(request.environment_id.as_str())
+            .map_err(|_| uncertain_failure())?;
+        for attempt in attempts {
+            let digest = Digest::of_text(attempt.idempotency_key.as_str());
+            self.remove_environment_inputs(&format!("pending-{}", &digest.as_str()[7..]))
+                .map_err(|_| uncertain_failure())?;
+        }
+        if let (Some(environment), Some(realization)) = (environment, realization) {
+            self.unregister_environment(
+                &request.runtime_id,
+                project,
+                &request.environment_id,
+                &realization.profile_id,
+                realization.profile_generation,
+                environment.environment_generation,
+            )
+            .map_err(|_| uncertain_failure())?;
+        }
+        Ok(())
+    }
+
     fn remove(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -2070,14 +2207,8 @@ impl RuntimeBackend for DockerRuntimeBackend {
                     )
                     .map_err(|_| uncertain_failure())?;
             }
-            let inputs = self.store.root.join("environment-inputs");
-            let input = inputs.join(format!("{}.json", recorded.environment_id));
-            reject_irregular_file(&input).map_err(|_| uncertain_failure())?;
-            match fs::remove_file(&input) {
-                Ok(()) => sync_directory(&inputs).map_err(|_| uncertain_failure())?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(uncertain_failure()),
-            }
+            self.remove_environment_inputs(recorded.environment_id.as_str())
+                .map_err(|_| uncertain_failure())?;
             self.unregister_environment(
                 &recorded.runtime_id,
                 &recorded.project_id,
@@ -3807,9 +3938,8 @@ impl DockerRuntimeControllerService {
             prior.map(|entry| &entry.resources),
             launch.rebuild,
         )?;
-        let digest = RuntimeControllerRemoteRequest::CreateFresh(request.clone()).digest()?;
         let operation = ProviderRequest {
-            operation_id: Id::new(format!("runtime-launch-{}", &digest.as_str()[7..39]))?,
+            operation_id: crate::lifecycle::launch_operation_id(request)?,
             idempotency_key: request.idempotency_key.clone(),
             intent_digest: crate::lifecycle::workspace_intent(
                 &project.configuration,

@@ -1592,7 +1592,11 @@ impl RuntimeController {
             };
         }
 
-        if self.state.fresh_pending.is_some()
+        if self
+            .state
+            .fresh_pending
+            .as_ref()
+            .is_some_and(|key| Some(key) != request.creation_idempotency_key.as_ref())
             || self
                 .state
                 .fresh_receipts
@@ -1645,11 +1649,31 @@ impl RuntimeController {
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Quota, true),
             );
         }
+        if let Some(key) = &request.creation_idempotency_key {
+            if self.state.fresh_pending.as_ref() != Some(key)
+                || removal.is_some()
+                || prepared_input_digest.is_some()
+                || self.state.creation_for_deletion(&request).is_err()
+            {
+                return validated_failure(
+                    &request,
+                    RuntimeControllerError::new(RuntimeControllerErrorCode::Conflict, false),
+                );
+            }
+            self.record_mutation(PendingMutation {
+                operation_id: operation_id(&request.digest()?)?,
+                request_digest,
+                request: request.clone(),
+                removal: None,
+                prepared_input_digest: None,
+                delete: None,
+            })?;
+            return self.execute_creation_delete(&request, backend);
+        }
         let (profile, recorded) = match self.admit_mutation(&request) {
             Ok(value) => value,
             Err(error) => return validated_failure(&request, error),
         };
-        self.store.ensure_append_capacity(3)?;
         // Public operation IDs must not expose a digest of credential bytes.
         let operation_id = operation_id(&request.digest()?)?;
         let native_delete = request.operation == RuntimeControllerOperation::DeleteEnvironment
@@ -1716,17 +1740,7 @@ impl RuntimeController {
             prepared_input_digest: prepared_input_digest.clone(),
             delete,
         };
-        let mut intended = self.state.clone();
-        intended.pending = Some(pending);
-        self.store.save(&intended)?;
-        self.state = intended;
-        #[cfg(test)]
-        self.trip_fault(RuntimeControllerFaultPoint::PendingSavedBeforeIntent)?;
-        self.store.append(JournalEvent::Intent {
-            operation_id,
-            idempotency_key: request.idempotency_key.clone(),
-            intent_digest: request_digest,
-        })?;
+        self.record_mutation(pending)?;
 
         if request.operation == RuntimeControllerOperation::DeleteEnvironment {
             if native_delete {
@@ -1805,6 +1819,88 @@ impl RuntimeController {
                 )
             }
         }
+    }
+
+    fn record_mutation(&mut self, pending: PendingMutation) -> Result<(), HostControlError> {
+        self.store.ensure_append_capacity(
+            if pending.request.creation_idempotency_key.is_some() {
+                5
+            } else {
+                3
+            },
+        )?;
+        let mut intended = self.state.clone();
+        if let Some(key) = &pending.request.creation_idempotency_key {
+            let stored = intended
+                .fresh_receipts
+                .get_mut(key)
+                .ok_or_else(HostControlError::destructive_refused)?;
+            let RuntimeControllerRemoteReceipt::Fresh(receipt) = &mut stored.receipt else {
+                return Err(HostControlError::destructive_refused());
+            };
+            receipt.outcome = FreshOutcome::Uncertain;
+            receipt.error_code = Some(RuntimeControllerErrorCode::Uncertain);
+            receipt.retryable = Some(true);
+            intended.fresh_pending = None;
+        }
+        intended.pending = Some(pending);
+        self.store.save(&intended)?;
+        self.state = intended;
+        #[cfg(test)]
+        self.trip_fault(RuntimeControllerFaultPoint::PendingSavedBeforeIntent)?;
+        self.store.reconcile_journal(&self.state)
+    }
+
+    fn execute_creation_delete<B: RuntimeBackend>(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        let creation = self.state.creation_for_deletion(request)?.clone();
+        let attempts = self
+            .state
+            .fresh_creations
+            .values()
+            .filter(|attempt| {
+                attempt.native_claim.is_none()
+                    && attempt.request.project_id == creation.request.project_id
+                    && attempt.environment_instance == creation.environment_instance
+            })
+            .map(|attempt| attempt.request.clone())
+            .collect::<Vec<_>>();
+        if let Err(failure) =
+            backend.remove_creation(request, &creation.environment_instance, &attempts)
+        {
+            // Keep the admitted cleanup and ownership until absence is proven.
+            return validated_failure(
+                request,
+                RuntimeControllerError::new(
+                    if failure.may_have_mutated {
+                        RuntimeControllerErrorCode::Uncertain
+                    } else {
+                        RuntimeControllerErrorCode::Runtime
+                    },
+                    failure.retryable,
+                ),
+            );
+        }
+        let mut receipt = RuntimeControllerReceipt::failed(
+            request,
+            RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
+        );
+        receipt.outcome = RuntimeControllerOutcome::Deleted;
+        receipt.error_code = None;
+        receipt.retryable = None;
+        receipt.running = Some(false);
+        receipt.retained_workspace = Some(false);
+        receipt.retained_codex_home = Some(false);
+        receipt.validate_for_request(request)?;
+        self.finalize(
+            receipt,
+            None,
+            ProviderDisposition::Succeeded,
+            TerminalDisposition::Succeeded,
+        )
     }
 
     fn observe<B: RuntimeBackend>(
@@ -2138,6 +2234,11 @@ impl RuntimeController {
         };
         if pending.delete.is_some() {
             return self.finish_saved_delete();
+        }
+        if pending.request.creation_idempotency_key.is_some() {
+            return self
+                .execute_creation_delete(&pending.request, backend)
+                .map(Some);
         }
         let project_id = pending.request.project_id.as_ref().ok_or_else(|| {
             HostControlError::invalid("pending runtime mutation has no project identity")

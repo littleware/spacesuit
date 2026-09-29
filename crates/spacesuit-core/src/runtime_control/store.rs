@@ -492,6 +492,11 @@ impl DurableControllerState {
                         "pending Delete identity or cleanup stage is inconsistent",
                     ));
                 }
+            } else if pending.request.creation_idempotency_key.is_some() {
+                self.creation_for_deletion(&pending.request)?;
+                if pending.removal.is_some() || pending.prepared_input_digest.is_some() {
+                    return Err(HostControlError::destructive_refused());
+                }
             } else if pending.request.operation
                 == super::RuntimeControllerOperation::DeleteEnvironment
                 && self
@@ -523,6 +528,31 @@ impl DurableControllerState {
             }
         }
         Ok(())
+    }
+
+    pub fn creation_for_deletion(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<&FreshCreation, HostControlError> {
+        let key = request
+            .creation_idempotency_key
+            .as_ref()
+            .ok_or_else(HostControlError::destructive_refused)?;
+        let creation = self
+            .fresh_creations
+            .get(key)
+            .ok_or_else(HostControlError::destructive_refused)?;
+        if creation.native_claim.is_some()
+            || creation.request.runtime_id != request.runtime_id
+            || Some(&creation.request.project_id) != request.project_id.as_ref()
+            || creation.environment_id()? != request.environment_id
+            || !matches!(self.fresh_receipts.get(key).map(|stored| &stored.receipt),
+                Some(RuntimeControllerRemoteReceipt::Fresh(receipt))
+                    if matches!(receipt.outcome, FreshOutcome::Pending | FreshOutcome::Uncertain))
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        Ok(creation)
     }
 
     pub fn has_capacity_for_receipt(&self, key: &Id) -> bool {

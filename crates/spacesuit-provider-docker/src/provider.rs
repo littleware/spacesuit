@@ -10513,6 +10513,174 @@ done
         Ok((refreshed, observations))
     }
 
+    /// Delete only resources from admitted default-allow launch effects. An
+    /// interrupted Ensure may not have returned a complete DockerResourceSet.
+    pub(crate) fn remove_creation_resources(
+        &mut self,
+        project: &Id,
+        instance: &EnvironmentInstanceId,
+        effects: &[(Id, Id)],
+    ) -> Result<(), ProviderFailure> {
+        let environment = Id::new(
+            spacesuit_core::environment::derive_environment_id(project.as_str(), instance)
+                .map_err(|_| provider_contract())?,
+        )
+        .map_err(|_| provider_contract())?;
+        let filter = format!("label={LABEL_ENVIRONMENT}={environment}");
+        let mut containers = Vec::new();
+        let mut volumes = Vec::new();
+        let mut networks = Vec::new();
+        // Select by environment, not owner: a crossed owner must refuse cleanup.
+        for kind in ["container", "volume", "network"] {
+            let mut args = strings([kind, "ls", "--quiet", "--filter", &filter]);
+            if kind == "container" {
+                args.push("--all".to_owned());
+            }
+            let output = self.successful_docker(args, false)?;
+            let names = std::str::from_utf8(&output.stdout).map_err(|_| provider_contract())?;
+            for name in names.split_whitespace() {
+                let (name, labels, container, network) = match kind {
+                    "container" => {
+                        let Some(observed) =
+                            self.observe_container(name).map_err(observation_failure)?
+                        else {
+                            continue;
+                        };
+                        (
+                            observed.name.trim_start_matches('/').to_owned(),
+                            observed.config.labels.clone(),
+                            Some(observed),
+                            None,
+                        )
+                    }
+                    "volume" => {
+                        let Some(observed) =
+                            self.observe_volume(name).map_err(observation_failure)?
+                        else {
+                            continue;
+                        };
+                        (observed.name, observed.labels, None, None)
+                    }
+                    _ => {
+                        let Some(observed) =
+                            self.observe_network(name).map_err(observation_failure)?
+                        else {
+                            continue;
+                        };
+                        (
+                            observed.name.clone(),
+                            observed.labels.clone(),
+                            None,
+                            Some(observed),
+                        )
+                    }
+                };
+                let (proof, workspace) = creation_resource_ownership(
+                    &self.target,
+                    project,
+                    instance,
+                    effects,
+                    kind,
+                    &name,
+                    &labels,
+                    container.as_ref().map(|container| container.id.as_str()),
+                )?;
+                if let Some(container) = container {
+                    containers.push((name, proof, container.id));
+                } else if let Some(network) = network {
+                    networks.push((network, proof, workspace));
+                } else {
+                    volumes.push((name, proof));
+                }
+            }
+        }
+        // Preflight attachments before stopping or deleting anything. Never
+        // detach foreign workloads or delete storage still used by one.
+        for (network, _, workspace) in &networks {
+            for (id, member) in &network.containers {
+                if containers.iter().any(|(_, _, owned)| owned == id) {
+                    continue;
+                }
+                if member.name != RADIO_HUB_CONTAINER {
+                    return Err(provider_contract());
+                }
+                let hub = self
+                    .observe_container(RADIO_HUB_CONTAINER)
+                    .map_err(observation_failure)?
+                    .ok_or_else(provider_contract)?;
+                let attachment =
+                    Self::radio_hub_attachment(network, project, &environment, workspace, &hub)?;
+                if id != &hub.id
+                    || !radio_hub_container_is_verified(&hub, false)
+                    || !Self::radio_hub_attachment_matches(network, &hub, &attachment)
+                {
+                    return Err(provider_contract());
+                }
+            }
+        }
+        for (name, _) in &volumes {
+            let output = self.successful_docker(
+                strings([
+                    "container",
+                    "ls",
+                    "--all",
+                    "--quiet",
+                    "--no-trunc",
+                    "--filter",
+                    &format!("volume={name}"),
+                ]),
+                false,
+            )?;
+            if std::str::from_utf8(&output.stdout)
+                .map_err(|_| provider_contract())?
+                .split_whitespace()
+                .any(|id| !containers.iter().any(|(_, _, owned)| owned == id))
+            {
+                return Err(provider_contract());
+            }
+        }
+        (|| {
+            for (name, proof, id) in &containers {
+                if let Some(observed) = self.observe_container(name).map_err(observation_failure)? {
+                    require_fresh_ownership(&self.target, name, &observed.config.labels, proof)?;
+                    if observed.id != *id {
+                        return Err(provider_contract());
+                    }
+                    if observed.state.running {
+                        self.successful_docker(
+                            strings(["container", "stop", "--time", "10", id]),
+                            true,
+                        )?;
+                    }
+                    self.remove_owned_container(name, proof)?;
+                }
+            }
+            for (network, proof, workspace) in &networks {
+                if let Some(current) = self
+                    .observe_network(&network.name)
+                    .map_err(observation_failure)?
+                {
+                    require_fresh_ownership(&self.target, &network.name, &current.labels, proof)?;
+                    self.disconnect_radio_hub_attachment_from_network(
+                        &network.name,
+                        project,
+                        &environment,
+                        workspace,
+                    )?;
+                    self.remove_owned_network(&network.name, proof)?;
+                }
+            }
+            for (name, proof) in &volumes {
+                self.remove_owned_volume(name, proof)?;
+            }
+            if !self.fresh_resources_absent(project, &environment)? {
+                return Err(uncertain());
+            }
+            Ok(())
+        })()
+        .map_err(cleanup_uncertain)
+    }
+
     pub(crate) fn fresh_resources_absent(
         &mut self,
         _project: &Id,
@@ -13567,6 +13735,102 @@ fn private_engine_container_contract_matches(
             .host_config
             .runtime_resources_match(plan.runtime_resources.as_ref())
         && private_engine_mounts_match(&observed.mounts, state_volume_name, socket_volume_name)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn creation_resource_ownership(
+    target: &DockerTarget,
+    project: &Id,
+    instance: &EnvironmentInstanceId,
+    effects: &[(Id, Id)],
+    kind: &str,
+    name: &str,
+    labels: &BTreeMap<String, String>,
+    container_id: Option<&str>,
+) -> Result<(OwnershipProof, Id), ProviderFailure> {
+    let label = |key| {
+        labels
+            .get(key)
+            .map(String::as_str)
+            .ok_or_else(provider_contract)
+    };
+    let environment = Id::new(
+        spacesuit_core::environment::derive_environment_id(project.as_str(), instance)
+            .map_err(|_| provider_contract())?,
+    )
+    .map_err(|_| provider_contract())?;
+    let workspace = Id::new(label(LABEL_WORKSPACE)?).map_err(|_| provider_contract())?;
+    let nonce = crate::lifecycle::creation_nonce(
+        project,
+        &environment,
+        workspace.as_str(),
+        target.fingerprint(),
+    )
+    .map_err(|_| provider_contract())?;
+    if label(LABEL_OWNER)? != project.as_str()
+        || label(LABEL_ENVIRONMENT)? != environment.as_str()
+        || label(LABEL_TARGET)? != target.fingerprint().as_str()
+        || label(LABEL_NONCE)? != nonce.as_str()
+        || labels.contains_key(LABEL_NETWORK_POLICY)
+        || !effects.iter().any(|(operation, key)| {
+            labels.get(LABEL_OPERATION).map(String::as_str) == Some(operation.as_str())
+                && labels.get(LABEL_IDEMPOTENCY).map(String::as_str) == Some(key.as_str())
+        })
+    {
+        return Err(provider_contract());
+    }
+    // Validate role and deterministic resource name before capturing all labels
+    // in the existing proof, then recheck that proof immediately before effects.
+    let role = label(LABEL_RESOURCE_KIND)?;
+    let prefix = match (kind, role) {
+        ("container", "primary-container") => {
+            let primary = container_id
+                .and_then(|id| id.get(..12))
+                .and_then(|id| name.strip_suffix(&format!("-previous-{id}")))
+                .unwrap_or(name);
+            if !environment_container_name_matches(project, instance, primary) {
+                return Err(provider_contract());
+            }
+            None
+        }
+        ("container", "workspace-initializer") => Some("initializer"),
+        ("container", "codex-session-initializer" | "workspace-resolver") => Some(role),
+        ("container", "private-engine-container") => Some("private-engine"),
+        (
+            "container",
+            "private-engine-state-owner-mode"
+            | "private-engine-state-owner"
+            | "private-engine-socket-owner-mode"
+            | "private-engine-socket-owner",
+        ) => {
+            if name
+                != format!(
+                    "{}-{role}",
+                    resource_name("private-engine", project, &environment, &workspace)
+                )
+            {
+                return Err(provider_contract());
+            }
+            None
+        }
+        ("volume", "workspace-volume") => Some("workspace"),
+        ("volume", "workspace-staging-volume") => Some("workspace-staging"),
+        ("volume", "codex-session-volume") => Some("codex-session"),
+        ("volume", "codex-session-staging-volume") => Some("codex-session-staging"),
+        ("volume", "private-engine-state-volume") => Some("private-engine-state"),
+        ("volume", "private-engine-socket-volume") => Some("private-engine-socket"),
+        ("network", "environment-network") => Some("network"),
+        _ => return Err(provider_contract()),
+    };
+    if prefix.is_some_and(|prefix| name != resource_name(prefix, project, &environment, &workspace))
+    {
+        return Err(provider_contract());
+    }
+    Id::new(name).map_err(|_| provider_contract())?;
+    Ok((
+        ownership_proof(&provider_id(target)?, name, labels),
+        workspace,
+    ))
 }
 
 fn ownership_proof(

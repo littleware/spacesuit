@@ -183,9 +183,15 @@ complete ownership transfer; specification validation remains an entry check.
   Generated sync must retain host input capture while moving publication to the
   Controller. The approved partial-delete request and receipt shapes now exist
   in Rust; current completed-environment callers retain their generation selection.
-  Partial-creation admission, resource cleanup and client selection still need
-  wiring through the existing journal. No compilation or product verification
-  has run.
+  Partial-creation Delete admission now transfers the unfinished launch into the
+  existing mutation journal; failed cleanup remains pending for ordinary replay.
+  Docker cleanup binds observed resources to admitted launch effects, exact
+  project/environment/target/nonce and resource roles, preflights foreign
+  attachments, and rechecks ownership before removal. Hub routes, selected input
+  files and provider registrations are removed before the core Delete settles.
+  This path is formatted and source-reviewed only. Client inventory/selection,
+  partial-removal preview and affected fixtures still need integration; no
+  compilation or product verification has run.
 
 ### T004 - Verify the finished architecture and prepare review
 

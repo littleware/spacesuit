@@ -1274,6 +1274,15 @@ pub trait RuntimeBackend {
         selection: Option<&crate::operations::DestructivePreview>,
     ) -> Result<Option<RuntimeEnvironmentRecord>, RuntimeBackendFailure>;
 
+    /// Remove resources belonging to admitted attempts at one unfinished environment.
+    /// The Controller supplies these requests from its journal, never from the caller.
+    fn remove_creation(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        instance: &crate::environment::EnvironmentInstanceId,
+        attempts: &[CreateFreshRequest],
+    ) -> Result<(), RuntimeBackendFailure>;
+
     fn stop_retained(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
