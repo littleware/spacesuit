@@ -268,6 +268,16 @@ fn admin_response(
                 failure: classify_error(&error),
             },
         },
+        DockerControllerAdminRequest::SyncGenerated {
+            request,
+            configuration_digest,
+            files,
+        } => match service.sync_generated(request, configuration_digest, files) {
+            Ok(response) => response,
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::Inventory => match service.inventory() {
             Ok(inventory) => inventory,
             Err(error) => DockerControllerAdminResponse::Failed {

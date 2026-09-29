@@ -273,8 +273,13 @@ impl EnvironmentSelection {
             Some(project) => Id::new(project)?,
             None => Id::new(ConfigurationDocument::from_path(&self.config)?.project_id())?,
         };
+        let transport = radio::controller_reconciliation_transport(system)?;
         let DockerControllerAdminResponse::Inventory { environments, .. } =
-            system.controller_admin(&DockerControllerAdminRequest::Inventory)?
+            radio::controller_admin_via(
+                system,
+                transport,
+                &DockerControllerAdminRequest::Inventory,
+            )?
         else {
             return Err(
                 HostControlError::backend_rejected("Controller inventory is unavailable").into(),
@@ -498,6 +503,26 @@ pub struct SyncCommand {
 
 impl SyncCommand {
     pub fn run(self) -> Result<(), CommandError> {
+        let system = radio::radio_system()?;
+        let selected = self.selection.runtime_environment(&system)?;
+        let catalog = OperationsStore::for_current_user()?;
+        let native_strong = catalog
+            .read_environment(
+                &selected.environment.project_id,
+                &selected.environment.environment_id,
+            )?
+            .filter(|state| state.image.is_some())
+            .map(|state| {
+                load_docker_operation_record(&catalog, &state).map(|record| {
+                    record.resources().network_access
+                        == spacesuit_provider_docker::DockerNetworkAccess::Isolated
+                })
+            })
+            .transpose()?
+            .unwrap_or(false);
+        if !native_strong {
+            return self.run_runtime(&system, selected);
+        }
         let (store, mut state) = selected_environment(&self.selection)?;
         let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
         state = current;
@@ -532,6 +557,88 @@ impl SyncCommand {
                 "projectId": state.project_id,
                 "environmentId": state.environment_id,
                 "receipts": receipts,
+            })),
+        }
+        Ok(())
+    }
+
+    fn run_runtime(
+        self,
+        system: &spacesuit_provider_docker::DockerRadioSystem,
+        selected: spacesuit_provider_docker::DockerEnvironmentSummary,
+    ) -> Result<(), CommandError> {
+        use spacesuit_core::runtime_control::{
+            RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
+            RuntimeControllerOutcome, RuntimeControllerRequest,
+        };
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
+        let configuration = ConfigurationDocument::from_path(&self.selection.config)?;
+        let environment = selected.environment;
+        if configuration.project_id() != environment.project_id.as_str() {
+            return Err(HostControlError::invalid(
+                "selected configuration belongs to another project",
+            )
+            .into());
+        }
+        let configuration_digest = configuration.configuration_digest().clone();
+        let manifest = compile_recorded_projection_manifest(
+            &configuration,
+            selected.plan_fingerprint,
+            &configuration_digest,
+        )?;
+        let files = prepare_generated_projection_files(manifest)?;
+        let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::SyncGenerated,
+            runtime_id: environment.runtime_id,
+            project_id: Some(environment.project_id.clone()),
+            environment_id: environment.environment_id.clone(),
+            profile_generation: Some(environment.profile_generation),
+            expected_environment_generation: Some(environment.environment_generation),
+            creation_idempotency_key: None,
+            idempotency_key: Id::new(format!("sync-generated-{}", &invocation.as_str()[7..39]))?,
+            retain_state: None,
+        };
+        let transport = radio::controller_reconciliation_transport(system)?;
+        let response = radio::controller_admin_via(
+            system,
+            transport,
+            &DockerControllerAdminRequest::SyncGenerated {
+                request: request.clone(),
+                configuration_digest,
+                files,
+            },
+        )?;
+        let DockerControllerAdminResponse::Synchronized {
+            receipt,
+            synchronized,
+        } = response
+        else {
+            return Err(HostControlError::backend_rejected(
+                "Controller generated-file sync failed",
+            )
+            .into());
+        };
+        receipt.validate_for_request(&request)?;
+        if receipt.outcome != RuntimeControllerOutcome::Observed {
+            return Err(HostControlError::backend_rejected(format!(
+                "generated-file sync did not complete ({:?})",
+                receipt.error_code
+            ))
+            .into());
+        }
+        let synchronized = synchronized.ok_or_else(HostControlError::provider_contract_mismatch)?;
+        match self.format {
+            OperationFormat::Human => {
+                println!("synchronized {synchronized} generated projection(s)")
+            }
+            OperationFormat::Json => print_json(&json!({
+                "schema": "spacesuit.sync/v1", "projectId": environment.project_id,
+                "environmentId": environment.environment_id, "synchronized": synchronized,
+                "receipt": receipt,
             })),
         }
         Ok(())

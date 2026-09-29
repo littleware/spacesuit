@@ -108,6 +108,13 @@ Implemented, unqualified:
   inventories before shared-service teardown. Native strong cleanup remains its
   existing host path. Local registration/launch holds the existing installation
   lock through admission, releasing it before waiting for launch completion.
+- Generated-file sync captures host substitutions locally, then validates and
+  publishes through the Controller's existing mutation journal. It reuses the
+  private maintenance-input handling with authentication refresh; pending input
+  survives interruption and completed input is discarded. Generated targets,
+  permissions and content integrity are checked against applied configuration;
+  other projections are retained. Hub requests cannot supply sync inputs.
+  Native strong publication retains its host-owned path. This is unqualified.
 - Status and selected Doctor/diagnostic reads now query the Controller's private
   inspection and inventory; an absent native catalog entry no longer implies an
   absent default-allow environment. The native strong path remains local. The
@@ -126,8 +133,7 @@ Remaining, in order:
    approval is pending for exposing the existing receipt there, so CLI-created
    unfinished environments are also selectable in Slack.
 2. Complete remaining maintenance and inventory callers: Codex explicit/automatic
-   update, generated sync publication, environment policy and export. Keep
-   generated input capture local.
+   update, environment policy and export.
 3. Correct Controller cleanup when the Hub is stopped: its direct Hub-admin call
    currently assumes running Hub compute, while native cleanup has a one-shot
    transport. This is a remaining caller transfer, not a new service.

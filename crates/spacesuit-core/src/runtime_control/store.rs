@@ -72,13 +72,21 @@ impl PendingMutation {
     ) -> Result<Digest, HostControlError> {
         let digest = request.digest()?;
         if let Some(inputs) = prepared_input_digest {
-            if request.operation != super::RuntimeControllerOperation::RefreshAuthentication
-                || removal.is_some()
+            if !matches!(
+                request.operation,
+                super::RuntimeControllerOperation::RefreshAuthentication
+                    | super::RuntimeControllerOperation::SyncGenerated
+            ) || removal.is_some()
             {
                 return Err(HostControlError::provider_contract_mismatch());
             }
             return Digest::of_json(&serde_json::json!({"request": digest, "inputs": inputs}))
                 .map_err(|_| HostControlError::provider_contract_mismatch());
+        }
+        if request.operation == super::RuntimeControllerOperation::SyncGenerated {
+            return Err(HostControlError::invalid(
+                "generated sync requires captured input",
+            ));
         }
         let Some(removal) = removal else {
             return Ok(digest);

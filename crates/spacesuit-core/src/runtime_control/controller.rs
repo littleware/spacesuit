@@ -1576,7 +1576,7 @@ impl RuntimeController {
         self.handle_request(request, Some(selection), None, backend)
     }
 
-    pub fn pending_authentication_input(&self) -> Option<&Id> {
+    pub fn pending_maintenance_input(&self) -> Option<&Id> {
         self.state
             .pending
             .as_ref()
@@ -1584,8 +1584,8 @@ impl RuntimeController {
             .map(|pending| &pending.request.idempotency_key)
     }
 
-    /// Bind privately captured authentication to the ordinary mutation journal.
-    pub fn refresh_authentication<B: RuntimeBackend>(
+    /// Bind privately captured maintenance input to the ordinary mutation journal.
+    pub fn maintain<B: RuntimeBackend>(
         &mut self,
         request: RuntimeControllerRequest,
         input_digest: Digest,
@@ -1825,11 +1825,12 @@ impl RuntimeController {
                     .expect("admission requires a recorded restart target"),
                 &request,
             ),
-            RuntimeControllerOperation::RefreshAuthentication => backend.refresh_authentication(
+            RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::SyncGenerated => backend.maintain(
                 &profile,
                 recorded
                     .as_ref()
-                    .expect("admission requires an authentication target"),
+                    .expect("admission requires a maintenance target"),
                 &request,
                 prepared_input_digest.as_ref(),
             ),
@@ -2098,6 +2099,7 @@ impl RuntimeController {
             | RuntimeControllerOperation::RestartEnvironment
             | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::SyncGenerated
             | RuntimeControllerOperation::DeleteEnvironment => {
                 let environment = recorded.as_ref().ok_or_else(|| {
                     RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false)
@@ -2123,8 +2125,11 @@ impl RuntimeController {
                         false,
                     ));
                 }
-                if request.operation == RuntimeControllerOperation::RefreshAuthentication
-                    && (!environment.running || !environment.restart_supported)
+                if matches!(
+                    request.operation,
+                    RuntimeControllerOperation::RefreshAuthentication
+                        | RuntimeControllerOperation::SyncGenerated
+                ) && (!environment.running || !environment.restart_supported)
                 {
                     return Err(RuntimeControllerError::new(
                         RuntimeControllerErrorCode::Forbidden,
@@ -2306,10 +2311,14 @@ impl RuntimeController {
                 )
                 .map(Some);
         }
-        if pending.request.operation == RuntimeControllerOperation::RefreshAuthentication {
-            let result = backend.refresh_authentication(
+        if matches!(
+            pending.request.operation,
+            RuntimeControllerOperation::RefreshAuthentication
+                | RuntimeControllerOperation::SyncGenerated
+        ) {
+            let result = backend.maintain(
                 &profile,
-                recorded.as_ref().expect("registered authentication target"),
+                recorded.as_ref().expect("registered maintenance target"),
                 &pending.request,
                 pending.prepared_input_digest.as_ref(),
             );
@@ -2591,6 +2600,7 @@ fn evaluate_mutation(
     match request.operation {
         RuntimeControllerOperation::StartEnvironment
         | RuntimeControllerOperation::RefreshAuthentication
+        | RuntimeControllerOperation::SyncGenerated
             if recorded.is_none_or(|recorded| {
                 environment_generation != recorded.environment_generation
                     || app_server_process_generation < recorded.app_server_process_generation
@@ -2631,6 +2641,7 @@ fn evaluate_mutation(
     }
     let outcome = match request.operation {
         RuntimeControllerOperation::RefreshAuthentication
+        | RuntimeControllerOperation::SyncGenerated
             if running && retained_workspace && retained_codex_home =>
         {
             RuntimeControllerOutcome::Observed

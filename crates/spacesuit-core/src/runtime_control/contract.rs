@@ -473,6 +473,11 @@ impl RuntimeControllerRemoteRequest {
     pub fn validate(&self) -> Result<(), HostControlError> {
         let version = match self {
             Self::Retained(request) => {
+                if request.operation == RuntimeControllerOperation::SyncGenerated {
+                    return Err(HostControlError::invalid(
+                        "generated sync requires private administration",
+                    ));
+                }
                 return request
                     .validate()
                     .map_err(|_| HostControlError::invalid("retained request is invalid"));
@@ -714,6 +719,8 @@ pub enum RuntimeControllerOperation {
     RestartEnvironment,
     RecreateEnvironment,
     RefreshAuthentication,
+    /// Captured generated files are accepted only through private administration.
+    SyncGenerated,
     DeleteEnvironment,
 }
 
@@ -771,7 +778,8 @@ impl RuntimeControllerRequest {
             RuntimeControllerOperation::StartEnvironment
             | RuntimeControllerOperation::RestartEnvironment
             | RuntimeControllerOperation::RecreateEnvironment
-            | RuntimeControllerOperation::RefreshAuthentication => {
+            | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::SyncGenerated => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
@@ -1043,7 +1051,11 @@ impl RuntimeControllerReceipt {
             }
             RuntimeControllerOutcome::Observed => {
                 (!component_removal
-                    && request.operation != RuntimeControllerOperation::RefreshAuthentication)
+                    && !matches!(
+                        request.operation,
+                        RuntimeControllerOperation::RefreshAuthentication
+                            | RuntimeControllerOperation::SyncGenerated
+                    ))
                     || self.environment_generation == request.expected_environment_generation
             }
         };
@@ -1059,7 +1071,8 @@ impl RuntimeControllerReceipt {
                 RuntimeControllerOperation::ObserveEnvironment,
                 RuntimeControllerOutcome::Observed
             ) | (
-                RuntimeControllerOperation::RefreshAuthentication,
+                RuntimeControllerOperation::RefreshAuthentication
+                    | RuntimeControllerOperation::SyncGenerated,
                 RuntimeControllerOutcome::Observed
             ) | (
                 RuntimeControllerOperation::StartEnvironment,
@@ -1304,7 +1317,7 @@ pub trait RuntimeBackend {
         request: &RuntimeControllerRequest,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 
-    fn refresh_authentication(
+    fn maintain(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,

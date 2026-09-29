@@ -414,6 +414,7 @@ impl DockerRuntimeBackendState {
                 RuntimeControllerOperation::ObserveEnvironment
                 | RuntimeControllerOperation::StopEnvironment
                 | RuntimeControllerOperation::RefreshAuthentication
+                | RuntimeControllerOperation::SyncGenerated
                 | RuntimeControllerOperation::RecreateEnvironment
                 | RuntimeControllerOperation::DeleteEnvironment => false,
             };
@@ -638,6 +639,11 @@ trait DockerLifecycle: Send {
         resources: &DockerResourceSet,
         snapshot: &AuthenticationSnapshot,
     ) -> Result<bool, ProviderFailure>;
+    fn publish_generated(
+        &mut self,
+        resources: &DockerResourceSet,
+        files: Vec<spacesuit_core::projections::ProjectionFile>,
+    ) -> Result<(), ProviderFailure>;
     fn publish_authentication(
         &mut self,
         resources: &DockerResourceSet,
@@ -733,6 +739,13 @@ impl DockerLifecycle for DockerFoundationProvider {
         snapshot: &AuthenticationSnapshot,
     ) -> Result<bool, ProviderFailure> {
         self.codex_authentication_matches(resources, snapshot)
+    }
+    fn publish_generated(
+        &mut self,
+        resources: &DockerResourceSet,
+        files: Vec<spacesuit_core::projections::ProjectionFile>,
+    ) -> Result<(), ProviderFailure> {
+        self.publish_projection_files(resources, files).map(|_| ())
     }
     fn publish_authentication(
         &mut self,
@@ -1485,6 +1498,7 @@ impl DockerRuntimeBackend {
             RuntimeControllerOperation::ObserveEnvironment
             | RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::SyncGenerated
             | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::DeleteEnvironment => return Err(definitive_failure()),
         };
@@ -2311,7 +2325,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         self.start_or_restart(profile, recorded, request)
     }
-    fn refresh_authentication(
+    fn maintain(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
@@ -2348,18 +2362,97 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
-        let snapshot: Option<AuthenticationSnapshot> = if let Some(digest) = prepared_input_digest {
-            let input = crate::project::read(&authentication_input_path(
+        let input: DockerMaintenanceInput = if let Some(digest) = prepared_input_digest {
+            let input = crate::project::read(&maintenance_input_path(
                 &self.store.root,
                 &request.idempotency_key,
             ))
             .map_err(|_| definitive_failure())?;
-            if &authentication_input_digest(&input).map_err(|_| definitive_failure())? != digest {
+            if &maintenance_input_digest(&input).map_err(|_| definitive_failure())? != digest {
                 return Err(definitive_failure());
             }
             input
         } else {
-            applied.project.authentication.clone()
+            DockerMaintenanceInput::Authentication(applied.project.authentication.clone())
+        };
+        if let DockerMaintenanceInput::Generated {
+            configuration_digest,
+            files,
+        } = &input
+        {
+            if request.operation != RuntimeControllerOperation::SyncGenerated
+                || configuration_digest != applied.project.configuration.configuration_digest()
+                || applied.project.plan_fingerprint != realization.plan_fingerprint
+            {
+                return Err(definitive_failure());
+            }
+            let manifest = spacesuit_core::projections::compile_recorded_projection_manifest(
+                &applied.project.configuration,
+                applied.project.plan_fingerprint.clone(),
+                configuration_digest,
+            )
+            .map_err(|_| definitive_failure())?;
+            let expected = manifest
+                .descriptors()
+                .iter()
+                .filter(|descriptor| {
+                    descriptor.mechanism()
+                        == spacesuit_core::projections::ProjectionTargetMechanism::Generate
+                })
+                .map(|descriptor| descriptor.id())
+                .collect::<std::collections::BTreeSet<_>>();
+            let actual = files
+                .iter()
+                .map(|file| file.projection_id().as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            if expected != actual
+                || files.len() != actual.len()
+                || files.iter().any(|file| {
+                    !applied.project.projections.files.iter().any(|prior| {
+                        prior.projection_id() == file.projection_id()
+                            && prior.target_path() == file.target_path()
+                            && prior.permissions() == file.permissions()
+                    })
+                })
+            {
+                return Err(definitive_failure());
+            }
+            for prior in &mut applied.project.projections.files {
+                if let Some(file) = files
+                    .iter()
+                    .find(|file| file.projection_id() == prior.projection_id())
+                {
+                    *prior = file.clone();
+                }
+            }
+            validate_prepared_projections(
+                &applied.project.configuration,
+                &applied.project.projections,
+                &applied.project.plan_fingerprint,
+                applied.project.authentication.as_ref(),
+            )
+            .map_err(|_| definitive_failure())?;
+            let resources = self.inspect(request, environment.resources.clone())?;
+            if !resources.running || !realization.accepts_resources(&resources) {
+                return Err(definitive_failure());
+            }
+            self.provider
+                .publish_generated(&resources, files.clone())
+                .map_err(|failure| RuntimeBackendFailure {
+                    retryable: failure.retryable,
+                    may_have_mutated: true,
+                })?;
+            crate::project::write(&path, &applied).map_err(|_| uncertain_failure())?;
+            return Ok(observation(
+                &environment,
+                recorded.app_server_process_generation,
+            ));
+        }
+        if request.operation != RuntimeControllerOperation::RefreshAuthentication {
+            return Err(definitive_failure());
+        }
+        let DockerMaintenanceInput::Authentication(snapshot) = input else {
+            return Err(definitive_failure());
         };
         let intent = configured_authentication_intent(
             &applied.project.configuration,
@@ -2477,16 +2570,29 @@ impl RuntimeBackend for DockerRuntimeBackend {
     }
 }
 
-fn authentication_input_path(root: &Path, key: &Id) -> PathBuf {
-    let digest = Digest::of_text(key.as_str());
-    root.join(format!("authentication-{}.json", &digest.as_str()[7..39]))
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "input",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
+enum DockerMaintenanceInput {
+    Authentication(Option<AuthenticationSnapshot>),
+    Generated {
+        configuration_digest: Digest,
+        files: Vec<spacesuit_core::projections::ProjectionFile>,
+    },
 }
 
-fn authentication_input_digest(
-    snapshot: &Option<AuthenticationSnapshot>,
-) -> Result<Digest, HostControlError> {
+fn maintenance_input_path(root: &Path, key: &Id) -> PathBuf {
+    let digest = Digest::of_text(key.as_str());
+    root.join(format!("maintenance-{}.json", &digest.as_str()[7..39]))
+}
+
+fn maintenance_input_digest(input: &DockerMaintenanceInput) -> Result<Digest, HostControlError> {
     let bytes = zeroize::Zeroizing::new(
-        serde_json::to_vec(snapshot).map_err(|_| HostControlError::provider_contract_mismatch())?,
+        serde_json::to_vec(input).map_err(|_| HostControlError::provider_contract_mismatch())?,
     );
     Ok(Digest::of_bytes(&bytes))
 }
@@ -3088,7 +3194,7 @@ impl DockerRuntimeControllerService {
         };
         service.load_project_capabilities()?;
         service.discard_unadmitted_launch_inputs()?;
-        service.cleanup_authentication_inputs()?;
+        service.cleanup_maintenance_inputs()?;
         Ok(service)
     }
 
@@ -3820,10 +3926,10 @@ impl DockerRuntimeControllerService {
         request: RuntimeControllerRequest,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
-        let had_input = self.controller.pending_authentication_input().is_some();
+        let had_input = self.controller.pending_maintenance_input().is_some();
         let result = self.controller.handle(request, &mut self.backend);
         if had_input {
-            self.cleanup_authentication_inputs()?;
+            self.cleanup_maintenance_inputs()?;
         }
         result
     }
@@ -3833,37 +3939,71 @@ impl DockerRuntimeControllerService {
         request: RuntimeControllerRequest,
         authentication: Option<AuthenticationSnapshot>,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        if request.operation != RuntimeControllerOperation::RefreshAuthentication {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let receipt = self.maintain_with_input(
+            request,
+            DockerMaintenanceInput::Authentication(authentication),
+        )?;
+        Ok(DockerControllerAdminResponse::AuthenticationRefresh { receipt })
+    }
+
+    pub fn sync_generated(
+        &mut self,
+        request: RuntimeControllerRequest,
+        configuration_digest: Digest,
+        files: Vec<spacesuit_core::projections::ProjectionFile>,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        if request.operation != RuntimeControllerOperation::SyncGenerated {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let count = files.len();
+        let receipt = self.maintain_with_input(
+            request,
+            DockerMaintenanceInput::Generated {
+                configuration_digest,
+                files,
+            },
+        )?;
+        let synchronized = (receipt.outcome == RuntimeControllerOutcome::Observed).then_some(count);
+        Ok(DockerControllerAdminResponse::Synchronized {
+            receipt,
+            synchronized,
+        })
+    }
+
+    fn maintain_with_input(
+        &mut self,
+        request: RuntimeControllerRequest,
+        input: DockerMaintenanceInput,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
         request
             .validate()
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
-        if request.operation != RuntimeControllerOperation::RefreshAuthentication {
-            return Err(HostControlError::provider_contract_mismatch());
-        }
-        let digest = authentication_input_digest(&authentication)?;
-        let path = authentication_input_path(&self.backend.store.root, &request.idempotency_key);
+        let digest = maintenance_input_digest(&input)?;
+        let path = maintenance_input_path(&self.backend.store.root, &request.idempotency_key);
         if path.exists() {
             let current = crate::project::read(&path)?;
-            if authentication_input_digest(&current)? != digest {
+            if maintenance_input_digest(&current)? != digest {
                 return Err(HostControlError::invalid(
-                    "authentication request identity has different input",
+                    "maintenance request identity has different input",
                 ));
             }
         } else {
-            crate::project::write(&path, &authentication)?;
+            crate::project::write(&path, &input)?;
         }
-        let result = self
-            .controller
-            .refresh_authentication(request, digest, &mut self.backend);
-        self.cleanup_authentication_inputs()?;
-        result.map(|receipt| DockerControllerAdminResponse::AuthenticationRefresh { receipt })
+        let result = self.controller.maintain(request, digest, &mut self.backend);
+        self.cleanup_maintenance_inputs()?;
+        result
     }
 
-    fn cleanup_authentication_inputs(&self) -> Result<(), HostControlError> {
+    fn cleanup_maintenance_inputs(&self) -> Result<(), HostControlError> {
         let pending = self
             .controller
-            .pending_authentication_input()
-            .map(|key| authentication_input_path(&self.backend.store.root, key));
+            .pending_maintenance_input()
+            .map(|key| maintenance_input_path(&self.backend.store.root, key));
         let mut removed = false;
         for entry in
             fs::read_dir(&self.backend.store.root).map_err(|error| storage_failure(&error))?
@@ -3872,7 +4012,7 @@ impl DockerRuntimeControllerService {
             let name = entry.file_name();
             let Some(digest) = name
                 .to_str()
-                .and_then(|name| name.strip_prefix("authentication-"))
+                .and_then(|name| name.strip_prefix("maintenance-"))
                 .and_then(|name| name.strip_suffix(".json"))
             else {
                 continue;
@@ -3900,12 +4040,12 @@ impl DockerRuntimeControllerService {
         preview: spacesuit_core::operations::DestructivePreview,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
-        let had_input = self.controller.pending_authentication_input().is_some();
+        let had_input = self.controller.pending_maintenance_input().is_some();
         let result = self
             .controller
             .remove_components(request, preview, &mut self.backend);
         if had_input {
-            self.cleanup_authentication_inputs()?;
+            self.cleanup_maintenance_inputs()?;
         }
         let receipt = result?;
         let remaining_resources = if receipt.outcome == RuntimeControllerOutcome::Observed {
@@ -3941,10 +4081,10 @@ impl DockerRuntimeControllerService {
                 .recreate_remote(request.clone())
                 .map(RuntimeControllerRemoteReceipt::Retained);
         }
-        let had_input = self.controller.pending_authentication_input().is_some();
+        let had_input = self.controller.pending_maintenance_input().is_some();
         let result = self.controller.handle_remote(request, &mut self.backend);
         if had_input {
-            self.cleanup_authentication_inputs()?;
+            self.cleanup_maintenance_inputs()?;
         }
         result
     }
@@ -4334,10 +4474,10 @@ impl DockerRuntimeControllerService {
             ))?,
             ..observed_request
         };
-        let had_input = self.controller.pending_authentication_input().is_some();
+        let had_input = self.controller.pending_maintenance_input().is_some();
         let result = self.controller.handle(request, &mut self.backend).map(Some);
         if had_input {
-            self.cleanup_authentication_inputs()?;
+            self.cleanup_maintenance_inputs()?;
         }
         result
     }
@@ -4613,6 +4753,11 @@ pub struct DockerEnvironmentSummary {
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
     Inventory,
+    SyncGenerated {
+        request: RuntimeControllerRequest,
+        configuration_digest: Digest,
+        files: Vec<spacesuit_core::projections::ProjectionFile>,
+    },
     InspectEnvironment {
         project_id: Id,
         environment_id: Id,
@@ -4783,6 +4928,10 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    Synchronized {
+        receipt: RuntimeControllerReceipt,
+        synchronized: Option<usize>,
+    },
     EnvironmentInspection {
         state: Box<spacesuit_core::operations::EnvironmentStateRecord>,
     },
