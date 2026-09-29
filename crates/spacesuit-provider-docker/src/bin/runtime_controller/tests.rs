@@ -325,6 +325,7 @@ fn disconnect_and_deadline_remove_fresh_and_delete_availability_without_owner_pr
                     delete_supported: true,
                 });
             capability.validate().unwrap();
+            published.native_environments.insert(id("env-1"));
         }
         assert!(owner.service.capability_snapshot().unwrap().projects[0].available);
         let (client, mut stream) = UnixStream::pair().unwrap();
