@@ -39,10 +39,19 @@ requirement to create modules. Each move removes the replaced responsibility.
 | Workspace, service and cleanup effects | Selected ordinary functions from `spacesuit-provider-docker/src/lifecycle.rs` in #165 and existing provider methods | Move orchestration from CLI `runtime.rs` into the provider lifecycle used by Controller. Delete corresponding native default-allow orchestration. Keep host enforcement as the explicit strong-mode boundary. |
 | Operation ownership | Existing core journal, environment records and Docker ownership inspection | Extend one Controller operation owner. Docker retains resource facts only. Do not import `RuntimeLaunchRecord`, `DockerRuntimeLaunchCheckpoint`, their digest synchronization or `RuntimeExecutionJournal`. |
 | Controller dispatch | `spacesuit-provider-docker/src/runtime_control.rs`, `src/bin/spacesuit-runtime-controller.rs` and `src/bin/runtime_controller/server.rs` | Route the closed operations through existing dispatch, keeping status responsive. No recurring probes or generalized workflow executor. |
-| CLI operations and attachment | `spacesuit-cli/src/commands/{foundation/launch,extensions/operations/mod,extensions/operations/project,codex_update,remote,headless}.rs` | Prepare/request/display/attach. Remove default-allow local inventory selection and persistent launch coordination. Connection facts may be cached; lifecycle authority may not. |
+| CLI operations and attachment | `spacesuit-cli/src/commands/{foundation/launch,extensions/operations/mod,extensions/operations/project,extensions/policy/mod,codex_update,remote,headless}.rs` | Prepare/request/display/attach. Replace native catalog reads in status, selected diagnostics, environment policy and export as well as mutations. Connection facts may be cached; lifecycle authority may not. |
 | Hub enrollment and launch | Existing `ensure_project_for_launch` enrollment and Hub Fresh/session flow | Enroll during standalone registration, route default-allow creation/deletion directly to Controller, consume the same inventory. Keep selected auth private to its existing domain. |
 | Configuration and auth | Selected mode/default and mount handling from #165 in configuration, projections and Docker provider | Preserve RO/RW bindings and explicit copy mode. Omit legacy normalized-mode defaults and unrelated representation wrappers. |
 | Tests | Existing lifecycle/security suites and useful behavioral fixtures from #165 | Keep assertions of accepted behavior. Do not import publication/checkpoint/fault-permutation or historical-version suites. |
+
+Source review at `99f8cf6` found that `SyncCommand` prepares generated content
+using selected host environment values before publishing it. Keep that capture
+local and move publication/operation ownership, rather than reading the
+Controller process's environment. `selected_state` fabricates Absent when the
+native catalog lacks a record; status and selected diagnostics must instead
+read Controller facts. `run_remove_all` currently enumerates only the native
+catalog and must cover Controller-owned partial creations before shared-service
+teardown. These are remaining caller conversions, not new capabilities.
 
 ## Interface and storage discipline
 

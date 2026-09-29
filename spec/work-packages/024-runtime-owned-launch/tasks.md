@@ -178,8 +178,11 @@ complete ownership transfer; specification validation remains an entry check.
   defaults are removed; current recovery and ownership assertions are retained.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
-  and consumer/test-fixture conversion remain unfinished. No compilation or
-  product verification has run.
+  and consumer/test-fixture conversion remain unfinished. Source review also
+  confirmed native-catalog dependencies in status, selected diagnostics,
+  environment policy and export; remove-all still enumerates only native records.
+  Generated sync must retain host input capture while moving publication to the
+  Controller. No compilation or product verification has run.
 
 ### T004 - Verify the finished architecture and prepare review
 
