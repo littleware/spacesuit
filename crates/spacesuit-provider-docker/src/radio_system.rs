@@ -66,6 +66,7 @@ pub(crate) const RADIO_HUB_RESTART_POLICY: &str = "unless-stopped";
 const RUNTIME_CONTROLLER_CONTAINER: &str = "spacesuit-runtime-controller";
 const REMOTE_LIFECYCLE_PROFILE: &str = "remote-lifecycle";
 const RADIO_HUB_IMAGE_ENV: &str = "SPACESUIT_RADIO_HUB_IMAGE";
+const DEFAULT_RADIO_HUB_IMAGE: &str = "ghcr.io/littleware/spacesuit-radio-hub:latest";
 const RUNTIME_CONTROLLER_IMAGE_ENV: &str = "SPACESUIT_RUNTIME_CONTROLLER_IMAGE";
 const RUNTIME_CONTROLLER_PRODUCT_ENV: &str = "SPACESUIT_DOCKER_PRODUCT";
 const RUNTIME_CONTROLLER_CONTEXT_ENV: &str = "SPACESUIT_DOCKER_CONTEXT";
@@ -123,17 +124,6 @@ const RUNTIME_CONTROLLER_REQUEST_ARGUMENTS: [&str; 6] = [
     RUNTIME_CONTROLLER_CONTAINER,
     "/usr/local/bin/spacesuit-runtime-controller",
     "request",
-];
-const HUB_ONE_SHOT_ARGUMENTS: [&str; 9] = [
-    "run",
-    "--rm",
-    "--no-deps",
-    "--no-TTY",
-    "radio-hub",
-    "admin-once",
-    "--state-root",
-    RADIO_HUB_STATE_DIRECTORY,
-    "--secrets-root",
 ];
 const CONTROLLER_ONE_SHOT_ARGUMENTS: [&str; 7] = [
     "--profile",
@@ -474,45 +464,7 @@ impl DockerRadioSystem {
         &self,
         container: &str,
     ) -> Result<(DockerRadioHubStatus, Option<String>), HostControlError> {
-        let filter = format!("name=^/{container}$");
-        let listing = run(
-            self.docker_command([
-                "container",
-                "ls",
-                "--all",
-                "--no-trunc",
-                "--filter",
-                filter.as_str(),
-                "--format",
-                "{{.ID}}\t{{.Names}}",
-            ])?,
-            None,
-        )?;
-        let Some(listed_id) = parse_named_resource_listing(&listing, container)? else {
-            return Ok((DockerRadioHubStatus::Absent, None));
-        };
-        let outcome = run(
-            self.docker_command([
-                "container",
-                "inspect",
-                "--format",
-                "{{.Id}}\t{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}",
-                listed_id.as_str(),
-            ])?,
-            None,
-        )?;
-        require_success(&outcome)?;
-        let value = std::str::from_utf8(&outcome.stdout)
-            .map_err(|_| HostControlError::backend_failure(false))?
-            .trim();
-        let (id, status) = value
-            .split_once('\t')
-            .ok_or_else(|| HostControlError::backend_failure(false))?;
-        if id != listed_id || id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(HostControlError::backend_failure(false));
-        }
-        let status = parse_container_status(status)?;
-        Ok((status, Some(id.to_owned())))
+        container_observation(self.target.context(), container)
     }
 
     /// Invoke the Hub's local in-container admin client. The optional body is
@@ -532,11 +484,13 @@ impl DockerRadioSystem {
         arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
         body: Zeroizing<Vec<u8>>,
     ) -> Result<Vec<u8>, HostControlError> {
-        let mut command = self.compose_command(HUB_ONE_SHOT_ARGUMENTS)?;
-        command = command
-            .arg(RADIO_HUB_SECRETS_DIRECTORY)
-            .args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
-        natural_bounded_output(run(command, Some(body))?, MAX_OUTPUT_BYTES as usize)
+        let image = read_configured_image(&self.root.join(RADIO_HUB_IMAGE_FILE), "Radio Hub")?;
+        hub_admin_once_for_context(
+            self.target.context(),
+            image.as_deref().unwrap_or(DEFAULT_RADIO_HUB_IMAGE),
+            arguments,
+            body,
+        )
     }
 
     fn controller_one_shot_command(
@@ -593,6 +547,139 @@ impl DockerRadioSystem {
     {
         docker_command(self.target.context(), arguments)
     }
+}
+
+fn container_observation(
+    context: &str,
+    container: &str,
+) -> Result<(DockerRadioHubStatus, Option<String>), HostControlError> {
+    let filter = format!("name=^/{container}$");
+    let listing = run(
+        docker_command(
+            context,
+            [
+                "container",
+                "ls",
+                "--all",
+                "--no-trunc",
+                "--filter",
+                filter.as_str(),
+                "--format",
+                "{{.ID}}\t{{.Names}}",
+            ],
+        )?,
+        None,
+    )?;
+    let Some(listed_id) = parse_named_resource_listing(&listing, container)? else {
+        return Ok((DockerRadioHubStatus::Absent, None));
+    };
+    let outcome = run(
+        docker_command(
+            context,
+            [
+                "container",
+                "inspect",
+                "--format",
+                "{{.Id}}\t{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}",
+                listed_id.as_str(),
+            ],
+        )?,
+        None,
+    )?;
+    require_success(&outcome)?;
+    let value = std::str::from_utf8(&outcome.stdout)
+        .map_err(|_| HostControlError::backend_failure(false))?
+        .trim();
+    let (id, status) = value
+        .split_once('\t')
+        .ok_or_else(|| HostControlError::backend_failure(false))?;
+    if id != listed_id || id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(HostControlError::backend_failure(false));
+    }
+    let status = parse_container_status(status)?;
+    Ok((status, Some(id.to_owned())))
+}
+
+/// Reconcile retained Hub state without requiring its provider-facing process.
+/// A concurrent start is serialized by the Hub's existing exclusive state lease.
+pub(crate) fn hub_reconcile_for_context(
+    context: &str,
+    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    body: Zeroizing<Vec<u8>>,
+) -> Result<Vec<u8>, HostControlError> {
+    match container_observation(context, RADIO_HUB_CONTAINER)?.0 {
+        DockerRadioHubStatus::Healthy => hub_admin_for_context(context, arguments, body),
+        DockerRadioHubStatus::Absent | DockerRadioHubStatus::Stopped => {
+            let image = std::env::var(RADIO_HUB_IMAGE_ENV).map_err(|_| {
+                HostControlError::invalid("the configured Radio Hub image is unavailable")
+            })?;
+            hub_admin_once_for_context(context, &image, arguments, body)
+        }
+        DockerRadioHubStatus::Starting | DockerRadioHubStatus::Unhealthy => {
+            Err(HostControlError::backend_failure(true))
+        }
+    }
+}
+
+fn hub_admin_once_for_context(
+    context: &str,
+    image: &str,
+    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    body: Zeroizing<Vec<u8>>,
+) -> Result<Vec<u8>, HostControlError> {
+    validate_image_reference(Some(image), "Radio Hub")?;
+    // Inspect before mounting: a missing volume must not silently create empty
+    // Hub state and turn an unavailable route into an apparently absent one.
+    require_success(&run(
+        docker_command(
+            context,
+            [
+                "volume",
+                "inspect",
+                RADIO_HUB_STATE_VOLUME,
+                RADIO_HUB_SECRETS_VOLUME,
+                RUNTIME_CONTROLLER_CONTROL_VOLUME,
+            ],
+        )?,
+        None,
+    )?)?;
+    let command = hub_one_shot_command(context, image)?
+        .args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
+    natural_bounded_output(run(command, Some(body))?, MAX_OUTPUT_BYTES as usize)
+}
+
+fn hub_one_shot_command(context: &str, image: &str) -> Result<NativeCommand, HostControlError> {
+    Ok(docker_command(
+        context,
+        [
+            "container", "run", "--rm", "--interactive", "--network", "none",
+            "--read-only", "--user", RADIO_HUB_RUNTIME_USER, "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges:true", "--no-healthcheck",
+        ],
+    )?
+    .arg("--tmpfs")
+    .arg(format!("/run:{RADIO_HUB_TMPFS_OPTIONS}"))
+    .arg("--tmpfs")
+    .arg(format!("/tmp:{RADIO_HUB_TMPFS_OPTIONS}"))
+    .arg("--mount")
+    .arg(format!(
+        "type=volume,source={RADIO_HUB_STATE_VOLUME},target={RADIO_HUB_STATE_DIRECTORY},volume-nocopy"
+    ))
+    .arg("--mount")
+    .arg(format!(
+        "type=volume,source={RADIO_HUB_SECRETS_VOLUME},target={RADIO_HUB_SECRETS_DIRECTORY},volume-nocopy"
+    ))
+    .arg("--mount")
+    .arg(format!(
+        "type=volume,source={RUNTIME_CONTROLLER_CONTROL_VOLUME},target={RUNTIME_CONTROLLER_CONTROL_DIRECTORY},readonly,volume-nocopy"
+    ))
+    .arg("--")
+    .arg(image)
+    .arg("admin-once")
+    .arg("--state-root")
+    .arg(RADIO_HUB_STATE_DIRECTORY)
+    .arg("--secrets-root")
+    .arg(RADIO_HUB_SECRETS_DIRECTORY))
 }
 
 /// The same private Hub admin client from a native target or mounted engine.
@@ -1182,20 +1269,19 @@ mod tests {
 
     use super::{
         ALL_RUNTIME_REMOVE_ARGUMENTS, COMPOSE_BYTES, CONTROLLER_ONE_SHOT_ARGUMENTS,
-        DockerRadioHubEnsureOutcome, HUB_ONE_SHOT_ARGUMENTS, PROJECT_CONTROL_CHECKPOINT,
-        RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL,
-        RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_IMAGE_ENV, RADIO_HUB_IMAGE_FILE,
-        RADIO_HUB_REMOVE_ARGUMENTS, RADIO_HUB_ROLE, RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER,
-        RADIO_HUB_SECRETS_DIRECTORY, RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY,
-        RADIO_HUB_STATE_VOLUME, RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE,
-        RUNTIME_CONTROLLER_ADMIN_ARGUMENTS, RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
-        RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_DISABLE_ARGUMENTS,
-        RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_IMAGE_FILE,
-        RUNTIME_CONTROLLER_REMOVE_ARGUMENTS, RUNTIME_CONTROLLER_UP_ARGUMENTS,
-        bounded_controller_admin_body, configured_image_environment,
-        decode_controller_admin_response, hub_ensure_outcome, natural_bounded_output,
-        parse_container_status, parse_named_resource_listing, publish_compose_file,
-        publish_configured_image, publish_project_control_checkpoint,
+        DockerRadioHubEnsureOutcome, PROJECT_CONTROL_CHECKPOINT, RADIO_HUB_CONTAINER,
+        RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL, RADIO_HUB_HEALTHCHECK_SOCKET,
+        RADIO_HUB_IMAGE_ENV, RADIO_HUB_IMAGE_FILE, RADIO_HUB_REMOVE_ARGUMENTS, RADIO_HUB_ROLE,
+        RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER, RADIO_HUB_SECRETS_DIRECTORY,
+        RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY, RADIO_HUB_STATE_VOLUME,
+        RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE, RUNTIME_CONTROLLER_ADMIN_ARGUMENTS,
+        RUNTIME_CONTROLLER_CONTROL_DIRECTORY, RUNTIME_CONTROLLER_CONTROL_VOLUME,
+        RUNTIME_CONTROLLER_DISABLE_ARGUMENTS, RUNTIME_CONTROLLER_IMAGE_ENV,
+        RUNTIME_CONTROLLER_IMAGE_FILE, RUNTIME_CONTROLLER_REMOVE_ARGUMENTS,
+        RUNTIME_CONTROLLER_UP_ARGUMENTS, bounded_controller_admin_body,
+        configured_image_environment, decode_controller_admin_response, hub_ensure_outcome,
+        natural_bounded_output, parse_container_status, parse_named_resource_listing,
+        publish_compose_file, publish_configured_image, publish_project_control_checkpoint,
         read_project_control_checkpoint, sidecar_path, validate_image_reference,
     };
     use crate::DockerControllerAdminResponse;
@@ -1399,6 +1485,15 @@ mod tests {
             Some(RADIO_HUB_SYSTEM_NETWORK)
         );
         assert!(hub.get("environment").is_none());
+        let selected_hub_image = format!(
+            "${{{RADIO_HUB_IMAGE_ENV}:-{}}}",
+            super::DEFAULT_RADIO_HUB_IMAGE
+        );
+        assert_eq!(hub["image"], selected_hub_image);
+        assert_eq!(
+            stack["services"]["runtime-controller"]["environment"][RADIO_HUB_IMAGE_ENV],
+            selected_hub_image
+        );
     }
 
     #[test]
@@ -1487,11 +1582,7 @@ mod tests {
     }
 
     #[test]
-    fn one_shot_admin_uses_ephemeral_no_dependency_compose_runs() {
-        assert_eq!(
-            HUB_ONE_SHOT_ARGUMENTS[..5],
-            ["run", "--rm", "--no-deps", "--no-TTY", "radio-hub"]
-        );
+    fn controller_one_shot_admin_uses_an_ephemeral_no_dependency_compose_run() {
         assert_eq!(
             CONTROLLER_ONE_SHOT_ARGUMENTS,
             [

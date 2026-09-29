@@ -2604,7 +2604,7 @@ fn hub_admin(
     let body = zeroize::Zeroizing::new(
         serde_json::to_vec(body).map_err(|_| HostControlError::provider_contract_mismatch())?,
     );
-    let result = crate::radio_system::hub_admin_for_context("default", [action], body)?;
+    let result = crate::radio_system::hub_reconcile_for_context("default", [action], body)?;
     serde_json::from_slice(&result).map_err(|_| HostControlError::provider_contract_mismatch())
 }
 

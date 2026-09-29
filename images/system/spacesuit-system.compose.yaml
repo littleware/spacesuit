@@ -50,6 +50,7 @@ services:
       - no-new-privileges:true
     environment:
       DOCKER_HOST: unix:///var/run/docker.sock
+      SPACESUIT_RADIO_HUB_IMAGE: ${SPACESUIT_RADIO_HUB_IMAGE:-ghcr.io/littleware/spacesuit-radio-hub:latest}
     command:
       - serve
       - --runtime-id

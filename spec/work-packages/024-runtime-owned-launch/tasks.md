@@ -127,6 +127,15 @@ Implemented, unqualified:
   strong inspection uses the same report facts, with no new persistent state.
   Fresh report timestamps do not become environment-generation/fingerprint gates.
   Formatting and source review only; runtime policy evidence remains unqualified.
+- Controller route fencing/removal can administer retained Hub state when Hub
+  compute is stopped or absent. Native and Controller callers share the existing
+  one-shot admin operation, now invoked directly through Docker without requiring
+  Compose inside the Controller. The configured Hub image is supplied by system
+  setup; the helper retains the non-root user, dropped capabilities, read-only
+  root and selected volume permissions, with no network. Missing volumes fail
+  explicitly. The Hub's existing exclusive state lease protects concurrent starts.
+  No additional service, dependency or storage is introduced. Runtime behavior
+  remains unqualified.
 - Shared removal selection/execution replaces duplicated CLI handling. Historical
   state/profile tests and compatibility defaults are removed; current ownership
   and recovery assertions remain.
@@ -140,12 +149,9 @@ Remaining, in order:
    unfinished environments are also selectable in Slack.
 2. Complete remaining maintenance and inventory callers: Codex explicit/automatic
    update and export.
-3. Correct Controller cleanup when the Hub is stopped: its direct Hub-admin call
-   currently assumes running Hub compute, while native cleanup has a one-shot
-   transport. This is a remaining caller transfer, not a new service.
-4. Delete replaced native default-allow ownership/orchestration and convert the
+3. Delete replaced native default-allow ownership/orchestration and convert the
    affected current consumers and fixtures.
-5. Proceed to T004 only after the architecture above is complete.
+4. Proceed to T004 only after the architecture above is complete.
 
 ### T004 - Verify the finished architecture and prepare review
 
