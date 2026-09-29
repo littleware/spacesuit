@@ -221,24 +221,24 @@ impl ListCommand {
 }
 
 #[derive(Clone, Debug, Args)]
-struct EnvironmentSelection {
+pub(super) struct EnvironmentSelection {
     #[arg(
         long,
         default_value = ".devcontainer/spacesuit.yaml",
         value_parser = crate::commands::native_path::parse
     )]
-    config: PathBuf,
+    pub(super) config: PathBuf,
     #[arg(long)]
-    project: Option<String>,
+    pub(super) project: Option<String>,
     #[arg(long)]
-    environment: Option<String>,
+    pub(super) environment: Option<String>,
     /// Select the stable project-local session name instead of a derived environment ID.
     #[arg(long = "session", value_name = "NAME", conflicts_with = "environment")]
-    session: Option<EnvironmentInstanceId>,
+    pub(super) session: Option<EnvironmentInstanceId>,
 }
 
 impl EnvironmentSelection {
-    fn runtime_environment(
+    pub(super) fn runtime_environment(
         &self,
         system: &spacesuit_provider_docker::DockerRadioSystem,
     ) -> Result<spacesuit_provider_docker::DockerEnvironmentSummary, CommandError> {

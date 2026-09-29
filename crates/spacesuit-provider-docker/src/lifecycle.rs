@@ -413,6 +413,7 @@ pub(crate) fn effect_failure(
 /// Bind the existing component selection to exact recorded resources. Cleanup
 /// observes ownership again after stopping; activity alone is not part of consent.
 pub(crate) fn removal_preview(
+    operation: spacesuit_core::operations::DestructiveOperation,
     resources: &DockerResourceSet,
     plan: &Digest,
     components: Vec<DurabilityScope>,
@@ -436,15 +437,34 @@ pub(crate) fn removal_preview(
         resource.activity = ResourceActivity::Inactive;
     }
     DestructivePreview::new(
-        DestructiveOperation::Remove,
+        operation,
         OperationScope::Environment {
             project_id: resources.owner_id.clone(),
             environment_id: resources.environment_id.clone(),
         },
-        Some(plan.clone()),
+        (operation != DestructiveOperation::GarbageCollection).then(|| plan.clone()),
         components,
         &observations,
     )
+}
+
+pub fn docker_cleanup_scopes(
+    preview: &spacesuit_core::operations::DestructivePreview,
+) -> Result<std::collections::BTreeSet<crate::DockerCleanupScope>, HostControlError> {
+    preview
+        .selected_candidates()
+        .flat_map(|candidate| {
+            std::iter::once(candidate.durability.scope)
+                .chain(candidate.contained_scopes.iter().copied())
+        })
+        .map(|scope| match scope {
+            DurabilityScope::Compute => Ok(crate::DockerCleanupScope::Compute),
+            DurabilityScope::Workspace => Ok(crate::DockerCleanupScope::Workspace),
+            DurabilityScope::CodexSession => Ok(crate::DockerCleanupScope::CodexSession),
+            DurabilityScope::Engine => Ok(crate::DockerCleanupScope::Engine),
+            _ => Err(HostControlError::backend_unsupported()),
+        })
+        .collect()
 }
 
 /// Describe exact recorded resources for lifecycle previews and state reporting.

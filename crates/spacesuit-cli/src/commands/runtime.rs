@@ -63,7 +63,7 @@ use spacesuit_core::{
 use spacesuit_provider_docker::lifecycle::{
     accept_foundation_response, configure_workspace_request, configured_gpus,
     configured_private_engine_plan, configured_runtime_security, creation_nonce,
-    invoke_foundation_response, require_success, resource_observations,
+    docker_cleanup_scopes, invoke_foundation_response, require_success, resource_observations,
 };
 pub(crate) use spacesuit_provider_docker::lifecycle::{invoke_foundation, workspace_response};
 use spacesuit_provider_docker::{
@@ -4302,25 +4302,6 @@ pub(crate) fn finalize_absent_docker_cleanup(
     state.validate()?;
     store.write_environment(state)?;
     Ok(())
-}
-
-fn docker_cleanup_scopes(
-    preview: &DestructivePreview,
-) -> Result<BTreeSet<DockerCleanupScope>, HostControlError> {
-    preview
-        .selected_candidates()
-        .flat_map(|candidate| {
-            std::iter::once(candidate.durability.scope)
-                .chain(candidate.contained_scopes.iter().copied())
-        })
-        .map(|scope| match scope {
-            DurabilityScope::Compute => Ok(DockerCleanupScope::Compute),
-            DurabilityScope::Workspace => Ok(DockerCleanupScope::Workspace),
-            DurabilityScope::CodexSession => Ok(DockerCleanupScope::CodexSession),
-            DurabilityScope::Engine => Ok(DockerCleanupScope::Engine),
-            _ => Err(HostControlError::backend_unsupported()),
-        })
-        .collect()
 }
 
 fn remove_replaced_operation_record(

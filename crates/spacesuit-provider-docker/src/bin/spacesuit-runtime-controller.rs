@@ -247,10 +247,11 @@ fn admin_response(
             }
         }
         DockerControllerAdminRequest::PreviewRemoval {
+            operation,
             project_id,
             environment_id,
             components,
-        } => match service.removal_preview(&project_id, &environment_id, components) {
+        } => match service.removal_preview(operation, &project_id, &environment_id, components) {
             Ok(preview) => preview,
             Err(error) => DockerControllerAdminResponse::Failed {
                 failure: classify_error(&error),

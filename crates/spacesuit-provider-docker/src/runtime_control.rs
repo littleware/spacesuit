@@ -1893,26 +1893,27 @@ impl RuntimeBackend for DockerRuntimeBackend {
                 });
             let realization = self.realization(profile)?;
             let preview = crate::lifecycle::removal_preview(
+                selection.map_or(
+                    spacesuit_core::operations::DestructiveOperation::Remove,
+                    |preview| preview.operation,
+                ),
                 &environment.resources,
                 &realization.plan_fingerprint,
                 components.clone(),
             )
             .map_err(|_| definitive_failure())?;
-            if selection.is_some_and(|selected| selected != &preview) {
+            if selection.is_some_and(|selected| selected != &preview)
+                || preview.candidates.iter().any(|candidate| {
+                    preview
+                        .selected_scopes
+                        .contains(&candidate.durability.scope)
+                        && !candidate.selected
+                })
+            {
                 return Err(definitive_failure());
             }
-            let scopes = components
-                .into_iter()
-                .filter_map(|scope| match scope {
-                    DurabilityScope::Compute => Some(crate::DockerCleanupScope::Compute),
-                    DurabilityScope::Workspace => Some(crate::DockerCleanupScope::Workspace),
-                    DurabilityScope::CodexSession => Some(crate::DockerCleanupScope::CodexSession),
-                    DurabilityScope::Engine if environment.resources.private_engine.is_some() => {
-                        Some(crate::DockerCleanupScope::Engine)
-                    }
-                    _ => None,
-                })
-                .collect::<std::collections::BTreeSet<_>>();
+            let scopes = crate::lifecycle::docker_cleanup_scopes(&preview)
+                .map_err(|_| definitive_failure())?;
             if scopes.is_empty() {
                 return Ok(Some(recorded.clone()));
             }
@@ -3262,6 +3263,7 @@ impl DockerRuntimeControllerService {
     /// Activity is projected after the requested stop; deletion rechecks ownership.
     pub fn removal_preview(
         &self,
+        operation: spacesuit_core::operations::DestructiveOperation,
         project_id: &Id,
         environment_id: &Id,
         components: Vec<spacesuit_core::operations::DurabilityScope>,
@@ -3290,6 +3292,7 @@ impl DockerRuntimeControllerService {
             .get(&registered.realization_digest)
             .ok_or_else(HostControlError::provider_contract_mismatch)?;
         let preview = crate::lifecycle::removal_preview(
+            operation,
             &registered.resources,
             &realization.plan_fingerprint,
             components,
@@ -4109,6 +4112,7 @@ pub enum DockerControllerAdminRequest {
         authentication: Option<AuthenticationSnapshot>,
     },
     PreviewRemoval {
+        operation: spacesuit_core::operations::DestructiveOperation,
         project_id: Id,
         environment_id: Id,
         components: Vec<spacesuit_core::operations::DurabilityScope>,

@@ -151,8 +151,11 @@ complete ownership transfer; specification validation remains an entry check.
   retains only the strong-mode implementation. Both placements now capture only
   copy-mode input; native strong live refresh reuses the selected binding and
   restarts services without publication. Default-allow auth status also uses
-  Controller inventory. These paths remain unqualified. Remove-all and
-  incomplete-creation cleanup still need integration.
+  Controller inventory. Default-allow reset and garbage collection now use the
+  same Controller-owned component cleanup and confirmation preview as removal;
+  the duplicate CLI garbage-collection flow and cleanup scope mapping are removed.
+  These paths remain unqualified. Remove-all and incomplete-creation cleanup
+  still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

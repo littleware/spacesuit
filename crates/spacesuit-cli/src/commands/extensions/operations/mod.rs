@@ -370,22 +370,7 @@ impl RecoverCommand {
     }
 }
 
-#[derive(Clone, Debug, Args)]
-struct RequiredSelection {
-    #[arg(
-        long,
-        default_value = ".devcontainer/spacesuit.yaml",
-        value_parser = super::super::native_path::parse
-    )]
-    config: PathBuf,
-    #[arg(long)]
-    project: Option<String>,
-    #[arg(long)]
-    environment: Option<String>,
-    /// Select the stable project-local session name instead of a derived environment ID.
-    #[arg(long = "session", value_name = "NAME", conflicts_with = "environment")]
-    session: Option<EnvironmentInstanceId>,
-}
+use project::EnvironmentSelection as RequiredSelection;
 
 #[derive(Clone, Debug, Args)]
 pub struct ExportCommand {
@@ -521,6 +506,13 @@ fn run_destructive(
     arguments: DestructiveArguments,
     recreate_overrides: Option<ProjectOverrideArguments>,
 ) -> Result<(), CommandError> {
+    if operation != DestructiveOperation::Recreate {
+        let system = radio::radio_system()?;
+        let selected = arguments.target.runtime_environment(&system)?;
+        if selected.environment.restart_supported {
+            return run_runtime_cleanup(operation, arguments, &system, selected);
+        }
+    }
     let (store, mut state) = selected_state(
         &arguments.target.config,
         &arguments.target.project,
@@ -534,11 +526,15 @@ fn run_destructive(
             project_id: state.project_id.clone(),
             environment_id: state.environment_id.clone(),
         },
-        Some(state.plan_fingerprint.clone().ok_or_else(|| {
-            HostControlError::invalid(
-                "destructive environment operation requires the accepted plan",
-            )
-        })?),
+        if operation == DestructiveOperation::GarbageCollection {
+            None
+        } else {
+            Some(state.plan_fingerprint.clone().ok_or_else(|| {
+                HostControlError::invalid(
+                    "destructive environment operation requires the accepted plan",
+                )
+            })?)
+        },
         arguments.scopes.into_iter().map(Into::into).collect(),
         &preview_resources,
     )?;
@@ -627,6 +623,103 @@ fn run_destructive(
     } else {
         print_json!(receipt);
     }
+    Ok(())
+}
+
+fn run_runtime_cleanup(
+    operation: DestructiveOperation,
+    arguments: DestructiveArguments,
+    system: &spacesuit_provider_docker::DockerRadioSystem,
+    selected: spacesuit_provider_docker::DockerEnvironmentSummary,
+) -> Result<(), CommandError> {
+    use spacesuit_core::runtime_control::{
+        RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation, RuntimeControllerOutcome,
+        RuntimeControllerRequest,
+    };
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+
+    let DockerControllerAdminResponse::RemovalPreview {
+        environment,
+        preview,
+    } = system.controller_admin(&DockerControllerAdminRequest::PreviewRemoval {
+        operation,
+        project_id: selected.environment.project_id.clone(),
+        environment_id: selected.environment.environment_id.clone(),
+        components: arguments.scopes.into_iter().map(Into::into).collect(),
+    })?
+    else {
+        return Err(HostControlError::backend_rejected(
+            "Controller cleanup preview is unavailable",
+        )
+        .into());
+    };
+    if environment.environment != selected.environment || preview.operation != operation {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    if arguments.dry_run {
+        if arguments.authorization.is_some() {
+            return Err(HostControlError::invalid(
+                "a destructive dry run does not accept authorization",
+            )
+            .into());
+        }
+        print_json!(preview);
+        return Ok(());
+    }
+    let authorization = arguments.authorization.ok_or_else(|| {
+        HostControlError::invalid(
+            "destructive apply requires the authorization from the unchanged dry run",
+        )
+    })?;
+    if preview.destructive_authorization_id != Id::new(authorization)? {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    let selected = environment.environment;
+    let invocation = Digest::of_text(&format!(
+        "{}:{}",
+        std::process::id(),
+        jiff::Timestamp::now()
+    ));
+    let request = RuntimeControllerRequest {
+        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+        operation: RuntimeControllerOperation::DeleteEnvironment,
+        runtime_id: selected.runtime_id,
+        project_id: Some(selected.project_id),
+        environment_id: selected.environment_id,
+        profile_generation: Some(selected.profile_generation),
+        expected_environment_generation: Some(selected.environment_generation),
+        idempotency_key: Id::new(format!("cleanup-{}", &invocation.as_str()[7..39]))?,
+        retain_state: Some(false),
+    };
+    let DockerControllerAdminResponse::ComponentRemoval {
+        receipt,
+        remaining_resources,
+    } = system.controller_admin(&DockerControllerAdminRequest::RemoveComponents {
+        request: request.clone(),
+        preview: preview.clone(),
+    })?
+    else {
+        return Err(HostControlError::backend_rejected("Controller cleanup failed").into());
+    };
+    receipt.validate_for_component_removal(&request)?;
+    if receipt.outcome != RuntimeControllerOutcome::Observed {
+        return Err(HostControlError::backend_rejected(format!(
+            "Environment cleanup did not complete ({:?})",
+            receipt.error_code
+        ))
+        .into());
+    }
+    for resource in &remaining_resources {
+        resource.validate()?;
+        if resource.observed_ownership.as_ref() != Some(&resource.recorded_ownership)
+            || !preview.candidates.iter().any(|candidate| {
+                !candidate.selected && candidate.ownership == resource.recorded_ownership
+            })
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+    }
+    print_json!(receipt);
     Ok(())
 }
 
@@ -899,6 +992,7 @@ fn remove_runtime_environment(
         environment,
         preview: ownership,
     } = system.controller_admin(&DockerControllerAdminRequest::PreviewRemoval {
+        operation: DestructiveOperation::Remove,
         project_id: project_id.clone(),
         environment_id: environment_id.clone(),
         components: components
@@ -1665,44 +1759,16 @@ impl GarbageCollectionCommand {
                 authorization,
             } => (selection, Some(authorization)),
         };
-        let (store, mut state) = selected_state(
-            &selection.target.config,
-            &selection.target.project,
-            &selection.target.environment,
-            &selection.target.session,
-        )?;
-        let preview_resources = inactive_resources(&state);
-        let preview = DestructivePreview::new(
+        run_destructive(
             DestructiveOperation::GarbageCollection,
-            OperationScope::Environment {
-                project_id: state.project_id.clone(),
-                environment_id: state.environment_id.clone(),
+            DestructiveArguments {
+                target: selection.target,
+                scopes: selection.scopes,
+                dry_run: authorization.is_none(),
+                authorization,
             },
             None,
-            selection.scopes.into_iter().map(Into::into).collect(),
-            &preview_resources,
-        )?;
-        if let Some(authorization) = authorization {
-            if preview.destructive_authorization_id != Id::new(authorization)? {
-                return Err(HostControlError::destructive_refused().into());
-            }
-            let receipt = {
-                let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
-                state = current;
-                project::stop_environment(&store, &mut state)?;
-                require_stopped_destructive_state(&state)?;
-                runtime::apply_docker_cleanup(
-                    &store,
-                    &mut state,
-                    &preview,
-                    &preview.destructive_authorization_id,
-                )?
-            };
-            print_json!(receipt);
-            return Ok(());
-        }
-        print_json!(preview);
-        Ok(())
+        )
     }
 }
 

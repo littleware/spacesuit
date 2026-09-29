@@ -84,7 +84,12 @@ impl PendingMutation {
             return Ok(digest);
         };
         if request.operation != super::RuntimeControllerOperation::DeleteEnvironment
-            || removal.operation != crate::operations::DestructiveOperation::Remove
+            || !matches!(
+                removal.operation,
+                crate::operations::DestructiveOperation::Remove
+                    | crate::operations::DestructiveOperation::Reset
+                    | crate::operations::DestructiveOperation::GarbageCollection
+            )
             || !matches!(&removal.scope, crate::operations::OperationScope::Environment { project_id, environment_id }
                 if Some(project_id) == request.project_id.as_ref() && environment_id == &request.environment_id)
         {
