@@ -185,10 +185,13 @@ anchor generation `1`, same base and enforcement root above, no local amendments
 The exact command above uses this revision as `--head-ref`. All 14 schema bundles
 also passed Draft 2020-12 checks. No product code, tests or deployment changed.
 
-The requested reconciliation confirmation passed on 2026-09-29 at
-`167f288d600cf649885be823f984d2511f34fc60`: trusted full validation exit `0`,
-elapsed `362402 ms`, same base, anchor generation and enforcement root above.
-Use that revision as `--head-ref` in the recorded command. Semantic review needed
-no further contract amendments. The 14 interface schema bundles and public project
-schema passed Draft 2020-12/local-reference checks. Two unfinished Radio Rust files
-were preserved; no product build, runtime test, deployment or paid CI ran.
+The latest reconciliation passed on 2026-09-29 at
+`b7505f0236f9576bc4275dc0a6d0a9037b30e21f`: trusted full validation exit `0`,
+elapsed `385199 ms`, same base, anchor generation and enforcement root above.
+Use that revision as `--head-ref` in the recorded command. The two projection
+error-handling summaries now distinguish copy-source warnings from unavailable
+live-binding failures, matching the already approved interface; scope is unchanged.
+All 14 interface/public-project schema bundles passed Draft 2020-12 validation
+and 1,745 references resolved. No local contract amendments were present; six
+unfinished Rust files were preserved. No product build, runtime test, deployment
+or paid CI ran. This receipt records contract validity, not product completion.
