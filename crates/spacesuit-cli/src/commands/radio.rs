@@ -1285,6 +1285,7 @@ fn observe_controller_environment(
         environment_id: environment_id.clone(),
         profile_generation: None,
         expected_environment_generation: None,
+        creation_idempotency_key: None,
         idempotency_key: Id::new(format!(
             "local-stop-observe-{}",
             &identity.as_str().trim_start_matches("sha256:")[..24]

@@ -6419,6 +6419,7 @@ container: {engine: {host: deny}}
             environment_id: state.environment_id.clone(),
             profile_generation: Some(1),
             expected_environment_generation: Some(2),
+            creation_idempotency_key: None,
             idempotency_key: Id::new("native-delete").unwrap(),
             retain_state: Some(false),
         };

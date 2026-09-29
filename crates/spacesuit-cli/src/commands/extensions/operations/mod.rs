@@ -696,6 +696,7 @@ fn run_runtime_cleanup(
         environment_id: selected.environment_id,
         profile_generation: Some(selected.profile_generation),
         expected_environment_generation: Some(selected.environment_generation),
+        creation_idempotency_key: None,
         idempotency_key: Id::new(format!("cleanup-{}", &invocation.as_str()[7..39]))?,
         retain_state: Some(false),
     };
@@ -1079,6 +1080,7 @@ fn remove_runtime_environment(
         environment_id: environment_id.clone(),
         profile_generation: Some(selected.profile_generation),
         expected_environment_generation: Some(selected.environment_generation),
+        creation_idempotency_key: None,
         idempotency_key: Id::new(format!("remove-{}", &invocation.as_str()[7..39]))?,
         retain_state: Some(false),
     };

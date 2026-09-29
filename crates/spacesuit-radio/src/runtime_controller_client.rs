@@ -300,6 +300,7 @@ mod tests {
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: id("restart-1"),
             retain_state: None,
         }

@@ -986,6 +986,7 @@ mod tests {
             environment_id: operation.claim.environment_id,
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: Id::new("delete-1").unwrap(),
             retain_state: Some(false),
         };

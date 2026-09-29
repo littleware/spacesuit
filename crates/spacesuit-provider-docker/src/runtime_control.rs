@@ -4019,6 +4019,7 @@ impl DockerRuntimeControllerService {
             project_id: Some(profile.project_id),
             profile_generation: Some(profile.generation),
             expected_environment_generation: Some(capability.environment_generation),
+            creation_idempotency_key: None,
             idempotency_key: Id::new(format!(
                 "{SERVICE_RECOVERY_PREFIX}{}",
                 &digest.as_str()[7..39]
@@ -4595,6 +4596,7 @@ fn observation_request(
         environment_id: environment_id.clone(),
         profile_generation: None,
         expected_environment_generation: None,
+        creation_idempotency_key: None,
         idempotency_key: Id::new(format!(
             "observe-{}",
             &digest.as_str().trim_start_matches("sha256:")[..24]
@@ -6260,6 +6262,7 @@ mod tests {
             environment_id: fixture.claim.environment_id.clone(),
             profile_generation: Some(profile.generation),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: Id::new("delete-fresh").unwrap(),
             retain_state: Some(false),
         };
@@ -6448,6 +6451,7 @@ mod tests {
             environment_id: Id::new("env-project-1").unwrap(),
             profile_generation: Some(1),
             expected_environment_generation: expected_generation,
+            creation_idempotency_key: None,
             idempotency_key: Id::new(idempotency_key).unwrap(),
             retain_state: matches!(operation, RuntimeControllerOperation::StopEnvironment)
                 .then_some(true),

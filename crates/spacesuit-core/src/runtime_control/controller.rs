@@ -2809,6 +2809,7 @@ mod tests {
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: id(key),
             retain_state: None,
         }
@@ -3863,6 +3864,7 @@ mod tests {
             environment_id: id("unregistered-environment"),
             profile_generation: None,
             expected_environment_generation: None,
+            creation_idempotency_key: None,
             idempotency_key: id("observe-unregistered"),
             retain_state: None,
         };
@@ -4060,6 +4062,7 @@ mod tests {
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: id("stop-1"),
             retain_state: Some(true),
         };

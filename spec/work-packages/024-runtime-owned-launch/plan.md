@@ -204,5 +204,10 @@ unavailable receipt generations. Exact request identity, authorization and resou
 ownership remain required. No new command, service, store or migration is added.
 
 The earlier trusted full validation at `3ddcd4d` passed structurally but did not
-detect this semantic gap. T001 awaits full validation of the corrected contract;
-implementation and runtime qualification of partial cleanup remain unfinished.
+detect this semantic gap. The corrected contract passed trusted full validation
+at `a8c854b4e9a225d5bca6b5f83f616379241c1b91`: exit `0`, elapsed `418446 ms`,
+same base, anchor generation and enforcement root above, without local amendments.
+Use that revision as `--head-ref` in the recorded command. Seven synthetic
+Delete selection cases and two successful receipt shapes passed, as did focused
+schema/trace validation. T001 is complete; implementation and runtime qualification
+of partial cleanup remain unfinished. No product build or runtime tests ran.

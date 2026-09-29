@@ -518,6 +518,7 @@ impl HubLifecycleJob {
             environment_id: host_id(&self.environment_id)?,
             profile_generation: Some(self.profile_generation),
             expected_environment_generation: Some(self.expected_environment_generation),
+            creation_idempotency_key: None,
             idempotency_key: host_id(&self.derived_id("mutate")?)?,
             retain_state,
         };

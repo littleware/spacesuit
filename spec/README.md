@@ -60,7 +60,7 @@ lifecycle, thin native commands, and native strong enforcement in phase one.
 Its diagrams and six acceptance journeys define the focused target. The new
 package starts from main and imports no implementation progress from #165.
 The owner approved the bounded partial-creation Delete correction recorded in
-the package plan. T001 awaits validation of that amended contract. Existing
+the package plan. T001 passed trusted full validation of the amended contract. Existing
 implementation remains unqualified; structural validation alone does not
 establish runtime correctness.
 

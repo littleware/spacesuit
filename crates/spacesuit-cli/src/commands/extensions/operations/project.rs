@@ -305,6 +305,7 @@ impl StopCommand {
             environment_id: environment.environment_id.clone(),
             profile_generation: Some(environment.profile_generation),
             expected_environment_generation: Some(environment.environment_generation),
+            creation_idempotency_key: None,
             idempotency_key: Id::new(format!("stop-{}", &invocation.as_str()[7..39]))?,
             retain_state: Some(true),
         };
@@ -798,6 +799,7 @@ impl AuthRefreshCommand {
             environment_id: environment.environment_id.clone(),
             profile_generation: Some(environment.profile_generation),
             expected_environment_generation: Some(environment.environment_generation),
+            creation_idempotency_key: None,
             idempotency_key: Id::new(format!("auth-refresh-{}", &invocation.as_str()[7..39]))?,
             retain_state: None,
         };

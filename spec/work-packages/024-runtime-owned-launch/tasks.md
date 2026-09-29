@@ -32,10 +32,10 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - the canonical contract is internally consistent and validation
   passes. Owner approval is recorded; implementation success is not implied.
-- Status: owner approved the bounded partial-creation Delete correction on
-  2026-09-29. The request/schema and direct contract intent are amended; full
-  validation is pending. Existing implementation progress below is preserved
-  and remains unqualified.
+- Status: complete. Owner approved the bounded partial-creation Delete
+  correction on 2026-09-29. Trusted full validation of the amended contract
+  passed at `a8c854b`; receipt details are in plan.md. Implementation may continue;
+  existing progress below remains unqualified.
 
 ### T002 - Move shared lifecycle and register prepared projects
 
@@ -181,7 +181,11 @@ complete ownership transfer; specification validation remains an entry check.
   confirmed native-catalog dependencies in status, selected diagnostics,
   environment policy and export; remove-all still enumerates only native records.
   Generated sync must retain host input capture while moving publication to the
-  Controller. No compilation or product verification has run.
+  Controller. The approved partial-delete request and receipt shapes now exist
+  in Rust; current completed-environment callers retain their generation selection.
+  Partial-creation admission, resource cleanup and client selection still need
+  wiring through the existing journal. No compilation or product verification
+  has run.
 
 ### T004 - Verify the finished architecture and prepare review
 

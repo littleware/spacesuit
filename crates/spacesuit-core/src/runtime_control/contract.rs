@@ -174,6 +174,7 @@ impl DeleteClaim {
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.fence().validate()?;
         if self.request.operation != RuntimeControllerOperation::DeleteEnvironment
+            || self.request.creation_idempotency_key.is_some()
             || self.request.runtime_id != self.runtime_id
             || self.request.digest()? != self.request_digest
         {
@@ -733,6 +734,8 @@ pub struct RuntimeControllerRequest {
     pub profile_generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_environment_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_idempotency_key: Option<Id>,
     pub idempotency_key: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retain_state: Option<bool>,
@@ -743,6 +746,8 @@ impl RuntimeControllerRequest {
         if !current_version(&self.contract_version)
             || self.profile_generation == Some(0)
             || self.expected_environment_generation == Some(0)
+            || (self.creation_idempotency_key.is_some()
+                && self.operation != RuntimeControllerOperation::DeleteEnvironment)
         {
             return Err(RuntimeControllerError::new(
                 RuntimeControllerErrorCode::Forbidden,
@@ -773,11 +778,18 @@ impl RuntimeControllerRequest {
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::DeleteEnvironment => {
-                current_version(&self.contract_version)
-                    && self.project_id.is_some()
-                    && self.profile_generation.is_some()
-                    && self.expected_environment_generation.is_some()
+                self.project_id.is_some()
                     && self.retain_state == Some(false)
+                    && match &self.creation_idempotency_key {
+                        Some(_) => {
+                            self.profile_generation.is_none()
+                                && self.expected_environment_generation.is_none()
+                        }
+                        None => {
+                            self.profile_generation.is_some()
+                                && self.expected_environment_generation.is_some()
+                        }
+                    }
             }
         };
         if valid {
@@ -924,7 +936,7 @@ impl RuntimeControllerReceipt {
                 current_version(&self.contract_version)
                     && no_error
                     && self.project_id.is_some()
-                    && self.environment_generation.is_some()
+                    && (deleted || self.environment_generation.is_some())
                     && self.app_server_process_generation.is_none()
                     && self.ownership_fingerprint.is_none()
                     && self.running == deleted.then_some(false)
@@ -1309,6 +1321,7 @@ mod tests {
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: id("restart-1"),
             retain_state: None,
         }
