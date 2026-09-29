@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-09-29'
 level: contract
 verifies: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -102,8 +102,8 @@ automated_by: []
    stale turn, stale request, stale Radio fence, and stale signed correlation;
    do not reject client presence or reconnect. Make no connected-client
    enumeration, eviction, exclusion, or reconnection-prevention assertion.
-6. Run old-reader/new-writer and new-reader/old-writer fixtures for each
-   boundary and compare independent fingerprints and generated bindings.
+6. Round-trip current records through each reader/writer boundary and compare
+   independent fingerprints and generated bindings.
 7. Exercise every frozen `RadioV1Limits` boundary and reject a changed constant,
    over-count/size/aggregate set, 101st queued job, over-cap spool, expired
    ingress/staging/outbound item, or too-frequent progress post.
@@ -115,12 +115,12 @@ automated_by: []
   readers. Include generic non-Slack identities, both ingress transports,
   duplicate capabilities, camelCase controls, text model/effort/new-thread
   inputs, model catalogs, pre-command rejection and signed lifecycle intent.
-- Recover literal historical metadata, queued v3/v4 ingress, attachment intent,
-  partly delivered output, terminal deduplication and pending Settings with
-  original IDs/expiry/digests. Test corrupted digests, mixed old/new fields,
-  interrupted atomic replacements, old-reader/new-writer refusal and actual
-  controller dispatch/delivery after upgrade. Preserve uncertain operations
-  without replay and keep driver/session/Controller versions independent.
+- Reopen current metadata, queued ingress, attachment intent, partly delivered
+  output, terminal deduplication and pending Settings with original IDs/expiry/
+  digests. Test corrupted digests, interrupted atomic replacements and actual
+  dispatch/delivery after restart. Preserve uncertain operations without replay
+  and keep driver/session/Controller versions independent. Historical-format
+  conversion fixtures are outside the current contract.
 
 - Every reader accepts exactly the same canonical values and fails closed on
   ambiguous immutable route, provider attachment, session identity, authority,
@@ -157,8 +157,8 @@ automated_by: []
 ## Automatic launch contract continuation (2026-09-10)
 
 Exercise config owner identity, private ensure/get setup requests, pending setup
-and historical channel metadata. Restore literal pre-continuation Hub v1/v2
-metadata and preserve all routes/jobs/receipts. Test actual provider grant sets,
+and retained channel metadata. Restore current Hub metadata and preserve all
+routes/jobs/receipts. Test actual provider grant sets,
 create/discover/unarchive/invite responses (including bot-token unarchive
 rejection followed by deterministic replacement), repeated and interrupted setup,
 readiness after commit, and complete private-admin responsiveness during stalled

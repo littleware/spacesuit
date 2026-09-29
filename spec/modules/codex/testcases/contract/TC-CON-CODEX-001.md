@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-29'
 level: contract
 verifies: [FR-CODEX-001-PAIR, FR-CODEX-002-REMOTE, FR-CODEX-003-INTERACTIVE, FR-CODEX-004-HEADLESS, FR-CODEX-005-TRANSPORT, IFC-CODEX-SESSION-001, NFR-PLATFORM-OPS-002]
 spec_refs: [SPEC-CODEX-001-SESSION]
@@ -96,9 +96,10 @@ automated_by: []
    executable permissions and resources/notices remain present. Distinguish
    proven rejection from uncertain publication; a rejected automatic update
    reports deferral and retains the valid prior runtime. Reopen the journal
-   and reconcile only a matching full interrupted-update intent with fresh
-   unchanged/quiescent runtime proof plus a subsequent exact container-stop
-   receipt. Cover a crossed, uncertain, absent or earlier stop. Verify read-only
+   and reconcile the matching interrupted-update intent under the shared
+   exclusive package lock. Verify completed publication and safe retry from the
+   unchanged quiescent package; conflicting contents fail visibly. A competing
+   updater cannot publish outside that lock. Verify read-only
    inactive-package cleanup with all container capabilities dropped.
    Run Codex as the configured non-root user with capabilities dropped;
    root's inability to read its executable link must not allow an update.

@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-09-29'
 version: 5.0.0
 provided_by:
   module: radio
@@ -197,27 +197,16 @@ discarding route, capability, or authority semantics.
 
 ## Migration guidance
 
-Version 5 corrects the unreleased version 4 handoff: completing signed work
-provenance and owner requests changed its published contract, so those changes
-require a major version. The implemented v4 records are accepted only by
-private retained-state readers; their original digests and Settings admission
-stamps are checked before conversion. Current writers and live ingress use
-v5. Versions 3 and 4 never become an alternate live authority path.
-
-The existing Slack adapter maps its immutable installation/workspace/app/
-channel/thread/user IDs into the generic v5 fields, declares
-`providerKind=slack` and `ingressTransport=outbound-session`, and preserves
-existing durable job/delivery identities. Private storage decoding accepts
-only the exact historical records and validates their original digests before
-conversion. Live readers remain strictly v5. The WP-021 plan's v2 Radio and
-attachment metadata / 3.0.0 Hub metadata transition preserves job history,
-deduplication, outbox, watermarks, Settings authority and uncertain outcomes.
-Spool keys, record identities, expiry and encryption remain unchanged. No
-re-registration, permanent compatibility service or duplicated execution state
-machine is part of this upgrade. Older binaries reject newer state; after new
-work is admitted, retain it and repair forward instead of restoring a stale
-snapshot. Unsubmitted stale views may require refresh; conversion never renews
-expired or consumed authority.
+Provider writers, live readers and private stored-envelope readers use the
+current v5 contract. The Slack adapter maps its immutable installation/workspace/
+app/channel/thread/user IDs into the generic fields, declares `providerKind=slack`
+and `ingressTransport=outbound-session`, and preserves current durable job/delivery
+identities. Stored metadata uses each record's current format only; there is no
+historical converter, migration or rollback path. Unsupported versions fail
+explicitly without overwriting stored work. Current-format restart recovery,
+deduplication, outbox delivery, watermarks, expiry, Settings authority, uncertain
+outcomes and spool encryption remain required. This owner-approved WP-024 decision
+supersedes the historical conversion requirements in WP-021.
 
 ## Versioning policy
 

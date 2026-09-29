@@ -5,7 +5,7 @@ title: Runtime-owned project launch and lifecycle
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-28'
+updated: '2026-09-29'
 modules_touched: [host-control, configuration-policy, projections, workspace, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -83,6 +83,13 @@ contracts with conflicting ownership or authentication rules:
 - Strong networking retains its existing native enforcement in this phase.
   It remains explicitly host-dependent. Shared ordinary lifecycle code must
   not weaken that enforcement or make default-allow depend on a native worker.
+
+- Owner-approved completion amendments: expose the existing unfinished-launch
+  receipt to authorized Slack inventory; allow Controller outbound official
+  downloads without a listener; serialize managed updates with the installed
+  package lock; remove inherited Radio historical-format conversion.
+- Direct amendments: SPEC-CODEX-001-SESSION, TC-CON-CODEX-001,
+  IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE and TC-CON-RADIO-001.
 
 ## REMOVED
 

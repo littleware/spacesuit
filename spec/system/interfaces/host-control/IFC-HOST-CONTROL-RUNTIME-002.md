@@ -130,6 +130,13 @@ No native inventory/worker is required for default-allow deletion.
 Desktop registration cleanup retains its existing known limitation; this move
 does not claim a new Desktop API or UI automation.
 
+The capability snapshot includes optional `unfinishedLaunch`, the existing
+non-secret Fresh receipt for the current incomplete default-allow creation.
+It is omitted when no such creation exists. The Hub filters it by authorized
+project and displays it in the same environment selection as ready environments,
+including CLI-started creations. Removal uses its existing creation key; no ready
+profile or generation is invented. Ordinary launch remains the retry action.
+
 ### Native strong-mode boundary
 
 Strong/default-deny launch continues to require the existing native authority,

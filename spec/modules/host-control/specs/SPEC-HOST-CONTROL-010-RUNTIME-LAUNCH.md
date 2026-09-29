@@ -7,7 +7,7 @@ status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-28'
+updated: '2026-09-29'
 implements: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 depends_on: [ADR-025, IFC-HOST-CONTROL-RUNTIME-002, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 related_adrs: [ADR-025]
@@ -54,6 +54,12 @@ capture supplies new selected bytes only when needed; maintenance is not a
 special project-publication/creation cycle. Full removal uses the same exact
 resource ownership and selected retention rules as other clients. Registration
 outlives environment removal. Unregister is a separate explicit operation.
+The Controller has ordinary outbound networking to retrieve official Codex
+releases over verified HTTPS. It exposes no network listener or published port;
+private control sockets and existing engine authority remain unchanged. This is
+not a destination allowlist and does not change workload strong-network policy.
+All managed package writers share the exclusive updater lock and integrity rules
+in SPEC-CODEX-001-SESSION, using the existing journal for interrupted updates.
 
 ## Failure modes and determinism
 
@@ -63,7 +69,8 @@ outlives environment removal. Unregister is a separate explicit operation.
 - Failed launch: return the concrete failed step; allow ordinary launch after
   correction and ordinary removal of partial owned resources. Delete binds an
   unfinished creation by its existing creation key instead of unavailable
-  completed-environment generations. Use the existing mutation journal and exact
+  completed-environment generations. Include the existing incomplete receipt in
+  capability inventory so Slack can select CLI-started failures too. Use the existing mutation journal and exact
   ownership inspection, including after a lost deletion reply. Bound individual
   operations using existing facilities, without a lifetime retry lockout.
 - Missing inputs/image/auth: report the specific unavailable requirement at

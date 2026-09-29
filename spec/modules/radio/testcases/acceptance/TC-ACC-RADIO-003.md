@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-24'
+updated: '2026-09-29'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
@@ -229,8 +229,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    app-server connection, writer fence, pending requests and display eligibility
    remain intact, without reconnect, interruption or replay. Restart the Hub
    and verify the saved policy and notification-control revision are restored.
-   Read prior state without the private revision field and verify a zero
-   default; do not claim an older binary can read newly amended state.
+   Round-trip the current saved revision without resetting its authority.
    Exercise a valid unchanged selection, repeated successful-change delivery,
    policy A-to-B-to-A, detach/re-registration under the same IDs and a change to
    another project while a control is open. Verify checked global revision

@@ -152,7 +152,7 @@ Implemented, unqualified:
   no third-party package is added. The latest launch update outcome is retained
   in the existing environment record and returned in CLI launch output, including
   deferral reasons. Explicit update routing is still unfinished,
-  and Controller outbound networking still awaits the security decision. This
+  and Controller outbound networking is owner-approved but not yet implemented. This
   is source-reviewed only, not proof that runtime downloading works.
 - Local SSH/setup registration cleanup reads the existing client registration,
   retaining only its Docker target, immutable compute ID and name. It proves both
@@ -177,23 +177,14 @@ Implemented, unqualified:
 
 Remaining, in order:
 
-1. Finish Slack selection of unfinished environments using the approved creation
-   key. Its lifecycle caller still assumes a completed environment's generations.
-   The public capability snapshot currently omits unfinished launches; owner
-   approval is pending for exposing the existing receipt there, so CLI-created
-   unfinished environments are also selectable in Slack.
-2. Route explicit Codex update through Controller maintenance and resolve the
-   pending Controller outbound-networking decision for official downloads. The
-   inherited interrupted-update recovery rule requires a later owned-container
-   stop receipt; approval is pending to replace that proof with an exclusive
-   updater lock and exact requested-package inspection. Automatic-update launch
-   reporting is implemented, unqualified.
+1. Expose the existing unfinished-launch receipt in capability inventory and
+   finish authorized Slack selection/removal by creation key.
+2. Route explicit Codex update through Controller maintenance, enable its outbound
+   downloads, and replace the stop-receipt proof with exclusive updater locking
+   and exact package inspection. All three changes are owner-approved.
 3. Delete replaced native default-allow ownership/orchestration and convert the
-   affected current consumers and fixtures.
-   Source review also found inherited Radio historical-state codecs required by
-   IFC-RADIO-PROVIDER-001 and SPEC-RADIO-001-CORE. Their removal conflicts with those
-   clauses and exceeds launch-path deletion; owner direction on reconciling that
-   scope is pending. The codecs are untouched.
+   remaining current consumers/fixtures. Remove inherited Radio historical
+   codecs/tests under the owner's approved current-format-only contract.
 4. Proceed to T004 only after the architecture above is complete.
 
 ### T004 - Verify the finished architecture and prepare review

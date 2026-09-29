@@ -8,7 +8,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-28'
+updated: '2026-09-29'
 verifies: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -38,6 +38,8 @@ compute and a native strong-mode project. Use synthetic secret canaries only.
    again. Current quota counts existing resources and pending creation once.
 4. Stop and fully remove an exact selected environment, including partial
    creation before generation assignment, using its admitted creation key.
+   Its redacted receipt is visible in capability inventory for authorized Slack
+   selection, regardless of whether CLI or Slack initiated the launch.
    Reject a key for another or superseded creation and requests mixing key and
    generation selection. Repeating an admitted removal after interruption or a
    lost reply must finish the same cleanup. Release route I/O, without waiting

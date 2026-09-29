@@ -183,6 +183,18 @@
           "items": {
             "$ref": "#/$defs/projectCapability"
           }
+        },
+        "unfinishedLaunch": {
+          "$ref": "#/$defs/freshReceipt",
+          "properties": {
+            "outcome": {
+              "enum": [
+                "pending",
+                "failed",
+                "uncertain"
+              ]
+            }
+          }
         }
       }
     },

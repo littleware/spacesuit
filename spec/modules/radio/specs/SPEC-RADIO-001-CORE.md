@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-24'
+updated: '2026-09-29'
 implements:
 - FR-RADIO-001-BINDING
 - FR-RADIO-003-AUTHORITY
@@ -51,15 +51,14 @@ a human-visible projection.
 
 ## Public interfaces
 
-The 2026-09-10 WP-021 continuation implements provider v5 with strict live
-decoding and a storage-only historical codec. Radio snapshots write v2 and
-Hub snapshots write 3.0.0; old metadata/payload mixtures remain recoverable
-without changing existing spool identities or encryption. Original outbox
-digests are verified before in-memory conversion. Pending Settings retains
-its original revision/token/authority and is checked against current semantic
-authority before dispatch. Internal lifecycle interruption is admitted only
-by the exact Hub lifecycle path and cannot be supplied on the provider wire.
-The WP-021 plan defines the complete retained-state and rollback policy.
+Provider live and stored envelopes use strict current v5 decoding. Radio and
+attachment snapshots use v2 and Hub snapshots use 4.0.0. Historical conversion
+and rollback are excluded by the owner-approved WP-024 amendment. Current-format
+restart recovery preserves spool identities, encryption and original outbox
+digests. Pending Settings retains its original revision/token/authority and is
+checked against current semantic authority before dispatch. Internal lifecycle
+interruption is admitted only by the exact Hub lifecycle path and cannot be
+supplied on the provider wire. Unsupported records fail without rewriting work.
 
 - Consumes normalized provider events and delivery results through
   `IFC-RADIO-PROVIDER-001`.

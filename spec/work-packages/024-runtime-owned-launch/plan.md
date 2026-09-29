@@ -88,6 +88,18 @@ separating production code, tests and specification. The owner's approximately
 to remove required security or hide moved code. Stop before any surprising
 expansion, rather than explaining a large framework after writing it.
 
+## Approved completion decisions, 2026-09-29
+
+The owner approved all four recommended approaches: optional unfinished-launch
+receipt in existing capability inventory; ordinary Controller outbound networking
+without published ports/listeners; exclusive managed-updater locking and exact
+package inspection in place of a mandatory container-stop proof; removal of
+inherited Radio historical decoders and their dedicated fixtures. Existing
+current-format recovery, ownership, package verification, active-work protection
+and workload strong enforcement remain required. These amendments add no
+service, store or dependency and do not touch the owner's running container.
+The six acceptance journeys remain the qualification scope.
+
 ## Qualification and delivery
 
 Complete the architecture and obsolete-path removal, then run formatting,
