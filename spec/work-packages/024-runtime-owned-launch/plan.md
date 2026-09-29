@@ -5,7 +5,7 @@ title: Move lifecycle ownership into the existing Controller
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-28'
+updated: '2026-09-29'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
@@ -175,3 +175,12 @@ All 13 interface schema bundles and the public project schema passed Draft
 versions match their schema identifiers. No product build, runtime test,
 deployment change or paid CI run was performed. This receipt confirms contract
 consistency, not implementation correctness or task completion.
+
+On 2026-09-29, the final wording reconciliation assigns default-allow retained
+credential repair to the Controller and distinguishes live content changes from
+saved configuration/copied-input updates. Existing repair authority and the six
+acceptance journeys are unchanged. Trusted full validation passed at
+`338784a4dfa7e174867bb3763bed21eb241065c6`: exit `0`, elapsed `359431 ms`,
+anchor generation `1`, same base and enforcement root above, no local amendments.
+The exact command above uses this revision as `--head-ref`. All 14 schema bundles
+also passed Draft 2020-12 checks. No product code, tests or deployment changed.
