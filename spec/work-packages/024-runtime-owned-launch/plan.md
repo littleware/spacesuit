@@ -185,13 +185,13 @@ anchor generation `1`, same base and enforcement root above, no local amendments
 The exact command above uses this revision as `--head-ref`. All 14 schema bundles
 also passed Draft 2020-12 checks. No product code, tests or deployment changed.
 
-The latest reconciliation passed on 2026-09-29 at
-`b7505f0236f9576bc4275dc0a6d0a9037b30e21f`: trusted full validation exit `0`,
-elapsed `385199 ms`, same base, anchor generation and enforcement root above.
-Use that revision as `--head-ref` in the recorded command. The two projection
-error-handling summaries now distinguish copy-source warnings from unavailable
-live-binding failures, matching the already approved interface; scope is unchanged.
-All 14 interface/public-project schema bundles passed Draft 2020-12 validation
-and 1,745 references resolved. No local contract amendments were present; six
-unfinished Rust files were preserved. No product build, runtime test, deployment
-or paid CI ran. This receipt records contract validity, not product completion.
+The latest contract confirmation passed on 2026-09-29 at
+`6f23e9de2053c3fa81b50e2d2eedc59139905137`: trusted full validation exit `0`,
+elapsed `386389 ms`, same base, anchor generation and enforcement root above.
+Use that revision as `--head-ref` in the recorded command. Semantic review
+confirmed the reconciled ownership, live/copy auth, exclusions and six acceptance
+journeys; no further contract amendment was needed. All 14 interface/public-project
+schema bundles passed Draft 2020-12 validation and 1,745 local references resolved.
+No local contract amendments were present; four unfinished Rust files were
+preserved. No product build, runtime test, deployment or paid CI ran. This receipt
+records contract validity, not implementation correctness or package completion.
