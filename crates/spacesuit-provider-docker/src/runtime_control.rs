@@ -1822,14 +1822,13 @@ impl DockerRuntimeControllerService {
         {
             self.register_project(launch.project.clone())?;
         }
-        // The existing Controller owner admits one launch at a time. Persist
-        // its complete inputs before journal admission; never overwrite inputs
-        // for an admitted operation, including a changed duplicate request.
+        // Stage before admission under this request's identity. An ordinary
+        // retry must not overwrite the uncertain operation's retained inputs
+        // until the Controller atomically transfers its reservation.
         let inputs = self.backend.store.root.join("environment-inputs");
         ensure_private_directory(&inputs)?;
-        let staged = !known && self.controller.pending_launch_receipt().is_none();
-        if staged {
-            crate::project::write(&inputs.join("pending-launch.json"), &launch)?;
+        if !known {
+            crate::project::write(&self.launch_input_path(&launch.idempotency_key), &launch)?;
         }
         let receipt = self.controller.handle_prepared_launch(
             request,
@@ -1840,15 +1839,53 @@ impl DockerRuntimeControllerService {
         );
         // Admission can reject without effects. If saving admission failed
         // partway through, leave the bytes for recovery rather than guessing.
-        if receipt.is_ok() && staged && self.controller.pending_launch_receipt().is_none() {
-            fs::remove_file(inputs.join("pending-launch.json"))
-                .map_err(|error| storage_failure(&error))?;
-            sync_directory(&inputs)?;
+        if receipt.is_ok() && !known {
+            self.discard_unadmitted_launch_inputs()?;
         }
         let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt? else {
             return Err(HostControlError::provider_contract_mismatch());
         };
         Ok(receipt)
+    }
+
+    fn launch_input_path(&self, key: &Id) -> PathBuf {
+        let digest = Digest::of_text(key.as_str());
+        self.backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("pending-{}.json", &digest.as_str()[7..]))
+    }
+
+    fn discard_unadmitted_launch_inputs(&self) -> Result<(), HostControlError> {
+        let inputs = self.backend.store.root.join("environment-inputs");
+        ensure_private_directory(&inputs)?;
+        let retained = self
+            .controller
+            .pending_launch_receipt()
+            .map(|receipt| self.launch_input_path(&receipt.idempotency_key));
+        let mut removed = false;
+        for entry in fs::read_dir(&inputs).map_err(|error| storage_failure(&error))? {
+            let path = entry.map_err(|error| storage_failure(&error))?.path();
+            // This reserved prefix owns only pending inputs and their atomic
+            // write stages. Applied environment inputs use environment IDs.
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("pending-")
+                        && (name.ends_with(".json") || name.ends_with(".new"))
+                })
+                && retained.as_ref() != Some(&path)
+            {
+                fs::remove_file(&path).map_err(|error| storage_failure(&error))?;
+                removed = true;
+            }
+        }
+        if removed {
+            sync_directory(&inputs)?;
+        }
+        Ok(())
     }
 
     pub fn pending_launch_receipt(&self) -> Option<FreshReceipt> {
@@ -2019,15 +2056,7 @@ impl DockerRuntimeControllerService {
             projects: BTreeMap::new(),
         };
         service.load_project_capabilities()?;
-        if service.controller.pending_launch_receipt().is_none() {
-            let inputs = service.backend.store.root.join("environment-inputs");
-            let stage = inputs.join("pending-launch.json");
-            match fs::remove_file(stage) {
-                Ok(()) => sync_directory(&inputs)?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(storage_failure(&error)),
-            }
-        }
+        service.discard_unadmitted_launch_inputs()?;
         Ok(service)
     }
 
@@ -2526,8 +2555,8 @@ impl DockerRuntimeControllerService {
             &environment_id,
             input_digest.as_ref(),
         );
-        match result {
-            Ok(receipt) => Ok(Some(receipt)),
+        let receipt = match result {
+            Ok(receipt) => Ok(receipt),
             Err(error) => {
                 // Failure to inspect is uncertainty, not permission to release
                 // quota or allocate different resources.
@@ -2540,15 +2569,15 @@ impl DockerRuntimeControllerService {
                     "Environment launch {environment_id} failed ({}).",
                     error.code
                 );
-                self.controller
-                    .finish_runtime_launch_failure(
-                        &request.idempotency_key,
-                        RuntimeControllerErrorCode::Runtime,
-                        !absent,
-                    )
-                    .map(Some)
+                self.controller.finish_runtime_launch_failure(
+                    &request.idempotency_key,
+                    RuntimeControllerErrorCode::Runtime,
+                    !absent,
+                )
             }
-        }
+        }?;
+        self.discard_unadmitted_launch_inputs()?;
+        Ok(Some(receipt))
     }
 
     fn launch_registered_project(
@@ -2560,7 +2589,7 @@ impl DockerRuntimeControllerService {
     ) -> Result<FreshReceipt, HostControlError> {
         let inputs = self.backend.store.root.join("environment-inputs");
         ensure_private_directory(&inputs)?;
-        let input_path = inputs.join("pending-launch.json");
+        let input_path = self.launch_input_path(&request.idempotency_key);
         let applied_path = inputs.join(format!("{environment_id}.json"));
         let staged: Option<crate::DockerPreparedLaunch> = if input_path.exists() {
             Some(crate::project::read(&input_path)?)

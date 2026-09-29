@@ -5,7 +5,7 @@ title: Focused runtime ownership transfer
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-28'
+updated: '2026-09-29'
 plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
 ---
 
@@ -106,6 +106,11 @@ complete ownership transfer; specification validation remains an entry check.
   projects, and stop submits the existing retained-stop operation. Controller
   stop releases Hub route I/O; the Hub recognizes the exact already-fenced
   operation it dispatched. No task-completion wait or native catalog is needed.
+  Ordinary prepared launch can take over an uncertain default-allow reservation
+  for the same environment. The existing journal retains the prior partial
+  outcome; request-specific input staging preserves admitted bytes and discards
+  unadmitted files. This admission change remains unqualified; full recovery and
+  cleanup journeys are not yet complete.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

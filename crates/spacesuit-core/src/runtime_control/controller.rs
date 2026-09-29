@@ -792,8 +792,21 @@ impl RuntimeController {
                 Some((host.host_id.clone(), host.host_generation))
             }
         };
-        if self.state.pending.is_some() || self.state.fresh_pending.is_some() {
+        if self.state.pending.is_some() {
             return Err(RuntimeControllerErrorCode::Conflict);
+        }
+        if let Some(key) = &self.state.fresh_pending {
+            let pending = &self.state.fresh_creations[key];
+            if project.launch_mode != RuntimeProjectLaunchMode::Runtime
+                || pending.native_claim.is_some()
+                || pending.request.project_id != request.project_id
+                || pending.environment_id().ok().as_ref() != Some(environment_id)
+                || !self
+                    .fresh_receipt(key)
+                    .is_ok_and(|receipt| receipt.outcome == FreshOutcome::Uncertain)
+            {
+                return Err(RuntimeControllerErrorCode::Conflict);
+            }
         }
         if self
             .state
@@ -937,7 +950,14 @@ impl RuntimeController {
                 );
             }
         };
-        self.store.ensure_append_capacity(3)?;
+        // Save the new reservation atomically before closing the old uncertain
+        // operation. The same environment remains charged throughout recovery.
+        self.store
+            .ensure_append_capacity(if self.state.fresh_pending.is_some() {
+                5
+            } else {
+                3
+            })?;
         creation.project_quota = project_quota;
         if let Some((host_id, host_generation)) = native_host {
             creation.native_claim = Some(FreshClaim {

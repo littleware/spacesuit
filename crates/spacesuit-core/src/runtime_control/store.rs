@@ -706,11 +706,14 @@ impl RuntimeControllerStore {
                 .ok_or_else(journal_state_mismatch)?;
             let operation_id = creation.operation_id()?;
             return match self.operation_progress(&operation_id, key, &stored.request_digest)? {
-                MutationJournalProgress::Absent => self.append(JournalEvent::Intent {
-                    operation_id,
-                    idempotency_key: key.clone(),
-                    intent_digest: stored.request_digest.clone(),
-                }),
+                MutationJournalProgress::Absent => {
+                    self.settle_journal(state)?;
+                    self.append(JournalEvent::Intent {
+                        operation_id,
+                        idempotency_key: key.clone(),
+                        intent_digest: stored.request_digest.clone(),
+                    })
+                }
                 MutationJournalProgress::Intent
                 | MutationJournalProgress::ProviderObserved { .. } => Ok(()),
                 MutationJournalProgress::Terminal => Err(journal_state_mismatch()),
@@ -719,11 +722,7 @@ impl RuntimeControllerStore {
         if let Some(pending) = &state.pending {
             return match self.mutation_progress(pending)? {
                 MutationJournalProgress::Absent => {
-                    if self.journal.records().last().is_some_and(|record| {
-                        !matches!(record.event, JournalEvent::Terminal { .. })
-                    }) {
-                        return Err(journal_state_mismatch());
-                    }
+                    self.settle_journal(state)?;
                     self.append(JournalEvent::Intent {
                         operation_id: pending.operation_id.clone(),
                         idempotency_key: pending.request.idempotency_key.clone(),
@@ -736,6 +735,13 @@ impl RuntimeControllerStore {
             };
         }
 
+        self.settle_journal(state)
+    }
+
+    /// Finish the previous receipt before admitting another journal intent.
+    /// An uncertain launch remains an uncertain receipt; a replacement request
+    /// takes its reservation, while this journal records the partial outcome.
+    fn settle_journal(&mut self, state: &DurableControllerState) -> Result<(), HostControlError> {
         if let Some(JournalEvent::Intent {
             operation_id,
             idempotency_key,
@@ -747,12 +753,15 @@ impl RuntimeControllerStore {
             .map(|record| record.event.clone())
             && let Some(stored) = state.fresh_receipts.get(&idempotency_key)
         {
-            if stored.request_digest != intent_digest
-                || !matches!(&stored.receipt, RuntimeControllerRemoteReceipt::Fresh(receipt) if matches!(receipt.outcome, FreshOutcome::Created | FreshOutcome::Failed))
-            {
+            if stored.request_digest != intent_digest {
                 return Err(journal_state_mismatch());
             }
-            self.append(JournalEvent::ProviderObserved { operation_id, disposition: if matches!(&stored.receipt, RuntimeControllerRemoteReceipt::Fresh(receipt) if receipt.outcome == FreshOutcome::Created) { ProviderDisposition::Succeeded } else { ProviderDisposition::Failed }, receipt_digest: Some(stored.receipt.digest()?) })?;
+            let (disposition, _) = fresh_disposition(&stored.receipt)?;
+            self.append(JournalEvent::ProviderObserved {
+                operation_id,
+                disposition,
+                receipt_digest: Some(stored.receipt.digest()?),
+            })?;
         }
         let Some(JournalEvent::ProviderObserved {
             operation_id,
@@ -832,13 +841,13 @@ impl RuntimeControllerStore {
             {
                 return Err(journal_state_mismatch());
             }
+            let (expected, terminal) = fresh_disposition(&stored.receipt)?;
+            if disposition != expected {
+                return Err(journal_state_mismatch());
+            }
             return self.append(JournalEvent::Terminal {
                 operation_id,
-                disposition: if disposition == ProviderDisposition::Succeeded {
-                    TerminalDisposition::Succeeded
-                } else {
-                    TerminalDisposition::Failed
-                },
+                disposition: terminal,
             });
         }
         let stored = state
@@ -855,6 +864,23 @@ impl RuntimeControllerStore {
             operation_id,
             disposition: terminal_disposition,
         })
+    }
+}
+
+fn fresh_disposition(
+    receipt: &RuntimeControllerRemoteReceipt,
+) -> Result<(ProviderDisposition, TerminalDisposition), HostControlError> {
+    let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt else {
+        return Err(journal_state_mismatch());
+    };
+    match receipt.outcome {
+        FreshOutcome::Created => Ok((
+            ProviderDisposition::Succeeded,
+            TerminalDisposition::Succeeded,
+        )),
+        FreshOutcome::Failed => Ok((ProviderDisposition::Failed, TerminalDisposition::Failed)),
+        FreshOutcome::Uncertain => Ok((ProviderDisposition::Partial, TerminalDisposition::Partial)),
+        FreshOutcome::Pending => Err(journal_state_mismatch()),
     }
 }
 
