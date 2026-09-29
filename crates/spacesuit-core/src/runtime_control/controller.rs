@@ -752,14 +752,12 @@ impl RuntimeController {
         self.finalize(receipt, None, provider, terminal).map(Some)
     }
 
-    fn admit_fresh<B: RuntimeBackend>(
+    fn admit_fresh(
         &self,
         request: &CreateFreshRequest,
-        backend: &B,
+        environment_id: &Id,
+        project: &super::RuntimeProjectCapability,
     ) -> Result<(RuntimeControllerQuota, Option<(Id, u64)>), RuntimeControllerErrorCode> {
-        let project = backend
-            .registered_project(&request.runtime_id, &request.project_id)
-            .map_err(|_| RuntimeControllerErrorCode::Registration)?;
         if project.validate().is_err()
             || project.project_id != request.project_id
             || project.template_id != request.template_id
@@ -797,25 +795,28 @@ impl RuntimeController {
         if self.state.pending.is_some() || self.state.fresh_pending.is_some() {
             return Err(RuntimeControllerErrorCode::Conflict);
         }
-        if self.state.environments.len() >= self.state.installation_quota.max_environments as usize
-            || self
-                .state
+        if self
+            .state
+            .environments
+            .get(environment_id)
+            .is_some_and(|environment| environment.project_id != request.project_id)
+        {
+            return Err(RuntimeControllerErrorCode::Ownership);
+        }
+        let other_environments = || {
+            self.state
                 .environments
                 .values()
-                .filter(|env| env.running)
-                .count()
+                .filter(|environment| &environment.environment_id != environment_id)
+        };
+        if other_environments().count() >= self.state.installation_quota.max_environments as usize
+            || other_environments().filter(|env| env.running).count()
                 >= self.state.installation_quota.max_running_environments as usize
-            || self
-                .state
-                .environments
-                .values()
+            || other_environments()
                 .filter(|env| env.project_id == request.project_id)
                 .count()
                 >= project.project_quota.max_environments as usize
-            || self
-                .state
-                .environments
-                .values()
+            || other_environments()
                 .filter(|env| env.project_id == request.project_id && env.running)
                 .count()
                 >= project.project_quota.max_running_environments as usize
@@ -839,12 +840,57 @@ impl RuntimeController {
             }
             RuntimeControllerRemoteRequest::CreateFresh(create) => create,
         };
+        let digest = RuntimeControllerRemoteRequest::CreateFresh(create.clone()).digest()?;
+        let instance = crate::environment::EnvironmentInstanceId::new(format!(
+            "fresh-{}",
+            &digest.as_str()[7..39]
+        ))
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let project = backend.registered_project(&create.runtime_id, &create.project_id);
+        self.admit_creation(create, instance, None, project, backend)
+    }
+
+    /// Private administration has already validated and captured these inputs.
+    /// Selection is explicit; Fresh allocation is only the remote convenience.
+    pub fn handle_prepared_launch<B: RuntimeBackend>(
+        &mut self,
+        request: CreateFreshRequest,
+        instance: crate::environment::EnvironmentInstanceId,
+        input_digest: Digest,
+        project: super::RuntimeProjectCapability,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
+        RuntimeControllerRemoteRequest::CreateFresh(request.clone()).validate()?;
+        if project.launch_mode != RuntimeProjectLaunchMode::Runtime {
+            return Err(HostControlError::invalid(
+                "prepared launch requires runtime-owned networking",
+            ));
+        }
+        self.admit_creation(request, instance, Some(input_digest), Ok(project), backend)
+    }
+
+    fn admit_creation<B: RuntimeBackend>(
+        &mut self,
+        create: CreateFreshRequest,
+        environment_instance: crate::environment::EnvironmentInstanceId,
+        prepared_input_digest: Option<Digest>,
+        project: Result<super::RuntimeProjectCapability, HostControlError>,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
         if create.runtime_id != self.state.runtime_id {
             return Err(HostControlError::invalid(
                 "Fresh request targets another runtime",
             ));
         }
-        let digest = RuntimeControllerRemoteRequest::CreateFresh(create.clone()).digest()?;
+        let mut creation = FreshCreation {
+            request: create.clone(),
+            environment_instance,
+            prepared_input_digest,
+            project_quota: self.state.installation_quota,
+            native_claim: None,
+            claimed: false,
+        };
+        let digest = creation.digest()?;
         if let Some(stored) = self.state.fresh_receipts.get(&create.idempotency_key) {
             return if stored.request_digest == digest {
                 Ok(stored.receipt.clone())
@@ -870,7 +916,18 @@ impl RuntimeController {
         if self.state.pending.is_some() {
             let _ = self.reconcile_pending(backend)?;
         }
-        let (project_quota, native_host) = match self.admit_fresh(&create, backend) {
+        let admission = project
+            .map_err(|_| RuntimeControllerErrorCode::Registration)
+            .and_then(|project| {
+                self.admit_fresh(
+                    &create,
+                    &creation
+                        .environment_id()
+                        .map_err(|_| RuntimeControllerErrorCode::Registration)?,
+                    &project,
+                )
+            });
+        let (project_quota, native_host) = match admission {
             Ok(admission) => admission,
             Err(error) => {
                 return self.store_fresh_reply(
@@ -881,12 +938,7 @@ impl RuntimeController {
             }
         };
         self.store.ensure_append_capacity(3)?;
-        let mut creation = FreshCreation {
-            request: create.clone(),
-            project_quota,
-            native_claim: None,
-            claimed: false,
-        };
+        creation.project_quota = project_quota;
         if let Some((host_id, host_generation)) = native_host {
             creation.native_claim = Some(FreshClaim {
                 operation_id: creation.operation_id()?,
@@ -898,7 +950,7 @@ impl RuntimeController {
                 project_id: create.project_id.clone(),
                 template_id: create.template_id.clone(),
                 template_revision: create.template_revision.clone(),
-                environment_instance_id: creation.instance_id()?,
+                environment_instance_id: creation.environment_instance.clone(),
                 environment_id: creation.environment_id()?,
                 source_ref: create.source_ref.clone(),
             });
@@ -962,7 +1014,7 @@ impl RuntimeController {
         Ok(receipt)
     }
 
-    fn fresh_receipt(&self, key: &Id) -> Result<&FreshReceipt, HostControlError> {
+    pub fn fresh_receipt(&self, key: &Id) -> Result<&FreshReceipt, HostControlError> {
         match self
             .state
             .fresh_receipts
@@ -976,6 +1028,14 @@ impl RuntimeController {
         }
     }
 
+    /// A committed status view; reading it never performs provider work.
+    pub fn pending_launch_receipt(&self) -> Option<&FreshReceipt> {
+        self.state
+            .fresh_pending
+            .as_ref()
+            .and_then(|key| self.fresh_receipt(key).ok())
+    }
+
     /// Default-allow creation runs in this Controller's existing execution loop.
     /// Native claims are reserved for the strong-network worker.
     pub fn pending_runtime_launch(
@@ -984,6 +1044,7 @@ impl RuntimeController {
         Option<(
             CreateFreshRequest,
             crate::environment::EnvironmentInstanceId,
+            Option<Digest>,
         )>,
         HostControlError,
     > {
@@ -996,7 +1057,11 @@ impl RuntimeController {
         {
             return Ok(None);
         }
-        Ok(Some((creation.request.clone(), creation.instance_id()?)))
+        Ok(Some((
+            creation.request.clone(),
+            creation.environment_instance.clone(),
+            creation.prepared_input_digest.clone(),
+        )))
     }
 
     pub fn native_host_available(&self, runtime: &Id, host: &Id, generation: u64) -> bool {

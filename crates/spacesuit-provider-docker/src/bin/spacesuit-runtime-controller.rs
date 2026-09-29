@@ -229,6 +229,25 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::LaunchPrepared { launch } => {
+            match service.launch_prepared(*launch) {
+                Ok(receipt) => DockerControllerAdminResponse::Launch {
+                    receipt,
+                    connection: None,
+                },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
+        DockerControllerAdminRequest::QueryLaunch { idempotency_key } => {
+            match service.query_launch(&idempotency_key) {
+                Ok(response) => response,
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
         DockerControllerAdminRequest::RegisterProject { project } => {
             match service.register_project(*project) {
                 Ok(project) => DockerControllerAdminResponse::ProjectRegistered { project },

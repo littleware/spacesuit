@@ -225,7 +225,69 @@ impl DockerPreparedProject {
     }
 }
 
-pub(crate) fn read(path: &Path) -> Result<DockerPreparedProject, HostControlError> {
+/// One private launch input. It is staged only for the admitted operation and
+/// becomes the environment's applied input on success, without retaining history.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerPreparedLaunch {
+    pub project: DockerPreparedProject,
+    pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
+    pub idempotency_key: spacesuit_core::host_control::Id,
+    pub rebuild: bool,
+    pub desktop_public_key: Option<String>,
+    pub source_ref: Option<spacesuit_core::workspace::WorkspaceRef>,
+}
+
+impl DockerPreparedLaunch {
+    pub fn validate(
+        &self,
+        runtime: &spacesuit_core::host_control::Id,
+        target: &DockerTarget,
+    ) -> Result<(), HostControlError> {
+        self.project.validate(runtime, target)?;
+        if self.project.configuration.network_control_enabled()
+            || (self.desktop_public_key.is_none() && !self.project.configuration.radio_enabled())
+            || self.desktop_public_key.as_ref().is_some_and(|key| {
+                crate::provider::normalize_ed25519_public_key(key.as_bytes()).as_deref()
+                    != Some(key.as_str())
+            })
+        {
+            return Err(HostControlError::invalid(
+                "prepared runtime launch or client identity is invalid",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn digest(&self) -> Result<Digest, HostControlError> {
+        let bytes = Zeroizing::new(serde_json::to_vec(self).map_err(|_| storage_error())?);
+        if bytes.len() > MAX_PREPARED_PROJECT_BYTES {
+            return Err(storage_error());
+        }
+        Ok(Digest::of_bytes(&bytes))
+    }
+
+    pub(crate) fn request(
+        &self,
+    ) -> Result<spacesuit_core::runtime_control::CreateFreshRequest, HostControlError> {
+        use spacesuit_core::runtime_control::{
+            CreateFreshOperation, CreateFreshRequest, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        };
+        let capability = self.project.capability()?;
+        Ok(CreateFreshRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: CreateFreshOperation::CreateFreshEnvironment,
+            runtime_id: self.project.runtime_id.clone(),
+            project_id: capability.project_id,
+            template_id: capability.template_id,
+            template_revision: capability.template_revision,
+            idempotency_key: self.idempotency_key.clone(),
+            source_ref: self.source_ref.clone(),
+        })
+    }
+}
+
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, HostControlError> {
     regular_file(path)?;
     let mut bytes = Zeroizing::new(Vec::new());
     fs::File::open(path)
@@ -241,7 +303,7 @@ pub(crate) fn read(path: &Path) -> Result<DockerPreparedProject, HostControlErro
         .map_err(|_| HostControlError::invalid("prepared project cannot be decoded"))
 }
 
-pub(crate) fn write(path: &Path, project: &DockerPreparedProject) -> Result<(), HostControlError> {
+pub(crate) fn write(path: &Path, project: &impl Serialize) -> Result<(), HostControlError> {
     regular_file(path)?;
     let bytes = Zeroizing::new(serde_json::to_vec(project).map_err(|_| storage_error())?);
     if bytes.len() > MAX_PREPARED_PROJECT_BYTES {

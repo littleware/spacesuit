@@ -88,9 +88,14 @@ complete ownership transfer; specification validation remains an entry check.
   app-server/SSH startup and existing provider registration. Selected inputs
   remain owned by the environment. Hub consumes returned connection facts with
   its own private session credential; native strong registration remains intact.
-  Local launch and ordinary lifecycle routing, Codex maintenance/auto-update,
-  partial-environment removal, native-path deletion and consumer/test-fixture
-  conversion are unfinished. No compilation or product verification has run.
+  Private prepared launch now shares admission with Fresh creation while selecting
+  the requested environment explicitly. The private status query reports pending
+  work without blocking behind Docker effects; a CLI preparation/request helper
+  and lifecycle-independent native-client attachment are in place. The main CLI
+  launch switch and its client-registration hooks, ordinary lifecycle routing,
+  Codex maintenance/auto-update, partial-environment removal, native-path deletion
+  and consumer/test-fixture conversion remain unfinished. No compilation or
+  product verification has run.
 
 ### T004 - Verify the finished architecture and prepare review
 

@@ -2718,6 +2718,90 @@ pub(crate) fn register_prepared_project(
     publish_registered_project(&system, project)
 }
 
+/// Prepare local inputs, submit one launch, and return connection facts. The
+/// Controller owns the operation and resources even if this client disconnects.
+pub(crate) fn launch_through_runtime(
+    project_root: &Path,
+    configuration: ConfigurationDocument,
+    environment_instance: EnvironmentInstanceId,
+    rebuild: bool,
+    desktop_public_key: String,
+) -> Result<spacesuit_provider_docker::DockerLaunchedEnvironment, CommandError> {
+    use spacesuit_core::runtime_control::FreshOutcome;
+    use spacesuit_provider_docker::{
+        DockerControllerAdminRequest, DockerControllerAdminResponse, DockerPreparedLaunch,
+    };
+
+    let (system, capability) = registration_runtime()?;
+    let project = prepare_registered_project(
+        project_root,
+        configuration,
+        capability.runtime_id,
+        capability.installation_quota,
+        rebuild,
+    )?;
+    super::radio::ensure_project_for_launch(
+        &project.configuration,
+        project.configuration.project_id(),
+    )?;
+    let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
+    let key = Id::new(format!("launch-{}", &invocation.as_str()[7..39]))?;
+    let environment_id = Id::new(derive_environment_id(
+        project.configuration.project_id(),
+        &environment_instance,
+    )?)?;
+    let mut response = system.controller_admin(&DockerControllerAdminRequest::LaunchPrepared {
+        launch: Box::new(DockerPreparedLaunch {
+            project,
+            environment_instance,
+            idempotency_key: key.clone(),
+            rebuild,
+            desktop_public_key: Some(desktop_public_key.trim().to_owned()),
+            source_ref: None,
+        }),
+    })?;
+    loop {
+        let DockerControllerAdminResponse::Launch {
+            receipt,
+            connection,
+        } = response
+        else {
+            return Err(HostControlError::backend_rejected(
+                "Controller did not accept the launch request",
+            )
+            .into());
+        };
+        if receipt.idempotency_key != key
+            || receipt
+                .environment_id
+                .as_ref()
+                .is_some_and(|id| *id != environment_id)
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        match receipt.outcome {
+            FreshOutcome::Created => {
+                if let Some(connection) = connection {
+                    if connection.resources.environment_id != environment_id {
+                        return Err(HostControlError::provider_contract_mismatch().into());
+                    }
+                    return Ok(*connection);
+                }
+            }
+            FreshOutcome::Pending => std::thread::sleep(Duration::from_secs(1)),
+            FreshOutcome::Failed | FreshOutcome::Uncertain => {
+                return Err(HostControlError::backend_rejected(format!(
+                    "Environment launch did not complete ({:?}). Correct the cause and launch again, or remove the selected environment.",
+                    receipt.error_code,
+                )).into());
+            }
+        }
+        response = system.controller_admin(&DockerControllerAdminRequest::QueryLaunch {
+            idempotency_key: key.clone(),
+        })?;
+    }
+}
+
 fn activate_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,

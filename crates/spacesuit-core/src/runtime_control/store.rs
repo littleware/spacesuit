@@ -66,6 +66,8 @@ pub(crate) struct PendingMutation {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FreshCreation {
     pub request: CreateFreshRequest,
+    pub environment_instance: crate::environment::EnvironmentInstanceId,
+    pub prepared_input_digest: Option<Digest>,
     pub project_quota: RuntimeControllerQuota,
     pub native_claim: Option<FreshClaim>,
     pub claimed: bool,
@@ -73,24 +75,21 @@ pub(crate) struct FreshCreation {
 
 impl FreshCreation {
     pub fn digest(&self) -> Result<Digest, HostControlError> {
-        super::RuntimeControllerRemoteRequest::CreateFresh(self.request.clone()).digest()
-    }
-
-    pub fn instance_id(
-        &self,
-    ) -> Result<crate::environment::EnvironmentInstanceId, HostControlError> {
-        crate::environment::EnvironmentInstanceId::new(format!(
-            "fresh-{}",
-            &self.digest()?.as_str()[7..39]
-        ))
-        .map_err(|_| HostControlError::invalid("Fresh instance identity cannot be derived"))
+        let request =
+            super::RuntimeControllerRemoteRequest::CreateFresh(self.request.clone()).digest()?;
+        match &self.prepared_input_digest {
+            Some(inputs) => Digest::of_json(&serde_json::json!({
+                "request": request, "environmentInstance": self.environment_instance, "inputs": inputs,
+            })).map_err(|_| HostControlError::provider_contract_mismatch()),
+            None => Ok(request),
+        }
     }
 
     pub fn environment_id(&self) -> Result<Id, HostControlError> {
         Id::new(
             crate::environment::derive_environment_id(
                 self.request.project_id.as_str(),
-                &self.instance_id()?,
+                &self.environment_instance,
             )
             .map_err(|_| {
                 HostControlError::invalid("Fresh environment identity cannot be derived")
@@ -99,7 +98,10 @@ impl FreshCreation {
     }
 
     pub fn operation_id(&self) -> Result<Id, HostControlError> {
-        super::controller::operation_id(&self.digest()?)
+        // Public operation identity must not expose a digest of private inputs.
+        let public =
+            super::RuntimeControllerRemoteRequest::CreateFresh(self.request.clone()).digest()?;
+        super::controller::operation_id(&public)
     }
 }
 
@@ -257,6 +259,20 @@ impl DurableControllerState {
         for (key, creation) in &self.fresh_creations {
             fresh_bound(creation, 4096)?;
             creation.project_quota.validate()?;
+            super::RuntimeControllerRemoteRequest::CreateFresh(creation.request.clone())
+                .validate()?;
+            if creation.prepared_input_digest.is_none() {
+                let digest =
+                    super::RuntimeControllerRemoteRequest::CreateFresh(creation.request.clone())
+                        .digest()?;
+                if creation.environment_instance.as_str()
+                    != format!("fresh-{}", &digest.as_str()[7..39])
+                {
+                    return Err(HostControlError::invalid(
+                        "Fresh selection differs from its request",
+                    ));
+                }
+            }
             let digest = creation.digest()?;
             let environment_id = creation.environment_id()?;
             let operation_id = creation.operation_id()?;
@@ -277,7 +293,7 @@ impl DurableControllerState {
                     || claim.template_revision != creation.request.template_revision
                     || claim.source_ref != creation.request.source_ref
                     || claim.environment_id != environment_id
-                    || claim.environment_instance_id != creation.instance_id()?
+                    || claim.environment_instance_id != creation.environment_instance
                     || claim.host_generation == 0
                 {
                     return Err(HostControlError::invalid(
@@ -308,35 +324,43 @@ impl DurableControllerState {
                 ));
             }
         }
+        let mut reserved_environments = 0;
         if let Some(key) = &self.fresh_pending {
             let creation = self
                 .fresh_creations
                 .get(key)
-                .ok_or_else(|| HostControlError::invalid("Fresh reservation is missing"))?;
-            let receipt = self
-                .fresh_receipts
-                .get(&creation.request.idempotency_key)
-                .ok_or_else(|| HostControlError::invalid("Fresh operation receipt is missing"))?;
-            if !matches!(&receipt.receipt, RuntimeControllerRemoteReceipt::Fresh(value) if matches!(value.outcome, FreshOutcome::Pending | FreshOutcome::Uncertain))
-                || self.environments.contains_key(&creation.environment_id()?)
+                .ok_or_else(|| HostControlError::invalid("launch reservation is missing"))?;
+            let receipt = &self.fresh_receipts[key].receipt;
+            let selected = self.environments.get(&creation.environment_id()?);
+            let reserves_environment = usize::from(selected.is_none());
+            let reserves_running =
+                usize::from(selected.is_none_or(|environment| !environment.running));
+            if !matches!(receipt, RuntimeControllerRemoteReceipt::Fresh(value)
+                if matches!(value.outcome, FreshOutcome::Pending | FreshOutcome::Uncertain))
+                || selected.is_some_and(|environment| {
+                    environment.project_id != creation.request.project_id
+                })
                 || project_environment_counts
                     .get(&creation.request.project_id)
                     .copied()
                     .unwrap_or(0)
-                    >= creation.project_quota.max_environments as usize
+                    + reserves_environment
+                    > creation.project_quota.max_environments as usize
                 || project_running_counts
                     .get(&creation.request.project_id)
                     .copied()
                     .unwrap_or(0)
-                    >= creation.project_quota.max_running_environments as usize
+                    + reserves_running
+                    > creation.project_quota.max_running_environments as usize
             {
                 return Err(HostControlError::invalid(
-                    "Fresh reservation is inconsistent or exceeds quota",
+                    "launch reservation is inconsistent or exceeds quota",
                 ));
             }
-            installation_running += 1;
+            reserved_environments = reserves_environment;
+            installation_running += reserves_running;
         }
-        if self.environments.len() + usize::from(self.fresh_pending.is_some())
+        if self.environments.len() + reserved_environments
             > self.installation_quota.max_environments as usize
             || installation_running > self.installation_quota.max_running_environments as usize
         {
@@ -680,7 +704,7 @@ impl RuntimeControllerStore {
                 .fresh_receipts
                 .get(key)
                 .ok_or_else(journal_state_mismatch)?;
-            let operation_id = super::controller::operation_id(&stored.request_digest)?;
+            let operation_id = creation.operation_id()?;
             return match self.operation_progress(&operation_id, key, &stored.request_digest)? {
                 MutationJournalProgress::Absent => self.append(JournalEvent::Intent {
                     operation_id,

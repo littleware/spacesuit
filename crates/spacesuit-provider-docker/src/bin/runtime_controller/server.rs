@@ -47,6 +47,7 @@ struct Published {
     // bit while Docker blocks the next publication.
     lease: Weak<FreshWaitLease>,
     native_environments: std::collections::BTreeSet<Id>,
+    launch: Option<spacesuit_core::runtime_control::FreshReceipt>,
 }
 
 impl Published {
@@ -115,6 +116,7 @@ impl Owner {
             capability,
             lease: self.lease.clone(),
             native_environments: self.service.native_environment_ids(),
+            launch: self.service.pending_launch_receipt(),
         };
         Ok(())
     }
@@ -248,6 +250,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         capability: Ok(service.capability_snapshot()?),
         lease: Weak::new(),
         native_environments: service.native_environment_ids(),
+        launch: service.pending_launch_receipt(),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
     let connections = Connections {
@@ -427,6 +430,27 @@ impl Connections {
                 DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
             }
             Ok(request) => {
+                // Long Docker effects run on the owner, but pending status is
+                // already committed and can be read without queuing behind them.
+                if let DockerControllerAdminRequest::QueryLaunch { idempotency_key } = &request {
+                    let receipt = self
+                        .published
+                        .read()
+                        .map_err(|_| io::Error::other("controller publication failed"))?
+                        .launch
+                        .as_ref()
+                        .filter(|receipt| receipt.idempotency_key == *idempotency_key)
+                        .cloned();
+                    if let Some(receipt) = receipt {
+                        return write_runtime_controller_frame(
+                            stream,
+                            &DockerControllerAdminResponse::Launch {
+                                receipt,
+                                connection: None,
+                            },
+                        );
+                    }
+                }
                 let waiting = matches!(
                     request,
                     DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }

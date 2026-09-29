@@ -91,19 +91,32 @@ impl PreparedNativeClient {
         launched: &mut LaunchedProject,
         host_workspace: PathBuf,
     ) -> Result<(), CommandError> {
-        let arguments = self.remote_arguments(&host_workspace)?;
-        let tunnel = RemoteTunnel::start(
+        self.run_with_environment(
             launched.active.take_session_provider(),
             launched.active.resources.clone(),
             launched.process.clone(),
             host_workspace,
         )?;
+        let _environment_set = launched.active.lock_native_client_compatibility()?;
+        launched
+            .active
+            .record_native_client_compatibility(&self.installed.release, &launched.runtime)?;
+        Ok(())
+    }
+
+    /// Attach through existing provider transport using returned connection facts.
+    /// Client attachment does not own or persist the environment lifecycle.
+    pub(crate) fn run_with_environment(
+        &self,
+        provider: spacesuit_provider_docker::DockerFoundationProvider,
+        resources: spacesuit_provider_docker::DockerResourceSet,
+        process: spacesuit_provider_docker::AppServerProcess,
+        host_workspace: PathBuf,
+    ) -> Result<(), CommandError> {
+        let arguments = self.remote_arguments(&host_workspace)?;
+        let tunnel = RemoteTunnel::start(provider, resources, process, host_workspace)?;
         let exit = tunnel.run_native_client(&self.installed.path, &arguments)?;
         if exit.exit_code == Some(0) {
-            let _environment_set = launched.active.lock_native_client_compatibility()?;
-            launched
-                .active
-                .record_native_client_compatibility(&self.installed.release, &launched.runtime)?;
             Ok(())
         } else {
             Err(HostControlError::process_exit().into())

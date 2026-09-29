@@ -28,7 +28,7 @@ pub use contract::{
     RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolver};
-pub use project::{DockerPreparedProject, MAX_PREPARED_PROJECT_BYTES};
+pub use project::{DockerPreparedLaunch, DockerPreparedProject, MAX_PREPARED_PROJECT_BYTES};
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,
     local_interface_inventory_digest,
@@ -41,8 +41,8 @@ pub use runtime_control::{
     DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
     DockerControllerAdminResponse, DockerControllerEnvironmentFence,
     DockerControllerUnregistrationFences, DockerEnvironmentReadinessRegistration,
-    DockerFreshEnvironmentImport, DockerFreshHostResult, DockerRuntimeControllerService,
-    DockerRuntimeRealization,
+    DockerFreshEnvironmentImport, DockerFreshHostResult, DockerLaunchedEnvironment,
+    DockerRuntimeControllerService, DockerRuntimeRealization,
 };
 pub use tunnel::{
     REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests,
