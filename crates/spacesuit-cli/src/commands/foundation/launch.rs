@@ -547,7 +547,7 @@ fn render_launch_result(
 }
 
 fn human_launch_result(result: &LaunchResult, project: &Id, container: &str) -> String {
-    [
+    let mut lines = vec![
         "Spacesuit environment is ready.".to_owned(),
         format!("  Project: {project}"),
         format!("  Session: {}", result.environment_instance),
@@ -568,8 +568,20 @@ fn human_launch_result(result: &LaunchResult, project: &Id, container: &str) -> 
                 result.remote_lifecycle.error_code.as_deref(),
             )
         ),
-    ]
-    .join("\n")
+    ];
+    if let Some(update) = &result.codex_update {
+        use spacesuit_provider_docker::codex_update::CodexUpdateDisposition;
+        let status = match update.disposition {
+            CodexUpdateDisposition::Current => "current",
+            CodexUpdateDisposition::Updated => "updated",
+            CodexUpdateDisposition::Deferred => "deferred",
+        };
+        lines.push(format!(
+            "  Last launch Codex update: {}",
+            human_status(status, update.reason.as_deref())
+        ));
+    }
+    lines.join("\n")
 }
 
 fn human_status(state: &str, error_code: Option<&str>) -> String {
