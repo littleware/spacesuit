@@ -2,7 +2,7 @@
 id: FR-HOST-CONTROL-009-RUNTIME-CONTROLLER
 aliases: []
 type: fr
-title: Provide optional bounded remote environment lifecycle
+title: Provide bounded Controller-owned environment lifecycle
 status: draft
 module: host-control
 owners: ['@emyhrer']

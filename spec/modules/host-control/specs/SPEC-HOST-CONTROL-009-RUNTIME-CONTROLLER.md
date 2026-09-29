@@ -2,7 +2,7 @@
 id: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
 aliases: []
 type: spec
-title: Optional bounded Runtime Controller
+title: Bounded Runtime Controller execution
 status: draft
 module: host-control
 owners: ['@emyhrer']
