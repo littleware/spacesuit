@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-30'
+updated: '2026-09-28'
 interfaces:
 - IFC-BACKEND-DOCKER-PROVIDER-001
 - IFC-CODEX-SESSION-001
@@ -31,7 +31,7 @@ scope: system
 
 This model covers the command-facing native launcher, the default-deny
 per-environment native policy controller, configuration compiler, installation
-Radio Hub, optional Runtime Controller, authenticated environment
+Radio Hub, Runtime Controller, authenticated environment
 session, managed workspace and projections, official Codex session, selected
 runtime, network enforcement, governed workload origins,
 lifecycle recovery, diagnostics, and release artifacts.
@@ -87,12 +87,11 @@ and downstream behavior of a destination the owner explicitly allowed.
 - **Hub to environment session:** one restricted credential selects one exact
   project/environment/app-server generation and exposes only bounded app-server
   frames plus fixed owned file operations. Environment output is untrusted.
-- **Hub to Runtime Controller:** optional remote lifecycle crosses a separate
-  closed API that accepts only observe or retained stop for exact environments
-  registered by local launch, plus restart for default-allow environments. The
-  API cannot create environments
-  or express creation overrides. The Hub does not acquire runtime credentials
-  or engine access.
+- **Hub to Runtime Controller:** locally enabled remote lifecycle crosses the
+  closed IFC-HOST-CONTROL-RUNTIME-002 API. It selects saved prepared projects
+  for creation and exact owned environments for lifecycle operations. It cannot
+  supply arbitrary launch inputs or policy. Only private administration installs
+  prepared inputs; the Hub receives no engine access or runtime credential.
 - **Environment to external network:** all origins share the compiled full
   firewall contract. All unmatched ingress and egress is dropped outside
   workload authority. On a required local cell, the kernel guard may be
@@ -122,7 +121,7 @@ The complete boundary and flow contract is recorded in
 | `THR-008 Network bypass` | Direct IP, alternate DNS, proxy, IPv6, UDP, redirect, host gateway, metadata, control endpoint, service, build, registry client, or owned external-target probe bypasses the declared route policy. | Undeclared egress, host reachability, or credential exfiltration. | `CTRL-SEC-003` | `TC-SEC-PLATFORM-003` |
 | `THR-009 Enforcement degradation` | A gateway, policy reconciler, inspector, port forwarder, or provider control becomes unhealthy while governed processes continue. | A claimed denial becomes unknown or ineffective. | `CTRL-SEC-004` | `TC-SEC-PLATFORM-004` |
 | `THR-010 Cleanup overreach` | Names, prefixes, forged labels, stale handles, or missing receipts select unrelated resources for cleanup. | Destruction of user or other-environment state. | `CTRL-SEC-005` | `TC-SEC-PLATFORM-005` |
-| `THR-011 Projection escape` | Path traversal, case collision, reparse point, unsafe symlink, link-swap race, writable live view, broad kubeconfig, or checkout import escapes a declared projection. | Host disclosure, host mutation, or credential/context overexposure. | `CTRL-SEC-006` | `TC-SEC-PLATFORM-006` |
+| `THR-011 Projection escape` | Path traversal, case collision, reparse point, unsafe symlink, link-swap race, undeclared writable access, broad kubeconfig, or checkout import escapes a declared projection. | Host disclosure, host mutation, or credential/context overexposure. | `CTRL-SEC-006` | `TC-SEC-PLATFORM-006` |
 | `THR-012 Evidence leakage` | Logs or bundles capture prompts, payloads, credentials, user files, private paths, or unbounded output. | Persistent sensitive-data exposure or disk exhaustion. | `CTRL-SEC-007` | `TC-SEC-PLATFORM-007` |
 | `THR-013 Backend substitution` | A backend approximates an unsupported denial, selects ambient identity, silently changes runtime/target, or treats a broad grant as containment. | Platform-dependent hidden authority and false assurance. | `CTRL-SEC-008` | `TC-SEC-PLATFORM-008` |
 | `THR-014 Supply-chain substitution` | An unverified binary, image, dependency, layer, installer, or generated asset is activated or shipped. | Arbitrary trusted-code execution or incompatible distribution. | `CTRL-SEC-009` | `TC-SEC-PLATFORM-009` |

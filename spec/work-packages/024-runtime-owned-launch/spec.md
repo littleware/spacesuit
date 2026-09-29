@@ -43,20 +43,22 @@ not requirements or evidence for this replacement. The approved flows are in
 The reconciliation amends these existing artifacts, rather than leaving parallel
 contracts with conflicting ownership or authentication rules:
 
-- Ownership and flows: ADR-009, ADR-012, ADR-022, ARC-SYS-0001,
+- Ownership and flows: ADR-006, ADR-008, ADR-009, ADR-011, ADR-012, ADR-022, ARC-SYS-0001,
   UC-MISSION-CONTROL-001.
-- Requirements: FR-HOST-CONTROL-008-RADIO,
+- Requirements: HLR-PLATFORM-008, FR-HOST-CONTROL-008-RADIO,
   FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-PROJECTIONS-004-SECRETS,
-  FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-003.
+  FR-RADIO-003-AUTHORITY, FR-RADIO-009-CONCURRENT-AGENTS,
+  NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-003.
 - Existing interfaces and associated schemas: IFC-HOST-CONTROL-RUNTIME-002,
   IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001,
   IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001.
 - Designs: SPEC-HOST-CONTROL-001-OPERATIONS,
   SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER,
   SPEC-PROJECTIONS-001-MATERIALIZATION, SPEC-RADIO-003-MISSION-CONTROL.
-- Existing test intent: TC-CON-HOST-CONTROL-002, TC-SEC-PLATFORM-002,
+- Existing test intent: TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002, TC-SEC-PLATFORM-002,
   TC-ACC-RADIO-003.
-- Security guidance: CTRL-SEC-002, CTRL-SEC-010, TM-RADIO-001 and the system
+- Security guidance: CTRL-SEC-002, CTRL-SEC-006, CTRL-SEC-010, CTRL-SEC-011,
+  CTRL-SEC-012, TM-PLATFORM-001, TM-RADIO-001 and the system
   trust-boundary description.
 
 - Setup and explicit registration save current prepared project inputs and,

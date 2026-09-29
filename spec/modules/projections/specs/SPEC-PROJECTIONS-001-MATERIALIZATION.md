@@ -257,14 +257,14 @@ secrets are owner-consented host operations, never project execution.
 ## Security considerations
 
 - Threats: overly broad secret-file mode, file-mode ambiguity on non-file
-  channels, secret in argv/log/layer, path escape, writable live view,
+  channels, secret in argv/log/layer, path escape, undeclared writable access,
   cross-host Git credential reuse, wildcard safe-directory, ambient or
   writable SSH context, disabled host-key verification, mixed GitHub CLI auth,
   AKS auth-path substitution, Git ref/content/cache drift, repository-selected
   host authority, implicit local override, project-controlled or shell command
   execution, command consent replay, unbounded output, command-stream leakage,
   literal secret configuration, Radio attachment replay or target escape,
-  context overexposure, auth reverse sync, and
+  context overexposure, copy-auth write-back, and
   target collision.
 - Mitigations: closed per-channel permission contracts, opaque handles, global
   claims, per-host and managed-workspace scoping, explicit SSH opt-in,

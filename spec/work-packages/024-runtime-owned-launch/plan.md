@@ -105,6 +105,14 @@ of this reconciliation. Historical work-package evidence is not rewritten.
 T001 is complete; T002 may implement the approved contract. T002-T004 remain
 unfinished, and runtime correctness is not yet proven.
 
+The follow-up semantic review reconciles remaining inherited clauses in
+HLR-PLATFORM-008, Radio authority/security guidance and contract test intent:
+default-allow needs no native worker, and remote enablement governs Hub access.
+ADR-006 and its direct summaries now permit selected read-write live mounts.
+The Operations and Docker schema identifiers match their declared interface
+versions; existing envelope shapes and fingerprints are unchanged. These are
+corrections to the approved scope, with no additional acceptance journeys.
+
 ## Implementation-entry validation
 
 Trusted full specification validation passed on 2026-09-28 for checkout

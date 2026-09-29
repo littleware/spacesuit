@@ -97,11 +97,11 @@ automated_by: []
    serializes values. Reject missing/malformed secret references, wrong
    provider/project/channel/environment/plan identities, stale registrations,
    destructive uninstall without local authorization, and every
-   provider/Hub/agent caller. Prove a successful local launch imports only its
-   exact owned environment into an enabled Controller and exposes no remote
-   launch-profile registration action. Prove ordinary Radio setup/admin
+   provider/Hub/agent caller. Prove CLI and Hub lifecycle use the same Controller
+   inventory and only private administration can register prepared inputs.
+   Prove ordinary Radio setup/admin
    operations return without leaving a resident `spacesuit` process; only
-   explicit Fresh enablement may start its bounded native worker. The operation
+   strong-mode enforcement may require its existing native worker. The operation
    set must equal the current closed schema.
    Stall provider, agent-session/app-server, and Controller I/O separately and
    prove local Hub status, route-unavailable, and unregister administration

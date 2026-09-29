@@ -213,7 +213,7 @@ source binding, never a generic ordinary-file target.
 | `PRJ_KIND_UNSUPPORTED` | The selected backend cannot realize the exact projection kind. | No |
 | `PRJ_SECRET_EXPOSURE` | A secret attempted to cross a non-opaque channel. | No |
 | `PRJ_REFRESH_CONFLICT` | Source changed during an atomic refresh decision. | Yes from a new snapshot |
-| `PRJ_AUTH_UNAVAILABLE` | The official host authentication source could not produce a complete snapshot; the operation warns and retains the prior snapshot or continues with none. | Yes; never broaden source scope |
+| `PRJ_AUTH_UNAVAILABLE` | Copy mode cannot produce a complete snapshot: warn and retain prior or none. Live mode cannot safely bind the selected source: report failure without a copy fallback. | Yes; never broaden source scope |
 | `PRJ_CONTEXT_UNSAFE` | Git, SSH, GitHub CLI, environment, or kubeconfig input violates its explicit scope or trust rule. | No until configuration changes |
 | `PRJ_CONTEXT_DRIFT` | A Git ref, resolved commit, selected-content digest, immutable cache, or overlay order no longer matches the accepted context plan. | Only through declared refresh and a new accepted plan |
 | `PRJ_SECRET_COMMAND_UNAUTHORIZED` | Command consent or owner-local command authority is absent, stale, mismatched, replayed, or project-controlled. | No until the owner accepts the exact plan and command |

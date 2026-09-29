@@ -141,8 +141,9 @@ flowchart LR
   Session -->|"documented app-server frames"| AppServer
   Session -->|"bounded attachment/result operations"| Env
   Hub -->|"bounded thread projection"| Slack
-  Hub -. "registered lifecycle / Fresh only when pre-enabled" .-> Runtime["Z1C Optional Runtime Controller"]
-  Runtime -->|"observe, retained stop, restart"| Engine["Z2 Docker-compatible engine"]
+  Hub -. "registered lifecycle / Fresh only when pre-enabled" .-> Runtime["Z1C Runtime Controller"]
+  Host -->|"private prepared registration and lifecycle requests"| Runtime
+  Runtime -->|"owned lifecycle effects"| Engine["Z2 Docker-compatible engine"]
   Env -->|"kernel guard"| Guard
   Guard -->|"hostname grants"| Gateway["Z1 Policy DNS + pass-through gateway"]
   Gateway -->|"configured routes only"| External["Z5 External systems"]

@@ -6,7 +6,7 @@ title: Typed projection and path boundary
 status: draft
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-07-20'
+updated: '2026-09-28'
 satisfies_nfrs: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
 compliance: []
 scope: system
@@ -27,11 +27,13 @@ lifecycle semantics.
 - Publish and globally validate normalized target claims before reading sources
   or creating resources; reject exact, case-equivalent, ancestor, descendant,
   and reserved-path collisions.
-- Enforce live views read-only or reject them. Stage copied inputs atomically
+- Enforce the selected read-only or read-write live access on the exact binding;
+  reject unsupported access without substitution. Stage copied inputs atomically
   and resist traversal, link, reparse, special-file, and link-swap escapes.
 - Transform only explicitly selected contexts and referenced material; never
   select an ambient Kubernetes context or whole host environment/home.
-- Preserve source immutability and prove recreation removes stale owned copies
+- Preserve copied and read-only sources; writable live sources have only their
+  selected path-scoped write grant. Prove recreation removes stale owned copies
   without touching unrelated or host state.
 
 ## Verification

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:backend-docker-provider:2.0.0",
+  "$id": "urn:spacesuit:interface:backend-docker-provider:4.0.0",
   "title": "Spacesuit Docker backend provider bundle",
   "oneOf": [
     { "$ref": "#/$defs/DockerTarget" },
