@@ -3,7 +3,7 @@
 | Control | Intent | Primary negative evidence |
 | --- | --- | --- |
 | [CTRL-SEC-001](CTRL-SEC-001.md) | Make the hierarchical configuration the sole grant authority. | `TC-SEC-PLATFORM-001` |
-| [CTRL-SEC-002](CTRL-SEC-002.md) | Gate and isolate credentials through opaque one-way materialization. | `TC-SEC-PLATFORM-002` |
+| [CTRL-SEC-002](CTRL-SEC-002.md) | Gate opaque credentials and exact live/copy authentication sharing. | `TC-SEC-PLATFORM-002` |
 | [CTRL-SEC-003](CTRL-SEC-003.md) | Enforce and actively verify exact network authority from every governed origin. | `TC-SEC-PLATFORM-003` |
 | [CTRL-SEC-004](CTRL-SEC-004.md) | Quiesce all governed work when enforcement health is lost. | `TC-SEC-PLATFORM-004` |
 | [CTRL-SEC-005](CTRL-SEC-005.md) | Restrict mutation and cleanup to proven-owned resources and authorized scopes. | `TC-SEC-PLATFORM-005` |

@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-09-06'
+updated: '2026-09-28'
 derived_from: [HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -29,13 +29,12 @@ Threads in one environment share its mutable workspace and `CODEX_HOME`; the UI
 SHALL disclose that they are not isolated concurrent writers. Genuine parallel
 agents SHALL use separately identified environments with separate workspaces,
 Codex volumes, credentials, networks, generations, and Radio writer leases.
-The owner-approved Fresh action SHALL create one such environment from an
-exact locally registered host/project/template revision and configured source
-or existing typed source override
-through IFC-HOST-CONTROL-RUNTIME-002 and the opted-in native launch worker.
-The worker SHALL reuse ordinary launch and its required native network
-admission. Local launch remains available. Fresh SHALL never fall back to an
-existing shared environment.
+The Fresh action SHALL create an independent environment from the selected
+registered project/template and configured or typed override source through
+IFC-HOST-CONTROL-RUNTIME-002. The Controller owns default-allow launch without a
+native client; strong mode retains required native admission. Fresh SHALL never
+fall back to a shared environment.
+
 Cross-agent orchestration remains outside this requirement.
 
 Creation SHALL take no prompt. Fresh prepares the environment and its blank
@@ -52,11 +51,12 @@ separate Codex history. It SHALL display the project's configured source by
 default and allow the existing typed ref override, including branch and PR
 number, within that same repository. Ordinary Git/GitHub workflows inside the
 workspace manage later branches and PRs. Starting,
-failure, cancellation and retry SHALL retain one operation and its allocated
-environment identity and exact resolved source. Ready requires successful workspace preparation,
-required security admission, healthy exact session/app-server and committed
-Hub registration. Retry reconciles owned state before further effects; cancel
-stops further startup and never implies destructive cleanup or proven absence.
+failure and lost replies SHALL preserve the admitted environment identity.
+Ordinary launch after correction inspects that selected environment before effects;
+ordinary confirmed removal discards unwanted partial state. Ready requires
+workspace preparation, required admission, healthy exact session/app-server and
+committed Hub registration. Cancelling a view is not runtime cleanup authority.
+
 Messages arriving before readiness SHALL receive not-ready guidance and SHALL
 NOT be retained for automatic execution after startup.
 
@@ -121,9 +121,9 @@ And never silently shares a writable target or broadens runtime authority
 ### AC-3a: Create first, then send prompts
 
 ```gherkin
-Given one project has an enabled registered Fresh host and template and no running environment
+Given one project has a saved default-allow launch definition and no running environment
 When the owner opens New task and accepts the default Fresh choice without a prompt
-Then one operation reserves capacity and prepares one independent environment through the common native launch flow
+Then one operation reserves capacity and prepares one independent environment through the shared Controller lifecycle
 And the same blank conversation shows Starting then Ready only after exact session and registration proof
 And creation and readiness issue no model turn
 When the owner sends the first ordinary message after Ready
@@ -133,15 +133,15 @@ Then a blank conversation in the selected ready environment discloses shared fil
 And Reuse needs no Runtime Controller operation
 ```
 
-### AC-3b: Startup recovery and cancellation
+### AC-3b: Startup recovery and ordinary launch
 
 ```gherkin
 Given a Fresh operation has reserved its exact environment and source selection
-When delivery repeats or the Hub Controller or native worker restarts
+When delivery repeats or the Hub or Controller restarts
 Then its original operation and owned resources are reconciled before further creation
 And changed selections under the same operation conflict
-When the owner cancels startup
-Then further startup is stopped at safe points and no model turn is started
+When the owner corrects the failure and launches the selected environment again
+Then its owned partial state is inspected before further effects and no model turn is started
 And unknown partial resources remain visibly uncertain until exact reconciliation
 And no retained files are purged and no shared-environment fallback occurs
 ```

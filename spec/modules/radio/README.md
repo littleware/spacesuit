@@ -27,10 +27,10 @@ disabled.
   environment. Codex storage remains authoritative; providers are projections.
 - Present only Hub-authored signed interactive controls. Provider prose, model
   output, repository content, and attachments cannot select authority.
-- Invoke the optional Runtime Controller only for pre-authorized registered
-  environment lifecycle and locally enabled registered Fresh creation through
-  its native launch worker. Thread control in a running environment never needs
-  runtime authority.
+- Invoke the existing Runtime Controller for pre-authorized registered project
+  launch and environment lifecycle when remote controls are enabled. Default-allow
+  needs no native worker; strong mode retains native admission. Thread control in
+  a running environment never needs runtime authority.
 
 ## Non-responsibilities
 

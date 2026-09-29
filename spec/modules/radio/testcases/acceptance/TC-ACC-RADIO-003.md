@@ -50,14 +50,12 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   from a project with no environment prepares one independent clone at the
   recorded exact source, separate Codex state and unchanged
   configured authority. The same blank conversation progresses Starting to
-  Ready only after native launch/admission and exact Hub session registration.
-- Verify Fresh's default explicitly uses spacesuit.yaml at launch and any
-  last-reported source is only a preview. Change valid configuration after
-  registration and before a new launch without re-registering; verify the new
-  values are used. Repeat after a failed creation when another actual launch
-  is required. Edit YAML during a running session and verify that Refresh,
-  reconnect and registration recovery leave its configuration unchanged;
-  an actual relaunch reads the edited values. Then override
+  Ready only after shared launch, applicable admission and exact Hub session registration.
+- Verify default-allow Fresh uses the saved project definition without a native
+  client. Change local configuration without re-registering and confirm remote
+  launch keeps the saved values. Explicit registration or default-on launch
+  refresh updates later remote launches; autoUpdate false does not. Running
+  environments keep their applied configuration. Then override
   with main, another branch and a PR number. Verify the common clone uses the
   requested source in the same repository and records the exact resolved
   commit. A configured omitted ref uses the advertised repository default.
@@ -182,8 +180,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    until committed recovery or authoritative confirmation resolves them.
    Exercise selected-option removal/incompatibility and authority drift between
    opening, admission and dispatch; unrelated catalog changes that leave the
-   chosen option valid; failed/uncertain writes; maximum revision; and legacy state with
-   absent Settings metadata. Verify no stale dispatch, dirty-candidate dispatch,
+   chosen option valid; failed/uncertain writes; and maximum revision. Verify no stale dispatch, dirty-candidate dispatch,
    replay, counter wrap/reset or false success. Terminal settlement clears only
    the stamp and preserves job/deduplication identities and consumed authority.
    Record actual Slack Web and native iPhone Settings behavior separately from
@@ -427,7 +424,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   Apple Silicon/Intel macOS Docker Desktop/OrbStack qualification is deferred
   to the owner's physical MacBook Pro.
 - Empty/unavailable registered projects, active route/pending-request sentinels,
-  legacy Hub state without the control revision, reused registration IDs,
+  reused registration IDs,
   policy/revision transition schedules, failed-write injection and maximum-u64
   revision state for the bounded preference checks.
 - Heterogeneous live Settings catalogs, unset/unavailable current effort,

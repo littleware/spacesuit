@@ -6,7 +6,7 @@ title: Exact Radio principal and bounded remote authority
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-08'
+updated: '2026-09-28'
 satisfies_nfrs: [NFR-PLATFORM-SEC-003]
 compliance: []
 scope: system
@@ -57,13 +57,12 @@ mutation, and that remote input can never invent outer authority.
 - Expose no Radio operation for configuration, capability grants, credentials,
   network policy, Spacesuit outer approval or escalation, unscoped destructive cleanup,
   arbitrary host execution, arbitrary runtime parameters, or an unregistered
-  environment. Optional lifecycle names only an exact environment registered by
-  local `spacesuit launch` and crosses the separate closed Runtime Controller
-  contract when that authority was enabled in advance. Registered Fresh uses
-  its separately enabled host/template and native worker under the closed
-  contract. Separately confirmed v3 Delete uses current exact capability,
-  generation/ownership fences, authoritative quiescence and common native full
-  removal of one environment. It cannot select a whole project or supply any
+  environment. Enabled remote lifecycle selects authorized registered projects
+  and environments through the closed Controller contract. Default-allow Fresh
+  uses saved prepared inputs without a native worker; strong mode still requires
+  native enforcement. Confirmed Delete uses current capability, mutation fences,
+  immutable ownership and shared cleanup after actual route I/O is released,
+  without waiting for task completion. It cannot select a whole project or supply any
   cleanup path, resource list, command or policy. A native Codex inner
   approval is valid only when the Hub proves that it stays within the already
   frozen authority.

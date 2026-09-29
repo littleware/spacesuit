@@ -7,12 +7,12 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-28'
-version: 2.1.0
+updated: '2026-09-28'
+version: 3.0.0
 provided_by:
   module: projections
   spec: SPEC-PROJECTIONS-001-MATERIALIZATION
-breaking_change_from: null
+breaking_change_from: '2.x'
 deprecation_date: null
 ---
 
@@ -50,7 +50,9 @@ maps `host-path` only to file `copy`, `live-read-only`, or
 `inline-non-secret` only to canonical file `generate`, `context` only to file
 `context`, and `environment` only to the environment target. Credential and
 secret handles use only opaque secret targets, while an authentication
-snapshot uses only the dedicated Codex authentication target.
+snapshot or live authentication binding uses only the dedicated Codex
+authentication target. `authentication-live` identifies an opaque selected
+source binding, never a generic ordinary-file target.
 
 ## Behavioral contract
 
@@ -72,12 +74,16 @@ snapshot uses only the dedicated Codex authentication target.
 - INV-3: Every target consumes a configuration-policy `TargetClaim` that was
   globally validated before source reads or backend mutation; collisions are
   independent of declaration order.
-- INV-4: Only the official host Codex authentication file may seed Codex auth,
-  moving one way into owned opaque secret storage. The rest of the host Codex
-  home is not imported and environment changes never flow back. A missing,
-  empty, unreadable, or concurrently changed source preserves a prior complete
-  snapshot or yields no snapshot; it never publishes an empty replacement.
-- INV-4a: `RefreshDecision` has exactly three truthful outcomes. A
+- INV-4: Only the selected official Codex authentication file is shared.
+  `mode: live` (default) binds that exact file read/write at its dedicated target;
+  host and environment writes are visible through the binding. No whole-home
+  mount or host-write denial is claimed for it. `mode: copy` installs one-way
+  owned opaque snapshots; environment writes do not update the host. Missing,
+  empty or unstable copy sources retain a prior complete snapshot or none.
+  An unavailable/unsafe live binding is reported, never silently copied or
+  broadened to a parent directory. Cleanup never deletes the host source.
+
+- INV-4a: For copy mode, `RefreshDecision` has exactly three truthful outcomes. A
   `synchronized` decision requires an available source and real
   `sourceVersion`, with an optional prior version. An unavailable source with
   a prior version can only `retain-prior`; without a prior version it can only
@@ -88,7 +94,7 @@ snapshot uses only the dedicated Codex authentication target.
 - INV-5: Credential possession does not grant a network route, backend
   identity, or target permission.
 - INV-6: Credentials and secrets can target only the enumerated opaque runtime
-  channels. Authentication snapshots can target only the restrictive
+  channels. Authentication snapshots and live bindings can target only the restrictive
   `codex-authentication-file` channel for the official client. Secret values
   never enter configuration, plans, command arguments, logs, dry runs,
   diagnostics, build contexts, images, exports, or archives.
@@ -239,8 +245,9 @@ opaque-channel changes are breaking.
 
 ## Migration guidance
 
-N/A for version 1.0.0. A future major must preview every source, target,
-direction, lifetime, and secret-channel change and preserve host originals.
+Not applicable to the unreleased replacement. Configuration, projection,
+host-control and Docker consumers adopt the current live/copy contract together;
+no legacy mode default or reverse-sync service is implemented.
 
 ## Versioning policy
 

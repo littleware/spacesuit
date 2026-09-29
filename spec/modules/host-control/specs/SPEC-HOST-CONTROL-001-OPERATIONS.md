@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-09-28'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -43,16 +43,10 @@ related_adrs: [ADR-003, ADR-007, ADR-012, ADR-013, ADR-022]
 
 ## Overview
 
-The native Rust launcher parses operational requests, coordinates
-modules and providers, journals lifecycle intent and receipts, owns identities,
-locks, leases, durability decisions, machine results, diagnostics, and
-cleanup, and terminates after bounded work or an explicitly attached native
-Codex client. When Radio is enabled, the launcher ensures or administers the
-installation-scoped Hub workload and exits. Optional remote lifecycle uses the
-separate Runtime Controller defined by its own closed contract.
-The Hub's private administration/state-owner path is isolated from its
-provider, agent-session/app-server, and Controller live-I/O worker, so a
-one-shot launcher never waits on unrelated external I/O.
+The native Rust launcher parses requests, prepares local inputs/images and
+attaches clients. ADR-025 assigns default-allow inventory, operation journaling,
+lifecycle and cleanup to the existing Controller. Native strong enforcement is
+the explicit exception. Both clients use the same provider lifecycle effects.
 
 ## Public interfaces
 
@@ -95,6 +89,8 @@ scopes must remain intact or the destructive request is rejected.
    Authentication status may report redacted host-source availability at any
    explicit scope without a plan; refresh is environment-scoped and bound to
    that environment's accepted plan before host authentication is projected.
+   Live authentication retains the selected RW binding and performs no snapshot
+   publication. The following capture/publication sequence applies to copy mode.
    Capture the opaque authentication source and compare its complete bytes to
    the current owned target before lifecycle mutation. An exact stable match
    returns `unchanged: true` and `codexRestarted: false` without publication,

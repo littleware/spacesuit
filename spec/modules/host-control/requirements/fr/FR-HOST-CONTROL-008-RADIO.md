@@ -23,9 +23,9 @@ Host control SHALL expose a closed local-only operation family to enable,
 ensure, inspect, register a provider installation, register or detach a project
 channel, stop, disable, panic, uninstall, and enable or disable optional remote
 lifecycle. The native launcher SHALL execute ordinary setup and administration
-ephemerally and exit. Explicit local Fresh enablement MAY additionally start
-the one bounded ordinary-user native worker defined by
-`IFC-HOST-CONTROL-RUNTIME-002`; it grants only registered Fresh launch authority.
+ephemerally and exit. Only strong-mode Fresh requires the existing native worker
+and enforcement authority under IFC-HOST-CONTROL-RUNTIME-002. Default-allow
+registration and lifecycle are Controller-owned independently of Radio.
 No provider event, Hub content, agent, or environment session may invoke
 this family or grant itself authority.
 
@@ -109,10 +109,9 @@ And the ephemeral launcher exits after the bounded operation
 - Validation rules: secret values never appear in argv, ordinary environment,
   logs, agent volumes, or Controller state. Project-channel registration
   requires exact immutable provider IDs. Remote lifecycle requires explicit
-  local enablement; each successful local launch imports only its exact owned
-  environment registration. Fresh host/template registration is a separate
-  local-only permission under `IFC-HOST-CONTROL-RUNTIME-002` and is never a
-  remote launch-profile action.
+  local enablement of Hub access. Private project registration stores selected
+  prepared inputs and enrolls the Hub route without requiring compute. The Hub
+  selects that registration and cannot publish arbitrary launch configuration.
   Uninstall alone may remove Hub state and provider secrets after local
   destructive authorization. Full environment removal is distinct from Radio
   uninstall and preserves the Hub/Controller workloads and shared installation

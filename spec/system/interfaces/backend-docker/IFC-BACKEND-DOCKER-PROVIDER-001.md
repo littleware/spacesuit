@@ -7,12 +7,12 @@ status: draft
 module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-02'
-version: 3.0.0
+updated: '2026-09-28'
+version: 4.0.0
 provided_by:
   module: backend-docker
   spec: SPEC-BACKEND-DOCKER-001-PROVIDER
-breaking_change_from: 2.x
+breaking_change_from: '3.x'
 deprecation_date: null
 ---
 
@@ -41,6 +41,18 @@ observations,
 `DockerTransportHandle`. The nested extension pattern avoids unresolved
 cross-directory references and leaves no generic provider payload.
 
+## Lifecycle caller and live inputs
+
+Default-allow lifecycle effects are invoked by the existing Runtime Controller
+for both CLI and Hub. Provider records retain exact resource facts, not a second
+launch-progress authority. Native strong enforcement shares ordinary effects
+while retaining its required host admission/cleanup boundary.
+Live mounts preserve the exact selected source and read-only/read-write mode.
+Codex live authentication uses only its dedicated selected file with read/write
+access; copy uses owned secret storage. An unsafe/unavailable live source fails
+visibly without copying or mounting its parent. Removal never deletes host live
+sources. Native input/image preparation does not require a resident launcher.
+
 ## Behavioral contract
 
 ### Invariants
@@ -50,11 +62,10 @@ cross-directory references and leaves no generic provider payload.
   container/group deletion; volume-backed scopes have actual independent
   volume handles. Logical durability through stop/start and configuration-
   driven replacement applies to both. The provider reports physical coupling
-  and refuses destructive requests that would lose omitted scopes. Existing
-  volume-backed records remain readable; migration requires exact prior
-  ownership and a complete transfer before retirement. Fresh container-local
-  acquisition must not adopt an orphaned legacy volume. `ADR-024` defines the
-  accepted source-preservation and bounded transfer behavior.
+  and refuses destructive requests that would lose omitted scopes. Current
+  records name actual selected storage; no historical-record conversion or
+  orphan adoption is required. Explicit owned replacement preserves the selected
+  retained data, as required by ADR-024, without a migration subsystem.
 
 - INV-1: The provider realizes the immutable resolved plan exactly or rejects
   it; runtime defaults, contexts, environment variables, and user fragments
@@ -171,22 +182,14 @@ cross-directory references and leaves no generic provider payload.
 
 ## Compatibility notes
 
-Version 3.0.0 adds container-local versus volume-backed realization for each
-workspace/Codex-home scope, physical deletion coupling, and data-preserving
-storage/compute migration. The record distinguishes actual optional volumes;
-older volume-backed records remain readable. Consumers must understand the
-selected storage before mutation and cannot interpret container-local storage
-as an independently removable volume.
-
-Version 2.0.0 replaces binary host allow/deny with deny/mediated/raw, adds
-provider capability facts for the one-persistent-container admission and
-kernel-enforcement lifecycle, and defines the protocol-opaque app-server
-exec/attach tunnel. Runtime selection, daemon mode, storage/snapshotter
-identity, engine authority, runtime-security/GPU intent, enforcement
-capability, durability, ownership identity, path mapping, envelope
-fingerprint, inspection, or denial-proof changes are breaking.
+Version 4 makes Controller ownership and live/copy realization explicit. Current
+physical storage, resource ownership and strong-enforcement guarantees remain.
+No old-state decoder, orphan adoption or storage migration is required.
 
 ## Known consumers
+
+- `SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER`
+- `SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH`
 
 - `SPEC-CONFIGURATION-POLICY-001-PLAN`
 - `SPEC-HOST-CONTROL-001-OPERATIONS`
@@ -198,11 +201,9 @@ fingerprint, inspection, or denial-proof changes are breaking.
 
 ## Migration guidance
 
-Readers of 1.x must reject 2.x until they understand deny/mediated/raw and the
-new enforcement-capability facts. A 1.x host `allow` migrates only to explicit
-2.x `raw`; it never becomes `mediated`. Existing resources must be inspected,
-durable scopes preserved, and any missing namespace/admission/helper evidence
-treated as unverifiable before reuse.
+Not applicable: update current host-control, configuration and projection
+consumers together. WP-024 is an unreleased replacement and touches no existing
+owner environment.
 
 ## Versioning policy
 

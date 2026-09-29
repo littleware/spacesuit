@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-24'
+updated: '2026-09-28'
 implements:
 - FR-RADIO-007-LIFECYCLE
 - FR-RADIO-008-MISSION-CONTROL
@@ -41,14 +41,11 @@ trusted state into a mobile-first Slack App Home, project channels, and thread
 conversations. It distinguishes ordinary thread operations in an existing
 environment from optional remote environment lifecycle.
 
-The Hub remains provider-facing and unprivileged. A separately provisioned
-Runtime Controller alone observes or retained-stops exact environments
-registered by local `spacesuit launch`, and restarts them only when they use
-default-allow networking. Registered Fresh creation additionally uses the
-owner-approved ordinary-user native worker and common launch through
-IFC-HOST-CONTROL-RUNTIME-002 v3. No model gateway, transcript database, public
-listener, SSH routing gateway, app-server patch, or interpreted runtime is
-introduced.
+The Hub remains provider-facing and unprivileged. ADR-025 assigns default-allow
+project launch and lifecycle to the existing Runtime Controller through
+IFC-HOST-CONTROL-RUNTIME-002 v5. Native strong enforcement remains required only
+for strong mode. No provider/session credential or arbitrary engine payload
+crosses into the Controller; no new service/store is introduced.
 
 ## Public interfaces
 
@@ -86,16 +83,13 @@ prompt, empty turn, new driver command or startup prompt spool.
 
 New task selects one registered project, defaults to Fresh, and offers explicit
 Reuse with "Shares files with existing tasks" and bounded access to the
-selected environment's task list. Fresh selects an exact locally registered
-host/template mapping revision. The default source choice means "Use
-spacesuit.yaml at launch". Any last-reported configured ref is only an advisory
-preview, not a frozen launch value. Allow an optional existing typed source override, particularly a
-branch such as main, PR number, or another branch. Omission means the configured
-ref in the current launch-time document, or the repository's advertised default
-when that document omits one. Only the native worker reads that document at the
-registered path; remote controls cannot supply a repository or runtime authority.
-Registration retains the project/path/runtime mapping, not a filesystem object
-identity or configuration snapshot. Reuse selects an exact currently ready environment/session
+selected environment's task list. Fresh selects a saved project/template revision
+from Controller inventory, including projects registered with no environment.
+Project default uses the saved configuration's ref or repository default; an
+optional existing typed ref override stays within that repository. Native edits
+reach remote launch only through registration/auto-update. Strong mode separately
+requires its native enforcement availability. Reuse selects a ready session
+
 and performs no Runtime Controller request. Native selection must expose all
 eligible choices under the existing 64-project, 256-environment and 4,096-task
 bounds through bounded pages; a 100-option native limit cannot silently drop
@@ -136,23 +130,13 @@ handoff, retain the existing bounded event receipt for duplicate detection;
 ordinary attachment/thread/lifecycle records retain the resulting destination
 and environment. Do not create a parallel task history or identity store.
 
-For Fresh, submit the exact registered creation to the optional Controller,
-which reserves capacity and allocates one stable environment. The native worker
-reads current `spacesuit.yaml` at each actual launch or relaunch, including a
-retry that launches again, and uses the
-existing configured-source/typed-ref selection and common clone flow;
-the existing resolved workspace record identifies its exact source commit.
-Running sessions keep their applied configuration. Refresh, reconnect and
-registration recovery do not apply file edits or relaunch a running session.
-The clone uses that specified source. Later Git/GitHub workflows inside the
-workspace manage branches and PRs. Show Starting and meaningful
-reported stages without percentages. Controller launch completion alone is not
-Radio Ready: the Hub must independently verify the matching project/environment,
-current generations, plan, restricted session, accepted app-server compatibility
-and committed registration. Then use the existing provider attachment reservation
-and show Ready for the first message. A Starting root must not enter default
-environment selection or route an early message elsewhere. Early input receives
-not-ready guidance and is never silently buffered for future execution.
+For Fresh, submit the registered creation to the Controller, which reserves
+capacity and allocates one stable environment. Default-allow uses its saved
+prepared inputs and shared lifecycle without a native client. Strong mode keeps
+native admission. Hub consumes the existing non-secret readiness facts, establishes
+the authenticated session and reserves the blank conversation before Ready.
+
+
 
 Readiness has one immutable provider-time input boundary. The owner's
 2026-09-08 amendment posts one Ready reply in the creation's conversation,
@@ -200,15 +184,13 @@ timestamp as a cutoff. Persist that resolution before permitting a fresh-session
 Ready reply or pending cancellation cleanup. An unresolved old edit is never
 silently reinterpreted as an attempted reply or discarded.
 
-Retry/cancel target the same creation and environment under current owner
-authority. Retry first reconciles exact recorded resources and never allocates
-another environment to conceal partial state. Cancellation prevents further
-startup at supported safe points and starts no model turn. A dispatched or
-partially realized launch cannot be called absent or safely cancelled until
-the native/Controller reconciliation proves its state; retain explicit partial
-or uncertain progress and an exact recovery action. Cancellation grants no
-purge. Once the environment is Ready, existing task interrupt/retained Stop
-and separately confirmed Delete environment semantics apply.
+After a failed launch, report its concrete cause and allow normal launch against
+the allocated environment, or ordinary confirmed removal. Repeated delivery uses
+the original operation identity; uncertain effects are inspected before more
+effects. Cancelling a UI before admission creates no work. Closing/cancelling a
+task view after dispatch grants neither runtime cancellation nor destructive
+cleanup; present the environment's actual state. Existing task interrupt/Stop
+and confirmed Delete apply to created environments.
 
 ### Existing task and lifecycle behavior
 
@@ -494,11 +476,8 @@ claim that those shapes satisfy the v4 provider boundary.
   Never dispatch a dirty candidate, restore an old revision or replay the
   selection merely because a reply was lost. Restart restores revision and
   pending stamp together and revalidates an undispatched job before I/O.
-  Default missing legacy revision/stamp fields to zero/absent without changing
-  existing job, deduplication, route or delivery state. Revision exhaustion
-  fails closed before partial admission and never wraps or resets. Existing
-  strict older binaries cannot read the amended private snapshot; do not claim
-  in-place downgrade support or reset retained authority to enable it.
+  Current records carry their revision/stamp explicitly. Revision exhaustion
+  fails closed before partial admission and never wraps or resets.
 
 ### Owner-directed Stop and Delete teardown
 
@@ -630,12 +609,8 @@ service, token registry or per-project revision map.
   rejected action as a prompt or another control.
 - Persist one private `HubState.notification_control_revision: u64`, serialized
   as `notificationControlRevision` in the existing Hub state. Initialize it to
-  zero for new state and default a missing field to zero when reading existing
-  state. Preserve the existing state version; this is a private additive
-  read-compatibility change, not a public schema. A prior binary that rejects
-  unknown fields cannot read the amended state; rollback to that binary
-  requires deliberate local re-registration and does not preserve old control
-  validity. Normal restart restores the persisted revision and never resets it.
+  zero for new state. Current records carry it explicitly. Normal restart
+  restores the persisted revision and never resets it.
 - Advance this single counter with checked addition for every actual project
   policy change, successful new project/channel registration and successful
   project detachment, including changes through local administration. An
@@ -863,7 +838,7 @@ provider-specific launch/render handling; no public interface or schema changes.
 - Project preference tests cover all three policies, no-environment/unavailable
   routes, disabled or unhealthy Controller, exact project-only authority,
   signed selected values, no-op and duplicate behavior, A-to-B-to-A and reused-ID
-  registration, legacy decode, restart, atomic write failure, revision overflow,
+  registration, restart, atomic write failure, revision overflow,
   and unchanged live route-service identity/pending work when policy changes.
 - Product journeys for multi-project routing, thread new/fork/resume/status,
   client-neutral admission while another client remains attached, accepted
@@ -883,7 +858,7 @@ provider-specific launch/render handling; no public interface or schema changes.
 
 Project/environment detail offers Delete only when the current authenticated
 Controller capability explicitly supports it for that exact environment and
-its native worker is available. Use the existing signed lifecycle correlation
+any required strong-mode native enforcement is available. Use the existing signed lifecycle correlation
 and a separate native Slack confirmation identifying project/environment and
 permanent removal of its workspace, Codex history and all tasks sharing it.
 Opening and cancelling confirmation change no runtime state. Submission
@@ -896,14 +871,13 @@ and dispatch independently of task state or history availability. Pending
 Delete excludes Stop, Restart and another Delete. Exact Controller/native
 ownership checks apply whether compute runs or is absent.
 
-Dispatch only the closed v3 request after that boundary. The existing native
-worker performs common full environment cleanup under Controller claim and
-native ownership checks. Preserve this lifecycle job through exact route,
-attachment and SSH cleanup until its final result is delivered; ordinary task
-and credential records are removed. A pending/uncertain receipt remains
-visibly pending/uncertain and never reopens work or reports success. Report
-Deleted only from the authoritative completed cleanup receipt. The project,
-its provider/channel registration and all other environments remain.
+Dispatch only the current closed request after that boundary. The Controller
+executes shared full environment cleanup with exact ownership; strong mode also
+performs required native enforcement cleanup. Preserve the existing lifecycle
+delivery record through exact route/credential cleanup until the result settles.
+Pending/uncertain receipts remain visible and do not reopen work or imply success.
+Deleted requires authoritative completed cleanup. Project/provider registration
+and all other environments survive.
 
 ### Runtime capabilities without duplicated registration (2026-09-17)
 
@@ -925,11 +899,5 @@ exact Created receipt and ready session route, with no Hub profile publication.
 Credential retirement is fenced by routes and admitted jobs; a discarded
 runtime projection cannot pin a secret forever.
 
-Hub state advances from v3 to v4. Read and validate retained v3 state and preserve
-all project/provider routes, credentials, conversations, jobs, idempotency and
-uncertain outcomes. Discard only the superseded lifecycle-profile projection;
-never rewrite an admitted job's frozen request or claim it succeeded. Migrate
-through the existing atomic store write, after protected backup and quiescence
-for installed services. V4 requires the matching Hub binary; rollback restores
-an untouched backup only before new work, otherwise repair forward. No public
-provider, session or remote lifecycle API version changes.
+All current consumers use the WP-024 contract together. This unreleased
+replacement introduces no historical-state decoder, migration or rollback.

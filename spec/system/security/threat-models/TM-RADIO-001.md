@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-09-28'
 interfaces: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
 data_assets: ['Radio health, redacted diagnostics, and security outcomes', 'provider messages, Codex questions and responses, and attachment bytes', 'Hub-only provider credentials and content key', 'project, environment, generation, app-server, Codex thread, provider attachment, Radio-writer-fence, and client reconnect observations', 'local-launch Runtime Controller environment registrations, idempotency journal, and ownership decisions', 'provider delivery IDs, logical-message IDs, watermarks, bounded spool, routes, ACLs, notifications, and outbox state']
 scope: system
@@ -149,12 +149,10 @@ harmless: the authority separation below limits its immediate blast radius.
    payload. The closed schema rejects it, and the Controller independently
    compares the exact local-launch environment registration, generation,
    ownership labels, and idempotency before mutation.
-   For registered Fresh, Controller admission reserves one exact operation;
-   the native worker revalidates the registered host/project/template revision
-   and configured or typed-override source before launch. Changed native configuration,
-   crossed host claims, conflicting operation reuse and foreign completion
-   fail closed. A lost claim/completion is reconciled from existing native
-   records, not blindly launched again. Cancellation never grants purge.
+   Registered Fresh selects saved prepared inputs; Controller ownership and the
+   existing journal prevent changed duplicates or foreign cleanup. Strong mode
+   separately requires native admission. Lost replies are reconciled under the
+   original operation; provider input never grants arbitrary launch policy.
 6. A compromised agent scans the control network. Its credential reaches only
    its own restricted session endpoint; it has no Hub secret, Controller
    credential, engine socket, service-account token, or cross-project route.
@@ -182,8 +180,8 @@ harmless: the authority separation below limits its immediate blast radius.
   input; it does not make granted authority harmless.
 - Availability depends on provider service, internet connectivity, the runtime,
   Hub, selected environment, official app-server, and model endpoint. Remote
-  lifecycle additionally depends on the optional Controller; Fresh also depends
-  on its opted-in native worker and currently valid local template registration.
+  lifecycle depends on the Controller and saved registration. Only strong-mode
+  operations additionally depend on required native enforcement.
 - Provider acknowledgement remains at-least-once. Internal idempotency prevents
   repeated dispatch only within retained state and recovery bounds actually
   proven.
@@ -198,10 +196,10 @@ harmless: the authority separation below limits its immediate blast radius.
 
 A copied, stale, model-authored or crossed destructive control must not delete
 storage. Only a current signed owner confirmation for one exact capable
-environment admits v3 Delete. It cannot contain project-wide/resource/path/
-command selectors. The Hub freezes the scope and proves authoritative
-quiescence; the Controller and existing native worker independently verify the
-original host generation, registration and immutable resource set.
+environment admits Delete. It cannot contain project-wide/resource/path/
+command selectors. The Hub freezes scope and releases actual route I/O without
+waiting for agent work. The Controller verifies current mutation fences and
+immutable resources; strong cleanup additionally uses native enforcement.
 
 A crash after resource or registration removal must not lose the deletion
 identity or authorize a replacement/broader cleanup. Keep its existing pending

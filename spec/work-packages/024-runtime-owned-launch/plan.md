@@ -102,3 +102,16 @@ trace, coverage, semantics, tasks, interface and policy checks also passed.
 This proves the planning documents' checks, not interface reconciliation,
 implementation readiness or runtime behavior. T001's remaining contract work
 and all production implementation/qualification remain open.
+
+## Contract reconciliation
+
+The five affected existing interfaces now state one current contract: Runtime
+v5, Operations v5, Configuration v6, Projections v3 and Docker provider v4.
+The remote request/capability/receipt schema, public project options and auth
+projection schemas are amended with them. Current runtime requirements/design,
+direct Hub consumers, architecture, security controls and acceptance intent
+replace the contradictory native-only/retry-limit/one-way-only clauses.
+
+No Rust, runtime deployment, tool/policy change or product verification is part
+of this reconciliation. Historical work-package evidence is not rewritten.
+Implementation eligibility still awaits the resulting full validation below.

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:projections-materialization:1.0.0",
+  "$id": "urn:spacesuit:interface:projections-materialization:3.0.0",
   "title": "Spacesuit projection and secret materialization bundle",
   "oneOf": [
     { "$ref": "#/$defs/ProjectionPlan" },
@@ -677,11 +677,32 @@
     "ProjectionSource": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "sourceId"],
+      "required": [
+        "kind",
+        "sourceId"
+      ],
       "properties": {
-        "kind": { "type": "string", "enum": ["host-path", "inline-non-secret", "generated", "environment", "context", "credential-handle", "secret-handle", "authentication-snapshot"] },
-        "sourceId": { "$ref": "#/$defs/Id" },
-        "required": { "type": "boolean", "default": true }
+        "kind": {
+          "type": "string",
+          "enum": [
+            "host-path",
+            "inline-non-secret",
+            "generated",
+            "environment",
+            "context",
+            "credential-handle",
+            "secret-handle",
+            "authentication-snapshot",
+            "authentication-live"
+          ]
+        },
+        "sourceId": {
+          "$ref": "#/$defs/Id"
+        },
+        "required": {
+          "type": "boolean",
+          "default": true
+        }
       }
     },
     "FileProjectionTarget": {
@@ -735,15 +756,44 @@
     "CodexAuthenticationTarget": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["targetId", "kind", "channel", "deliveryRef", "owner", "consumer", "permissions"],
+      "required": [
+        "targetId",
+        "kind",
+        "channel",
+        "deliveryRef",
+        "owner",
+        "consumer",
+        "permissions",
+        "mode"
+      ],
       "properties": {
-        "targetId": { "$ref": "#/$defs/Id" },
-        "kind": { "const": "authentication" },
-        "channel": { "const": "codex-authentication-file" },
-        "deliveryRef": { "$ref": "#/$defs/Id" },
-        "owner": { "$ref": "#/$defs/Id" },
-        "consumer": { "const": "official-codex" },
-        "permissions": { "const": "0600" }
+        "targetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "const": "authentication"
+        },
+        "channel": {
+          "const": "codex-authentication-file"
+        },
+        "deliveryRef": {
+          "$ref": "#/$defs/Id"
+        },
+        "owner": {
+          "$ref": "#/$defs/Id"
+        },
+        "consumer": {
+          "const": "official-codex"
+        },
+        "permissions": {
+          "const": "0600"
+        },
+        "mode": {
+          "enum": [
+            "live",
+            "copy"
+          ]
+        }
       }
     },
     "NonSecretProjectionTarget": {
@@ -763,27 +813,80 @@
     "ProjectionPlan": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["projectionId", "source", "target", "refresh", "writeBack"],
+      "required": [
+        "projectionId",
+        "source",
+        "target",
+        "refresh",
+        "writeBack"
+      ],
       "properties": {
-        "projectionId": { "$ref": "#/$defs/Id" },
-        "source": { "$ref": "#/$defs/ProjectionSource" },
-        "target": { "$ref": "#/$defs/ProjectionTarget" },
-        "refresh": { "type": "string", "enum": ["create", "recreate", "explicit", "session-start", "never"] },
-        "writeBack": { "type": "boolean" },
-        "includes": { "type": "array", "items": { "$ref": "#/$defs/Id" }, "uniqueItems": true },
-        "excludes": { "type": "array", "items": { "$ref": "#/$defs/Id" }, "uniqueItems": true }
+        "projectionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "source": {
+          "$ref": "#/$defs/ProjectionSource"
+        },
+        "target": {
+          "$ref": "#/$defs/ProjectionTarget"
+        },
+        "refresh": {
+          "type": "string",
+          "enum": [
+            "create",
+            "recreate",
+            "explicit",
+            "session-start",
+            "never"
+          ]
+        },
+        "writeBack": {
+          "type": "boolean"
+        },
+        "includes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        },
+        "excludes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        }
       },
       "oneOf": [
         {
           "properties": {
             "source": {
-              "properties": { "kind": { "const": "host-path" } },
-              "required": ["kind"]
+              "properties": {
+                "kind": {
+                  "const": "host-path"
+                }
+              },
+              "required": [
+                "kind"
+              ]
             },
             "target": {
               "allOf": [
-                { "$ref": "#/$defs/FileProjectionTarget" },
-                { "properties": { "materialization": { "enum": ["copy", "live-read-only", "live-read-write"] } } }
+                {
+                  "$ref": "#/$defs/FileProjectionTarget"
+                },
+                {
+                  "properties": {
+                    "materialization": {
+                      "enum": [
+                        "copy",
+                        "live-read-only",
+                        "live-read-write"
+                      ]
+                    }
+                  }
+                }
               ]
             }
           }
@@ -791,13 +894,30 @@
         {
           "properties": {
             "source": {
-              "properties": { "kind": { "enum": ["inline-non-secret", "generated"] } },
-              "required": ["kind"]
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "inline-non-secret",
+                    "generated"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
             },
             "target": {
               "allOf": [
-                { "$ref": "#/$defs/FileProjectionTarget" },
-                { "properties": { "materialization": { "const": "generate" } } }
+                {
+                  "$ref": "#/$defs/FileProjectionTarget"
+                },
+                {
+                  "properties": {
+                    "materialization": {
+                      "const": "generate"
+                    }
+                  }
+                }
               ]
             }
           }
@@ -805,13 +925,27 @@
         {
           "properties": {
             "source": {
-              "properties": { "kind": { "const": "context" } },
-              "required": ["kind"]
+              "properties": {
+                "kind": {
+                  "const": "context"
+                }
+              },
+              "required": [
+                "kind"
+              ]
             },
             "target": {
               "allOf": [
-                { "$ref": "#/$defs/FileProjectionTarget" },
-                { "properties": { "materialization": { "const": "context" } } }
+                {
+                  "$ref": "#/$defs/FileProjectionTarget"
+                },
+                {
+                  "properties": {
+                    "materialization": {
+                      "const": "context"
+                    }
+                  }
+                }
               ]
             }
           }
@@ -819,43 +953,145 @@
         {
           "properties": {
             "source": {
-              "properties": { "kind": { "const": "environment" } },
-              "required": ["kind"]
+              "properties": {
+                "kind": {
+                  "const": "environment"
+                }
+              },
+              "required": [
+                "kind"
+              ]
             },
-            "target": { "$ref": "#/$defs/EnvironmentProjectionTarget" }
+            "target": {
+              "$ref": "#/$defs/EnvironmentProjectionTarget"
+            }
           }
         },
         {
           "properties": {
             "source": {
-              "properties": { "kind": { "enum": ["credential-handle", "secret-handle"] } },
-              "required": ["kind"]
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "credential-handle",
+                    "secret-handle"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
             },
-            "target": { "$ref": "#/$defs/OpaqueSecretProjectionTarget" }
+            "target": {
+              "$ref": "#/$defs/OpaqueSecretProjectionTarget"
+            }
           }
         },
         {
           "properties": {
             "source": {
-              "properties": { "kind": { "const": "authentication-snapshot" } },
-              "required": ["kind"]
+              "properties": {
+                "kind": {
+                  "const": "authentication-snapshot"
+                }
+              },
+              "required": [
+                "kind"
+              ]
             },
-            "target": { "$ref": "#/$defs/CodexAuthenticationTarget" }
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CodexAuthenticationTarget"
+                },
+                {
+                  "properties": {
+                    "mode": {
+                      "const": "copy"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "source": {
+              "properties": {
+                "kind": {
+                  "const": "authentication-live"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CodexAuthenticationTarget"
+                },
+                {
+                  "properties": {
+                    "mode": {
+                      "const": "live"
+                    }
+                  }
+                }
+              ]
+            }
           }
         }
       ],
       "allOf": [
         {
           "if": {
+            "anyOf": [
+              {
+                "properties": {
+                  "target": {
+                    "properties": {
+                      "materialization": {
+                        "const": "live-read-write"
+                      }
+                    },
+                    "required": [
+                      "materialization"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "source": {
+                    "properties": {
+                      "kind": {
+                        "const": "authentication-live"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
             "properties": {
-              "target": {
-                "properties": { "materialization": { "const": "live-read-write" } },
-                "required": ["materialization"]
+              "writeBack": {
+                "const": true
               }
             }
           },
-          "then": { "properties": { "writeBack": { "const": true } } },
-          "else": { "properties": { "writeBack": { "const": false } } }
+          "else": {
+            "properties": {
+              "writeBack": {
+                "const": false
+              }
+            }
+          }
         }
       ]
     },

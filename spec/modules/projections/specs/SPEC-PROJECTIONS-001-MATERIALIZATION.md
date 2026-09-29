@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-28'
+updated: '2026-09-28'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -70,8 +70,11 @@ secrets are owner-consented host operations, never project execution.
    explicit recreate, or managed reconnect under `ADR-024`. Reconcile removal
    of formerly configured owned targets without touching unrelated work.
    Never write back to the source.
-3. Materialize live views only through a provider-proven read-only mechanism;
-   reject the plan if write denial cannot be enforced.
+3. Materialize live views with exactly the selected read-only or read-write
+   access. Prove write denial for read-only views; permit writes only through
+   the selected read-write binding. No host-write denial is claimed for RW.
+   Selected Codex auth uses a dedicated live RW file binding by default or
+   explicit one-way copy, as defined in IFC-PROJECTIONS-MATERIALIZATION-001.
 4. Generate explicit non-secret files and environment values from literal,
    explicitly named host, default-or-required, dotenv, structured-JSON, and
    file-content inputs. Apply exclusions before publication, deliver secret
@@ -126,15 +129,13 @@ secrets are owner-consented host operations, never project execution.
    expected identity crosses the hook boundary only as lowercase UTF-8 hex.
    Do not emit `allow_managed_hooks_only`, a managed hook directory, lifecycle
    hooks, upstream `commit_attribution`, or `codex_git_commit`.
-6. On create, start, reconnect, and explicit refresh, acquire only the official
-   host Codex authentication file for Codex auth, copy a readable non-empty
-   source opaquely one way into restrictive owned secret storage, and expose
-   only a handle to consumers. If the source is missing, empty, unreadable,
-   partial, or changes during capture, warn visibly, retain any prior complete snapshot,
-   and inject no empty or partial replacement. With no prior snapshot, proceed
-   without injected auth and let the unmodified official client report its
-   authentication state. Spacesuit does not parse token freshness, refresh an
-   upstream token, or write environment-side auth changes back to the host.
+6. Selected Codex authentication uses the exact live RW file binding by default.
+   Explicit copy mode captures only that selected file opaquely into restrictive
+   owned secret storage. Missing/empty/unstable copy sources warn and retain a
+   prior complete snapshot or none. An unsafe/unavailable live binding fails
+   visibly without copying or exposing adjacent files. Spacesuit does not parse
+   token freshness or renew upstream tokens. Cleanup preserves the host source.
+
 7. Gate credential delivery on provider readiness and required negative probes;
    credential configuration never adds a route or backend identity.
 8. Before resolving opaque secret bytes, require a `runtime-secret-file`
@@ -271,7 +272,7 @@ secrets are owner-consented host operations, never project execution.
   AKS auth selection, exact Git commit/content binding, immutable cache,
   explicit-only overlays, owner-only host command binding, one-use accepted-
   plan consent, direct bounded argv execution, discard-only stderr, provider
-  inspection, restrictive permissions, one-way flow, exact context selection,
+  inspection, restrictive permissions, selected live/copy flow, exact context selection,
   and byte-sentinel tests.
 
 ## Observability

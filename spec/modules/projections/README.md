@@ -17,7 +17,7 @@ authentication snapshots, refresh decisions, and materialization receipts.
 Each realization mechanism remains distinct. Live views are read-only; copied
 inputs replace owned targets transactionally only on create or explicit
 recreate; no whole home or ambient environment is inherited; Codex auth moves
-one way from host to owned secret storage and never grants a network route.
+through its exact live RW binding or explicit one-way copy and never grants a network route.
 Secret bytes never appear in plans, command arguments, images, ordinary logs,
 dry runs, or diagnostics.
 

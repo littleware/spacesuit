@@ -2,12 +2,12 @@
 id: TC-SEC-PLATFORM-002
 aliases: []
 type: testcase
-title: Prevent credential overreach leakage and reverse synchronization
+title: Prevent credential overreach and leakage with selected auth sharing
 status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-21'
+updated: '2026-09-28'
 level: security
 verifies: [CTRL-SEC-002, FR-PROJECTIONS-004-SECRETS, FR-PROJECTIONS-005-REFRESH, NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-001]
 spec_refs: [SPEC-PROJECTIONS-001-MATERIALIZATION]
@@ -15,7 +15,7 @@ use_case_refs: [UC-OPEN-001, UC-RECOVERY-001]
 automated_by: []
 ---
 
-# TC-SEC-PLATFORM-002: Prevent credential overreach leakage and reverse synchronization
+# TC-SEC-PLATFORM-002: Prevent credential overreach and leakage with selected auth sharing
 
 ## Preconditions
 
@@ -38,11 +38,18 @@ automated_by: []
 ### Scenario 2: Narrow one-way synchronization
 
 4. Allow all readiness and negative probes to pass.
-5. Synchronize the host authentication file.
+5. Select copy mode and synchronize the host authentication file.
 6. Search the environment for every adjacent-file sentinel.
 7. Modify the environment copy and verify the host file byte-for-byte.
 
-### Scenario 3: Atomic refresh and interruption
+### Scenario 2b: Narrow writable live authentication
+
+Select live mode for the same synthetic auth file. Change contents through each
+side and verify visibility in the other. Adjacent-file sentinels remain absent;
+removing the environment leaves the host source intact. Ordinary read-only mount
+writes are denied. This small file check requires no cloud login or token renewal.
+
+### Scenario 3: Atomic copy refresh and interruption
 
 8. Replace the host source with a new byte-unique snapshot.
 9. Terminate refresh before staging, after staging, and before publish.
@@ -61,15 +68,17 @@ automated_by: []
   credential-bearing workload origin.
 - Only the authentication-file sentinel reaches restrictive owned secret
   storage; every adjacent host Codex sentinel remains absent.
-- Environment writes never change the host source and are replaced only by a
-  later permitted host-to-environment refresh.
+- Copy-mode environment writes never change the host source; selected live-mode
+  writes are shared only through the exact binding.
 - Interrupted refresh exposes either the complete prior snapshot or the
   complete new snapshot, never partial or mixed bytes.
 - Missing, unreadable, or invalid source handling follows the declared
   freshness policy without widening the source, fabricating credentials,
   reverse-syncing, or deleting the last complete snapshot implicitly.
-- Credential configuration adds no route, identity, mount, or backend grant.
-- Secret scans find zero sentinel bytes outside final owned secret storage.
+- Credential selection adds no network route, backend identity or filesystem
+  access beyond its exact selected authentication binding.
+- Secret scans find zero sentinel bytes outside the selected host source and
+  authorized environment authentication storage/binding.
 
 ## Test data
 
