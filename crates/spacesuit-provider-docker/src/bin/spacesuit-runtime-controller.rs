@@ -274,6 +274,16 @@ fn admin_response(
                 failure: classify_error(&error),
             },
         },
+        DockerControllerAdminRequest::RecreateEnvironment {
+            request,
+            preview,
+            configuration_digest,
+        } => match service.recreate_environment(request, preview, configuration_digest) {
+            Ok(response) => response,
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::LaunchPrepared { launch } => {
             match service.launch_prepared(*launch) {
                 Ok(receipt) => DockerControllerAdminResponse::Launch {

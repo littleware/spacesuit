@@ -235,6 +235,8 @@ pub struct DockerPreparedLaunch {
     pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
     pub idempotency_key: spacesuit_core::host_control::Id,
     pub rebuild: bool,
+    /// Exact cleanup already confirmed and journaled by the Controller.
+    pub cleanup: Option<spacesuit_core::operations::DestructivePreview>,
     pub desktop_public_key: Option<String>,
     pub source_ref: Option<spacesuit_core::workspace::WorkspaceRef>,
 }
@@ -246,6 +248,20 @@ impl DockerPreparedLaunch {
         target: &DockerTarget,
     ) -> Result<(), HostControlError> {
         self.project.validate(runtime, target)?;
+        if let Some(cleanup) = &self.cleanup {
+            let environment_id = spacesuit_core::environment::derive_environment_id(
+                self.project.configuration.project_id(),
+                &self.environment_instance,
+            )
+            .map_err(|_| HostControlError::destructive_refused())?;
+            if cleanup.operation != spacesuit_core::operations::DestructiveOperation::Recreate
+                || !matches!(&cleanup.scope, spacesuit_core::operations::OperationScope::Environment { project_id, environment_id: selected }
+                    if project_id.as_str() == self.project.configuration.project_id() && selected.as_str() == environment_id)
+                || cleanup.plan_fingerprint.as_ref() != Some(&self.project.plan_fingerprint)
+            {
+                return Err(HostControlError::destructive_refused());
+            }
+        }
         if self.project.configuration.network_control_enabled()
             || (self.desktop_public_key.is_none() && !self.project.configuration.radio_enabled())
             || self.desktop_public_key.as_ref().is_some_and(|key| {

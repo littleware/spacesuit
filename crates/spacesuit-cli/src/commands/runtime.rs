@@ -2759,10 +2759,7 @@ pub(crate) fn launch_through_runtime(
     rebuild: bool,
     desktop_public_key: String,
 ) -> Result<spacesuit_provider_docker::DockerLaunchedEnvironment, CommandError> {
-    use spacesuit_core::runtime_control::FreshOutcome;
-    use spacesuit_provider_docker::{
-        DockerControllerAdminRequest, DockerControllerAdminResponse, DockerPreparedLaunch,
-    };
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerPreparedLaunch};
 
     let (system, capability) = registration_runtime()?;
     let project = prepare_registered_project(
@@ -2782,16 +2779,28 @@ pub(crate) fn launch_through_runtime(
         project.configuration.project_id(),
         &environment_instance,
     )?)?;
-    let mut response = system.controller_admin(&DockerControllerAdminRequest::LaunchPrepared {
+    let response = system.controller_admin(&DockerControllerAdminRequest::LaunchPrepared {
         launch: Box::new(DockerPreparedLaunch {
             project,
             environment_instance,
             idempotency_key: key.clone(),
             rebuild,
+            cleanup: None,
             desktop_public_key: Some(desktop_public_key.trim().to_owned()),
             source_ref: None,
         }),
     })?;
+    await_runtime_launch(&system, key, environment_id, response)
+}
+
+pub(crate) fn await_runtime_launch(
+    system: &spacesuit_provider_docker::DockerRadioSystem,
+    key: Id,
+    environment_id: Id,
+    mut response: spacesuit_provider_docker::DockerControllerAdminResponse,
+) -> Result<spacesuit_provider_docker::DockerLaunchedEnvironment, CommandError> {
+    use spacesuit_core::runtime_control::FreshOutcome;
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
     loop {
         let DockerControllerAdminResponse::Launch {
             receipt,

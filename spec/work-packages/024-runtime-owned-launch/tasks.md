@@ -154,8 +154,15 @@ complete ownership transfer; specification validation remains an entry check.
   Controller inventory. Default-allow reset and garbage collection now use the
   same Controller-owned component cleanup and confirmation preview as removal;
   the duplicate CLI garbage-collection flow and cleanup scope mapping are removed.
-  These paths remain unqualified. Remove-all and incomplete-creation cleanup
-  still need integration.
+  Native default-allow recreate now submits its confirmed selection to Controller
+  cleanup and the shared prepared launch. The existing cleanup receipt prevents
+  repeated destruction; saved project registration is unchanged. Retained launch
+  inputs identify explicitly removed scopes, while unselected resources retain
+  their exact ownership. Same-operation ensure recognizes replacement volumes
+  created before an interrupted final receipt. CLI polling and local override
+  resolution are shared rather than copied. These paths remain unqualified;
+  remote recreate dispatch, remove-all and incomplete-creation cleanup still
+  need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

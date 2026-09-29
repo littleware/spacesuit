@@ -504,6 +504,25 @@ fn retained_resource_lineage_matches(
     current: &DockerResourceSet,
     next: &DockerResourceSet,
 ) -> bool {
+    resource_lineage_matches(current, next, None)
+}
+
+fn resource_lineage_matches(
+    current: &DockerResourceSet,
+    next: &DockerResourceSet,
+    cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
+) -> bool {
+    use spacesuit_core::operations::DurabilityScope;
+    let replaced = |scope| cleanup.is_some_and(|preview| preview.selected_scopes.contains(&scope));
+    let engine_matches = match (&current.private_engine, &next.private_engine) {
+        (Some(current), Some(next)) => {
+            let mut current = current.clone();
+            current.running = next.running;
+            current == *next || replaced(DurabilityScope::Engine) && current.plan == next.plan
+        }
+        (None, None) => true,
+        _ => false,
+    };
     current.owner_id == next.owner_id
         && current.environment_id == next.environment_id
         && current.target_fingerprint == next.target_fingerprint
@@ -515,18 +534,18 @@ fn retained_resource_lineage_matches(
         && current.codex_session_volume_name == next.codex_session_volume_name
         && current.network_name == next.network_name
         && current.private_control_ingress == next.private_control_ingress
-        && current.private_engine == next.private_engine
+        && engine_matches
         && require_same_ownership_lineage(&current.container_ownership, &next.container_ownership)
             .is_ok()
-        && current.volume_ownership == next.volume_ownership
-        && current.codex_session_volume_ownership == next.codex_session_volume_ownership
+        && (replaced(DurabilityScope::Workspace)
+            || current.volume_ownership == next.volume_ownership)
+        && (replaced(DurabilityScope::CodexSession)
+            || current.codex_session_volume_ownership == next.codex_session_volume_ownership)
         && match (&current.network_ownership, &next.network_ownership) {
             (Some(current), Some(next)) => require_exact_ownership(current, next).is_ok(),
             (None, None) => true,
             _ => false,
         }
-        && require_same_ownership_lineage(&current.container_ownership, &next.container_ownership)
-            .is_ok()
 }
 
 struct DockerBackendStore {
@@ -649,6 +668,7 @@ trait DockerLifecycle: Send {
         desktop_public_key: Option<&str>,
         prior: Option<&DockerEnvironmentState>,
         applied_inputs: Option<&DockerPreparedProject>,
+        cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
     ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError>;
     fn discover_app_server(
         &mut self,
@@ -739,6 +759,7 @@ impl DockerLifecycle for DockerFoundationProvider {
         desktop_public_key: Option<&str>,
         prior: Option<&DockerEnvironmentState>,
         applied_inputs: Option<&DockerPreparedProject>,
+        cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
     ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
         use crate::lifecycle::{effect_failure, invoke_effect, prepare_runtime_workspace};
         // Workspace credentials and source resolution belong to this launch,
@@ -775,7 +796,7 @@ impl DockerLifecycle for DockerFoundationProvider {
             {
                 prior.environment_generation
             }
-            Some(prior) if retained_resource_lineage_matches(&prior.resources, &resources) => prior
+            Some(prior) if resource_lineage_matches(&prior.resources, &resources, cleanup) => prior
                 .environment_generation
                 .checked_add(1)
                 .ok_or_else(HostControlError::provider_contract_mismatch)?,
@@ -1085,6 +1106,27 @@ impl DockerRuntimeBackend {
         resources: DockerResourceSet,
         authentication_source_version: Option<SourceVersion>,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
+        self.import_with_cleanup(
+            profile,
+            realization,
+            environment_generation,
+            readiness,
+            resources,
+            authentication_source_version,
+            None,
+        )
+    }
+
+    fn import_with_cleanup(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        realization: DockerRuntimeRealization,
+        environment_generation: u64,
+        readiness: DockerEnvironmentReadinessRegistration,
+        resources: DockerResourceSet,
+        authentication_source_version: Option<SourceVersion>,
+        cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
+    ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         self.validate_import(
             profile,
             &realization,
@@ -1176,10 +1218,15 @@ impl DockerRuntimeBackend {
                             .is_some_and(|next| next == realization.profile_generation)
                         && current.readiness.app_server_instance_id
                             == readiness.app_server_instance_id
-                        && current.readiness.ssh_host_public_key == readiness.ssh_host_public_key
+                        && (cleanup.is_some_and(|preview| {
+                            preview.selected_scopes.contains(
+                                &spacesuit_core::operations::DurabilityScope::CodexSession,
+                            )
+                        }) || current.readiness.ssh_host_public_key
+                            == readiness.ssh_host_public_key)
                         && current.readiness.desktop_authorized_public_key
                             == readiness.desktop_authorized_public_key
-                        && retained_resource_lineage_matches(&current.resources, &observed)
+                        && resource_lineage_matches(&current.resources, &observed, cleanup)
                 });
             if !exact_environment && !same_compute_profile_successor && !successor_environment {
                 return Err(HostControlError::invalid(
@@ -2565,6 +2612,17 @@ impl DockerRuntimeControllerService {
         &mut self,
         launch: crate::DockerPreparedLaunch,
     ) -> Result<FreshReceipt, HostControlError> {
+        if launch.cleanup.is_some() {
+            return Err(HostControlError::destructive_refused());
+        }
+        self.admit_prepared_launch(launch, true)
+    }
+
+    fn admit_prepared_launch(
+        &mut self,
+        launch: crate::DockerPreparedLaunch,
+        update_registration: bool,
+    ) -> Result<FreshReceipt, HostControlError> {
         let runtime = self.controller.capability_snapshot()?.runtime_id;
         launch.validate(&runtime, &self.backend.state.target)?;
         let request = launch.request()?;
@@ -2574,6 +2632,7 @@ impl DockerRuntimeControllerService {
             .fresh_receipt(&launch.idempotency_key)
             .is_ok();
         if !known
+            && update_registration
             && launch
                 .project
                 .configuration
@@ -2605,6 +2664,74 @@ impl DockerRuntimeControllerService {
             return Err(HostControlError::provider_contract_mismatch());
         };
         Ok(receipt)
+    }
+
+    pub fn recreate_environment(
+        &mut self,
+        request: RuntimeControllerRequest,
+        preview: spacesuit_core::operations::DestructivePreview,
+        configuration_digest: Digest,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        reject_service_recovery_key(&request.idempotency_key)?;
+        if request.operation != RuntimeControllerOperation::DeleteEnvironment
+            || preview.operation != spacesuit_core::operations::DestructiveOperation::Recreate
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        let digest = request.digest()?;
+        let key = Id::new(format!("recreate-launch-{}", &digest.as_str()[7..39]))?;
+        let pending_path = self.launch_input_path(&key);
+        let applied_path = self
+            .backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("{}.json", request.environment_id));
+        let mut launch: crate::DockerPreparedLaunch =
+            crate::project::read(if pending_path.exists() {
+                &pending_path
+            } else {
+                &applied_path
+            })?;
+        launch.validate(&request.runtime_id, &self.backend.state.target)?;
+        if Some(launch.project.configuration.project_id())
+            != request.project_id.as_ref().map(Id::as_str)
+            || launch.project.configuration.configuration_digest() != &configuration_digest
+            || spacesuit_core::environment::derive_environment_id(
+                launch.project.configuration.project_id(),
+                &launch.environment_instance,
+            )
+            .map_err(|_| HostControlError::destructive_refused())?
+                != request.environment_id.as_str()
+            || preview.plan_fingerprint.as_ref() != Some(&launch.project.plan_fingerprint)
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        // Cleanup uses its existing durable receipt. A repeated request cannot
+        // delete the replacement after launch has begun or completed.
+        let receipt = self.controller.remove_components(
+            request.clone(),
+            preview.clone(),
+            &mut self.backend,
+        )?;
+        receipt.validate_for_component_removal(&request)?;
+        if receipt.outcome != RuntimeControllerOutcome::Observed {
+            return Err(HostControlError::backend_rejected(format!(
+                "Recreate cleanup did not complete ({:?}); launch again or remove the environment",
+                receipt.error_code,
+            )));
+        }
+        if self.controller.fresh_receipt(&key).is_ok() {
+            return self.query_launch(&key);
+        }
+        launch.idempotency_key = key;
+        launch.rebuild = false;
+        launch.cleanup = Some(preview);
+        let receipt = self.admit_prepared_launch(launch, false)?;
+        Ok(DockerControllerAdminResponse::Launch {
+            receipt,
+            connection: None,
+        })
     }
 
     fn launch_input_path(&self, key: &Id) -> PathBuf {
@@ -3597,6 +3724,7 @@ impl DockerRuntimeControllerService {
                 environment_instance: instance.clone(),
                 idempotency_key: request.idempotency_key.clone(),
                 rebuild: false,
+                cleanup: None,
                 desktop_public_key: None,
                 source_ref: request.source_ref.clone(),
             }
@@ -3643,6 +3771,7 @@ impl DockerRuntimeControllerService {
             launch.desktop_public_key.as_deref(),
             prior,
             applied.as_ref().map(|applied| &applied.project),
+            launch.cleanup.as_ref(),
         )?;
         let readiness = DockerEnvironmentReadinessRegistration::for_clients(
             &launched.process,
@@ -3694,13 +3823,14 @@ impl DockerRuntimeControllerService {
             codex_release: launched.runtime.release,
             codex_digest: launched.runtime.runtime_digest,
         };
-        let environment = self.backend.import_environment(
+        let environment = self.backend.import_with_cleanup(
             &profile,
             realization,
             environment_generation,
             readiness,
             launched.resources,
             authentication_source_version,
+            launch.cleanup.as_ref(),
         )?;
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;
         sync_directory(&inputs)?;
@@ -4120,6 +4250,11 @@ pub enum DockerControllerAdminRequest {
     RemoveComponents {
         request: RuntimeControllerRequest,
         preview: spacesuit_core::operations::DestructivePreview,
+    },
+    RecreateEnvironment {
+        request: RuntimeControllerRequest,
+        preview: spacesuit_core::operations::DestructivePreview,
+        configuration_digest: Digest,
     },
     LaunchPrepared {
         launch: Box<crate::DockerPreparedLaunch>,

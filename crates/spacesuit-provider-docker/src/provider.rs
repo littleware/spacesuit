@@ -7297,10 +7297,14 @@ done
             if let Some(name) = name
                 && let Some(volume) = self.observe_volume(name).map_err(observation_failure)?
             {
+                // A repeated ensure may observe a volume already replaced by
+                // this exact operation before its final resource receipt saved.
                 let valid = if codex {
                     recorded_matches_codex_session_volume(prior, &volume, &self.target)
+                        || expected.codex_session_volume_matches(&volume, true)
                 } else {
                     recorded_matches_volume(prior, &volume, &self.target)
+                        || expected.volume_matches(&volume, true)
                 };
                 if !valid {
                     return Err(provider_contract());
@@ -7335,7 +7339,9 @@ done
                 ),
             ] {
                 if let Some(volume) = self.observe_volume(name).map_err(observation_failure)? {
-                    require_fresh_ownership(&self.target, name, &volume.labels, proof)?;
+                    if !labels_match(&volume.labels, labels, true) {
+                        require_fresh_ownership(&self.target, name, &volume.labels, proof)?;
+                    }
                     *labels = spacesuit_labels(&volume.labels);
                 }
             }

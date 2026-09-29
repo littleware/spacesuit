@@ -506,12 +506,10 @@ fn run_destructive(
     arguments: DestructiveArguments,
     recreate_overrides: Option<ProjectOverrideArguments>,
 ) -> Result<(), CommandError> {
-    if operation != DestructiveOperation::Recreate {
-        let system = radio::radio_system()?;
-        let selected = arguments.target.runtime_environment(&system)?;
-        if selected.environment.restart_supported {
-            return run_runtime_cleanup(operation, arguments, &system, selected);
-        }
+    let system = radio::radio_system()?;
+    let selected = arguments.target.runtime_environment(&system)?;
+    if selected.environment.restart_supported {
+        return run_runtime_cleanup(operation, arguments, recreate_overrides, &system, selected);
     }
     let (store, mut state) = selected_state(
         &arguments.target.config,
@@ -557,23 +555,8 @@ fn run_destructive(
         return Err(HostControlError::destructive_refused().into());
     }
     let recreate = if let Some(overrides) = recreate_overrides {
-        let config = absolute_path(arguments.target.config)?;
-        let devcontainer = config.parent().ok_or_else(|| {
-            HostControlError::invalid("recreate configuration has no project directory")
-        })?;
-        if config.file_name().and_then(|name| name.to_str()) != Some("spacesuit.yaml")
-            || devcontainer.file_name().and_then(|name| name.to_str()) != Some(".devcontainer")
-        {
-            return Err(HostControlError::invalid(
-                "recreate requires <project>/.devcontainer/spacesuit.yaml",
-            )
-            .into());
-        }
-        let project_root = devcontainer.parent().ok_or_else(|| {
-            HostControlError::invalid("recreate configuration has no project root")
-        })?;
-        let overrides = overrides.resolve(project_root);
-        let configuration = ConfigurationDocument::from_path_with_overrides(&config, &overrides)?;
+        let (project_root, configuration) =
+            recreate_configuration(arguments.target.config, overrides)?;
         let record = runtime::load_docker_operation_record(&store, &state)?;
         if configuration.project_id() != state.project_id.as_str()
             || configuration.configuration_digest() != record.configuration_digest()
@@ -626,9 +609,34 @@ fn run_destructive(
     Ok(())
 }
 
+fn recreate_configuration(
+    config: PathBuf,
+    overrides: ProjectOverrideArguments,
+) -> Result<(PathBuf, ConfigurationDocument), CommandError> {
+    let config = absolute_path(config)?;
+    let devcontainer = config.parent().ok_or_else(|| {
+        HostControlError::invalid("recreate configuration has no project directory")
+    })?;
+    if config.file_name().and_then(|name| name.to_str()) != Some("spacesuit.yaml")
+        || devcontainer.file_name().and_then(|name| name.to_str()) != Some(".devcontainer")
+    {
+        return Err(HostControlError::invalid(
+            "recreate requires <project>/.devcontainer/spacesuit.yaml",
+        )
+        .into());
+    }
+    let project_root = devcontainer
+        .parent()
+        .ok_or_else(|| HostControlError::invalid("recreate configuration has no project root"))?;
+    let overrides = overrides.resolve(project_root);
+    let configuration = ConfigurationDocument::from_path_with_overrides(&config, &overrides)?;
+    Ok((project_root.to_path_buf(), configuration))
+}
+
 fn run_runtime_cleanup(
     operation: DestructiveOperation,
     arguments: DestructiveArguments,
+    recreate_overrides: Option<ProjectOverrideArguments>,
     system: &spacesuit_provider_docker::DockerRadioSystem,
     selected: spacesuit_provider_docker::DockerEnvironmentSummary,
 ) -> Result<(), CommandError> {
@@ -691,6 +699,26 @@ fn run_runtime_cleanup(
         idempotency_key: Id::new(format!("cleanup-{}", &invocation.as_str()[7..39]))?,
         retain_state: Some(false),
     };
+    if let Some(overrides) = recreate_overrides {
+        let (_, configuration) = recreate_configuration(arguments.target.config, overrides)?;
+        let key_digest = request.digest()?;
+        let key = Id::new(format!("recreate-launch-{}", &key_digest.as_str()[7..39]))?;
+        let response =
+            system.controller_admin(&DockerControllerAdminRequest::RecreateEnvironment {
+                request: request.clone(),
+                preview,
+                configuration_digest: configuration.configuration_digest().clone(),
+            })?;
+        let launched =
+            runtime::await_runtime_launch(system, key, request.environment_id, response)?;
+        print_json!(serde_json::json!({
+            "schema": "spacesuit.recreate/v1",
+            "environmentId": launched.resources.environment_id,
+            "appServerInstanceId": launched.process.app_server_instance_id,
+            "codexRelease": launched.runtime.release,
+        }));
+        return Ok(());
+    }
     let DockerControllerAdminResponse::ComponentRemoval {
         receipt,
         remaining_resources,

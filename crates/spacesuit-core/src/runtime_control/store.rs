@@ -88,6 +88,7 @@ impl PendingMutation {
                 removal.operation,
                 crate::operations::DestructiveOperation::Remove
                     | crate::operations::DestructiveOperation::Reset
+                    | crate::operations::DestructiveOperation::Recreate
                     | crate::operations::DestructiveOperation::GarbageCollection
             )
             || !matches!(&removal.scope, crate::operations::OperationScope::Environment { project_id, environment_id }
