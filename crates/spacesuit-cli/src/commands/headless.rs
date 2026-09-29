@@ -13,7 +13,6 @@ use spacesuit_core::{
         PreparedHeadlessInvocation,
     },
     host_control::{HostControlError, Id},
-    operations::EnvironmentSetGuard,
     process::{
         CancellationToken, NativeProcessTermination, SupervisedTermination, SupervisionLimits,
         supervise_child,
@@ -165,12 +164,7 @@ impl CodexCommand {
         if let Some(action) = self.action {
             return match action {
                 CodexAction::Update => {
-                    let mut active =
-                        activate_project(&project_root, &overrides, &environment_instance)?;
-                    let result = {
-                        let _environment_set = active.lock_unchanged_environment()?;
-                        active.update_codex_runtime_explicit()?
-                    };
+                    let result = update_codex(&project_root, &overrides, &environment_instance)?;
                     serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
                         HostControlError::invalid("Codex update result could not be rendered")
                     })?;
@@ -196,21 +190,20 @@ impl CodexCommand {
         };
         let request = self.normalize(stdin)?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let runtime = {
-            let _environment_set = active.lock_unchanged_environment()?;
-            active.activate_codex_runtime()?
-        };
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
-            "environment": active.resources().environment_id,
+            "environment": active.resources.environment_id,
             "startedAt": &started_at,
             "arguments": request.invocation.arguments(),
         }))?;
         let run_id = Id::new(format!("run-{}", &run_digest.as_str()[7..31]))?;
-        let resources = active.resources().clone();
         let child = active
-            .provider_mut()
-            .spawn_headless_codex(&resources, &runtime, request.invocation.arguments())
+            .provider
+            .spawn_headless_codex(
+                &active.resources,
+                &active.runtime,
+                request.invocation.arguments(),
+            )
             .map_err(runtime::provider_failure)?;
         let outcome = supervise_child(
             child,
@@ -344,10 +337,9 @@ impl ExecCommand {
         let environment_instance = self.session.selected();
         let request = self.normalize()?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let resources = active.resources().clone();
         let child = active
-            .provider_mut()
-            .spawn_tty_free_exec(&resources, &request.argv)
+            .provider
+            .spawn_tty_free_exec(&active.resources, &request.argv)
             .map_err(runtime::provider_failure)?;
         let outcome = supervise_child(
             child,
@@ -389,6 +381,13 @@ impl ExecCommand {
     }
 }
 
+/// Connection facts only; lifecycle authority stays with the selected controller.
+struct ActivatedProject {
+    provider: DockerFoundationProvider,
+    resources: DockerResourceSet,
+    runtime: CodexRuntimeIdentity,
+}
+
 fn activate_project(
     project_root: &std::path::Path,
     overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
@@ -398,85 +397,51 @@ fn activate_project(
     if prepared.configuration.network_control_enabled() {
         let controller =
             ensure_network_controller(&prepared, overrides, environment_instance, false)?;
-        let provider = controller.provider()?;
-        return Ok(ActivatedProject::Controlled(Box::new(ControlledProject {
-            provider,
+        return Ok(ActivatedProject {
+            provider: controller.provider()?,
             resources: controller.resources().clone(),
             runtime: controller.runtime().clone(),
-        })));
+        });
+    }
+    let (environment, _) =
+        super::foundation::launch_runtime_environment(prepared, environment_instance, false)?;
+    Ok(ActivatedProject {
+        provider: DockerFoundationProvider::new(runtime::selected_docker_target()?),
+        resources: environment.resources,
+        runtime: environment.runtime,
+    })
+}
+
+// Explicit maintenance still uses the existing updater until its Controller
+// operation is moved. Ordinary headless/exec activation does not use this path.
+fn update_codex(
+    project_root: &std::path::Path,
+    overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
+    environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
+) -> Result<runtime::CodexUpdateResult, crate::commands::CommandError> {
+    let prepared = prepare_project(project_root, overrides)?;
+    if prepared.configuration.network_control_enabled() {
+        return Err(HostControlError::invalid(
+            "stop the strong-network environment before updating its Codex runtime",
+        )
+        .into());
     }
     let private_control_ingress =
         radio::private_control_ingress_for_activation(prepared.configuration.radio_enabled())?;
-    runtime::activate_persistent_for_project_instance_with_configuration(
+    let mut active = runtime::activate_persistent_for_project_instance_with_configuration(
         &prepared.canonical_root,
         prepared.configuration,
         environment_instance,
         false,
         private_control_ingress,
-    )
-    .map(|active| ActivatedProject::Direct(Box::new(active)))
-}
-
-enum ActivatedProject {
-    Direct(Box<runtime::ActiveDockerEnvironment>),
-    Controlled(Box<ControlledProject>),
-}
-
-struct ControlledProject {
-    provider: DockerFoundationProvider,
-    resources: DockerResourceSet,
-    runtime: CodexRuntimeIdentity,
-}
-
-impl ActivatedProject {
-    fn lock_unchanged_environment(
-        &self,
-    ) -> Result<Option<EnvironmentSetGuard>, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.lock_unchanged_environment().map(Some),
-            Self::Controlled(_) => Ok(None),
-        }
-    }
-
-    fn resources(&self) -> &DockerResourceSet {
-        match self {
-            Self::Direct(active) => &active.resources,
-            Self::Controlled(controlled) => &controlled.resources,
-        }
-    }
-
-    fn provider_mut(&mut self) -> &mut DockerFoundationProvider {
-        match self {
-            Self::Direct(active) => &mut active.provider,
-            Self::Controlled(controlled) => &mut controlled.provider,
-        }
-    }
-
-    fn activate_codex_runtime(
-        &mut self,
-    ) -> Result<CodexRuntimeIdentity, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.activate_codex_runtime(),
-            Self::Controlled(controlled) => Ok(controlled.runtime.clone()),
-        }
-    }
-
-    fn update_codex_runtime_explicit(
-        &mut self,
-    ) -> Result<runtime::CodexUpdateResult, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.update_codex_runtime_explicit(),
-            Self::Controlled(_) => Err(HostControlError::invalid(
-                "stop the strong-network environment before updating its Codex runtime",
-            )
-            .into()),
-        }
-    }
+    )?;
+    let _environment_set = active.lock_unchanged_environment()?;
+    active.update_codex_runtime_explicit()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, path::Path};
+    use std::path::Path;
 
     use clap::Parser;
 
@@ -620,32 +585,6 @@ mod tests {
 
         let exec = exec(&["spacesuit", "exec", "--session", "review-b", "--", "pwd"]);
         assert_eq!(exec.session.selected().as_str(), "review-b");
-    }
-
-    #[test]
-    fn named_session_exec_activation_preserves_radio_private_control_ingress() {
-        let command = exec(&[
-            "spacesuit",
-            "exec",
-            "--session",
-            "review-radio",
-            "--",
-            "pwd",
-        ]);
-        let ensured = Cell::new(false);
-        let ingress = crate::commands::radio::private_control_ingress_with(true, || {
-            ensured.set(true);
-            Ok(())
-        })
-        .unwrap()
-        .expect("Radio activation has a private control route");
-
-        assert_eq!(command.session.selected().as_str(), "review-radio");
-        assert!(ensured.get());
-        assert_eq!(
-            ingress,
-            spacesuit_core::network_control::PrivateControlIngress::radio_hub_ssh().unwrap()
-        );
     }
 
     #[test]

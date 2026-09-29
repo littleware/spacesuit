@@ -28,8 +28,8 @@ pub(crate) use desktop_ssh::unregister as unregister_desktop;
 pub use init::InitCommand;
 pub(crate) use launch::{
     CodexClientConnections, LaunchedProject, PreparedProject, RadioLaunchStatus, activate_clients,
-    activate_prepared_project, activate_prepared_project_locked, prepare_project,
-    resolve_project_root,
+    activate_prepared_project, activate_prepared_project_locked, launch_runtime_environment,
+    prepare_project, resolve_project_root,
 };
 pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use ssh_prepare::SshPrepareCommand;

@@ -388,17 +388,24 @@ pub(crate) struct RuntimeLaunchedProject {
     radio: RadioLaunchStatus,
 }
 
-pub(crate) fn activate_runtime_project(
+/// Prepare this host's SSH identity and request runtime-owned launch. This
+/// does not register a Desktop connection or attach an interactive client.
+pub(crate) fn launch_runtime_environment(
     prepared: PreparedProject,
     instance: &spacesuit_core::environment::EnvironmentInstanceId,
     rebuild: bool,
-) -> Result<RuntimeLaunchedProject, CommandError> {
-    let project = prepared.configuration.project_id().to_owned();
+) -> Result<
+    (
+        spacesuit_provider_docker::DockerLaunchedEnvironment,
+        desktop_ssh::DesktopSshIdentity,
+    ),
+    CommandError,
+> {
+    let project = prepared.configuration.project_id();
     let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
-        &project, instance,
+        project, instance,
     )?)?;
-    let radio_enabled = prepared.configuration.radio_enabled();
-    let identity = desktop_ssh::prepare_identity(&project, instance, &environment_id)?;
+    let identity = desktop_ssh::prepare_identity(project, instance, &environment_id)?;
     let public_key = std::str::from_utf8(identity.public_key())
         .map_err(|_| HostControlError::provider_contract_mismatch())?
         .trim()
@@ -410,13 +417,25 @@ pub(crate) fn activate_runtime_project(
         rebuild,
         public_key,
     )?;
+    Ok((environment, identity))
+}
+
+pub(crate) fn activate_runtime_project(
+    prepared: PreparedProject,
+    instance: &spacesuit_core::environment::EnvironmentInstanceId,
+    rebuild: bool,
+) -> Result<RuntimeLaunchedProject, CommandError> {
+    let project = prepared.configuration.project_id().to_owned();
+    let radio_enabled = prepared.configuration.radio_enabled();
+    let root = prepared.canonical_root.clone();
+    let (environment, identity) = launch_runtime_environment(prepared, instance, rebuild)?;
     let provider = spacesuit_provider_docker::DockerFoundationProvider::new(
         runtime::selected_docker_target()?,
     );
     let selector = super::ssh_prepare::ConnectionSelector::new(
-        &prepared.canonical_root,
+        &root,
         environment.resources.owner_id.clone(),
-        environment_id,
+        environment.resources.environment_id.clone(),
         instance.clone(),
     )?;
     let mut clients = identity.client_registration()?;
