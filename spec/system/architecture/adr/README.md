@@ -28,7 +28,6 @@ before G0 authorizes implementation.
 | [ADR-021](ADR-021.md) | Draft | Use Radio Hub logical direct/group rooms with owner-visible private Slack mirrors. |
 | [ADR-022](ADR-022.md) | Active | Separate the unprivileged Radio Hub, authenticated environment sessions, and separate Runtime Controller authority with locally enabled Hub access. |
 | [ADR-023](ADR-023.md) | Active | Allow any supported client to connect to the authoritative app-server thread at any time without a Spacesuit presence gate or handoff ceremony. |
-
 | [ADR-025](ADR-025.md) | Active | One Controller-owned default-allow lifecycle; native strong enforcement remains the phase-one exception. |
 
 New decisions must use the next stable numeric ID. Retired IDs are never

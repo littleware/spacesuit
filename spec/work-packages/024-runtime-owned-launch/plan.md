@@ -139,3 +139,21 @@ identified missing artifact IDs in the package's MODIFIED bullets; those were
 corrected without changing validation tooling/policy. A focused Windows drift
 scan reported an encoding warning on the unchanged base OPS-004 document;
 the trusted full run completed successfully.
+
+### Follow-up reconciliation validation
+
+The reconciled contract passed trusted full validation at
+`e830634f666770fba9b79c5c52ad3d0381739a4f` against the same base and unchanged
+enforcement root above: status `passed`, exit `0`, elapsed `365439 ms`.
+The exact command is the implementation-entry command above with `--head-ref`
+set to this revision. The checkout retained unfinished local Rust amendments;
+there were no uncommitted contract amendments during this successful run.
+This validates the contract and does not qualify that implementation.
+
+Focused schema, traces, semantics, interfaces, coverage, code-linkage,
+sensitive-changes, work-packages, front-door and workflow-policy checks passed.
+All 14 JSON schema bundles passed Draft 2020-12 and local-reference checks;
+amended schema identifiers match their interface versions. The focused drift
+check passed with the same unchanged baseline OPS-004 Windows encoding warning.
+The subsequent documentation commit records this receipt and fixes only Markdown
+table/line wrapping. No product tests, deployment or paid CI ran.

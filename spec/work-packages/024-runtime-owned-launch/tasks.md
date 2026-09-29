@@ -33,7 +33,8 @@ complete ownership transfer; specification validation remains an entry check.
   - the canonical contract is internally consistent and validation
   passes. Owner approval is recorded; implementation success is not implied.
 - Status: complete. Reconciled contract and trusted full validation passed at
-  `f2b762de55e8e8f63da4af8c7b69739794669fdb`; T002 is implementation-eligible.
+  `e830634f666770fba9b79c5c52ad3d0381739a4f` after the follow-up semantic
+  reconciliation; T002 is implementation-eligible.
 
 ### T002 - Move shared lifecycle and register prepared projects
 
