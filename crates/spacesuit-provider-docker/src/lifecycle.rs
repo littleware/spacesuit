@@ -339,27 +339,111 @@ pub fn ensure_started_workspace(
     intent: Digest,
     request: EnsureWorkspaceRequest,
 ) -> Result<DockerResourceSet, HostControlError> {
-    let resources = workspace_response(invoke_foundation(
-        provider,
-        journal,
+    ensure_started_workspace_with(request, |kind, payload| {
+        let effect_intent = match &payload {
+            DockerFoundationRequest::Start(resources) => Digest::of_json(&serde_json::json!({
+                "kind": "start-workspace", "resources": resources,
+            }))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            _ => intent.clone(),
+        };
+        invoke_foundation(provider, journal, kind, effect_intent, payload)
+    })
+}
+
+/// The operation owner supplies its invocation boundary. Native strong mode
+/// journals effects locally; the Controller already journals the whole request.
+fn ensure_started_workspace_with(
+    request: EnsureWorkspaceRequest,
+    mut invoke: impl FnMut(
+        &str,
+        DockerFoundationRequest,
+    ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
+) -> Result<DockerResourceSet, HostControlError> {
+    let resources = workspace_response(invoke(
         "ensure-workspace",
-        intent,
         DockerFoundationRequest::EnsureWorkspace(request),
     )?)?;
     if resources.running {
         return Ok(resources);
     }
-    let intent = Digest::of_json(&serde_json::json!({
-        "kind": "start-workspace", "resources": &resources,
-    }))
-    .map_err(|_| HostControlError::provider_contract_mismatch())?;
-    workspace_response(invoke_foundation(
-        provider,
-        journal,
+    workspace_response(invoke(
         "start-workspace",
-        intent,
         DockerFoundationRequest::Start(resources),
     )?)
+}
+
+/// Invoke an effect under an already journaled Controller operation. Child
+/// identities are deterministic; there is no second operation journal.
+pub(crate) fn invoke_effect(
+    provider: &mut DockerFoundationProvider,
+    operation: &ProviderRequest<EnsureWorkspaceRequest>,
+    kind: &str,
+    payload: DockerFoundationRequest,
+) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
+    use spacesuit_core::backend::Provider;
+    let identity = Digest::of_text(&format!("{}:{kind}", operation.operation_id));
+    let response = provider
+        .invoke(ProviderRequest {
+            operation_id: Id::new(format!("effect-{}", &identity.as_str()[7..39]))?,
+            idempotency_key: Id::new(format!("effect-key-{}", &identity.as_str()[7..39]))?,
+            intent_digest: operation.intent_digest.clone(),
+            payload,
+        })
+        .map_err(effect_failure)?;
+    accept_foundation_response(response)
+}
+
+pub(crate) fn effect_failure(
+    failure: spacesuit_core::backend::ProviderFailure,
+) -> HostControlError {
+    if failure.may_have_mutated {
+        HostControlError::partial_state()
+    } else {
+        HostControlError::backend_failure(failure.retryable)
+    }
+}
+
+/// Selected files and services, using the same provider operations as native
+/// strong launch. This function owns no admission, inventory or progress state.
+pub(crate) fn prepare_runtime_workspace(
+    provider: &mut DockerFoundationProvider,
+    project: &crate::DockerPreparedProject,
+    operation: &ProviderRequest<EnsureWorkspaceRequest>,
+) -> Result<DockerResourceSet, HostControlError> {
+    let mut projections = project.projections.clone();
+    configure_workspace_credentials(
+        provider,
+        &operation.payload.workspace,
+        &projections.files,
+        &mut projections.forwarded_secrets,
+    )?;
+    if !projections.forwarded_secrets.is_empty() {
+        return Err(HostControlError::invalid(
+            "selected secret has no runtime consumer",
+        ));
+    }
+    let resources = ensure_started_workspace_with(operation.payload.clone(), |kind, payload| {
+        invoke_effect(provider, operation, kind, payload)
+    })?;
+    materialize_projections(
+        provider,
+        &resources,
+        &[],
+        projections.files,
+        projections.context_injection,
+        projections.managed_codex_requirements,
+    )
+    .map_err(effect_failure)?;
+    if let Some(authentication) = project.authentication.clone() {
+        // A repeated creation must not replace credentials refreshed by Codex
+        // in the same owned home. The saved input remains bound to this launch.
+        let source = authentication.source_version().clone();
+        provider
+            .seed_codex_authentication(&resources, authentication, Some(&source))
+            .map_err(effect_failure)?;
+    }
+    Ok(resources)
 }
 
 /// Apply captured inputs through the existing exact-target provider operations.

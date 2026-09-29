@@ -522,17 +522,7 @@ impl DockerRadioSystem {
         arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
         body: Zeroizing<Vec<u8>>,
     ) -> Result<Vec<u8>, HostControlError> {
-        let mut command = self.docker_command([
-            OsString::from("container"),
-            OsString::from("exec"),
-            OsString::from("--interactive"),
-            OsString::from(RADIO_HUB_CONTAINER),
-            OsString::from("/usr/local/bin/spacesuit-radio-hub"),
-            OsString::from("admin"),
-        ])?;
-        command = command.args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
-        let outcome = run(command, Some(body))?;
-        natural_bounded_output(outcome, MAX_OUTPUT_BYTES as usize)
+        hub_admin_for_context(self.target.context(), arguments, body)
     }
 
     /// Execute one Hub administration action against retained named volumes
@@ -601,29 +591,58 @@ impl DockerRadioSystem {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut command = NativeCommand::new("docker")?
-            .arg("--context")
-            .arg(self.target.context())
-            .args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
-        for name in [
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "USERPROFILE",
-            "HOME",
-            "DOCKER_CONFIG",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "ProgramFiles",
-            "ProgramW6432",
-            "CommonProgramFiles",
-        ] {
-            if let Some(value) = std::env::var_os(name) {
-                command = command.env(name, value);
-            }
-        }
-        Ok(command)
+        docker_command(self.target.context(), arguments)
     }
+}
+
+/// The same private Hub admin client from a native target or mounted engine.
+/// It neither opens host configuration nor provisions another system stack.
+pub(crate) fn hub_admin_for_context(
+    context: &str,
+    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    body: Zeroizing<Vec<u8>>,
+) -> Result<Vec<u8>, HostControlError> {
+    let command = docker_command(
+        context,
+        [
+            "container",
+            "exec",
+            "--interactive",
+            RADIO_HUB_CONTAINER,
+            "/usr/local/bin/spacesuit-radio-hub",
+            "admin",
+        ],
+    )?
+    .args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
+    natural_bounded_output(run(command, Some(body))?, MAX_OUTPUT_BYTES as usize)
+}
+
+fn docker_command(
+    context: &str,
+    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> Result<NativeCommand, HostControlError> {
+    let mut command = NativeCommand::new("docker")?
+        .arg("--context")
+        .arg(context)
+        .args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
+    for name in [
+        "PATH",
+        "PATHEXT",
+        "SystemRoot",
+        "USERPROFILE",
+        "HOME",
+        "DOCKER_CONFIG",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramFiles",
+        "ProgramW6432",
+        "CommonProgramFiles",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command = command.env(name, value);
+        }
+    }
+    Ok(command)
 }
 
 fn hub_ensure_outcome(prior_id: Option<&str>, current_id: &str) -> DockerRadioHubEnsureOutcome {

@@ -5150,8 +5150,7 @@ impl HubLiveSlack {
             }
             return Ok(());
         }
-        // Host reconciliation can finish an uncertain attempt after retries
-        // are exhausted. Observe its existing request/key without a new Retry.
+        // Query the original operation after a lost response or interruption.
         if matches!(
             job.progress,
             HubCreationProgress::Queued
@@ -5661,7 +5660,7 @@ impl HubLiveSlack {
                         ));
                     }
                     self.runtime_controller_job_in_flight = None;
-                    // A committed Retry or Cancel may supersede an in-flight poll.
+                    // Only the current creation may consume this response.
                     if runtime
                         .state
                         .creation_job(&job_id)
@@ -5673,7 +5672,10 @@ impl HubLiveSlack {
                     }
                     let mut next = runtime.state.clone();
                     match *result {
-                        Ok(receipt) => next.record_creation_result(&job_id, &request, receipt)?,
+                        Ok(receipt) => {
+                            next.record_creation_result(&job_id, &request, receipt.clone())?;
+                            runtime.bind_created_environment(&mut next, &receipt)?;
+                        }
                         Err(error) => next.record_creation_client_failure(&job_id, error.code)?,
                     }
                     runtime.commit(next)?;
@@ -10273,6 +10275,111 @@ impl HubRuntime {
             attachment_ids,
             fail_stop_on_error,
         })
+    }
+
+    /// Consume the Controller's existing public connection facts. Private
+    /// session credentials remain in this Hub; creation alone is not Ready.
+    fn bind_created_environment(
+        &mut self,
+        next: &mut HubState,
+        receipt: &RuntimeControllerRemoteReceipt,
+    ) -> Result<(), RadioError> {
+        use spacesuit_core::runtime_control::FreshOutcome;
+        let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt else {
+            return Ok(());
+        };
+        if receipt.outcome != FreshOutcome::Created {
+            return Ok(());
+        }
+        let malformed = || {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "created environment connection facts are incomplete",
+            )
+        };
+        let environment_id = RadioId::new(
+            receipt
+                .environment_id
+                .as_ref()
+                .ok_or_else(malformed)?
+                .as_str()
+                .to_owned(),
+        )?;
+        let project_id = RadioId::new(receipt.project_id.as_str().to_owned())?;
+        let environment_generation = receipt.environment_generation.ok_or_else(malformed)?;
+        let process_generation = receipt
+            .app_server_process_generation
+            .ok_or_else(malformed)?;
+        if let Some(route) = next.environment(&environment_id) {
+            // Native strong creation registers through the same Hub API before
+            // completion. Repeated receipt delivery must not revise that route.
+            if route.project_id != project_id
+                || route.environment_generation != environment_generation
+                || route.app_server_process_generation != process_generation
+            {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "created environment differs from its registered route",
+                ));
+            }
+            return Ok(());
+        }
+        let facts = receipt.connection.as_ref().ok_or_else(malformed)?;
+        let credential_ref = RadioId::new(format!(
+            "environment-{environment_id}-generation-{environment_generation}"
+        ))?;
+        let (returned_ref, key) = self
+            .ssh_credentials
+            .prepare_identity(&credential_ref, true)?;
+        if returned_ref != credential_ref
+            || facts.session_public_key.as_deref() != Some(key.as_str())
+        {
+            return Err(radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "created environment session identity differs from the Hub identity",
+            ));
+        }
+        let host = RadioId::new(facts.ssh_host.clone())?;
+        self.ssh_credentials.install_known_host(
+            &credential_ref,
+            &host,
+            facts.ssh_port,
+            &facts.ssh_host_public_key,
+        )?;
+        self.ssh_credentials.ensure_complete(&credential_ref)?;
+        next.bind_environment(
+            None,
+            HubEnvironmentRoute {
+                project_id,
+                environment_id: environment_id.clone(),
+                route_generation: 1,
+                environment_generation,
+                app_server_instance_id: RadioId::new(format!("app-server-{environment_id}"))?,
+                app_server_process_generation: process_generation,
+                plan_fingerprint: facts.plan_fingerprint.clone(),
+                driver_compatibility: crate::accepted_driver_compatibility(
+                    &facts.codex_release,
+                    &facts.codex_digest,
+                    match facts.architecture {
+                        spacesuit_core::operations::TargetArchitecture::Amd64 => {
+                            crate::DriverArchitecture::LinuxAmd64
+                        }
+                        spacesuit_core::operations::TargetArchitecture::Arm64 => {
+                            crate::DriverArchitecture::LinuxArm64
+                        }
+                    },
+                )?,
+                session: HubEnvironmentSessionRoute {
+                    host,
+                    port: facts.ssh_port,
+                    user: RadioId::new(facts.ssh_user.as_str().to_owned())?,
+                    credential_ref,
+                },
+            },
+        )
     }
 
     fn finish_environment_unregister(

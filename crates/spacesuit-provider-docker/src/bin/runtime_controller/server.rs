@@ -270,6 +270,11 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
     loop {
+        // Admission replies/published snapshots precede long provider effects.
+        // A persisted pending creation is also picked up after Controller restart.
+        if owner.service.execute_pending_runtime_launch()?.is_some() {
+            owner.publish()?;
+        }
         // Queued requests run before the next recovery tick. Nothing in the
         // acceptors or health/quota path waits for this loop or for Docker.
         match requests.recv_timeout(Duration::from_secs(1)) {

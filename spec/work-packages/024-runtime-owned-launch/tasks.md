@@ -83,8 +83,13 @@ complete ownership transfer; specification validation remains an entry check.
   and connection facts are wired into the existing Controller state and private
   Docker registration. Runtime launch admission no longer requires a native host;
   native claims remain for strong mode. Attempt/cancel history and Slack creation
-  retry/cancel controls are removed. Docker launch execution, ordinary lifecycle
-  routing, remaining native-path deletion and remaining consumer/test-fixture
+  retry/cancel controls are removed. The serial Controller loop now executes
+  admitted default-allow creation through shared workspace/projection effects,
+  app-server/SSH startup and existing provider registration. Selected inputs
+  remain owned by the environment. Hub consumes returned connection facts with
+  its own private session credential; native strong registration remains intact.
+  Local launch and ordinary lifecycle routing, Codex maintenance/auto-update,
+  partial-environment removal, native-path deletion and consumer/test-fixture
   conversion are unfinished. No compilation or product verification has run.
 
 ### T004 - Verify the finished architecture and prepare review
