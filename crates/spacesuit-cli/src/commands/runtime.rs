@@ -94,21 +94,6 @@ pub(crate) struct ActiveDockerEnvironment {
     operation_record: DockerOperationRecord,
 }
 
-// Keep the existing record field readable by prior native releases. Historical
-// registration hints have no authority and are discarded when a record is read.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(tag = "state", rename_all = "kebab-case")]
-enum ControllerRegistrationCompatibility {
-    Unregistered,
-}
-
-impl<'de> Deserialize<'de> for ControllerRegistrationCompatibility {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        serde::de::IgnoredAny::deserialize(deserializer)?;
-        Ok(Self::Unregistered)
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 enum DockerRadioCredentialRegistration {
@@ -273,8 +258,6 @@ pub(crate) struct DockerOperationRecord {
     target: DockerTarget,
     resources: DockerResourceSet,
     radio_credential: DockerRadioCredentialRegistration,
-    #[serde(rename = "runtimeController")]
-    runtime_controller_compatibility: ControllerRegistrationCompatibility,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fresh_claim: Option<spacesuit_core::runtime_control::FreshClaim>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,7 +311,6 @@ impl DockerOperationRecord {
             target,
             resources,
             radio_credential: DockerRadioCredentialRegistration::Unregistered,
-            runtime_controller_compatibility: ControllerRegistrationCompatibility::Unregistered,
             fresh_claim: None,
             fresh_registration: None,
             codex_runtime: None,
@@ -7070,68 +7052,6 @@ network:
             known_hosts: SecretBytes::new(wrong_known_hosts).unwrap(),
         };
         assert!(fetch_git_context(&declaration, &remote, Some(&rejected)).is_err());
-    }
-    // TC-CON-HOST-CONTROL-002: existing records retain their owned runtime.
-    #[test]
-    fn retained_native_records_ignore_registration_hints() {
-        let (root, store, mut state, original) = registered_native_environment_fixture();
-        let hint = |profile_generation, environment_generation| {
-            json!({
-                "profileId": "profile-1",
-                "profileGeneration": profile_generation,
-                "environmentGeneration": environment_generation,
-                "realizationDigest": Digest::of_text("historical-import")
-            })
-        };
-        for hint in [
-            json!({"state": "unregistered"}),
-            json!({"state": "registered", "current": hint(29, 7)}),
-            json!({"state": "import-pending", "previous": hint(29, 7), "pending": hint(27, 2)}),
-        ] {
-            let mut value = serde_json::to_value(&original).unwrap();
-            value["runtimeController"] = hint;
-            let mut record: DockerOperationRecord = serde_json::from_value(value).unwrap();
-            record.validate().unwrap();
-            assert_eq!(record, original);
-            assert_eq!(
-                serde_json::to_value(&record).unwrap()["runtimeController"],
-                json!({"state": "unregistered"})
-            );
-            let capability = controller_capability("profile-1", 41, 1);
-            reconcile_docker_operation_controller_state(
-                &store,
-                &mut state,
-                &mut record,
-                Some(&capability),
-                None,
-            )
-            .unwrap();
-            assert_eq!(record, original);
-            for field in [
-                "projectId",
-                "environmentId",
-                "runtimeId",
-                "environmentGeneration",
-                "appServerProcessGeneration",
-            ] {
-                let mut value = serde_json::to_value(&capability).unwrap();
-                value[field] = if field.ends_with("Generation") {
-                    serde_json::json!(2)
-                } else {
-                    serde_json::json!("crossed")
-                };
-                let crossed = serde_json::from_value(value).unwrap();
-                let before = record.clone();
-                assert!(
-                    record
-                        .validate_runtime_controller_capability(Some(&crossed))
-                        .is_err()
-                );
-                assert_eq!(record, before);
-            }
-        }
-        drop(store);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

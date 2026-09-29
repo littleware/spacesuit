@@ -370,7 +370,7 @@ impl LaunchCommand {
             &launched.desktop_ssh,
             launched.radio,
             RemoteLifecycleLaunchStatus::ready(),
-            None,
+            launched.environment.last_launch_codex_update.clone(),
             request.environment_instance,
             launched.environment.environment_generation,
             request.output_format,

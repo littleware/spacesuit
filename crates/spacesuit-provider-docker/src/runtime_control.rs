@@ -327,6 +327,7 @@ struct DockerEnvironmentState {
     readiness: DockerEnvironmentReadinessRegistration,
     resources: DockerResourceSet,
     authentication_source_version: Option<SourceVersion>,
+    last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -631,6 +632,7 @@ pub struct DockerLaunchedEnvironment {
     pub runtime: crate::CodexRuntimeIdentity,
     pub process: AppServerProcess,
     pub ssh: DockerDesktopSshReady,
+    pub last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
 }
 
 trait DockerLifecycle: Send {
@@ -878,8 +880,9 @@ impl DockerLifecycle for DockerFoundationProvider {
         let DockerFoundationResponse::CodexRuntime(mut runtime) = response.payload else {
             return Err(HostControlError::provider_contract_mismatch());
         };
+        let mut last_launch_codex_update = None;
         if project.configuration.codex_auto_update_enabled() {
-            (runtime, _) = crate::codex_update::update_with(
+            let (updated_runtime, result) = crate::codex_update::update_with(
                 &mut provider,
                 &resources,
                 runtime,
@@ -888,6 +891,8 @@ impl DockerLifecycle for DockerFoundationProvider {
                     crate::lifecycle::invoke_effect_response(provider, operation, kind, payload)
                 },
             )?;
+            runtime = updated_runtime;
+            last_launch_codex_update = Some(result);
         }
         let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
         let mut existing_process = provider
@@ -994,6 +999,7 @@ impl DockerLifecycle for DockerFoundationProvider {
                 runtime,
                 process,
                 ssh,
+                last_launch_codex_update,
             },
             key,
         ))
@@ -1171,6 +1177,7 @@ impl DockerRuntimeBackend {
             resources,
             authentication_source_version,
             None,
+            None,
         )
     }
 
@@ -1182,6 +1189,7 @@ impl DockerRuntimeBackend {
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
         authentication_source_version: Option<SourceVersion>,
+        last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         self.validate_import(
@@ -1301,6 +1309,7 @@ impl DockerRuntimeBackend {
             readiness,
             resources: observed,
             authentication_source_version,
+            last_launch_codex_update,
         };
         let previous_realization = self
             .state
@@ -1527,6 +1536,11 @@ impl DockerRuntimeBackend {
                 .environments
                 .get(&pending.request.environment_id)
                 .and_then(|entry| entry.authentication_source_version.clone()),
+            last_launch_codex_update: self
+                .state
+                .environments
+                .get(&pending.request.environment_id)
+                .and_then(|entry| entry.last_launch_codex_update.clone()),
         };
         let mut next = self.state.clone();
         next.environments
@@ -3128,6 +3142,7 @@ impl DockerRuntimeControllerService {
             .transpose()?;
         Ok(DockerLaunchedEnvironment {
             environment_generation: environment.environment_generation,
+            last_launch_codex_update: environment.last_launch_codex_update.clone(),
             resources,
             runtime,
             process,
@@ -4476,6 +4491,7 @@ impl DockerRuntimeControllerService {
             readiness,
             launched.resources,
             authentication_source_version,
+            launched.last_launch_codex_update,
             launch.cleanup.as_ref(),
         )?;
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;

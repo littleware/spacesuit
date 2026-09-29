@@ -149,11 +149,14 @@ Implemented, unqualified:
   the existing Controller launch journal; native strong launch supplies its
   native journal. Active Codex processes still defer replacement, and uncertain
   publication remains an error. The existing HTTP dependency moves with the code;
-  no third-party package is added. Explicit update routing is still unfinished,
+  no third-party package is added. The latest launch update outcome is retained
+  in the existing environment record and returned in CLI launch output, including
+  deferral reasons. Explicit update routing is still unfinished,
   and Controller outbound networking still awaits the security decision. This
   is source-reviewed only, not proof that runtime downloading works.
 - Shared removal selection/execution replaces duplicated CLI handling. Historical
-  state/profile tests and compatibility defaults are removed; current ownership
+  state/profile tests and compatibility defaults are removed, including the
+  native registration-hint decoder and its historical-format test; current ownership
   and recovery assertions remain.
 
 Remaining, in order:
@@ -163,9 +166,12 @@ Remaining, in order:
    The public capability snapshot currently omits unfinished launches; owner
    approval is pending for exposing the existing receipt there, so CLI-created
    unfinished environments are also selectable in Slack.
-2. Route explicit Codex update through Controller maintenance, return automatic
-   update outcomes in launch output, and resolve the pending Controller
-   outbound-networking decision for official downloads.
+2. Route explicit Codex update through Controller maintenance and resolve the
+   pending Controller outbound-networking decision for official downloads. The
+   inherited interrupted-update recovery rule requires a later owned-container
+   stop receipt; approval is pending to replace that proof with an exclusive
+   updater lock and exact requested-package inspection. Automatic-update launch
+   reporting is implemented, unqualified.
 3. Delete replaced native default-allow ownership/orchestration and convert the
    affected current consumers and fixtures.
 4. Proceed to T004 only after the architecture above is complete.
