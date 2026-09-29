@@ -30,7 +30,15 @@ implementation in PR #165; that PR's progress, test matrix and mechanisms are
 not requirements or evidence for this replacement. The approved flows are in
 [UC-RUNTIME-LAUNCH-001](../../system/use-cases/UC-RUNTIME-LAUNCH-001.md).
 
-## Scope
+## ADDED
+
+- HLR-PLATFORM-010 and FR-HOST-CONTROL-010-RUNTIME-LAUNCH capture the approved
+  outcome; ADR-025, UC-RUNTIME-LAUNCH-001 and
+  SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH describe its ownership and flows.
+- TC-ACC-HOST-CONTROL-002 contains the six acceptance journeys.
+- TM-HOST-CONTROL-001 records the input/authority boundary being moved.
+
+## MODIFIED
 
 - Setup and explicit registration save current prepared project inputs and,
   when Hub integration is enabled, enroll the project through the existing Hub
@@ -55,7 +63,9 @@ not requirements or evidence for this replacement. The approved flows are in
   It remains explicitly host-dependent. Shared ordinary lifecycle code must
   not weaken that enforcement or make default-allow depend on a native worker.
 
-## Exclusions
+## REMOVED
+
+The following scope from the superseded proposal is not carried forward:
 
 No backward compatibility, old-state adoption, migration or rollback code.
 No new service, store, scheduler, dependency, public control endpoint, resumable

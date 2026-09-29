@@ -90,3 +90,15 @@ from automated results; do not claim an unavailable platform has passed.
 
 No release gate changes, public release or merge of this PR is implied by
 creating the replacement PR. All unfinished tasks remain visible in tasks.md.
+
+## Planning validation
+
+Trusted full specification validation passed against base
+`0b9e5ad22d036f2b92d5a85b70e021c6bda5c279` and checkout
+`3a6d9f5539004a43a8f5b566d16cf40379399aab` plus the local WP-024 delta-heading
+amendment: exit 0, 370532 ms. The base-extracted bootstrap verified the unchanged
+enforcement root before running the agent-profile validator. Focused schema,
+trace, coverage, semantics, tasks, interface and policy checks also passed.
+This proves the planning documents' checks, not interface reconciliation,
+implementation readiness or runtime behavior. T001's remaining contract work
+and all production implementation/qualification remain open.
