@@ -2,10 +2,10 @@
 use crate::{
     ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
-    DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
-    DockerHostNamespace, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
-    DockerResourceSet, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    DockerUserNamespaceIntent, EnsureWorkspaceRequest,
+    DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
+    DockerHostEngineRequest, DockerHostNamespace, DockerPrivateEnginePlan,
+    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
 };
 use jiff::Timestamp;
 use serde_json::json;
@@ -21,8 +21,10 @@ use spacesuit_core::{
         HostControlError, HostControlErrorCode, Id, Journal, JournalEvent, TerminalDisposition,
     },
     operations::{
-        DurabilityDecision, DurabilityDisposition, DurabilityScope, ResourceActivity,
-        ResourceObservation,
+        BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
+        DurabilityDecision, DurabilityDisposition, DurabilityScope, EnvironmentStateRecord,
+        ImageCompatibility, LifecycleState, ResolvedSchemaVersions, ResourceActivity,
+        ResourceObservation, TargetArchitecture,
     },
     projections::{ProjectionError, SecretBytes},
 };
@@ -871,6 +873,61 @@ fn ensure_project(
 
 fn invalid_project_response() -> HostControlError {
     HostControlError::invalid("Codex returned an invalid workspace project response")
+}
+
+/// Build a transient report from inspected Docker facts; this grants no lifecycle authority.
+pub fn environment_state(
+    discovery: &crate::DockerDiscovery,
+    resources: &DockerResourceSet,
+    plan_fingerprint: Digest,
+    resource_evidence: ContractRecordReference,
+    codex: Option<CodexCompatibility>,
+    updated_at: String,
+) -> Result<EnvironmentStateRecord, HostControlError> {
+    let discovery_evidence = ContractRecordReference::new(
+        "IFC-BACKEND-DOCKER-PROVIDER-001",
+        "4.0.0",
+        "docker-discovery",
+        discovery.target.target_id().as_str(),
+        Digest::of_json(
+            &serde_json::to_value(discovery)
+                .expect("a typed Docker discovery result always serializes"),
+        )?,
+    )?;
+    let runtime_name = match discovery.runtime.product {
+        DockerProduct::DockerDesktop => "docker-desktop",
+        DockerProduct::OrbStack => "orbstack",
+    };
+    let architecture = match discovery.runtime.host_architecture {
+        DockerHostArchitecture::Arm64 => TargetArchitecture::Arm64,
+        DockerHostArchitecture::Amd64 => TargetArchitecture::Amd64,
+    };
+    let observations = resource_observations(resources)?;
+    EnvironmentStateRecord::new(
+        resources.owner_id.clone(),
+        resources.environment_id.clone(),
+        LifecycleState::Ready,
+        Some(plan_fingerprint),
+        ResolvedSchemaVersions::current(),
+        Some(BackendCompatibility {
+            provider: "docker".to_owned(),
+            runtime_name: Id::new(runtime_name)?,
+            runtime_version: discovery.runtime.version.clone(),
+            target_fingerprint: resources.target_fingerprint.clone(),
+            evidence: discovery_evidence,
+            verdict: CompatibilityVerdict::Compatible,
+        }),
+        Some(ImageCompatibility {
+            digest: resources.image.digest(),
+            architecture,
+            evidence: resource_evidence,
+            verdict: CompatibilityVerdict::Compatible,
+        }),
+        codex,
+        None,
+        observations,
+        updated_at,
+    )
 }
 
 #[cfg(test)]

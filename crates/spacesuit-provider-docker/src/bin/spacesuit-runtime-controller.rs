@@ -257,6 +257,17 @@ fn admin_response(
                 failure: classify_error(&error),
             },
         },
+        DockerControllerAdminRequest::InspectEnvironment {
+            project_id,
+            environment_id,
+        } => match service.inspect_environment(&project_id, &environment_id) {
+            Ok(state) => DockerControllerAdminResponse::EnvironmentInspection {
+                state: Box::new(state),
+            },
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::Inventory => match service.inventory() {
             Ok(inventory) => inventory,
             Err(error) => DockerControllerAdminResponse::Failed {

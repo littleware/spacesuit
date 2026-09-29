@@ -36,10 +36,9 @@ use spacesuit_core::{
         Timestamp as NetworkTimestamp, compile_network_control, resolve_active_codex_egress,
     },
     operations::{
-        BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
-        DestructiveOperation, DestructivePreview, DurabilityScope, EnvironmentSetGuard,
-        EnvironmentStateRecord, ImageCompatibility, LifecycleState, OperationScope,
-        OperationsStore, ResolvedSchemaVersions, TargetArchitecture, current_timestamp,
+        CodexCompatibility, CompatibilityVerdict, ContractRecordReference, DestructiveOperation,
+        DestructivePreview, DurabilityScope, EnvironmentSetGuard, EnvironmentStateRecord,
+        LifecycleState, OperationScope, OperationsStore, ResolvedSchemaVersions, current_timestamp,
     },
     policy::evaluate_policy,
     process::{
@@ -63,7 +62,8 @@ use spacesuit_core::{
 use spacesuit_provider_docker::lifecycle::{
     accept_foundation_response, configure_workspace_request, configured_gpus,
     configured_private_engine_plan, configured_runtime_security, creation_nonce,
-    docker_cleanup_scopes, invoke_foundation_response, require_success, resource_observations,
+    docker_cleanup_scopes, environment_state, invoke_foundation_response, require_success,
+    resource_observations,
 };
 pub(crate) use spacesuit_provider_docker::lifecycle::{invoke_foundation, workspace_response};
 use spacesuit_provider_docker::{
@@ -3986,61 +3986,6 @@ fn prior_docker_operation_record(
         return Ok(None);
     }
     Ok(Some(load_docker_operation_record(store, state)?))
-}
-
-fn environment_state(
-    discovery: &spacesuit_provider_docker::DockerDiscovery,
-    resources: &DockerResourceSet,
-    plan_fingerprint: Digest,
-    resource_evidence: ContractRecordReference,
-    codex: Option<CodexCompatibility>,
-    updated_at: String,
-) -> Result<EnvironmentStateRecord, CommandError> {
-    let discovery_evidence = ContractRecordReference::new(
-        "IFC-BACKEND-DOCKER-PROVIDER-001",
-        "1.0.0",
-        "docker-discovery",
-        discovery.target.target_id().as_str(),
-        Digest::of_json(
-            &serde_json::to_value(discovery)
-                .expect("a typed Docker discovery result always serializes"),
-        )?,
-    )?;
-    let runtime_name = match discovery.runtime.product {
-        DockerProduct::DockerDesktop => "docker-desktop",
-        DockerProduct::OrbStack => "orbstack",
-    };
-    let architecture = match discovery.runtime.host_architecture {
-        DockerHostArchitecture::Arm64 => TargetArchitecture::Arm64,
-        DockerHostArchitecture::Amd64 => TargetArchitecture::Amd64,
-    };
-    let observations = resource_observations(resources)?;
-    EnvironmentStateRecord::new(
-        resources.owner_id.clone(),
-        resources.environment_id.clone(),
-        LifecycleState::Ready,
-        Some(plan_fingerprint),
-        ResolvedSchemaVersions::current(),
-        Some(BackendCompatibility {
-            provider: "docker".to_owned(),
-            runtime_name: Id::new(runtime_name)?,
-            runtime_version: discovery.runtime.version.clone(),
-            target_fingerprint: resources.target_fingerprint.clone(),
-            evidence: discovery_evidence,
-            verdict: CompatibilityVerdict::Compatible,
-        }),
-        Some(ImageCompatibility {
-            digest: resources.image.digest(),
-            architecture,
-            evidence: resource_evidence,
-            verdict: CompatibilityVerdict::Compatible,
-        }),
-        codex,
-        None,
-        observations,
-        updated_at,
-    )
-    .map_err(Into::into)
 }
 
 fn compatibility_matches_runtime(

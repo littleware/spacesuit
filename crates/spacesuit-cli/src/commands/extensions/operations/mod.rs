@@ -105,8 +105,8 @@ pub struct StatusCommand {
 }
 
 impl StatusCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
-        let (_store, state) = selected_state(
+    pub fn run(self) -> Result<(), CommandError> {
+        let state = selected_observation(
             &self.config,
             &self.project,
             &self.environment,
@@ -166,7 +166,7 @@ enum DoctorAction {
 }
 
 impl DoctorCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
+    pub fn run(self) -> Result<(), CommandError> {
         match self.action {
             DoctorAction::Inspect { format, selection } => {
                 let report = doctor_inspection(&selection)?;
@@ -2084,7 +2084,7 @@ impl GarbageCollectionCommand {
     }
 }
 
-fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, HostControlError> {
+fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, CommandError> {
     let version = VersionReport::current()?;
     let selected = selected_doctor_state(selection)?;
     let environment = selected
@@ -2155,42 +2155,79 @@ fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, 
         ],
         current_timestamp(),
     )
+    .map_err(Into::into)
 }
 
 fn selected_doctor_state(
     selection: &OptionalSelection,
-) -> Result<Option<EnvironmentStateRecord>, HostControlError> {
+) -> Result<Option<EnvironmentStateRecord>, CommandError> {
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
     if selection.environment.is_some() {
-        return selected_state(
+        return selected_observation(
             &selection.config,
             &selection.project,
             &selection.environment,
             &None,
         )
-        .map(|(_, state)| Some(state));
+        .map(Some);
     }
-    if selection.config.is_file() {
-        let (_, matches) = states_matching_configuration(&selection.config, &selection.project)?;
-        return match matches.as_slice() {
-            [only] => Ok(Some(only.clone())),
-            [] => Ok(None),
-            _ => Err(HostControlError::invalid(
-                "more than one environment matches the selected configuration; select --environment",
-            )),
-        };
-    }
-    let Some(project) = &selection.project else {
+    if selection.project.is_none() && !selection.config.is_file() {
         return Ok(None);
-    };
-    let project_id = Id::new(project)?;
-    let store = OperationsStore::for_current_user()?;
-    match store.environment_ids(&project_id)?.as_slice() {
-        [only] => store.read_environment(&project_id, only),
-        [] => Ok(None),
-        _ => Err(HostControlError::invalid(
-            "doctor requires --environment when more than one environment is recorded",
-        )),
     }
+    let (project_id, _) = selected_identity(&selection.config, &selection.project, &None, &None)?;
+    let system = radio::radio_system()?;
+    let transport = radio::controller_reconciliation_transport(&system)?;
+    let DockerControllerAdminResponse::Inventory {
+        environments,
+        unfinished_environment,
+        ..
+    } = radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?
+    else {
+        return Err(
+            HostControlError::backend_rejected("Controller inventory is unavailable").into(),
+        );
+    };
+    let mut environments = environments
+        .into_iter()
+        .filter(|entry| entry.environment.project_id == project_id)
+        .map(|entry| entry.environment.environment_id)
+        .collect::<BTreeSet<_>>();
+    if let Some(entry) =
+        unfinished_environment.filter(|entry| entry.launch.project_id == project_id)
+        && let Some(id) = entry.launch.environment_id
+    {
+        environments.insert(id);
+    }
+    let store = OperationsStore::for_current_user()?;
+    for id in store.environment_ids(&project_id)? {
+        if let Some(state) = store.read_environment(&project_id, &id)?
+            && state.image.is_some()
+            && runtime::load_docker_operation_record(&store, &state)?
+                .resources()
+                .network_access
+                == spacesuit_provider_docker::DockerNetworkAccess::Isolated
+        {
+            environments.insert(id);
+        }
+    }
+    if environments.len() > 1 {
+        return Err(HostControlError::invalid(
+            "doctor requires --environment when more than one environment is registered",
+        )
+        .into());
+    }
+    environments
+        .into_iter()
+        .next()
+        .map(|environment| {
+            selected_observation(
+                &selection.config,
+                &Some(project_id.to_string()),
+                &Some(environment.to_string()),
+                &None,
+            )
+        })
+        .transpose()
 }
 
 pub(super) fn states_matching_configuration(
@@ -2229,9 +2266,7 @@ pub(super) fn states_matching_configuration(
     Ok((store, matches))
 }
 
-fn diagnostic_snapshot(
-    selection: &OptionalSelection,
-) -> Result<DiagnosticSnapshot, HostControlError> {
+fn diagnostic_snapshot(selection: &OptionalSelection) -> Result<DiagnosticSnapshot, CommandError> {
     let version = VersionReport::current()?;
     let mut snapshot = DiagnosticSnapshot::new();
     snapshot.add_version(&version)?;
@@ -2250,12 +2285,12 @@ fn diagnostic_snapshot(
     Ok(snapshot)
 }
 
-pub(super) fn selected_state(
+fn selected_identity(
     config: &PathBuf,
     project: &Option<String>,
     environment: &Option<String>,
     session: &Option<EnvironmentInstanceId>,
-) -> Result<(OperationsStore, EnvironmentStateRecord), HostControlError> {
+) -> Result<(Id, Id), HostControlError> {
     if environment.is_some() && session.is_some() {
         return Err(HostControlError::invalid(
             "--session conflicts with exact --environment selection",
@@ -2273,7 +2308,6 @@ pub(super) fn selected_state(
                 .project_id(),
         )?,
     };
-    let store = OperationsStore::for_current_user()?;
     let environment_id = match environment {
         Some(value) => Id::new(value)?,
         None => {
@@ -2287,6 +2321,60 @@ pub(super) fn selected_state(
             )?
         }
     };
+    Ok((project_id, environment_id))
+}
+
+/// Select read-only facts from the lifecycle owner, without populating a host catalog.
+fn selected_observation(
+    config: &PathBuf,
+    project: &Option<String>,
+    environment: &Option<String>,
+    session: &Option<EnvironmentInstanceId>,
+) -> Result<EnvironmentStateRecord, CommandError> {
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    let (project_id, environment_id) = selected_identity(config, project, environment, session)?;
+    let store = OperationsStore::for_current_user()?;
+    if let Some(state) = store.read_environment(&project_id, &environment_id)?
+        && state.image.is_some()
+        && runtime::load_docker_operation_record(&store, &state)?
+            .resources()
+            .network_access
+            == spacesuit_provider_docker::DockerNetworkAccess::Isolated
+    {
+        return Ok(state);
+    }
+    let system = radio::radio_system()?;
+    let transport = radio::controller_reconciliation_transport(&system)?;
+    let DockerControllerAdminResponse::EnvironmentInspection { state } =
+        radio::controller_admin_via(
+            &system,
+            transport,
+            &DockerControllerAdminRequest::InspectEnvironment {
+                project_id: project_id.clone(),
+                environment_id: environment_id.clone(),
+            },
+        )?
+    else {
+        return Err(HostControlError::backend_rejected(
+            "Controller environment inspection is unavailable",
+        )
+        .into());
+    };
+    state.validate()?;
+    if state.project_id != project_id || state.environment_id != environment_id {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    Ok(*state)
+}
+
+pub(super) fn selected_state(
+    config: &PathBuf,
+    project: &Option<String>,
+    environment: &Option<String>,
+    session: &Option<EnvironmentInstanceId>,
+) -> Result<(OperationsStore, EnvironmentStateRecord), HostControlError> {
+    let (project_id, environment_id) = selected_identity(config, project, environment, session)?;
+    let store = OperationsStore::for_current_user()?;
     let state = store
         .read_environment(&project_id, &environment_id)?
         .map_or_else(

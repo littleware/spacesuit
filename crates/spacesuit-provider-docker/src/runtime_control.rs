@@ -3651,6 +3651,111 @@ impl DockerRuntimeControllerService {
             )
     }
 
+    /// Read-only projection of Controller ownership for native status/diagnostics.
+    /// Never reconstruct lifecycle authority in the host catalog.
+    pub fn inspect_environment(
+        &mut self,
+        project_id: &Id,
+        environment_id: &Id,
+    ) -> Result<spacesuit_core::operations::EnvironmentStateRecord, HostControlError> {
+        use spacesuit_core::operations::{
+            ContractRecordReference, EnvironmentStateRecord, LifecycleState,
+            ResolvedSchemaVersions, current_timestamp,
+        };
+        let unfinished = self.unfinished_environment().filter(|entry| {
+            &entry.launch.project_id == project_id
+                && entry.launch.environment_id.as_ref() == Some(environment_id)
+        });
+        let mut state = EnvironmentStateRecord::new(
+            project_id.clone(),
+            environment_id.clone(),
+            LifecycleState::Absent,
+            None,
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            current_timestamp(),
+        )?;
+        if let Some(entry) = unfinished {
+            state.lifecycle = if entry.removal.is_some() {
+                LifecycleState::Removing
+            } else if entry.launch.outcome == spacesuit_core::runtime_control::FreshOutcome::Pending
+            {
+                LifecycleState::Creating
+            } else {
+                LifecycleState::Unknown
+            };
+            return Ok(state);
+        }
+        let capability = self
+            .capability_snapshot()?
+            .environments
+            .into_iter()
+            .find(|entry| {
+                &entry.project_id == project_id && &entry.environment_id == environment_id
+            });
+        let Some(capability) = capability else {
+            return Ok(state);
+        };
+        let profile = self
+            .controller
+            .profile(&capability.profile_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .clone();
+        let registered = self
+            .backend
+            .state
+            .environments
+            .get(environment_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .clone();
+        if &registered.resources.owner_id != project_id {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let request = observation_request(&profile, environment_id)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let resources = self
+            .backend
+            .inspect(&request, registered.resources.clone())
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let DockerFoundationResponse::Discovery(discovery) = self
+            .backend
+            .provider_request(&request, DockerFoundationRequest::Discover)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+        else {
+            return Err(HostControlError::provider_contract_mismatch());
+        };
+        let evidence = ContractRecordReference::new(
+            "IFC-BACKEND-DOCKER-PROVIDER-001",
+            "4.0.0",
+            "docker-resource-inspection",
+            environment_id.as_str(),
+            Digest::of_json(
+                &serde_json::to_value(&resources)
+                    .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            )?,
+        )?;
+        let mut state = crate::lifecycle::environment_state(
+            &discovery,
+            &resources,
+            self.environment_plan(&capability.profile_id)?,
+            evidence,
+            // The Controller cannot assert compatibility with an unselected native client.
+            None,
+            current_timestamp(),
+        )?;
+        state.lifecycle = if resources.running {
+            LifecycleState::Ready
+        } else {
+            LifecycleState::Stopped
+        };
+        state.validate()?;
+        Ok(state)
+    }
+
     pub fn inventory(&self) -> Result<DockerControllerAdminResponse, HostControlError> {
         let snapshot = self.capability_snapshot()?;
         let unfinished_environment = self.unfinished_environment();
@@ -4508,6 +4613,10 @@ pub struct DockerEnvironmentSummary {
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
     Inventory,
+    InspectEnvironment {
+        project_id: Id,
+        environment_id: Id,
+    },
     RefreshAuthentication {
         request: RuntimeControllerRequest,
         authentication: Option<AuthenticationSnapshot>,
@@ -4674,6 +4783,9 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    EnvironmentInspection {
+        state: Box<spacesuit_core::operations::EnvironmentStateRecord>,
+    },
     AuthenticationRefresh {
         receipt: RuntimeControllerReceipt,
     },
