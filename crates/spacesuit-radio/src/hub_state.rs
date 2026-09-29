@@ -2402,6 +2402,7 @@ impl HubState {
             }
             RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {}
             RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Recreated
             | RuntimeControllerOutcome::Pending
             | RuntimeControllerOutcome::Deleted => {
                 return Err(error(
@@ -4038,7 +4039,9 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                     | RuntimeControllerOutcome::Uncertain
                     | RuntimeControllerOutcome::Pending
                     | RuntimeControllerOutcome::Deleted => true,
-                    RuntimeControllerOutcome::Observed => false,
+                    RuntimeControllerOutcome::Observed | RuntimeControllerOutcome::Recreated => {
+                        false
+                    }
                 }
                 && (!recovery_complete
                     || matches!(

@@ -105,6 +105,7 @@ impl PendingMutation {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FreshCreation {
     pub request: CreateFreshRequest,
+    pub recreate_request: Option<RuntimeControllerRequest>,
     pub environment_instance: crate::environment::EnvironmentInstanceId,
     pub prepared_input_digest: Option<Digest>,
     pub project_quota: RuntimeControllerQuota,
@@ -119,6 +120,7 @@ impl FreshCreation {
         match &self.prepared_input_digest {
             Some(inputs) => Digest::of_json(&serde_json::json!({
                 "request": request, "environmentInstance": self.environment_instance, "inputs": inputs,
+                "recreate": self.recreate_request,
             })).map_err(|_| HostControlError::provider_contract_mismatch()),
             None => Ok(request),
         }
@@ -315,6 +317,21 @@ impl DurableControllerState {
             let digest = creation.digest()?;
             let environment_id = creation.environment_id()?;
             let operation_id = creation.operation_id()?;
+            if let Some(request) = &creation.recreate_request {
+                request
+                    .validate()
+                    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+                if request.operation != super::RuntimeControllerOperation::RecreateEnvironment
+                    || request.runtime_id != creation.request.runtime_id
+                    || request.project_id.as_ref() != Some(&creation.request.project_id)
+                    || request.environment_id != environment_id
+                    || request.idempotency_key != *key
+                    || creation.prepared_input_digest.is_none()
+                    || creation.native_claim.is_some()
+                {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+            }
             if key != &creation.request.idempotency_key
                 || creation.request.runtime_id != self.runtime_id
             {

@@ -414,6 +414,7 @@ impl DockerRuntimeBackendState {
                 RuntimeControllerOperation::ObserveEnvironment
                 | RuntimeControllerOperation::StopEnvironment
                 | RuntimeControllerOperation::RefreshAuthentication
+                | RuntimeControllerOperation::RecreateEnvironment
                 | RuntimeControllerOperation::DeleteEnvironment => false,
             };
             let resources_are_valid = |resources: &DockerResourceSet| {
@@ -1441,6 +1442,7 @@ impl DockerRuntimeBackend {
             RuntimeControllerOperation::ObserveEnvironment
             | RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::DeleteEnvironment => return Err(definitive_failure()),
         };
         if readiness.app_server_process_generation != pending.target_app_server_process_generation {
@@ -2615,13 +2617,14 @@ impl DockerRuntimeControllerService {
         if launch.cleanup.is_some() {
             return Err(HostControlError::destructive_refused());
         }
-        self.admit_prepared_launch(launch, true)
+        self.admit_prepared_launch(launch, true, None)
     }
 
     fn admit_prepared_launch(
         &mut self,
         launch: crate::DockerPreparedLaunch,
         update_registration: bool,
+        recreate_request: Option<RuntimeControllerRequest>,
     ) -> Result<FreshReceipt, HostControlError> {
         let runtime = self.controller.capability_snapshot()?.runtime_id;
         launch.validate(&runtime, &self.backend.state.target)?;
@@ -2652,6 +2655,7 @@ impl DockerRuntimeControllerService {
             request,
             launch.environment_instance.clone(),
             digest,
+            recreate_request,
             launch.project.runtime_capability()?,
             &mut self.backend,
         );
@@ -2727,7 +2731,7 @@ impl DockerRuntimeControllerService {
         launch.idempotency_key = key;
         launch.rebuild = false;
         launch.cleanup = Some(preview);
-        let receipt = self.admit_prepared_launch(launch, false)?;
+        let receipt = self.admit_prepared_launch(launch, false, None)?;
         Ok(DockerControllerAdminResponse::Launch {
             receipt,
             connection: None,
@@ -3627,12 +3631,57 @@ impl DockerRuntimeControllerService {
         request: RuntimeControllerRemoteRequest,
     ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
         reject_service_recovery_key(request.idempotency_key())?;
+        if let RuntimeControllerRemoteRequest::Retained(request) = &request
+            && request.operation == RuntimeControllerOperation::RecreateEnvironment
+        {
+            return self
+                .recreate_remote(request.clone())
+                .map(RuntimeControllerRemoteReceipt::Retained);
+        }
         let had_input = self.controller.pending_authentication_input().is_some();
         let result = self.controller.handle_remote(request, &mut self.backend);
         if had_input {
             self.cleanup_authentication_inputs()?;
         }
         result
+    }
+
+    fn recreate_remote(
+        &mut self,
+        request: RuntimeControllerRequest,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        request
+            .validate()
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if let Some(receipt) = self.controller.recreation_receipt(&request)? {
+            return Ok(receipt);
+        }
+        let path = self
+            .backend
+            .store
+            .root
+            .join("environment-inputs")
+            .join(format!("{}.json", request.environment_id));
+        let mut launch: crate::DockerPreparedLaunch = crate::project::read(&path)?;
+        launch.validate(&request.runtime_id, &self.backend.state.target)?;
+        if Some(launch.project.configuration.project_id())
+            != request.project_id.as_ref().map(Id::as_str)
+            || spacesuit_core::environment::derive_environment_id(
+                launch.project.configuration.project_id(),
+                &launch.environment_instance,
+            )
+            .map_err(|_| HostControlError::provider_contract_mismatch())?
+                != request.environment_id.as_str()
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        launch.idempotency_key = request.idempotency_key.clone();
+        // Remote recreation replaces compute under its existing storage policy.
+        // Explicit scope destruction remains the confirmed private cleanup operation.
+        launch.rebuild = true;
+        launch.cleanup = None;
+        let receipt = self.admit_prepared_launch(launch, false, Some(request.clone()))?;
+        receipt.for_recreation(&request)
     }
 
     /// Run the admitted default-allow creation on the existing serial owner.
@@ -3746,6 +3795,17 @@ impl DockerRuntimeControllerService {
         crate::project::write(&input_path, &launch)?;
         let project = &launch.project;
         let prior = self.backend.state.environments.get(environment_id);
+        if launch.rebuild
+            && let Some(prior) = prior
+            && prior.readiness.radio_authorized_public_key.is_some()
+        {
+            self.backend.provider.fence_hub_route(
+                &request.project_id,
+                environment_id,
+                prior.environment_generation,
+                &request.idempotency_key,
+            )?;
+        }
         let ensure = project.workspace_request(
             &self.backend.state.target,
             instance,

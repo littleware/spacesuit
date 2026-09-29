@@ -374,6 +374,52 @@ impl FreshHostRegistration {
 }
 
 impl FreshReceipt {
+    pub fn for_recreation(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        self.validate()?;
+        if request.operation != RuntimeControllerOperation::RecreateEnvironment
+            || self.idempotency_key != request.idempotency_key
+            || self.runtime_id != request.runtime_id
+            || Some(&self.project_id) != request.project_id.as_ref()
+            || self
+                .environment_id
+                .as_ref()
+                .is_some_and(|id| id != &request.environment_id)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let ready = self.outcome == FreshOutcome::Created;
+        let receipt = RuntimeControllerReceipt {
+            contract_version: request.contract_version.clone(),
+            idempotency_key: request.idempotency_key.clone(),
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
+            environment_id: request.environment_id.clone(),
+            outcome: match self.outcome {
+                FreshOutcome::Pending => RuntimeControllerOutcome::Pending,
+                FreshOutcome::Created => RuntimeControllerOutcome::Recreated,
+                FreshOutcome::Failed => RuntimeControllerOutcome::Failed,
+                FreshOutcome::Uncertain => RuntimeControllerOutcome::Uncertain,
+            },
+            environment_generation: if ready {
+                self.environment_generation
+            } else {
+                request.expected_environment_generation
+            },
+            app_server_process_generation: self.app_server_process_generation.filter(|_| ready),
+            running: ready.then_some(true),
+            retained_workspace: ready.then_some(true),
+            retained_codex_home: ready.then_some(true),
+            ownership_fingerprint: self.ownership_fingerprint.clone().filter(|_| ready),
+            error_code: self.error_code,
+            retryable: self.retryable,
+        };
+        receipt.validate_for_request(request)?;
+        Ok(receipt)
+    }
+
     pub fn validate(&self) -> Result<(), HostControlError> {
         fresh_bound(self, 8192)?;
         let admitted = self.operation_id.is_some() && self.environment_id.is_some();
@@ -665,6 +711,7 @@ pub enum RuntimeControllerOperation {
     StartEnvironment,
     StopEnvironment,
     RestartEnvironment,
+    RecreateEnvironment,
     RefreshAuthentication,
     DeleteEnvironment,
 }
@@ -718,6 +765,7 @@ impl RuntimeControllerRequest {
             }
             RuntimeControllerOperation::StartEnvironment
             | RuntimeControllerOperation::RestartEnvironment
+            | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::RefreshAuthentication => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
@@ -799,6 +847,7 @@ pub enum RuntimeControllerOutcome {
     Started,
     StoppedRetained,
     Restarted,
+    Recreated,
     Pending,
     Deleted,
     Failed,
@@ -854,7 +903,9 @@ impl RuntimeControllerReceipt {
                         && self.ownership_fingerprint.is_none())
                         || (present && self.running.is_some()))
             }
-            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Started
+            | RuntimeControllerOutcome::Restarted
+            | RuntimeControllerOutcome::Recreated => {
                 no_error
                     && present
                     && self.running == Some(true)
@@ -969,7 +1020,7 @@ impl RuntimeControllerReceipt {
             | RuntimeControllerOutcome::Deleted => {
                 self.environment_generation == request.expected_environment_generation
             }
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Restarted | RuntimeControllerOutcome::Recreated => {
                 self.environment_generation
                     == request
                         .expected_environment_generation
@@ -1007,6 +1058,9 @@ impl RuntimeControllerReceipt {
             ) | (
                 RuntimeControllerOperation::RestartEnvironment,
                 RuntimeControllerOutcome::Restarted
+            ) | (
+                RuntimeControllerOperation::RecreateEnvironment,
+                RuntimeControllerOutcome::Recreated | RuntimeControllerOutcome::Pending
             ) | (
                 RuntimeControllerOperation::DeleteEnvironment,
                 RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Deleted

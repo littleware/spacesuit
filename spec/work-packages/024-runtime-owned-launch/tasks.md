@@ -160,9 +160,12 @@ complete ownership transfer; specification validation remains an entry check.
   inputs identify explicitly removed scopes, while unselected resources retain
   their exact ownership. Same-operation ensure recognizes replacement volumes
   created before an interrupted final receipt. CLI polling and local override
-  resolution are shared rather than copied. These paths remain unqualified;
-  remote recreate dispatch, remove-all and incomplete-creation cleanup still
-  need integration.
+  resolution are shared rather than copied. Remote recreate now joins the same
+  prepared launch executor with saved inputs and retained storage. The existing
+  creation record binds the original request so admitted replay returns its result
+  without rereading mutable inputs. Rebuild releases the old Hub route before
+  replacing compute. These paths remain unqualified; remove-all and
+  incomplete-creation cleanup still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

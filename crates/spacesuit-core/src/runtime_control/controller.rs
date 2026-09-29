@@ -897,7 +897,7 @@ impl RuntimeController {
         ))
         .map_err(|_| HostControlError::provider_contract_mismatch())?;
         let project = backend.registered_project(&create.runtime_id, &create.project_id);
-        self.admit_creation(create, instance, None, project, backend)
+        self.admit_creation(create, instance, None, None, project, backend)
     }
 
     /// Private administration has already validated and captured these inputs.
@@ -907,6 +907,7 @@ impl RuntimeController {
         request: CreateFreshRequest,
         instance: crate::environment::EnvironmentInstanceId,
         input_digest: Digest,
+        recreate_request: Option<RuntimeControllerRequest>,
         project: super::RuntimeProjectCapability,
         backend: &mut B,
     ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
@@ -916,7 +917,14 @@ impl RuntimeController {
                 "prepared launch requires runtime-owned networking",
             ));
         }
-        self.admit_creation(request, instance, Some(input_digest), Ok(project), backend)
+        self.admit_creation(
+            request,
+            instance,
+            Some(input_digest),
+            recreate_request,
+            Ok(project),
+            backend,
+        )
     }
 
     fn admit_creation<B: RuntimeBackend>(
@@ -924,6 +932,7 @@ impl RuntimeController {
         create: CreateFreshRequest,
         environment_instance: crate::environment::EnvironmentInstanceId,
         prepared_input_digest: Option<Digest>,
+        recreate_request: Option<RuntimeControllerRequest>,
         project: Result<super::RuntimeProjectCapability, HostControlError>,
         backend: &mut B,
     ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
@@ -934,6 +943,7 @@ impl RuntimeController {
         }
         let mut creation = FreshCreation {
             request: create.clone(),
+            recreate_request,
             environment_instance,
             prepared_input_digest,
             project_quota: self.state.installation_quota,
@@ -969,6 +979,21 @@ impl RuntimeController {
         let admission = project
             .map_err(|_| RuntimeControllerErrorCode::Registration)
             .and_then(|project| {
+                if let Some(request) = &creation.recreate_request {
+                    request.validate().map_err(|error| error.code)?;
+                    if request.operation != RuntimeControllerOperation::RecreateEnvironment
+                        || request.runtime_id != create.runtime_id
+                        || request.project_id.as_ref() != Some(&create.project_id)
+                        || request.idempotency_key != create.idempotency_key
+                        || creation
+                            .environment_id()
+                            .map_err(|_| RuntimeControllerErrorCode::Ownership)?
+                            != request.environment_id
+                    {
+                        return Err(RuntimeControllerErrorCode::Forbidden);
+                    }
+                    self.admit_mutation(request).map_err(|error| error.code)?;
+                }
                 self.admit_fresh(
                     &create,
                     &creation
@@ -1083,6 +1108,26 @@ impl RuntimeController {
                 "Fresh operation receipt is missing",
             )),
         }
+    }
+
+    /// Read the original recreate result before looking at mutable environment inputs.
+    pub fn recreation_receipt(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        let Some(creation) = self.state.fresh_creations.get(&request.idempotency_key) else {
+            return Ok(None);
+        };
+        if creation.recreate_request.as_ref() != Some(request) {
+            return validated_failure(
+                request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Conflict, false),
+            )
+            .map(Some);
+        }
+        self.fresh_receipt(&request.idempotency_key)?
+            .for_recreation(request)
+            .map(Some)
     }
 
     /// A committed status view; reading it never performs provider work.
@@ -1518,6 +1563,12 @@ impl RuntimeController {
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Auth, false),
             );
         }
+        if request.operation == RuntimeControllerOperation::RecreateEnvironment {
+            return validated_failure(
+                &request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false),
+            );
+        }
         if !request.is_mutation() {
             if self.state.pending.is_some() {
                 let _ = self.reconcile_pending(backend)?;
@@ -1722,6 +1773,7 @@ impl RuntimeController {
                 prepared_input_digest.as_ref(),
             ),
             RuntimeControllerOperation::ObserveEnvironment
+            | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::DeleteEnvironment => {
                 unreachable!("observations return before mutation admission")
             }
@@ -1910,6 +1962,7 @@ impl RuntimeController {
             RuntimeControllerOperation::StartEnvironment
             | RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::RestartEnvironment
+            | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::RefreshAuthentication
             | RuntimeControllerOperation::DeleteEnvironment => {
                 let environment = recorded.as_ref().ok_or_else(|| {
@@ -1921,12 +1974,15 @@ impl RuntimeController {
                     || environment.profile_generation != profile.generation
                     || request.expected_environment_generation
                         != Some(environment.environment_generation)
-                    || (request.operation == RuntimeControllerOperation::RestartEnvironment
-                        && (environment.environment_generation.checked_add(1).is_none()
-                            || environment
-                                .app_server_process_generation
-                                .checked_add(1)
-                                .is_none()))
+                    || (matches!(
+                        request.operation,
+                        RuntimeControllerOperation::RestartEnvironment
+                            | RuntimeControllerOperation::RecreateEnvironment
+                    ) && (environment.environment_generation.checked_add(1).is_none()
+                        || environment
+                            .app_server_process_generation
+                            .checked_add(1)
+                            .is_none()))
                 {
                     return Err(RuntimeControllerError::new(
                         RuntimeControllerErrorCode::Conflict,
@@ -1945,6 +2001,7 @@ impl RuntimeController {
                     request.operation,
                     RuntimeControllerOperation::StartEnvironment
                         | RuntimeControllerOperation::RestartEnvironment
+                        | RuntimeControllerOperation::RecreateEnvironment
                 ) {
                     if !environment.restart_supported {
                         return Err(RuntimeControllerError::new(

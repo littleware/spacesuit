@@ -7343,6 +7343,7 @@ fn lifecycle_presentation(
                 )
             }
             RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Recreated
             | RuntimeControllerOutcome::Failed
             | RuntimeControllerOutcome::Uncertain => (
                 format!(
