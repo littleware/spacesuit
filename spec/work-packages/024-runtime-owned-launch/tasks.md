@@ -80,125 +80,51 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - one default-allow lifecycle owner serves both clients, with no
   authoritative CLI catalog or duplicate operation state machine.
-- Status: in progress. The current v5 creation request, saved-project capabilities
-  and connection facts are wired into the existing Controller state and private
-  Docker registration. Runtime launch admission no longer requires a native host;
-  native claims remain for strong mode. Attempt/cancel history and Slack creation
-  retry/cancel controls are removed. The serial Controller loop now executes
-  admitted default-allow creation through shared workspace/projection effects,
-  app-server/SSH startup and existing provider registration. Selected inputs
-  remain owned by the environment. Hub consumes returned connection facts with
-  its own private session credential; native strong registration remains intact.
-  Private prepared launch now shares admission with Fresh creation while selecting
-  the requested environment explicitly. The private status query reports pending
-  work without blocking behind Docker effects. Main default-allow launch now
-  uses that Controller path; host code only prepares inputs and attaches clients.
-  SSH preparation and Remote commands read Controller connection facts instead of
-  native lifecycle records, while healthy SSH uses its existing pinned endpoint.
-  Desktop declaration ownership and pairing preference stay with the existing SSH
-  files. Controller launch attaches its receipt through the existing private Hub
-  endpoint. Remote workspace enrollment is shared with the strong-mode caller;
-  default-allow launch performs it inside the Controller. Private prepared inputs
-  are staged before admission and retained across interrupted admission; rejected
-  or unadmitted staging is discarded. Ordinary headless Codex and exec commands
-  now request the same Controller launch and keep only connection facts; their
-  local lifecycle wrapper is removed and they do not register Desktop connections.
-  CLI list now reads private Controller inventory, including zero-environment
-  projects, and stop submits the existing retained-stop operation. Controller
-  stop releases Hub route I/O; the Hub recognizes the exact already-fenced
-  operation it dispatched. No task-completion wait or native catalog is needed.
-  Ordinary prepared launch can take over an uncertain default-allow reservation
-  for the same environment. The existing journal retains the prior partial
-  outcome; request-specific input staging preserves admitted bytes and discards
-  unadmitted files. This admission change remains unqualified; full recovery and
-  cleanup journeys are not yet complete. Runtime launch now uses the shared
-  registration calculation instead of its duplicate profile builder. Actual
-  compute replacement and missing app-server restoration select the next recorded
-  generations; exact retained compute preserves its generation. Interrupted
-  provider registration can finish under the same admitted launch before its
-  final readiness result. The current start-environment request now uses the
-  Controller mutation journal and shared Docker start/restart executor. Start
-  preserves healthy compute/processes and restores missing services without a
-  stop; remote strong start remains forbidden. The existing Mission Control
-  Restart action uses Start for stopped compute and the same authenticated
-  session recovery before reporting ready. Product qualification remains unfinished.
-  Registered default-allow full deletion now executes through the existing
-  Controller journal and Docker cleanup, without a native claim. It removes
-  exact resources, the Hub route/credential, private environment inputs and
-  provider/core registrations; resource facts remain until cleanup completes.
-  Strong deletion retains its native claim. Normal CLI full removal now requests
-  a Controller preview and submits that environment's deletion after confirmation;
-  its default-allow path no longer needs a native lifecycle record. The resource
-  preview calculation is shared with the native strong path. Host-owned SSH and
-  Desktop declarations use existing cleanup and ownership metadata in the SSH
-  file; Desktop's imported-connection limitation is unchanged. Explicit component
-  selection now shares Controller admission/journaling and Docker cleanup, retaining
-  environment registration and inputs. Physical storage coupling is checked before
-  stopping compute; stopped records can represent removed storage. Service recovery
-  first checks for running owned compute so retained removal records do not trigger
-  repairs. Removal results inspect exact remaining owned resources instead of
-  reporting already removed ledger entries; selected-resource absence is checked
-  before partial success. Shared launch now reconciles prior copied-file targets
-  and retains the last copied-auth source version in the existing environment
-  record. Changed copied credentials stop the old app-server before publication;
-  unchanged sources preserve container-refreshed credentials, and unavailable
-  copy sources preserve the current target. Default-allow auth refresh now selects
-  Controller inventory and submits only captured copy input (or a live-mode
-  restart request). The Controller binds private input to its existing journal,
-  stops the prior app-server before changed copy publication, restores services
-  and updates the existing Hub route. Exact-request continuation uses observed
-  process facts, without another progress record. Temporary refresh inputs are
-  discarded after completion or unadmitted startup recovery. The native command
-  retains only the strong-mode implementation. Both placements now capture only
-  copy-mode input; native strong live refresh reuses the selected binding and
-  restarts services without publication. Default-allow auth status also uses
-  Controller inventory. Default-allow reset and garbage collection now use the
-  same Controller-owned component cleanup and confirmation preview as removal;
-  the duplicate CLI garbage-collection flow and cleanup scope mapping are removed.
-  Native default-allow recreate now submits its confirmed selection to Controller
-  cleanup and the shared prepared launch. The existing cleanup receipt prevents
-  repeated destruction; saved project registration is unchanged. Retained launch
-  inputs identify explicitly removed scopes, while unselected resources retain
-  their exact ownership. Same-operation ensure recognizes replacement volumes
-  created before an interrupted final receipt. CLI polling and local override
-  resolution are shared rather than copied. Remote recreate now joins the same
-  prepared launch executor with saved inputs and retained storage. The existing
-  creation record binds the original request so admitted replay returns its result
-  without rereading mutable inputs. Rebuild releases the old Hub route before
-  replacing compute. These paths remain unqualified; remove-all and
-  incomplete-creation cleanup still need integration.
-  Runtime and native launch now share stable workspace intent, excluding
-  transport attempt identity. Provider replay recognizes its own completed compute
-  replacement; Controller route fencing can retire the exact predecessor Hub route
-  after an interrupted import. Name selection sends existing owned compute through
-  full contract checks even when configuration changed, rather than creating a
-  duplicate. These recovery changes remain unqualified.
-  Obsolete historical-profile/state tests and missing-counter compatibility
-  defaults are removed; current recovery and ownership assertions are retained.
-  Remaining lifecycle/maintenance routing (including explicit Codex update),
-  Codex auto-update, partial-environment recovery/removal, native-path deletion
-  and consumer/test-fixture conversion remain unfinished. Source review also
-  confirmed native-catalog dependencies in status, selected diagnostics,
-  environment policy and export; remove-all still enumerates only native records.
-  Generated sync must retain host input capture while moving publication to the
-  Controller. The approved partial-delete request and receipt shapes now exist
-  in Rust; current completed-environment callers retain their generation selection.
-  Partial-creation Delete admission now transfers the unfinished launch into the
-  existing mutation journal; failed cleanup remains pending for ordinary replay.
-  Docker cleanup binds observed resources to admitted launch effects, exact
-  project/environment/target/nonce and resource roles, preflights foreign
-  attachments, and rechecks ownership before removal. Hub routes, selected input
-  files and provider registrations are removed before the core Delete settles.
-  Native inventory now exposes the unfinished environment from its existing
-  creation record, including while removal is pending, without a ready profile
-  or invented generations. Ordinary full removal uses a read-only owned-resource
-  preview and the same Delete transport; repeated removal reuses any pending
-  request. Preview and cleanup share inspection. The CLI keeps confirmation,
-  dry-run and Desktop declaration cleanup. These paths are formatted and
-  source-reviewed only. Slack's lifecycle caller still assumes completed
-  generations and needs the approved creation-key selection; remove-all and
-  affected fixtures remain unfinished. No compilation or product verification
-  has run.
+- Status: in progress. Implementation is formatted and source-reviewed only;
+  compilation and product verification wait until the ownership transfer and
+  replaced-path removal are complete.
+
+Implemented, unqualified:
+
+- Controller-owned default-allow launch uses saved or privately prepared inputs,
+  shared workspace/projection/service effects, Hub enrollment and returned
+  connection facts. CLI/headless launch, list, start/stop, SSH preparation and
+  Remote selection use Controller facts. Native strong enforcement remains.
+- Registered full/component removal, reset, garbage collection, CLI/remote
+  recreate, auth refresh and auth status route through the Controller. Recreate
+  preserves selected storage and saved registration. Live mode reuses its binding;
+  copy refresh captures locally and stops the old app-server before publication.
+- Ordinary failed-launch retry keeps the selected environment identity and
+  inspects existing owned resources. Transport replay uses the existing journal;
+  there is no lifetime retry/cancel mechanism or duplicate launch checkpoint.
+- Unfinished-creation Delete binds its creation key, transfers the operation into
+  the existing mutation journal and retains pending cleanup until owned-resource,
+  Hub/input and registration cleanup succeeds. Native inventory and ordinary full
+  removal expose it without invented ready profiles/generations. Preview and
+  cleanup share exact inspection; pending deletion requests can be reused.
+- Remove-all now includes Controller and unfinished environments, resolves the
+  unfinished reservation first, closes Controller admission and uses the existing
+  one-shot transport. It rechecks the confirmed selection and requires empty
+  inventories before shared-service teardown. Native strong cleanup remains its
+  existing host path. Local registration/launch holds the existing installation
+  lock through admission, releasing it before waiting for launch completion.
+- Shared removal selection/execution replaces duplicated CLI handling. Historical
+  state/profile tests and compatibility defaults are removed; current ownership
+  and recovery assertions remain.
+
+Remaining, in order:
+
+1. Finish Slack selection of unfinished environments using the approved creation
+   key. Its lifecycle caller still assumes a completed environment's generations.
+2. Complete remaining maintenance and inventory callers: Codex explicit/automatic
+   update, generated sync publication, status, selected diagnostics, environment
+   policy and export. Keep generated input capture local.
+3. Correct Controller cleanup when the Hub is stopped: its direct Hub-admin call
+   currently assumes running Hub compute, while native cleanup has a one-shot
+   transport. This is a remaining caller transfer, not a new service.
+4. Delete replaced native default-allow ownership/orchestration and convert the
+   affected current consumers and fixtures.
+5. Proceed to T004 only after the architecture above is complete.
 
 ### T004 - Verify the finished architecture and prepare review
 

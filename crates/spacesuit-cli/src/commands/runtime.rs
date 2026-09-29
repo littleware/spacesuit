@@ -2712,6 +2712,8 @@ pub(crate) fn register_prepared_project(
     configuration: &ConfigurationDocument,
     rebuild: bool,
 ) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
+    let store = OperationsStore::for_current_user()?;
+    let _environment_set = store.lock_environment_set()?;
     let (system, capability) = registration_runtime()?;
     let project = prepare_registered_project(
         project_root,
@@ -2761,6 +2763,8 @@ pub(crate) fn launch_through_runtime(
 ) -> Result<spacesuit_provider_docker::DockerLaunchedEnvironment, CommandError> {
     use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerPreparedLaunch};
 
+    let store = OperationsStore::for_current_user()?;
+    let environment_set = store.lock_environment_set()?;
     let (system, capability) = registration_runtime()?;
     let project = prepare_registered_project(
         project_root,
@@ -2790,6 +2794,7 @@ pub(crate) fn launch_through_runtime(
             source_ref: None,
         }),
     })?;
+    drop(environment_set);
     await_runtime_launch(&system, key, environment_id, response)
 }
 

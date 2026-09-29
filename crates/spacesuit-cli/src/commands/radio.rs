@@ -285,7 +285,7 @@ pub(crate) enum RemoteLifecycleRegistration {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReconciliationTransport {
+pub(crate) enum ReconciliationTransport {
     Socket,
     OneShot,
 }
@@ -1539,45 +1539,44 @@ fn unregister_controller_environment(
     if resources.private_engine.is_some() {
         return Ok(());
     }
-    with_enabled_controller_reconciliation(system, |system, transport| {
-        let request = DockerControllerAdminRequest::ReleaseEnvironment {
-            runtime_id: Id::new(LOCAL_RUNTIME_ID)?,
-            project_id: project_id.clone(),
-            environment_id: environment_id.clone(),
-            environment_generation: expected_environment_generation,
-            resources: Box::new(resources.clone()),
-        };
-        retry_reconciliation(
-            || match controller_admin_via(system, transport, &request)? {
-                DockerControllerAdminResponse::Released {
-                    runtime_id,
-                    project_id: project,
-                    environment_id: environment,
-                    environment_generation,
-                } if runtime_id.as_str() == LOCAL_RUNTIME_ID
-                    && project == *project_id
-                    && environment == *environment_id
-                    && environment_generation == expected_environment_generation =>
-                {
-                    Ok(())
-                }
-                DockerControllerAdminResponse::Failed {
-                    failure: RuntimeControllerControlFailure::Unavailable,
-                } => Err(HostControlError::backend_failure(true).into()),
-                _ => Err(HostControlError::provider_contract_mismatch().into()),
-            },
-        )
-    })?;
+    let transport = controller_reconciliation_transport(system)?;
+    let request = DockerControllerAdminRequest::ReleaseEnvironment {
+        runtime_id: Id::new(LOCAL_RUNTIME_ID)?,
+        project_id: project_id.clone(),
+        environment_id: environment_id.clone(),
+        environment_generation: expected_environment_generation,
+        resources: Box::new(resources.clone()),
+    };
+    retry_reconciliation(
+        || match controller_admin_via(system, transport, &request)? {
+            DockerControllerAdminResponse::Released {
+                runtime_id,
+                project_id: project,
+                environment_id: environment,
+                environment_generation,
+            } if runtime_id.as_str() == LOCAL_RUNTIME_ID
+                && project == *project_id
+                && environment == *environment_id
+                && environment_generation == expected_environment_generation =>
+            {
+                Ok(())
+            }
+            DockerControllerAdminResponse::Failed {
+                failure: RuntimeControllerControlFailure::Unavailable,
+            } => Err(HostControlError::backend_failure(true).into()),
+            _ => Err(HostControlError::provider_contract_mismatch().into()),
+        },
+    )?;
     Ok(())
 }
 
-fn controller_reconciliation_transport(
+pub(crate) fn controller_reconciliation_transport(
     system: &DockerRadioSystem,
 ) -> Result<ReconciliationTransport, CommandError> {
     required_reconciliation_transport(system.runtime_controller_status()?)
 }
 
-fn controller_request_via(
+pub(crate) fn controller_request_via(
     system: &DockerRadioSystem,
     transport: ReconciliationTransport,
     request: &RuntimeControllerControlRequest,
@@ -1589,7 +1588,7 @@ fn controller_request_via(
     .map_err(Into::into)
 }
 
-fn controller_admin_via(
+pub(crate) fn controller_admin_via(
     system: &DockerRadioSystem,
     transport: ReconciliationTransport,
     request: &DockerControllerAdminRequest,
@@ -2038,10 +2037,6 @@ pub(crate) fn remove_runtime_controller() -> Result<(), CommandError> {
     radio_system()?
         .remove_runtime_controller()
         .map_err(Into::into)
-}
-
-pub(crate) fn remove_all_system_runtimes() -> Result<(), CommandError> {
-    radio_system()?.remove_all_runtimes().map_err(Into::into)
 }
 
 fn ensure_radio_system(image: Option<&str>) -> Result<DockerRadioSystem, CommandError> {
