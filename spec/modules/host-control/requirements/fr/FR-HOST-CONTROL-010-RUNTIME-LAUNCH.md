@@ -45,9 +45,13 @@ Then it inspects that resource before deciding the next effect
 And ordinary retry or removal remains available
 ```
 
-## Observability and evidence
+## Observability evidence
 
 Use existing operation status and safe error codes to report the failed step.
 Record concise commands, outcomes and owned resource identities. No new metrics
 service, upload history or evidence corpus is required. Test file propagation
 with synthetic content; do not require cloud logins or online token renewal.
+
+- Logs: existing `operation_id` (serialized as `operationId`) identifies the result.
+- Metrics: `owned_resource_count` is a test assertion from existing resource
+  inspection for duplicate prevention and cleanup, not new production telemetry.

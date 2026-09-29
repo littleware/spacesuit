@@ -70,11 +70,13 @@ outlives environment removal. Unregister is a separate explicit operation.
 - Strong mode: require existing native enforcement/admission and report host
   dependence. Do not weaken network policy to make a runtime-only request pass.
 
+## Test hooks
+
 Tests use controlled operation identities, the existing clock/fault seams and
 synthetic file bytes for deterministic assertions. Cover interrupted effect and
 lost reply as user journeys, not every internal write permutation.
 
-## Security and observability
+## Security
 
 Only the private admin boundary accepts prepared configuration and selected
 credential inputs. The remote Hub interface selects an authorized registered
@@ -82,5 +84,13 @@ project/environment, never arbitrary Docker parameters. Reuse current input
 validation, private-file permissions, symlink/target protections and immutable
 resource ownership proofs. Workloads must not gain Controller state or sockets.
 Provider credentials remain in the Hub; selected auth sharing is not whole-home
-sharing. User-visible status and logs contain safe operation IDs and reason codes,
+sharing.
+
+## Observability
+
+User-visible status and logs contain safe operation IDs and reason codes,
 not credential bytes or private source paths. No new metrics service is needed.
+
+- Logs: reuse existing `operation_id` (serialized as `operationId`) from results.
+- Metrics: `owned_resource_count` is checked through existing resource inspection
+  in acceptance tests; no new production instrumentation or retained metric store.

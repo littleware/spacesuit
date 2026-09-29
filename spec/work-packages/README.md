@@ -186,6 +186,7 @@ after their own complete front doors are satisfied.
 | [WP-021](021-multi-project-mission-control/spec.md): installation-scoped unprivileged Radio Hub, optional isolated Runtime Controller, private agent sessions, and single-owner multi-project Slack Mission Control | `WP-013`, `WP-016`, `WP-020` | `G1R`, `G5`, `G6`, `G8`; owner activation recorded | `G8R`, `G10` | `G10` |
 | [WP-022](022-agent-collaboration/spec.md): post-WP-021 bounded same-project Hub direct/group rooms with private owner-visible Slack mirrors and optional owner participation, with no cross-project activation, orchestration semantics, migration, or collaboration transcript store | `WP-021` | `G10` | `G11` | `G11` |
 | [WP-023](023-strong-network-remote-restart/spec.md): post-v1 remote restart of an exact retained default-deny environment through a fresh externally verified admission epoch, without remote creation or policy overrides | `WP-010`, `WP-011`, `WP-016`, `WP-021` | `G10` plus separate owner activation | Assigned on activation | Assigned on activation |
+| [WP-024](024-runtime-owned-launch/spec.md): Controller-owned default-allow registration and lifecycle, thin CLI and Slack clients, native strong enforcement preserved | Existing merged implementation baseline | Owner-approved approach; T001 contract validation before implementation | Focused package acceptance; no changed release verdict | WP-024 package result |
 
 ### Composite TESTCASE ownership
 
