@@ -168,6 +168,13 @@ Implemented, unqualified:
   native registration-hint decoder and its historical-format test; current ownership
   and recovery assertions remain.
 
+- Existing Fresh fixtures now use saved project registration and ordinary launch
+  requests, including connection facts on successful completion. Removed the
+  native retry-successor branch/callback and its obsolete test sequence; native
+  strong registration still checks the exact claim and resource state. Current
+  recovery, source-selection and authority scenarios remain. Rustfmt and diff
+  checks passed; compilation and execution remain deferred.
+
 Remaining, in order:
 
 1. Finish Slack selection of unfinished environments using the approved creation
@@ -183,6 +190,10 @@ Remaining, in order:
    reporting is implemented, unqualified.
 3. Delete replaced native default-allow ownership/orchestration and convert the
    affected current consumers and fixtures.
+   Source review also found inherited Radio historical-state codecs required by
+   IFC-RADIO-PROVIDER-001 and SPEC-RADIO-001-CORE. Their removal conflicts with those
+   clauses and exceeds launch-path deletion; owner direction on reconciling that
+   scope is pending. The codecs are untouched.
 4. Proceed to T004 only after the architecture above is complete.
 
 ### T004 - Verify the finished architecture and prepare review

@@ -1435,43 +1435,12 @@ impl ActiveDockerEnvironment {
     // Accept only progress in these registration fields under the shared lock;
     // all environment, process, resource and credential identities must agree.
     pub(crate) fn lock_fresh_registration(&mut self) -> Result<EnvironmentSetGuard, CommandError> {
-        self.lock_fresh_registration_with(|claim| {
-            let operation = super::fresh::FreshOperation::load(
-                claim.project_id.as_str(),
-                &claim.environment_instance_id,
-                &claim.operation_id,
-            )?;
-            if operation.claim != *claim {
-                return Err(HostControlError::destructive_refused().into());
-            }
-            Ok(())
-        })
-    }
-
-    fn lock_fresh_registration_with(
-        &mut self,
-        validate_recorded_successor: impl FnOnce(
-            &spacesuit_core::runtime_control::FreshClaim,
-        ) -> Result<(), CommandError>,
-    ) -> Result<EnvironmentSetGuard, CommandError> {
         let state = self
             .store
             .read_environment(&self.state.project_id, &self.state.environment_id)?
             .ok_or_else(HostControlError::destructive_refused)?;
         let record = load_docker_operation_record(&self.store, &state)?;
         let mut expected_record = self.operation_record.clone();
-        if let (Some(previous), Some(current)) = (&expected_record.fresh_claim, &record.fresh_claim)
-            && previous != current
-        {
-            if !fresh_registration_successor(previous, current) {
-                return Err(HostControlError::destructive_refused().into());
-            }
-            // The worker authorized this native successor before persisting
-            // it. It may now be Uncertain or Created and no longer claimable;
-            // the exact completion fence still governs registration effects.
-            validate_recorded_successor(current)?;
-            expected_record.fresh_claim = Some(current.clone());
-        }
         if record.fresh_claim.is_some()
             && (record.fresh_claim != expected_record.fresh_claim
                 || record.fresh_registration != expected_record.fresh_registration)
@@ -6339,7 +6308,7 @@ container: {engine: {host: deny}}
     // TC-CON-HOST-CONTROL-002: process loss after Created must retain enough
     // native context for registration without activating another environment.
     #[test]
-    fn fresh_registration_survives_restart_and_converges_with_an_existing_retry() {
+    fn fresh_registration_survives_restart_and_converges_on_completion() {
         use crate::commands::{fresh::FreshRegistration, radio::RadioEnvironmentCredential};
         use spacesuit_core::runtime_control::FreshClaim;
         use spacesuit_provider_docker::{
@@ -6359,9 +6328,6 @@ container: {engine: {host: deny}}
             template_revision: Digest::of_text("registered-template-mapping"),
             environment_id: state.environment_id.clone(),
             environment_instance_id: record.environment_instance_id.clone(),
-            cancellation_requested: false,
-            attempt: 1,
-            attempt_idempotency_key: Id::new("fresh-registration-key").unwrap(),
             source_ref: None,
         };
         let mut unfinished = record.clone();
@@ -6454,66 +6420,9 @@ container: {engine: {host: deny}}
         super::persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)
             .unwrap();
 
-        // The Controller admitted attempt 2 after attempt 1 became Uncertain.
-        // Advance only the native claim; the existing controller keeps the
-        // exact registration, resources, process and configuration it launched.
-        let mut next_claim = record.fresh_claim.clone().unwrap();
-        next_claim.attempt += 1;
-        next_claim.attempt_idempotency_key = Id::new("fresh-registration-retry").unwrap();
-        let native_lock = store.lock_environment_set().unwrap();
-        assert!(
-            super::advance_fresh_registration_attempt(
-                &store,
-                &next_claim,
-                &Digest::of_text("another target"),
-            )
-            .is_err()
-        );
-        let mut crossed_claim = next_claim.clone();
-        crossed_claim.source_ref = Some(
-            spacesuit_core::workspace::WorkspaceRef::new(
-                spacesuit_core::workspace::WorkspaceRefKind::Branch,
-                "different-source",
-            )
-            .unwrap(),
-        );
-        assert!(
-            super::advance_fresh_registration_attempt(
-                &store,
-                &crossed_claim,
-                record.target.fingerprint(),
-            )
-            .is_err()
-        );
-        crossed_claim = next_claim.clone();
-        crossed_claim.attempt += 1;
-        assert!(
-            super::advance_fresh_registration_attempt(
-                &store,
-                &crossed_claim,
-                record.target.fingerprint(),
-            )
-            .is_err()
-        );
-        super::advance_fresh_registration_attempt(&store, &next_claim, record.target.fingerprint())
-            .unwrap();
-        drop(native_lock);
-        assert!(
-            original
-                .lock_fresh_registration_with(|_| {
-                    Err(HostControlError::destructive_refused().into())
-                })
-                .is_err()
-        );
-        let original_lock = original
-            .lock_fresh_registration_with(|claim| {
-                assert_eq!(claim, &next_claim);
-                // Reading the corresponding operation precedes the locked reread.
-                drop(store.lock_environment_set().unwrap());
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(original.fresh_claim(), Some(&next_claim));
+        // Both readers retain the same claim until Hub registration completes.
+        let original_lock = original.lock_fresh_registration().unwrap();
+        assert_eq!(original.fresh_claim(), record.fresh_claim.as_ref());
         assert_eq!(original.fresh_registration(), Some(&pending));
         assert_eq!(original.resources, record.resources);
         assert_eq!(
@@ -6521,12 +6430,7 @@ container: {engine: {host: deny}}
             record.configuration_digest
         );
         drop(original_lock);
-        let recovery_lock = recovered
-            .lock_fresh_registration_with(|claim| {
-                assert_eq!(claim, &next_claim);
-                Ok(())
-            })
-            .unwrap();
+        let recovery_lock = recovered.lock_fresh_registration().unwrap();
         recovered.complete_fresh_hub_registration().unwrap();
         drop(recovery_lock);
         let original_lock = original.lock_fresh_registration().unwrap();

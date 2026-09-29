@@ -348,7 +348,43 @@ fn abandoned_admission_does_not_hold_authority_or_prevent_a_new_waiter() {
 fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_waiter() {
     let directory = Directory::new();
     let (mut owner, connections, _requests) = fixture(&directory);
-    register(&mut owner);
+    // Strong-mode launch still requires the native worker, but admission uses
+    // the same saved project registration as other launch clients.
+    let target = DockerTarget::new_for_host_endpoint(
+        DockerProduct::DockerDesktop,
+        "default",
+        DockerEndpointKind::UnixSocket,
+    )
+    .unwrap();
+    let template = owner.service.register_project(
+        spacesuit_provider_docker::DockerPreparedProject {
+            runtime_id: id("runtime-1"),
+            target_fingerprint: target.fingerprint().clone(),
+            configuration: spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
+            ).unwrap(),
+            plan_fingerprint: Digest::of_text("prepared-plan"),
+            image: spacesuit_provider_docker::ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            workspace: serde_json::from_value(serde_json::json!({
+                "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
+                "creation":{"kind":"local-only","initialBranch":"main"},
+                "durability":"durable", "pushPolicy":"disabled-until-user-configures"}
+            })).unwrap(),
+            projections: spacesuit_core::projections::PreparedProjectionSet {
+                mounts: vec![], environment: vec![], files: vec![], context_injection: vec![],
+                forwarded_secrets: vec![], authentication: None, managed_codex_requirements: None,
+            },
+            authentication: None,
+            dev_container_attach: spacesuit_provider_docker::DevContainerAttachIdentity::for_project_root(&directory.0).unwrap(),
+            project_quota: owner.service.installation_quota(),
+        }
+    ).unwrap();
+    let DockerControllerAdminRequest::RegisterFreshHost { mut registration } = registration(1)
+    else {
+        unreachable!()
+    };
+    registration.templates = vec![template.clone()];
+    owner.service.register_fresh_host(registration).unwrap();
     let first = admitted_wait(&mut owner);
     let second = admitted_wait(&mut owner);
     assert!(matches!(
@@ -366,11 +402,9 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
                 contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                 operation: CreateFreshOperation::CreateFreshEnvironment,
                 runtime_id: id("runtime-1"),
-                host_id: id("host-1"),
-                host_generation: 1,
                 project_id: id("project-1"),
-                template_id: id("template-1"),
-                template_revision: Digest::of_text("template"),
+                template_id: template.template_id,
+                template_revision: template.template_revision,
                 idempotency_key: id("create-1"),
                 source_ref: None,
             },

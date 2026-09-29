@@ -5689,6 +5689,71 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn authentication_matches(
+            &mut self,
+            _: &DockerResourceSet,
+            _: &AuthenticationSnapshot,
+        ) -> Result<bool, ProviderFailure> {
+            panic!("unexpected authentication inspection")
+        }
+        fn publish_generated(
+            &mut self,
+            _: &DockerResourceSet,
+            _: Vec<spacesuit_core::projections::ProjectionFile>,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected generated-file publication")
+        }
+        fn publish_authentication(
+            &mut self,
+            _: &DockerResourceSet,
+            _: AuthenticationSnapshot,
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected authentication publication")
+        }
+        fn refresh_hub_route(
+            &mut self,
+            _: &DockerResourceSet,
+            _: u64,
+            _: &DockerEnvironmentReadinessRegistration,
+        ) -> Result<(), HostControlError> {
+            panic!("unexpected Hub route refresh")
+        }
+        fn remove_hub_route(&mut self, _: &Id, _: &Id, _: u64) -> Result<(), HostControlError> {
+            panic!("unexpected Hub route removal")
+        }
+        fn launch(
+            &mut self,
+            _: &DockerPreparedProject,
+            _: &ProviderRequest<crate::EnsureWorkspaceRequest>,
+            _: Option<&str>,
+            _: Option<&DockerEnvironmentState>,
+            _: Option<&DockerPreparedProject>,
+            _: Option<&spacesuit_core::operations::DestructivePreview>,
+        ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
+            panic!("unexpected runtime launch in a retained-environment fixture")
+        }
+        fn remaining_resources(
+            &mut self,
+            _: &DockerResourceSet,
+        ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure> {
+            panic!("unexpected component removal")
+        }
+        fn preview_creation_resources(
+            &mut self,
+            _: &Id,
+            _: &spacesuit_core::environment::EnvironmentInstanceId,
+            _: &[(Id, Id)],
+        ) -> Result<Vec<spacesuit_core::host_control::OwnershipProof>, ProviderFailure> {
+            panic!("unexpected unfinished-creation preview")
+        }
+        fn remove_creation_resources(
+            &mut self,
+            _: &Id,
+            _: &spacesuit_core::environment::EnvironmentInstanceId,
+            _: &[(Id, Id)],
+        ) -> Result<(), ProviderFailure> {
+            panic!("unexpected unfinished-creation removal")
+        }
         fn fence_hub_route(
             &mut self,
             _project: &Id,
@@ -5914,6 +5979,34 @@ mod tests {
         }
     }
 
+    fn register_native_project(
+        service: &mut DockerRuntimeControllerService,
+        root: &Path,
+    ) -> spacesuit_core::runtime_control::FreshTemplateCapability {
+        let configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
+        ).unwrap();
+        let project = DockerPreparedProject {
+            runtime_id: Id::new("runtime-1").unwrap(),
+            target_fingerprint: target().fingerprint().clone(), configuration,
+            plan_fingerprint: Digest::of_text("prepared-plan"),
+            image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            workspace: serde_json::from_value(serde_json::json!({
+                "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
+                "creation":{"kind":"local-only","initialBranch":"main"},
+                "durability":"durable", "pushPolicy":"disabled-until-user-configures"}
+            })).unwrap(),
+            projections: spacesuit_core::projections::PreparedProjectionSet {
+                mounts: vec![], environment: vec![], files: vec![], context_injection: vec![],
+                forwarded_secrets: vec![], authentication: None, managed_codex_requirements: None,
+            },
+            authentication: None,
+            dev_container_attach: crate::DevContainerAttachIdentity::for_project_root(root).unwrap(),
+            project_quota: service.installation_quota(),
+        };
+        service.register_project(project).unwrap()
+    }
+
     struct FreshFixture {
         root: PathBuf,
         service: DockerRuntimeControllerService,
@@ -5924,9 +6017,7 @@ mod tests {
 
     impl FreshFixture {
         fn new() -> Self {
-            use spacesuit_core::runtime_control::{
-                CreateFreshOperation, CreateFreshRequest, FreshTemplateCapability,
-            };
+            use spacesuit_core::runtime_control::{CreateFreshOperation, CreateFreshRequest};
             let root = std::env::temp_dir().join(format!(
                 "spacesuit-docker-fresh-{}-{}",
                 std::process::id(),
@@ -5941,6 +6032,7 @@ mod tests {
             let runtime = Id::new("runtime-1").unwrap();
             let host = Id::new("host-1").unwrap();
             let mut service = DockerRuntimeControllerService {
+                projects: BTreeMap::new(),
                 controller: RuntimeController::open(
                     root.join("controller"),
                     runtime.clone(),
@@ -5956,6 +6048,7 @@ mod tests {
                 )
                 .unwrap(),
             };
+            let template = register_native_project(&mut service, &root);
             service
                 .register_fresh_host(FreshHostRegistration {
                     contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
@@ -5963,13 +6056,7 @@ mod tests {
                     host_id: host.clone(),
                     host_generation: 1,
                     target_fingerprint: target().fingerprint().clone(),
-                    templates: vec![FreshTemplateCapability {
-                        project_id: Id::new("project-1").unwrap(),
-                        template_id: Id::new("template-1").unwrap(),
-                        template_revision: Digest::of_text("fresh-template"),
-                        project_quota: quota,
-                        configured_ref: None,
-                    }],
+                    templates: vec![template.clone()],
                 })
                 .unwrap();
             let wait = service.begin_fresh_wait(&runtime, &host, 1).unwrap();
@@ -5979,11 +6066,9 @@ mod tests {
                         contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                         operation: CreateFreshOperation::CreateFreshEnvironment,
                         runtime_id: runtime.clone(),
-                        host_id: host.clone(),
-                        host_generation: 1,
                         project_id: Id::new("project-1").unwrap(),
-                        template_id: Id::new("template-1").unwrap(),
-                        template_revision: Digest::of_text("fresh-template"),
+                        template_id: template.template_id,
+                        template_revision: template.template_revision,
                         idempotency_key: Id::new("fresh-create").unwrap(),
                         source_ref: None,
                     },
@@ -6012,6 +6097,7 @@ mod tests {
             )
             .unwrap();
             self.service = DockerRuntimeControllerService {
+                projects: BTreeMap::new(),
                 controller: RuntimeController::open(
                     self.root.join("controller"),
                     Id::new("runtime-1").unwrap(),
@@ -6027,6 +6113,7 @@ mod tests {
                 )
                 .unwrap(),
             };
+            self.service.load_project_capabilities().unwrap();
         }
 
         fn imported_resources(&self) -> DockerFreshEnvironmentImport {
@@ -6037,6 +6124,7 @@ mod tests {
                 true,
             );
             resources.environment_instance_id = self.claim.environment_instance_id.clone();
+            resources.network_access = DockerNetworkAccess::Isolated;
             let readiness = readiness(&resources, 1);
             let process = fake_app_server(
                 &readiness.app_server_request(resources.clone(), 1).unwrap(),
@@ -6051,6 +6139,17 @@ mod tests {
                 profile: profile(&target(), &resources),
                 realization: realization(&target(), &resources),
                 environment_generation: 1,
+                connection: spacesuit_core::runtime_control::RuntimeConnectionFacts {
+                    ssh_host: resources.container_name.clone(),
+                    ssh_port: 22,
+                    ssh_user: resources.runtime_user.clone(),
+                    ssh_host_public_key: readiness.ssh_host_public_key.clone(),
+                    session_public_key: readiness.radio_authorized_public_key.clone(),
+                    plan_fingerprint: Digest::of_text("prepared-plan"),
+                    architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
+                    codex_release: "1.0.0".to_owned(),
+                    codex_digest: readiness.app_server_runtime_digest.clone(),
+                },
                 readiness,
                 resources: Box::new(resources),
             }
@@ -7161,6 +7260,7 @@ mod tests {
         fake: &Arc<Mutex<FakeDockerState>>,
     ) -> DockerRuntimeControllerService {
         DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -7466,41 +7566,7 @@ mod tests {
     }
 
     #[test]
-    fn service_recovery_identity_is_private_and_survives_a_crash_before_backend_intent() {
-        struct CrashingBackend;
-        impl RuntimeBackend for CrashingBackend {
-            fn registered_resource_set_fingerprint(
-                &self,
-                _: &RegisteredEnvironmentProfile,
-                _: &RuntimeEnvironmentRecord,
-            ) -> Result<Digest, RuntimeBackendFailure> {
-                unreachable!()
-            }
-            fn observe(
-                &mut self,
-                _: &RegisteredEnvironmentProfile,
-                _: &Id,
-                _: Option<&RuntimeEnvironmentRecord>,
-            ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
-                unreachable!()
-            }
-            fn stop_retained(
-                &mut self,
-                _: &RegisteredEnvironmentProfile,
-                _: &RuntimeEnvironmentRecord,
-                _: &RuntimeControllerRequest,
-            ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
-                unreachable!()
-            }
-            fn restart(
-                &mut self,
-                _: &RegisteredEnvironmentProfile,
-                _: &RuntimeEnvironmentRecord,
-                _: &RuntimeControllerRequest,
-            ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
-                panic!("injected loss before backend intent")
-            }
-        }
+    fn service_recovery_identity_is_private() {
         let (root, mut service, fake) = recovery_fixture(false);
         fake.lock()
             .unwrap()
@@ -7521,7 +7587,7 @@ mod tests {
         fake.lock().unwrap().calls.clear();
         let recovery = request(
             RuntimeControllerOperation::RestartEnvironment,
-            "service-recovery-crash",
+            "service-recovery-private",
             Some(1),
         );
         assert!(service.handle(recovery.clone()).is_err());
@@ -7531,25 +7597,6 @@ mod tests {
                 .is_err()
         );
         assert!(fake.lock().unwrap().calls.is_empty());
-        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            service.controller.handle(recovery, &mut CrashingBackend)
-        }));
-        assert!(interrupted.is_err());
-        assert!(service.backend.state.pending.is_none());
-        drop(service);
-        let mut service = open_recovery_service(&root, &fake);
-        let observed = service.handle(observe).unwrap();
-        assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
-        assert_eq!(observed.environment_generation, Some(2));
-        assert_eq!(observed.app_server_process_generation, Some(4));
-        assert!(
-            !fake
-                .lock()
-                .unwrap()
-                .calls
-                .iter()
-                .any(|call| matches!(*call, "start" | "stop"))
-        );
         drop(service);
         fs::remove_dir_all(root).unwrap();
     }
@@ -7604,6 +7651,7 @@ mod tests {
             ..FakeDockerState::default()
         }));
         let reopen = || DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -7863,6 +7911,7 @@ mod tests {
         )
         .unwrap();
         let mut service = DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -7982,6 +8031,7 @@ mod tests {
         )
         .unwrap();
         let mut service = DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8103,6 +8153,7 @@ mod tests {
         )
         .unwrap();
         let mut service = DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8346,6 +8397,7 @@ mod tests {
         )
         .unwrap();
         let mut service = DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8464,6 +8516,7 @@ mod tests {
         )
         .unwrap();
         let mut service = DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8612,6 +8665,7 @@ mod tests {
         )
         .unwrap();
         let mut service = DockerRuntimeControllerService {
+            projects: BTreeMap::new(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),

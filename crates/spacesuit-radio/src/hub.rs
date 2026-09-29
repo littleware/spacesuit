@@ -19813,8 +19813,6 @@ mod tests {
                     contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                     operation: CreateFreshOperation::CreateFreshEnvironment,
                     runtime_id: HostControlId::new("local-runtime").unwrap(),
-                    host_id: HostControlId::new("host-1").unwrap(),
-                    host_generation: 1,
                     project_id: HostControlId::new(project.project_id.as_str()).unwrap(),
                     template_id: HostControlId::new("template-1").unwrap(),
                     template_revision: Digest::of_text("template"),
@@ -19851,43 +19849,23 @@ mod tests {
             environment_generation: None,
             app_server_process_generation: None,
             ownership_fingerprint: None,
-            cancellation_requested: Some(false),
             error_code: Some(RuntimeControllerErrorCode::Uncertain),
             retryable: Some(true),
-            attempt: Some(1),
+            connection: None,
         };
-        for attempt in 1..=3 {
-            let request = state
-                .creation_job(&job.job_id)
-                .unwrap()
-                .controller_request()
-                .unwrap();
-            receipt.idempotency_key = request.idempotency_key().clone();
-            receipt.operation = if attempt == 1 {
-                FreshReceiptOperation::Create
-            } else {
-                FreshReceiptOperation::Retry
-            };
-            receipt.attempt = Some(attempt);
-            receipt.retryable = Some(attempt < 3);
-            state
-                .record_creation_result(
-                    &job.job_id,
-                    &request,
-                    RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
-                )
-                .unwrap();
-            if attempt < 3 {
-                state
-                    .request_creation_retry(
-                        &job.job_id,
-                        HostControlId::new(format!("retry-{}", attempt + 1)).unwrap(),
-                    )
-                    .unwrap();
-            }
-        }
+        let request = state
+            .creation_job(&job.job_id)
+            .unwrap()
+            .controller_request()
+            .unwrap();
+        state
+            .record_creation_result(
+                &job.job_id,
+                &request,
+                RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+            )
+            .unwrap();
         let pending = state.creation_job(&job.job_id).unwrap();
-        assert!(!pending.can_retry());
         let expected_request = pending.controller_request().unwrap();
         let revision = pending.presentation_revision().unwrap();
         state
@@ -19939,6 +19917,17 @@ mod tests {
         assert_eq!(request, expected_request);
         assert_eq!(job_id, job.job_id);
         receipt.outcome = FreshOutcome::Created;
+        receipt.connection = Some(spacesuit_core::runtime_control::RuntimeConnectionFacts {
+            ssh_host: "original-environment".to_owned(),
+            ssh_port: 22,
+            ssh_user: HostControlId::new("spacesuit").unwrap(),
+            ssh_host_public_key: "test-host-key".to_owned(),
+            session_public_key: None,
+            plan_fingerprint: Digest::of_text("plan"),
+            architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
+            codex_release: "1.0.0".to_owned(),
+            codex_digest: Digest::of_text("codex"),
+        });
         receipt.error_code = None;
         receipt.retryable = None;
         receipt.profile_id = Some(HostControlId::new("original-profile").unwrap());

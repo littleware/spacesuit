@@ -950,9 +950,6 @@ mod tests {
                     )
                     .unwrap(),
                     environment_instance_id: instance,
-                    cancellation_requested: false,
-                    attempt: 1,
-                    attempt_idempotency_key: Id::new("fresh-create").unwrap(),
                     source_ref: Some(parse_ref("branch:selected-work").unwrap()),
                 },
                 template,
@@ -1025,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_launch_start_survives_worker_loss_and_preserves_exact_attempt() {
+    fn fresh_launch_start_survives_worker_loss_and_preserves_exact_claim() {
         let project = ProjectDirectory::new();
         let (registration, mut operation) = project.registered();
         let root = project.0.join("operations");
@@ -1072,11 +1069,11 @@ mod tests {
         recovered
             .validate_registration(&registration, &operation.claim)
             .unwrap();
-        let mut another_attempt = operation.claim.clone();
-        another_attempt.attempt += 1;
+        let mut other_claim = operation.claim.clone();
+        other_claim.operation_id = Id::new("another-operation").unwrap();
         assert!(
             recovered
-                .validate_registration(&registration, &another_attempt)
+                .validate_registration(&registration, &other_claim)
                 .is_err()
         );
     }
@@ -1113,11 +1110,6 @@ mod tests {
         fs::remove_file(project.0.join(".devcontainer/spacesuit.yaml")).unwrap();
         operation
             .validate_registration(&registration, &operation.claim)
-            .unwrap();
-        let mut cancelled = operation.claim.clone();
-        cancelled.cancellation_requested = true;
-        operation
-            .validate_registration(&registration, &cancelled)
             .unwrap();
         let mut changed_source = operation.claim.clone();
         changed_source.source_ref = None;

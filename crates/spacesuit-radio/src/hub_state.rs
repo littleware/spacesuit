@@ -4432,8 +4432,6 @@ mod tests {
                     contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                     operation: CreateFreshOperation::CreateFreshEnvironment,
                     runtime_id: HostControlId::new("local-runtime").unwrap(),
-                    host_id: HostControlId::new("host-1").unwrap(),
-                    host_generation: 1,
                     project_id: HostControlId::new("p1").unwrap(),
                     template_id: HostControlId::new("template-1").unwrap(),
                     template_revision: Digest::of_text("template"),
@@ -4445,9 +4443,6 @@ mod tests {
             provider_thread_id: None,
             environment_id: None,
             provider_attachment_id: None,
-            retry_key: None,
-            cancel_key: None,
-            cancel_confirmed: false,
             receipt: None,
             client_failure: None,
             presented_revision: None,
@@ -4485,27 +4480,17 @@ mod tests {
         request: &RuntimeControllerRemoteRequest,
         outcome: FreshOutcome,
     ) -> FreshReceipt {
-        let (operation, creation_key, attempt) = match request {
-            RuntimeControllerRemoteRequest::CreateFresh(request) => (
-                FreshReceiptOperation::Create,
-                request.idempotency_key.clone(),
-                1,
-            ),
-            RuntimeControllerRemoteRequest::RetryFresh(request) => (
-                FreshReceiptOperation::Retry,
-                request.creation_idempotency_key.clone(),
-                2,
-            ),
-            _ => panic!("expected a Fresh attempt"),
+        let RuntimeControllerRemoteRequest::CreateFresh(create) = request else {
+            panic!("expected a Fresh launch");
         };
         FreshReceipt {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation,
+            operation: FreshReceiptOperation::Create,
             idempotency_key: request.idempotency_key().clone(),
             runtime_id: request.runtime_id().clone(),
             project_id: HostControlId::new("p1").unwrap(),
             outcome,
-            creation_idempotency_key: creation_key,
+            creation_idempotency_key: create.idempotency_key.clone(),
             operation_id: Some(HostControlId::new("fresh-operation-1").unwrap()),
             environment_id: Some(HostControlId::new("fresh-environment").unwrap()),
             profile_id: (outcome == FreshOutcome::Created)
@@ -4515,7 +4500,6 @@ mod tests {
             app_server_process_generation: (outcome == FreshOutcome::Created).then_some(1),
             ownership_fingerprint: (outcome == FreshOutcome::Created)
                 .then(|| Digest::of_text("fresh-owned-resources")),
-            cancellation_requested: Some(false),
             error_code: match outcome {
                 FreshOutcome::Failed => Some(RuntimeControllerErrorCode::Runtime),
                 FreshOutcome::Uncertain => Some(RuntimeControllerErrorCode::Uncertain),
@@ -4523,7 +4507,19 @@ mod tests {
             },
             retryable: matches!(outcome, FreshOutcome::Failed | FreshOutcome::Uncertain)
                 .then_some(true),
-            attempt: Some(attempt),
+            connection: (outcome == FreshOutcome::Created).then(|| {
+                spacesuit_core::runtime_control::RuntimeConnectionFacts {
+                    ssh_host: "fresh-environment".to_owned(),
+                    ssh_port: 22,
+                    ssh_user: HostControlId::new("spacesuit").unwrap(),
+                    ssh_host_public_key: "test-host-key".to_owned(),
+                    session_public_key: None,
+                    plan_fingerprint: Digest::of_text("plan"),
+                    architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
+                    codex_release: "1.0.0".to_owned(),
+                    codex_digest: Digest::of_text("codex"),
+                }
+            }),
         }
     }
 

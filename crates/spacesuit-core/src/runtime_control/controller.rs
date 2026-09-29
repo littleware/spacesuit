@@ -2799,6 +2799,8 @@ mod tests {
 
     #[derive(Default)]
     struct FakeBackend {
+        project: Option<super::super::RuntimeProjectCapability>,
+        native_delete: bool,
         observation: Option<RuntimeEnvironmentObservation>,
         observes: usize,
         stops: usize,
@@ -2809,6 +2811,68 @@ mod tests {
     }
 
     impl RuntimeBackend for FakeBackend {
+        fn registered_project(
+            &self,
+            runtime: &Id,
+            project: &Id,
+        ) -> Result<super::super::RuntimeProjectCapability, HostControlError> {
+            self.project
+                .clone()
+                .filter(|entry| runtime == &id("runtime-1") && &entry.project_id == project)
+                .ok_or_else(|| HostControlError::invalid("project is not registered"))
+        }
+        fn requires_native_delete(
+            &self,
+            _: &RegisteredEnvironmentProfile,
+            _: &RuntimeEnvironmentRecord,
+        ) -> Result<bool, RuntimeBackendFailure> {
+            Ok(self.native_delete)
+        }
+        fn remove(
+            &mut self,
+            _: &RegisteredEnvironmentProfile,
+            _: &RuntimeEnvironmentRecord,
+            _: &RuntimeControllerRequest,
+            selection: Option<&crate::operations::DestructivePreview>,
+        ) -> Result<Option<RuntimeEnvironmentRecord>, RuntimeBackendFailure> {
+            assert!(!self.native_delete);
+            assert!(selection.is_none(), "fixture expects full removal");
+            self.observation = Some(RuntimeEnvironmentObservation::Absent);
+            Ok(None)
+        }
+        fn remove_creation(
+            &mut self,
+            _: &RuntimeControllerRequest,
+            _: &crate::environment::EnvironmentInstanceId,
+            _: &[CreateFreshRequest],
+        ) -> Result<(), RuntimeBackendFailure> {
+            panic!("unexpected unfinished-creation cleanup in this fixture")
+        }
+        fn start(
+            &mut self,
+            _: &RegisteredEnvironmentProfile,
+            recorded: &RuntimeEnvironmentRecord,
+            _: &RuntimeControllerRequest,
+        ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+            self.observation = Some(RuntimeEnvironmentObservation::Present {
+                environment_generation: recorded.environment_generation,
+                app_server_process_generation: recorded.app_server_process_generation + 1,
+                running: true,
+                retained_workspace: true,
+                retained_codex_home: true,
+                ownership: Box::new(recorded.ownership.clone()),
+            });
+            Ok(self.observation.clone().unwrap())
+        }
+        fn maintain(
+            &mut self,
+            _: &RegisteredEnvironmentProfile,
+            _: &RuntimeEnvironmentRecord,
+            _: &RuntimeControllerRequest,
+            _: Option<&Digest>,
+        ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+            panic!("unexpected maintenance in this lifecycle fixture")
+        }
         fn registered_resource_set_fingerprint(
             &self,
             profile: &RegisteredEnvironmentProfile,
@@ -3043,8 +3107,6 @@ mod tests {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             operation: super::super::CreateFreshOperation::CreateFreshEnvironment,
             runtime_id: id("runtime-1"),
-            host_id: id("host-1"),
-            host_generation: 1,
             project_id: id("project-1"),
             template_id: id("template-1"),
             template_revision: Digest::of_text("template"),
@@ -3076,22 +3138,17 @@ mod tests {
         (controller, lease)
     }
 
-    // TC-CON-HOST-CONTROL-002: Delete is an exact v3 operation on a live native host.
+    // TC-CON-HOST-CONTROL-002: Strong-mode deletion requires its live native enforcement host.
     #[test]
     fn delete_requires_current_native_capability_and_non_retention() {
         let directory = TestDirectory::new();
         let (mut controller, lease) = delete_controller(&directory);
-        let mut backend = FakeBackend::default();
+        let mut backend = FakeBackend {
+            native_delete: true,
+            ..Default::default()
+        };
         let request = delete_request("delete-1");
         assert!(controller.capability_snapshot().unwrap().environments[0].delete_supported);
-        for version in ["1.0.0", "2.0.0"] {
-            let mut rejected = request.clone();
-            rejected.contract_version = version.to_owned();
-            assert_eq!(
-                controller.handle(rejected, &mut backend).unwrap().outcome,
-                RuntimeControllerOutcome::Failed
-            );
-        }
         let mut retaining = request.clone();
         retaining.retain_state = Some(true);
         assert_eq!(
@@ -3105,7 +3162,7 @@ mod tests {
             RuntimeControllerOutcome::Failed
         );
         drop(lease);
-        let legacy_wait = controller
+        let launch_only_wait = controller
             .begin_fresh_wait(&id("runtime-1"), &id("host-1"), 1)
             .unwrap();
         assert!(!controller.capability_snapshot().unwrap().environments[0].delete_supported);
@@ -3116,7 +3173,7 @@ mod tests {
                 .outcome,
             RuntimeControllerOutcome::Failed
         );
-        drop(legacy_wait);
+        drop(launch_only_wait);
         let _lease = controller
             .begin_host_wait(&id("runtime-1"), &id("host-1"), 1)
             .unwrap();
@@ -3144,7 +3201,10 @@ mod tests {
         let directory = TestDirectory::new();
         let (mut controller, _lease) = delete_controller(&directory);
         let before = controller.state.environments.clone();
-        let mut backend = FakeBackend::default();
+        let mut backend = FakeBackend {
+            native_delete: true,
+            ..Default::default()
+        };
         let request = delete_request("delete-no-effect");
         controller.handle(request.clone(), &mut backend).unwrap();
         let claim = controller
@@ -3186,7 +3246,10 @@ mod tests {
         ] {
             let directory = TestDirectory::new();
             let (mut controller, mut lease) = delete_controller(&directory);
-            let mut backend = FakeBackend::default();
+            let mut backend = FakeBackend {
+                native_delete: true,
+                ..Default::default()
+            };
             let request = delete_request("delete-durable");
             if fault == RuntimeControllerFaultPoint::PendingSavedBeforeIntent {
                 controller.fault_point = Some(fault);
@@ -3325,7 +3388,10 @@ mod tests {
         let directory = TestDirectory::new();
         let (mut controller, lease) = delete_controller(&directory);
         let request = delete_request("delete-uncertain");
-        let mut backend = FakeBackend::default();
+        let mut backend = FakeBackend {
+            native_delete: true,
+            ..Default::default()
+        };
         controller.handle(request.clone(), &mut backend).unwrap();
         let claim = controller
             .claim_delete(&id("runtime-1"), &id("host-1"), 1)
@@ -3390,8 +3456,21 @@ mod tests {
         controller: &mut RuntimeController,
         request: RuntimeControllerRemoteRequest,
     ) -> FreshReceipt {
+        let template = &controller.state.fresh_host.as_ref().unwrap().templates[0];
+        let mut backend = FakeBackend {
+            project: Some(super::super::RuntimeProjectCapability {
+                project_id: template.project_id.clone(),
+                template_id: template.template_id.clone(),
+                template_revision: template.template_revision.clone(),
+                project_quota: template.project_quota,
+                configured_ref: template.configured_ref.clone(),
+                launch_mode: RuntimeProjectLaunchMode::NativeStrong,
+                available: true,
+            }),
+            ..Default::default()
+        };
         match controller
-            .handle_remote(request.clone(), &mut FakeBackend::default())
+            .handle_remote(request.clone(), &mut backend)
             .unwrap()
         {
             RuntimeControllerRemoteReceipt::Fresh(receipt) => {
@@ -3409,6 +3488,20 @@ mod tests {
             .claim_fresh_launch(&id("runtime-1"), &id("host-1"), 1)
             .unwrap()
             .unwrap()
+    }
+
+    fn connection() -> RuntimeConnectionFacts {
+        RuntimeConnectionFacts {
+            ssh_host: "environment-project-1".to_owned(),
+            ssh_port: 22,
+            ssh_user: id("spacesuit"),
+            ssh_host_public_key: "test-host-key".to_owned(),
+            session_public_key: None,
+            plan_fingerprint: Digest::of_text("plan"),
+            architecture: crate::operations::TargetArchitecture::Amd64,
+            codex_release: "1.0.0".to_owned(),
+            codex_digest: Digest::of_text("codex"),
+        }
     }
 
     fn fresh_import(
@@ -3433,7 +3526,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_default_and_explicit_source_authority_survive_retry() {
+    fn fresh_launch_preserves_source_selection_after_a_failed_attempt() {
         for explicit in [
             None,
             Some(
@@ -3463,10 +3556,11 @@ mod tests {
             controller
                 .finish_fresh_no_effect(&first.fence(), RuntimeControllerErrorCode::Runtime)
                 .unwrap();
-            run_fresh(
-                &mut controller,
-                fresh_retry("current-config-create", "current-config-retry"),
-            );
+            let mut next = fresh_create("next-create");
+            if let RuntimeControllerRemoteRequest::CreateFresh(create) = &mut next {
+                create.source_ref = explicit.clone();
+            }
+            run_fresh(&mut controller, next);
             assert_eq!(fresh_claim(&mut controller).source_ref, explicit);
         }
     }
@@ -3507,18 +3601,21 @@ mod tests {
         );
         assert_eq!(fresh_claim(&mut controller), claim);
         let created = controller
-            .finish_fresh_created(&claim.fence(), profile.clone(), environment.clone())
+            .finish_fresh_created(
+                &claim.fence(),
+                profile.clone(),
+                environment.clone(),
+                connection(),
+            )
             .unwrap();
         assert_eq!(created.outcome, FreshOutcome::Created);
         assert_eq!(
             controller
-                .finish_fresh_created(&claim.fence(), profile, environment)
+                .finish_fresh_created(&claim.fence(), profile, environment, connection())
                 .unwrap(),
             created
         );
         assert_eq!(run_fresh(&mut controller, request), created);
-        let alias = run_fresh(&mut controller, fresh_retry("create-1", "a-created-retry"));
-        assert_eq!(alias.outcome, FreshOutcome::Created);
         assert_eq!(
             controller.prepare_fresh_completion(&claim.fence()).unwrap(),
             Some(created)
@@ -3630,7 +3727,7 @@ mod tests {
             controller.state.installation_quota;
         let mut invalid = fresh_create("invalid");
         if let RuntimeControllerRemoteRequest::CreateFresh(create) = &mut invalid {
-            create.host_generation = 2;
+            create.template_revision = Digest::of_text("unregistered-template");
         }
         assert_eq!(
             run_fresh(&mut controller, invalid).error_code,
@@ -3642,7 +3739,12 @@ mod tests {
         let (mut profile, environment) = fresh_import(&claim);
         profile.project_quota = controller.state.installation_quota;
         controller
-            .finish_fresh_created(&claim.fence(), profile.clone(), environment.clone())
+            .finish_fresh_created(
+                &claim.fence(),
+                profile.clone(),
+                environment.clone(),
+                connection(),
+            )
             .unwrap();
         let rejected_request = fresh_create("create-2");
         let rejected = run_fresh(&mut controller, rejected_request.clone());
