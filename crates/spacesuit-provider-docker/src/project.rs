@@ -61,9 +61,10 @@ impl DockerPreparedProject {
                 match capture_authentication(intent, None) {
                     AuthenticationCapture::Available(snapshot) => Some(snapshot),
                     AuthenticationCapture::Unavailable(_) => {
-                        return Err(HostControlError::invalid(
-                            "selected Codex authentication is unavailable",
-                        ));
+                        eprintln!(
+                            "Selected copy-auth source is unavailable; no replacement will be published and any retained environment authentication will be preserved."
+                        );
+                        None
                     }
                 }
             }

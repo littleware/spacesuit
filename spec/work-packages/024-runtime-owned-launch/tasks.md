@@ -137,7 +137,11 @@ complete ownership transfer; specification validation remains an entry check.
   first checks for running owned compute so retained removal records do not trigger
   repairs. Removal results inspect exact remaining owned resources instead of
   reporting already removed ledger entries; selected-resource absence is checked
-  before partial success. These paths remain unqualified. Remove-all and
+  before partial success. Shared launch now reconciles prior copied-file targets
+  and retains the last copied-auth source version in the existing environment
+  record. Changed copied credentials stop the old app-server before publication;
+  unchanged sources preserve container-refreshed credentials, and unavailable
+  copy sources preserve the current target. These paths remain unqualified. Remove-all and
   incomplete-creation cleanup still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion

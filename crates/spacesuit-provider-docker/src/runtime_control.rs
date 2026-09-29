@@ -11,6 +11,7 @@ use spacesuit_core::{
     configuration::Digest,
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
+    projections::SourceVersion,
     runtime_control::{
         DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence,
         FreshHostRegistration, FreshReceipt, FreshTemplateCapability,
@@ -322,6 +323,7 @@ struct DockerEnvironmentState {
     environment_generation: u64,
     readiness: DockerEnvironmentReadinessRegistration,
     resources: DockerResourceSet,
+    authentication_source_version: Option<SourceVersion>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -626,6 +628,7 @@ trait DockerLifecycle: Send {
         operation: &ProviderRequest<crate::EnsureWorkspaceRequest>,
         desktop_public_key: Option<&str>,
         prior: Option<&DockerEnvironmentState>,
+        applied_inputs: Option<&DockerPreparedProject>,
     ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError>;
     fn discover_app_server(
         &mut self,
@@ -692,6 +695,7 @@ impl DockerLifecycle for DockerFoundationProvider {
         operation: &ProviderRequest<crate::EnsureWorkspaceRequest>,
         desktop_public_key: Option<&str>,
         prior: Option<&DockerEnvironmentState>,
+        applied_inputs: Option<&DockerPreparedProject>,
     ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
         use crate::lifecycle::{effect_failure, invoke_effect, prepare_runtime_workspace};
         // Workspace credentials and source resolution belong to this launch,
@@ -715,7 +719,8 @@ impl DockerLifecycle for DockerFoundationProvider {
                 ));
             }
         }
-        let resources = prepare_runtime_workspace(&mut provider, project, operation)?;
+        let resources =
+            prepare_runtime_workspace(&mut provider, project, operation, applied_inputs)?;
         let environment_generation = match prior {
             None => 1,
             Some(prior)
@@ -782,20 +787,71 @@ impl DockerLifecycle for DockerFoundationProvider {
             return Err(HostControlError::provider_contract_mismatch());
         };
         let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
-        let process = match provider
+        let mut existing_process = provider
             .discover_app_server(&resources, &instance, &runtime.runtime_digest)
-            .map_err(effect_failure)?
+            .map_err(effect_failure)?;
+        let next_process_generation = existing_process
+            .as_ref()
+            .map(|process| process.process_generation)
+            .into_iter()
+            .chain(prior.map(|entry| entry.readiness.app_server_process_generation))
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        if let Some(snapshot) = project.authentication.clone()
+            && provider
+                .codex_authentication_seed_required(
+                    &resources,
+                    &snapshot,
+                    prior.and_then(|entry| entry.authentication_source_version.as_ref()),
+                )
+                .map_err(effect_failure)?
+            && !provider
+                .codex_authentication_matches(&resources, &snapshot)
+                .map_err(effect_failure)?
         {
+            // Stop the old process before publication so its cached credentials
+            // cannot overwrite the new file. Unchanged sources preserve it.
+            if let Some(process) = existing_process.take() {
+                if project.configuration.radio_enabled() {
+                    fence_hub_environment(
+                        &resources.owner_id,
+                        &resources.environment_id,
+                        environment_generation,
+                        &operation.idempotency_key,
+                    )?;
+                }
+                let stop = AppServerRequest::new(
+                    resources.clone(),
+                    instance.clone(),
+                    process.process_generation,
+                    runtime.runtime_digest.clone(),
+                )?;
+                let response = invoke_effect(
+                    &mut provider,
+                    operation,
+                    "stop-app-server",
+                    DockerFoundationRequest::StopAppServer(stop),
+                )?;
+                if !matches!(response.payload, DockerFoundationResponse::AppServer(ref stopped)
+                    if !stopped.running && stopped.app_server_instance_id == process.app_server_instance_id
+                        && stopped.process_generation == process.process_generation)
+                {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+            }
+            provider
+                .publish_codex_authentication(&resources, snapshot)
+                .map_err(effect_failure)?;
+        }
+        let process = match existing_process {
             Some(process) => process,
             None => {
                 let request = AppServerRequest::new(
                     resources.clone(),
                     instance,
-                    prior
-                        .map_or(Some(1), |prior| {
-                            prior.readiness.app_server_process_generation.checked_add(1)
-                        })
-                        .ok_or_else(HostControlError::provider_contract_mismatch)?,
+                    next_process_generation,
                     runtime.runtime_digest.clone(),
                 )?;
                 let response = invoke_effect(
@@ -984,6 +1040,7 @@ impl DockerRuntimeBackend {
         environment_generation: u64,
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
+        authentication_source_version: Option<SourceVersion>,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         self.validate_import(
             profile,
@@ -1096,6 +1153,7 @@ impl DockerRuntimeBackend {
             environment_generation,
             readiness,
             resources: observed,
+            authentication_source_version,
         };
         let previous_realization = self
             .state
@@ -1303,6 +1361,11 @@ impl DockerRuntimeBackend {
             environment_generation,
             readiness,
             resources,
+            authentication_source_version: self
+                .state
+                .environments
+                .get(&pending.request.environment_id)
+                .and_then(|entry| entry.authentication_source_version.clone()),
         };
         let mut next = self.state.clone();
         next.environments
@@ -2733,6 +2796,7 @@ impl DockerRuntimeControllerService {
             environment_generation,
             readiness,
             resources,
+            None,
         )?;
         if environment != registration {
             return Err(HostControlError::invalid(
@@ -3118,6 +3182,18 @@ impl DockerRuntimeControllerService {
         ensure_private_directory(&inputs)?;
         let input_path = self.launch_input_path(&request.idempotency_key);
         let applied_path = inputs.join(format!("{environment_id}.json"));
+        let applied: Option<crate::DockerPreparedLaunch> = if applied_path.exists() {
+            let applied: crate::DockerPreparedLaunch = crate::project::read(&applied_path)?;
+            applied.validate(&request.runtime_id, &self.backend.state.target)?;
+            if applied.environment_instance != *instance
+                || applied.project.configuration.project_id() != request.project_id.as_str()
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            Some(applied)
+        } else {
+            None
+        };
         let staged: Option<crate::DockerPreparedLaunch> = if input_path.exists() {
             Some(crate::project::read(&input_path)?)
         } else {
@@ -3128,8 +3204,8 @@ impl DockerRuntimeControllerService {
         let staged = staged.filter(|launch| launch.idempotency_key == request.idempotency_key);
         let launch: crate::DockerPreparedLaunch = if let Some(launch) = staged {
             launch
-        } else if applied_path.exists() {
-            crate::project::read(&applied_path)?
+        } else if let Some(applied) = &applied {
+            applied.clone()
         } else if input_digest.is_none() {
             crate::DockerPreparedLaunch {
                 project: self.prepared_project(&request.project_id)?,
@@ -3171,11 +3247,17 @@ impl DockerRuntimeControllerService {
             intent_digest: digest,
             payload: ensure,
         };
+        let authentication_source_version = project
+            .authentication
+            .as_ref()
+            .map(|snapshot| snapshot.source_version().clone())
+            .or_else(|| prior.and_then(|entry| entry.authentication_source_version.clone()));
         let (launched, key) = self.backend.provider.launch(
             project,
             &operation,
             launch.desktop_public_key.as_deref(),
             prior,
+            applied.as_ref().map(|applied| &applied.project),
         )?;
         let readiness = DockerEnvironmentReadinessRegistration::for_clients(
             &launched.process,
@@ -3233,6 +3315,7 @@ impl DockerRuntimeControllerService {
             environment_generation,
             readiness,
             launched.resources,
+            authentication_source_version,
         )?;
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;
         sync_directory(&inputs)?;
@@ -3518,6 +3601,7 @@ impl DockerRuntimeControllerService {
                     environment_generation,
                     readiness,
                     *resources,
+                    None,
                 )?;
                 if environment != registration {
                     return Err(HostControlError::invalid(
@@ -4780,6 +4864,7 @@ mod tests {
                 1,
                 import.readiness.clone(),
                 *import.resources.clone(),
+                None,
             )
             .unwrap();
         fixture.reopen();
@@ -5168,6 +5253,7 @@ mod tests {
                 1,
                 import.readiness.clone(),
                 *import.resources.clone(),
+                None,
             )
             .unwrap();
         let release = |service: &mut DockerRuntimeControllerService,
@@ -6613,6 +6699,7 @@ mod tests {
                 1,
                 readiness(&resources, 1),
                 resources.clone(),
+                None,
             )
             .unwrap();
 
@@ -6716,6 +6803,7 @@ mod tests {
                 1,
                 readiness(&resources, 1),
                 resources.clone(),
+                None,
             )
             .unwrap();
 
@@ -7498,6 +7586,7 @@ mod tests {
                 1,
                 readiness.clone(),
                 resources.clone(),
+                None,
             )
             .unwrap();
         let persisted = fs::read_to_string(root.join("docker/docker-runtime-state.json")).unwrap();

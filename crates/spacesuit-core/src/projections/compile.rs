@@ -202,6 +202,9 @@ pub fn validate_prepared_projections(
     }
     match (derived.authentication, authentication) {
         (None, None) => {}
+        // An unavailable copy source retains the existing target or none;
+        // absence never authorizes an empty replacement or a different source.
+        (Some(expected), None) if expected.delivery == AuthenticationDelivery::Copy => {}
         (Some(expected), None)
             if expected.delivery == AuthenticationDelivery::Live
                 && prepared.mounts.iter().any(|mount| {

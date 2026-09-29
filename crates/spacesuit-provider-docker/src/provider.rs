@@ -2838,13 +2838,21 @@ impl DockerFoundationProvider {
         snapshot: AuthenticationSnapshot,
         previous_source: Option<&SourceVersion>,
     ) -> Result<bool, ProviderFailure> {
-        if previous_source == Some(snapshot.source_version())
-            && self.has_codex_authentication(recorded)?
-        {
+        if !self.codex_authentication_seed_required(recorded, &snapshot, previous_source)? {
             return Ok(false);
         }
         self.publish_codex_authentication(recorded, snapshot)?;
         Ok(true)
+    }
+
+    pub(crate) fn codex_authentication_seed_required(
+        &mut self,
+        recorded: &DockerResourceSet,
+        snapshot: &AuthenticationSnapshot,
+        previous_source: Option<&SourceVersion>,
+    ) -> Result<bool, ProviderFailure> {
+        Ok(previous_source != Some(snapshot.source_version())
+            || !self.has_codex_authentication(recorded)?)
     }
 
     /// Inspect only metadata; container-managed refreshed credentials never leave it.

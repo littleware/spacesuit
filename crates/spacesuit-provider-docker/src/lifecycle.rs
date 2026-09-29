@@ -554,6 +554,7 @@ pub(crate) fn prepare_runtime_workspace(
     provider: &mut DockerFoundationProvider,
     project: &crate::DockerPreparedProject,
     operation: &ProviderRequest<EnsureWorkspaceRequest>,
+    applied_inputs: Option<&crate::DockerPreparedProject>,
 ) -> Result<DockerResourceSet, HostControlError> {
     let mut projections = project.projections.clone();
     configure_workspace_credentials(
@@ -570,23 +571,20 @@ pub(crate) fn prepare_runtime_workspace(
     let resources = ensure_started_workspace_with(operation.payload.clone(), |kind, payload| {
         invoke_effect(provider, operation, kind, payload)
     })?;
+    let previous_files = applied_inputs
+        .into_iter()
+        .flat_map(|applied| &applied.projections.files)
+        .map(crate::DockerProjectionFileRecord::from)
+        .collect::<Vec<_>>();
     materialize_projections(
         provider,
         &resources,
-        &[],
+        &previous_files,
         projections.files,
         projections.context_injection,
         projections.managed_codex_requirements,
     )
     .map_err(effect_failure)?;
-    if let Some(authentication) = project.authentication.clone() {
-        // A repeated creation must not replace credentials refreshed by Codex
-        // in the same owned home. The saved input remains bound to this launch.
-        let source = authentication.source_version().clone();
-        provider
-            .seed_codex_authentication(&resources, authentication, Some(&source))
-            .map_err(effect_failure)?;
-    }
     Ok(resources)
 }
 
