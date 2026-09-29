@@ -186,12 +186,13 @@ The exact command above uses this revision as `--head-ref`. All 14 schema bundle
 also passed Draft 2020-12 checks. No product code, tests or deployment changed.
 
 The latest contract confirmation passed on 2026-09-29 at
-`6f23e9de2053c3fa81b50e2d2eedc59139905137`: trusted full validation exit `0`,
-elapsed `386389 ms`, same base, anchor generation and enforcement root above.
+`83b80bbfd2b6631dcaa9afd5f20ea5578b9d76b4`: trusted full validation exit `0`,
+elapsed `382576 ms`, same base, anchor generation and enforcement root above.
 Use that revision as `--head-ref` in the recorded command. Semantic review
 confirmed the reconciled ownership, live/copy auth, exclusions and six acceptance
 journeys; no further contract amendment was needed. All 14 interface/public-project
 schema bundles passed Draft 2020-12 validation and 1,745 local references resolved.
-No local contract amendments were present; four unfinished Rust files were
-preserved. No product build, runtime test, deployment or paid CI ran. This receipt
-records contract validity, not implementation correctness or package completion.
+The checkout retained local implementation-progress notes in tasks.md and two
+unfinished Rust files; all were preserved. No requirements or interface amendments
+were pending. No product build, runtime test, deployment or paid CI ran. This
+receipt records contract validity, not implementation correctness or completion.
