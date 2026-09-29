@@ -50,9 +50,9 @@ is not a dependency of G9 or v1.
 
 WP-024 is the owner-approved 2026-09-28 focused replacement of PR #165, starting
 from merged main. It reuses the existing implementation baseline without changing
-release gate verdicts. Its first task reconciles the affected contracts before
-implementation; its remaining tasks move lifecycle ownership, route clients and
-then verify six behavior journeys. The old PR's completion claims do not carry
+release gate verdicts. T001 contract reconciliation and trusted full validation
+are complete; T002 may begin implementation. Remaining tasks move lifecycle
+ownership, route clients and then verify six behavior journeys. The old PR's completion claims do not carry
 over. See [the package](024-runtime-owned-launch/spec.md) and its move/delete plan.
 
 The owner-directed 2026-09-09 storage and reconnect amendment reopens WP-016

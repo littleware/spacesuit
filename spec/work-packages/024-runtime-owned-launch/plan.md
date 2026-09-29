@@ -91,18 +91,6 @@ from automated results; do not claim an unavailable platform has passed.
 No release gate changes, public release or merge of this PR is implied by
 creating the replacement PR. All unfinished tasks remain visible in tasks.md.
 
-## Planning validation
-
-Trusted full specification validation passed against base
-`0b9e5ad22d036f2b92d5a85b70e021c6bda5c279` and checkout
-`3a6d9f5539004a43a8f5b566d16cf40379399aab` plus the local WP-024 delta-heading
-amendment: exit 0, 370532 ms. The base-extracted bootstrap verified the unchanged
-enforcement root before running the agent-profile validator. Focused schema,
-trace, coverage, semantics, tasks, interface and policy checks also passed.
-This proves the planning documents' checks, not interface reconciliation,
-implementation readiness or runtime behavior. T001's remaining contract work
-and all production implementation/qualification remain open.
-
 ## Contract reconciliation
 
 The five affected existing interfaces now state one current contract: Runtime
@@ -114,4 +102,32 @@ replace the contradictory native-only/retry-limit/one-way-only clauses.
 
 No Rust, runtime deployment, tool/policy change or product verification is part
 of this reconciliation. Historical work-package evidence is not rewritten.
-Implementation eligibility still awaits the resulting full validation below.
+T001 is complete; T002 may implement the approved contract. T002-T004 remain
+unfinished, and runtime correctness is not yet proven.
+
+## Implementation-entry validation
+
+Trusted full specification validation passed on 2026-09-28 for checkout
+`f2b762de55e8e8f63da4af8c7b69739794669fdb`, with no local contract amendments,
+against base `0b9e5ad22d036f2b92d5a85b70e021c6bda5c279`.
+Receipt: status `passed`, exit `0`, elapsed `377261 ms`, anchor generation `1`,
+unchanged enforcement root
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+The later documentation commit records this result and task eligibility only.
+
+The base-extracted trusted bootstrap ran the following validator command
+(`python` denotes the existing isolated validation interpreter):
+
+```text
+python -I -B bin/spec-tools validate --profile agent --base-ref 0b9e5ad22d036f2b92d5a85b70e021c6bda5c279 --head-ref f2b762de55e8e8f63da4af8c7b69739794669fdb --expected-base-commit 0b9e5ad22d036f2b92d5a85b70e021c6bda5c279 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+```
+
+Focused schema, traces, coverage, semantics, interfaces, tasks, policy and
+work-package checks also passed. Draft 2020-12 schema/local-reference checks
+and 21 synthetic current-input examples passed for auth live/copy direction,
+closed request authority and environment actions. No Rust build, product test,
+container mutation or paid CI run was performed. The earlier failed full run
+identified missing artifact IDs in the package's MODIFIED bullets; those were
+corrected without changing validation tooling/policy. A focused Windows drift
+scan reported an encoding warning on the unchanged base OPS-004 document;
+the trusted full run completed successfully.

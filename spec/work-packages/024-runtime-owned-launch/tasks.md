@@ -32,7 +32,8 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - the canonical contract is internally consistent and validation
   passes. Owner approval is recorded; implementation success is not implied.
-- Status: in progress.
+- Status: complete. Reconciled contract and trusted full validation passed at
+  `f2b762de55e8e8f63da4af8c7b69739794669fdb`; T002 is implementation-eligible.
 
 ### T002 - Move shared lifecycle and register prepared projects
 

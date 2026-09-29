@@ -59,8 +59,9 @@ procedure. No release gate or acceptance claim changes with this migration.
 lifecycle, thin native commands, and native strong enforcement in phase one.
 Its diagrams and six acceptance journeys define the focused target. The new
 package starts from main and imports no implementation progress from #165.
-T001 must reconcile and validate the directly affected current interfaces before
-production implementation; this planning change claims no runtime qualification.
+T001 has reconciled the directly affected current interfaces and passed trusted
+full validation. T002 is implementation-eligible; no runtime qualification is
+claimed by this specification change.
 
 The [September 24 release checkpoint](reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
 records current package evidence and the ordered remaining work. Older dated
