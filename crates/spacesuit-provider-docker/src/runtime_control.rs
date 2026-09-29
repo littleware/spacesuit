@@ -2355,13 +2355,13 @@ fn hub_admin(
     serde_json::from_slice(&result).map_err(|_| HostControlError::provider_contract_mismatch())
 }
 
-/// Release route I/O before stopping compute; agent completion is irrelevant.
-fn fence_hub_environment(
+/// Select the exact Hub route owned by this Controller environment. A route
+/// may lag a completed compute replacement, but cannot describe a future one.
+fn owned_hub_route(
     project: &Id,
     environment: &Id,
     generation: u64,
-    request_key: &Id,
-) -> Result<(), HostControlError> {
+) -> Result<Option<serde_json::Value>, HostControlError> {
     let result = hub_admin(
         "get-environment",
         &serde_json::json!({"environmentId": environment}),
@@ -2375,23 +2375,39 @@ fn fence_hub_environment(
         .get("route")
         .ok_or_else(HostControlError::provider_contract_mismatch)?;
     if route.is_null() {
-        return Ok(());
+        return Ok(None);
     }
     if route["projectId"].as_str() != Some(project.as_str())
         || route["environmentId"].as_str() != Some(environment.as_str())
-        || route["environmentGeneration"].as_u64() != Some(generation)
+        || !route["environmentGeneration"]
+            .as_u64()
+            .is_some_and(|observed| observed > 0 && observed <= generation)
     {
         return Err(HostControlError::backend_rejected(
             "Hub route does not match the selected environment",
         ));
     }
+    Ok(Some(route.clone()))
+}
+
+/// Release route I/O before stopping compute; agent completion is irrelevant.
+fn fence_hub_environment(
+    project: &Id,
+    environment: &Id,
+    generation: u64,
+    request_key: &Id,
+) -> Result<(), HostControlError> {
+    let Some(route) = owned_hub_route(project, environment, generation)? else {
+        return Ok(());
+    };
     let route_generation = route["routeGeneration"]
         .as_u64()
         .filter(|generation| *generation > 0)
         .ok_or_else(HostControlError::provider_contract_mismatch)?;
     let body = serde_json::json!({
         "projectId": project, "environmentId": environment,
-        "expectedRouteGeneration": route_generation, "expectedEnvironmentGeneration": generation,
+        "expectedRouteGeneration": route_generation,
+        "expectedEnvironmentGeneration": route["environmentGeneration"],
         "runtimeRequestId": request_key,
     });
     // Same bounded route-I/O grace period as the existing native stop path.
@@ -2423,32 +2439,10 @@ fn remove_hub_environment(
     environment: &Id,
     generation: u64,
 ) -> Result<(), HostControlError> {
-    let result = hub_admin(
-        "get-environment",
-        &serde_json::json!({"environmentId": environment}),
-    )?;
-    if result["ok"] != true || result["result"]["kind"] != "environment-route" {
-        return Err(HostControlError::backend_rejected(
-            "Hub route observation failed",
-        ));
-    }
-    let route = result["result"]
-        .get("route")
-        .ok_or_else(HostControlError::provider_contract_mismatch)?;
-    // Hub cleanup removes its credential before committing route absence. A
-    // missing route therefore completes an interrupted removal; a present route
-    // supplies its current credential, including after retained compute restart.
-    if route.is_null() {
+    // Missing route also means its credential cleanup has completed.
+    let Some(route) = owned_hub_route(project, environment, generation)? else {
         return Ok(());
-    }
-    if route["projectId"].as_str() != Some(project.as_str())
-        || route["environmentId"].as_str() != Some(environment.as_str())
-        || route["environmentGeneration"].as_u64() != Some(generation)
-    {
-        return Err(HostControlError::backend_rejected(
-            "Hub route does not match the selected environment",
-        ));
-    }
+    };
     let credential = Id::new(
         route["session"]["credentialRef"]
             .as_str()
@@ -2464,7 +2458,7 @@ fn remove_hub_environment(
         &serde_json::json!({
             "projectId": project, "environmentId": environment,
             "expectedRouteGeneration": route_generation,
-            "expectedEnvironmentGeneration": generation,
+            "expectedEnvironmentGeneration": route["environmentGeneration"],
             "expectedCredentialRef": credential,
         }),
     )?;
@@ -3817,7 +3811,11 @@ impl DockerRuntimeControllerService {
         let operation = ProviderRequest {
             operation_id: Id::new(format!("runtime-launch-{}", &digest.as_str()[7..39]))?,
             idempotency_key: request.idempotency_key.clone(),
-            intent_digest: digest,
+            intent_digest: crate::lifecycle::workspace_intent(
+                &project.configuration,
+                &self.backend.state.target,
+                &ensure,
+            )?,
             payload: ensure,
         };
         let authentication_source_version = project

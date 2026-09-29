@@ -166,6 +166,12 @@ complete ownership transfer; specification validation remains an entry check.
   without rereading mutable inputs. Rebuild releases the old Hub route before
   replacing compute. These paths remain unqualified; remove-all and
   incomplete-creation cleanup still need integration.
+  Runtime and native launch now share stable workspace intent, excluding
+  transport attempt identity. Provider replay recognizes its own completed compute
+  replacement; Controller route fencing can retire the exact predecessor Hub route
+  after an interrupted import. Name selection sends existing owned compute through
+  full contract checks even when configuration changed, rather than creating a
+  duplicate. These recovery changes remain unqualified.
   Obsolete historical-profile/state tests and missing-counter compatibility
   defaults are removed; current recovery and ownership assertions are retained.
   Remaining lifecycle/maintenance routing (including explicit Codex update),

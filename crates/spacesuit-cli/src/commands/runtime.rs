@@ -3271,18 +3271,8 @@ fn activate_for_project_with_configuration(
             journal.append(current_timestamp(), JournalEvent::Terminal { operation_id: source_operation, disposition: TerminalDisposition::Succeeded })?;
         }
     }
-    let ensure_intent = Digest::of_json(&json!({
-        "kind": "ensure-workspace",
-        "configuration": configuration.configuration_digest(),
-        "target": target.fingerprint(),
-        "environment": environment.environment_id(),
-        "devContainerAttach": Digest::of_json(&json!(
-            ensure
-                .dev_container_attach
-                .as_ref()
-                .expect("the project activation always binds Dev Containers attach identity")
-        ))?,
-    }))?;
+    let ensure_intent =
+        spacesuit_provider_docker::lifecycle::workspace_intent(&configuration, &target, &ensure)?;
     let (mut resources, network_services, network_admission) =
         if let Some((plans, services)) = network_setup {
             let observed_at = NetworkTimestamp::new(Timestamp::now().to_string())?;

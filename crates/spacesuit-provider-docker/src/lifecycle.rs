@@ -338,6 +338,28 @@ pub fn workspace_response(
     }
 }
 
+/// Resource intent describes the selected configuration, not a delivery attempt.
+/// The operation and idempotency identities still distinguish journal entries.
+pub fn workspace_intent(
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+    request: &EnsureWorkspaceRequest,
+) -> Result<Digest, HostControlError> {
+    let attach = request
+        .dev_container_attach
+        .as_ref()
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    Digest::of_json(&json!({
+        "kind": "ensure-workspace",
+        "configuration": configuration.configuration_digest(),
+        "target": target.fingerprint(),
+        "environment": request.environment_id,
+        "devContainerAttach": Digest::of_json(&json!(attach))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())
+}
+
 /// Ensure the selected workspace and start its exact owned compute if stopped.
 pub fn ensure_started_workspace(
     provider: &mut DockerFoundationProvider,

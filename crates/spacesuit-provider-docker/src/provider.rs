@@ -7012,8 +7012,15 @@ done
                     .observe_container(candidate)
                     .map_err(observation_failure)?;
                 exists = observed.is_some();
+                // Configuration drift in this environment is not a name
+                // collision. Select it for the full ownership/contract checks
+                // below rather than allocating a duplicate after a failed launch.
                 Ok(observed.is_some_and(|observed| {
-                    !labels_match(&observed.config.labels, &expected.container_labels, false)
+                    ![LABEL_OWNER, LABEL_ENVIRONMENT, LABEL_TARGET]
+                        .iter()
+                        .all(|key| {
+                            observed.config.labels.get(*key) == expected.container_labels.get(*key)
+                        })
                 }))
             },
         )?;
@@ -7381,8 +7388,12 @@ done
             &observed.config.labels,
             &prior.container_ownership,
         )?;
-        if request.prior_replaceable_compute_ownership.is_none()
-            && expected.container_matches(&observed, false)
+        // A replay can observe the replacement already committed by this
+        // operation. Explicit rebuild authorizes replacing its predecessor,
+        // not repeatedly replacing the operation's own result.
+        if expected.container_matches(&observed, true)
+            || (request.prior_replaceable_compute_ownership.is_none()
+                && expected.container_matches(&observed, false))
         {
             return Ok(None);
         }
