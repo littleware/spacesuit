@@ -208,6 +208,43 @@ impl RuntimeController {
         environment: RuntimeEnvironmentRecord,
     ) -> Result<(), HostControlError> {
         self.validate_imported_environment_registration(&profile, &environment)?;
+        self.save_registration(profile, environment)
+    }
+
+    /// Complete provider facts already committed for this admitted launch.
+    /// Registration does not settle the launch or assert client readiness.
+    pub fn reconcile_runtime_launch_registration(
+        &mut self,
+        key: &Id,
+        profile: RegisteredEnvironmentProfile,
+        environment: RuntimeEnvironmentRecord,
+    ) -> Result<(), HostControlError> {
+        let creation = self
+            .state
+            .fresh_pending
+            .as_ref()
+            .filter(|pending| *pending == key)
+            .and_then(|key| self.state.fresh_creations.get(key))
+            .filter(|creation| creation.native_claim.is_none())
+            .ok_or_else(|| {
+                HostControlError::invalid("runtime launch has no matching reservation")
+            })?;
+        if environment.environment_id != creation.environment_id()?
+            || profile.project_id != creation.request.project_id
+        {
+            return Err(HostControlError::invalid(
+                "runtime launch registration crosses its reservation",
+            ));
+        }
+        self.validate_registration(&profile, &environment)?;
+        self.save_registration(profile, environment)
+    }
+
+    fn save_registration(
+        &mut self,
+        profile: RegisteredEnvironmentProfile,
+        environment: RuntimeEnvironmentRecord,
+    ) -> Result<(), HostControlError> {
         let mut next = self.state.clone();
         next.profiles.insert(profile.profile_id.clone(), profile);
         next.environments

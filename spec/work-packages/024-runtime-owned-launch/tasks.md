@@ -110,7 +110,12 @@ complete ownership transfer; specification validation remains an entry check.
   for the same environment. The existing journal retains the prior partial
   outcome; request-specific input staging preserves admitted bytes and discards
   unadmitted files. This admission change remains unqualified; full recovery and
-  cleanup journeys are not yet complete.
+  cleanup journeys are not yet complete. Runtime launch now uses the shared
+  registration calculation instead of its duplicate profile builder. Actual
+  compute replacement and missing app-server restoration select the next recorded
+  generations; exact retained compute preserves its generation. Interrupted
+  provider registration can finish under the same admitted launch before its
+  final readiness result. These changes remain unqualified.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

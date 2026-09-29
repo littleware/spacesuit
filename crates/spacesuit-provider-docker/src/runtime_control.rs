@@ -605,9 +605,8 @@ trait DockerLifecycle: Send {
         project: &DockerPreparedProject,
         operation: &ProviderRequest<crate::EnsureWorkspaceRequest>,
         desktop_public_key: Option<&str>,
-        session_public_key: Option<&str>,
-        environment_generation: u64,
-    ) -> Result<DockerLaunchedEnvironment, HostControlError>;
+        prior: Option<&DockerEnvironmentState>,
+    ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError>;
     fn discover_app_server(
         &mut self,
         resources: &DockerResourceSet,
@@ -659,14 +658,87 @@ impl DockerLifecycle for DockerFoundationProvider {
         project: &DockerPreparedProject,
         operation: &ProviderRequest<crate::EnsureWorkspaceRequest>,
         desktop_public_key: Option<&str>,
-        session_public_key: Option<&str>,
-        environment_generation: u64,
-    ) -> Result<DockerLaunchedEnvironment, HostControlError> {
+        prior: Option<&DockerEnvironmentState>,
+    ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
         use crate::lifecycle::{effect_failure, invoke_effect, prepare_runtime_workspace};
         // Workspace credentials and source resolution belong to this launch,
         // never to the next project handled by the long-lived Controller.
         let mut provider = DockerFoundationProvider::new_for_mounted_engine(self.target().clone());
+        if project.configuration.radio_enabled() {
+            let status = crate::radio_system::hub_admin_for_context(
+                "default",
+                ["status"],
+                zeroize::Zeroizing::new(Vec::new()),
+            )?;
+            let status: serde_json::Value = serde_json::from_slice(&status)
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            if status["ok"] != true
+                || status["result"]["kind"] != "status"
+                || status["result"]["status"]["enabled"] != true
+                || status["result"]["status"]["panicLocked"] != false
+            {
+                return Err(HostControlError::backend_rejected(
+                    "Hub is disabled or panic-locked",
+                ));
+            }
+        }
         let resources = prepare_runtime_workspace(&mut provider, project, operation)?;
+        let environment_generation = match prior {
+            None => 1,
+            Some(prior)
+                if require_exact_ownership(
+                    &prior.resources.container_ownership,
+                    &resources.container_ownership,
+                )
+                .is_ok() =>
+            {
+                prior.environment_generation
+            }
+            Some(prior) if retained_resource_lineage_matches(&prior.resources, &resources) => prior
+                .environment_generation
+                .checked_add(1)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?,
+            Some(_) => {
+                return Err(HostControlError::invalid(
+                    "launched compute changes its retained ownership",
+                ));
+            }
+        };
+        let environment_id = &resources.environment_id;
+        let key = if project.configuration.radio_enabled() {
+            let credential_ref =
+                format!("environment-{environment_id}-generation-{environment_generation}");
+            let body = zeroize::Zeroizing::new(
+                serde_json::to_vec(&serde_json::json!({
+                    "credentialRef": credential_ref, "retained": false, "knownHost": null,
+                }))
+                .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            );
+            let response = crate::radio_system::hub_admin_for_context(
+                "default",
+                ["ensure-environment-credential"],
+                body,
+            )?;
+            let response: serde_json::Value = serde_json::from_slice(&response)
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+            let result = &response["result"];
+            if response["ok"] != true
+                || result["kind"] != "environment-credential"
+                || result["credential_ref"] != credential_ref
+            {
+                return Err(HostControlError::backend_rejected(
+                    "Hub session identity is unavailable",
+                ));
+            }
+            let key = result["public_key"]
+                .as_str()
+                .and_then(|key| normalize_ed25519_public_key(key.as_bytes()))
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            Some(key)
+        } else {
+            None
+        };
+
         let response = invoke_effect(
             &mut provider,
             operation,
@@ -686,7 +758,11 @@ impl DockerLifecycle for DockerFoundationProvider {
                 let request = AppServerRequest::new(
                     resources.clone(),
                     instance,
-                    1,
+                    prior
+                        .map_or(Some(1), |prior| {
+                            prior.readiness.app_server_process_generation.checked_add(1)
+                        })
+                        .ok_or_else(HostControlError::provider_contract_mismatch)?,
                     runtime.runtime_digest.clone(),
                 )?;
                 let response = invoke_effect(
@@ -715,16 +791,20 @@ impl DockerLifecycle for DockerFoundationProvider {
                 &resources,
                 &process,
                 desktop_public_key.map(str::as_bytes),
-                session_public_key.map(|key| (key.as_bytes(), environment_generation)),
+                key.as_deref()
+                    .map(|key| (key.as_bytes(), environment_generation)),
             )
             .map_err(effect_failure)?;
-        Ok(DockerLaunchedEnvironment {
-            environment_generation,
-            resources,
-            runtime,
-            process,
-            ssh,
-        })
+        Ok((
+            DockerLaunchedEnvironment {
+                environment_generation,
+                resources,
+                runtime,
+                process,
+                ssh,
+            },
+            key,
+        ))
     }
     fn discover_app_server(
         &mut self,
@@ -2066,10 +2146,38 @@ impl DockerRuntimeControllerService {
         &mut self,
         plan_fingerprint: Digest,
         project_quota: RuntimeControllerQuota,
-        mut environment_generation: u64,
+        environment_generation: u64,
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<RegisteredEnvironmentProfile, HostControlError> {
+        let (profile, realization, environment_generation) = self.environment_registration(
+            plan_fingerprint,
+            project_quota,
+            environment_generation,
+            &readiness,
+            &resources,
+            None,
+        )?;
+        self.import_environment(
+            profile.clone(),
+            realization,
+            environment_generation,
+            readiness,
+            resources,
+        )?;
+        Ok(profile)
+    }
+
+    fn environment_registration(
+        &mut self,
+        plan_fingerprint: Digest,
+        project_quota: RuntimeControllerQuota,
+        mut environment_generation: u64,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        resources: &DockerResourceSet,
+        launch_key: Option<&Id>,
+    ) -> Result<(RegisteredEnvironmentProfile, DockerRuntimeRealization, u64), HostControlError>
+    {
         let runtime_id = self.controller.capability_snapshot()?.runtime_id;
         let identity = Digest::of_text(&format!(
             "spacesuit-runtime-profile/v1:{}:{}",
@@ -2116,7 +2224,7 @@ impl DockerRuntimeControllerService {
             target_fingerprint: resources.target_fingerprint.clone(),
             plan_fingerprint,
             resource_set_fingerprint: DockerRuntimeRealization::fingerprint_imported_resources(
-                &resources,
+                resources,
             )?,
         };
         let mut profile = RegisteredEnvironmentProfile {
@@ -2134,8 +2242,8 @@ impl DockerRuntimeControllerService {
             &profile,
             &realization,
             environment_generation,
-            &readiness,
-            &resources,
+            readiness,
+            resources,
         )?;
 
         // Import persists provider facts before the core inventory. Complete an
@@ -2179,8 +2287,16 @@ impl DockerRuntimeControllerService {
                     &retained.readiness,
                     &retained.resources,
                 );
-                self.controller
-                    .register_imported_environment(recovered, environment)?;
+                if let Some(key) = launch_key {
+                    self.controller.reconcile_runtime_launch_registration(
+                        key,
+                        recovered,
+                        environment,
+                    )?;
+                } else {
+                    self.controller
+                        .register_imported_environment(recovered, environment)?;
+                }
             }
         }
         if let Some(retained) = self
@@ -2209,7 +2325,7 @@ impl DockerRuntimeControllerService {
                 .get(&resources.environment_id)
                 .is_some_and(|retained| {
                     retained.environment_generation == environment_generation
-                        && retained.readiness == readiness
+                        && &retained.readiness == readiness
                 });
             if profile != *current || !same_readiness {
                 profile.generation = current
@@ -2220,14 +2336,7 @@ impl DockerRuntimeControllerService {
                 profile.realization_digest = realization.digest()?;
             }
         }
-        self.import_environment(
-            profile.clone(),
-            realization,
-            environment_generation,
-            readiness,
-            resources,
-        )?;
-        Ok(profile)
+        Ok((profile, realization, environment_generation))
     }
 
     pub fn import_environment(
@@ -2644,62 +2753,11 @@ impl DockerRuntimeControllerService {
             intent_digest: digest,
             payload: ensure,
         };
-        let environment_generation = prior.map_or(1, |entry| entry.environment_generation);
-        let key = if project.configuration.radio_enabled() {
-            let status = crate::radio_system::hub_admin_for_context(
-                "default",
-                ["status"],
-                zeroize::Zeroizing::new(Vec::new()),
-            )?;
-            let status: serde_json::Value = serde_json::from_slice(&status)
-                .map_err(|_| HostControlError::provider_contract_mismatch())?;
-            if status["ok"] != true
-                || status["result"]["kind"] != "status"
-                || status["result"]["status"]["enabled"] != true
-                || status["result"]["status"]["panicLocked"] != false
-            {
-                return Err(HostControlError::backend_rejected(
-                    "Hub is disabled or panic-locked",
-                ));
-            }
-            let credential_ref =
-                format!("environment-{environment_id}-generation-{environment_generation}");
-            let body = zeroize::Zeroizing::new(
-                serde_json::to_vec(&serde_json::json!({
-                    "credentialRef": credential_ref, "retained": false, "knownHost": null,
-                }))
-                .map_err(|_| HostControlError::provider_contract_mismatch())?,
-            );
-            let response = crate::radio_system::hub_admin_for_context(
-                "default",
-                ["ensure-environment-credential"],
-                body,
-            )?;
-            let response: serde_json::Value = serde_json::from_slice(&response)
-                .map_err(|_| HostControlError::provider_contract_mismatch())?;
-            let result = &response["result"];
-            if response["ok"] != true
-                || result["kind"] != "environment-credential"
-                || result["credential_ref"] != credential_ref
-            {
-                return Err(HostControlError::backend_rejected(
-                    "Hub session identity is unavailable",
-                ));
-            }
-            let key = result["public_key"]
-                .as_str()
-                .and_then(|key| normalize_ed25519_public_key(key.as_bytes()))
-                .ok_or_else(HostControlError::provider_contract_mismatch)?;
-            Some(key)
-        } else {
-            None
-        };
-        let launched = self.backend.provider.launch(
+        let (launched, key) = self.backend.provider.launch(
             project,
             &operation,
             launch.desktop_public_key.as_deref(),
-            key.as_deref(),
-            environment_generation,
+            prior,
         )?;
         let readiness = DockerEnvironmentReadinessRegistration::for_clients(
             &launched.process,
@@ -2707,48 +2765,14 @@ impl DockerRuntimeControllerService {
             launch.desktop_public_key.as_deref().map(str::as_bytes),
             key.as_deref().map(str::as_bytes),
         )?;
-        let retained = self
-            .backend
-            .state
-            .environments
-            .get(environment_id)
-            .and_then(|environment| {
-                self.backend
-                    .state
-                    .realizations
-                    .get(&environment.realization_digest)
-            });
-        let generation = retained
-            .map(|entry| Ok(entry.profile_generation))
-            .unwrap_or_else(|| self.controller.next_profile_generation())?;
-        let profile_id = retained
-            .map(|entry| entry.profile_id.clone())
-            .unwrap_or(Id::new(format!(
-                "runtime-profile-{}",
-                &operation.intent_digest.as_str()[7..31]
-            ))?);
-        let realization = DockerRuntimeRealization {
-            contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
-            runtime_id: request.runtime_id.clone(),
-            project_id: request.project_id.clone(),
-            profile_id: profile_id.clone(),
-            profile_generation: generation,
-            target_fingerprint: self.backend.state.target.fingerprint().clone(),
-            plan_fingerprint: project.plan_fingerprint.clone(),
-            resource_set_fingerprint: DockerRuntimeRealization::fingerprint_imported_resources(
-                &launched.resources,
-            )?,
-        };
-        let profile = RegisteredEnvironmentProfile {
-            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            profile_id,
-            runtime_id: request.runtime_id.clone(),
-            project_id: request.project_id.clone(),
-            generation,
-            backend_kind: Id::new(DOCKER_RUNTIME_BACKEND_KIND)?,
-            realization_digest: realization.digest()?,
-            project_quota: project.project_quota,
-        };
+        let (profile, realization, environment_generation) = self.environment_registration(
+            project.plan_fingerprint.clone(),
+            project.project_quota,
+            launched.environment_generation,
+            &readiness,
+            &launched.resources,
+            Some(&request.idempotency_key),
+        )?;
         let (ssh_host, ssh_port, ssh_user) = if key.is_none() {
             (
                 launched.ssh.endpoint.host_address.clone(),
