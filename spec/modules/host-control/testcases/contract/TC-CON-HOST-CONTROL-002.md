@@ -37,7 +37,11 @@ compute and a native strong-mode project. Use synthetic secret canaries only.
    second environment is created. A corrected failure permits ordinary launch
    again. Current quota counts existing resources and pending creation once.
 4. Stop and fully remove an exact selected environment, including partial
-   creation. Release route I/O, without waiting for live or archived tasks.
+   creation before generation assignment, using its admitted creation key.
+   Reject a key for another or superseded creation and requests mixing key and
+   generation selection. Repeating an admitted removal after interruption or a
+   lost reply must finish the same cleanup. Release route I/O, without waiting
+   for live or archived tasks.
    Verify requested retention/physical coupling, exact registration cleanup and
    survival of project definitions, host live sources and unrelated resources.
 5. Verify strong launch still requires native authority and fresh admission;

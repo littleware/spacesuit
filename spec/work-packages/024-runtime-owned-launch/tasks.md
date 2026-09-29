@@ -32,11 +32,10 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - the canonical contract is internally consistent and validation
   passes. Owner approval is recorded; implementation success is not implied.
-- Status: reopened for the partial-creation Delete contract conflict recorded
-  in plan.md. Trusted full validation passed at `3ddcd4d`, but semantic review
-  found that Delete requires generations unavailable after an early creation
-  failure. The bounded request amendment awaits owner approval. Existing
-  implementation progress below is preserved and remains unqualified.
+- Status: owner approved the bounded partial-creation Delete correction on
+  2026-09-29. The request/schema and direct contract intent are amended; full
+  validation is pending. Existing implementation progress below is preserved
+  and remains unqualified.
 
 ### T002 - Move shared lifecycle and register prepared projects
 

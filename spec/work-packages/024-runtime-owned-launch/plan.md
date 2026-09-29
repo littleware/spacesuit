@@ -194,26 +194,15 @@ anchor generation `1`, same base and enforcement root above, no local amendments
 The exact command above uses this revision as `--head-ref`. All 14 schema bundles
 also passed Draft 2020-12 checks. No product code, tests or deployment changed.
 
-### Current review: partial-creation deletion remains unresolved
+### Approved partial-creation deletion correction
 
-Trusted full validation passed on 2026-09-29 at
-`3ddcd4d368e09d689d471c89c8cc93a04fb81d2a`: exit `0`, elapsed `382796 ms`,
-same base, anchor generation and enforcement root above. Use this revision as
-`--head-ref` in the recorded command. There were no local amendments during
-the run. All 14 interface/public-project schema bundles also passed Draft
-2020-12 checks. No product build, runtime test, deployment or paid CI ran.
+On 2026-09-29 the owner approved identifying an unfinished creation in the
+existing Delete request by `creationIdempotencyKey`, instead of generations that
+may not exist. The runtime interface/schema, direct design and existing contract
+test intent now describe that mutually exclusive selection and omission of
+unavailable receipt generations. Exact request identity, authorization and resource
+ownership remain required. No new command, service, store or migration is added.
 
-Semantic review found a conflict that the structural validator does not detect.
-SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH and IFC-HOST-CONTROL-RUNTIME-002 require
-ordinary removal of partial owned environments. In `runtime-controller.schema.json`,
-a valid uncertain Fresh receipt can omit registration/environment generations,
-but `deleteRequest` requires both `registrationGeneration` and
-`expectedEnvironmentGeneration`. An in-memory synthetic receipt validated;
-the corresponding Delete request failed on exactly these two required fields.
-
-T001 is reopened for this bounded correction. The proposed amendment lets the
-existing Delete request bind an unfinished creation by its existing
-`creationIdempotencyKey`; completed environments retain generation checks.
-Exact authorization and resource ownership remain required. Owner approval of
-that interface amendment is pending; no request shape or implementation has
-been changed. Mechanical validation does not establish semantic readiness.
+The earlier trusted full validation at `3ddcd4d` passed structurally but did not
+detect this semantic gap. T001 awaits full validation of the corrected contract;
+implementation and runtime qualification of partial cleanup remain unfinished.

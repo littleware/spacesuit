@@ -693,8 +693,7 @@
               }
             },
             "required": [
-              "projectId",
-              "environmentGeneration"
+              "projectId"
             ]
           }
         },
@@ -768,7 +767,10 @@
                   ]
                 }
               ]
-            }
+            },
+            "required": [
+              "environmentGeneration"
+            ]
           }
         }
       ]
@@ -1037,8 +1039,6 @@
         "runtimeId",
         "projectId",
         "environmentId",
-        "registrationGeneration",
-        "expectedEnvironmentGeneration",
         "idempotencyKey",
         "retainState"
       ],
@@ -1071,8 +1071,43 @@
         },
         "retainState": {
           "const": false
+        },
+        "creationIdempotencyKey": {
+          "$ref": "#/$defs/id"
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "registrationGeneration",
+            "expectedEnvironmentGeneration"
+          ],
+          "not": {
+            "required": [
+              "creationIdempotencyKey"
+            ]
+          }
+        },
+        {
+          "required": [
+            "creationIdempotencyKey"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "registrationGeneration"
+                ]
+              },
+              {
+                "required": [
+                  "expectedEnvironmentGeneration"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     },
     "deleteClaimFence": {
       "type": "object",

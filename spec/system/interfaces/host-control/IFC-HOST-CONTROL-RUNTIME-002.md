@@ -102,7 +102,18 @@ intentionally creates another environment. A lost response is queried/replayed
 under its original identity before another creation is requested.
 There is no per-creation lifetime deadline, attempt counter/limit, or separate
 retry/cancel operation. Individual I/O and operations retain existing bounds.
-Normal removal handles unwanted partial owned environments.
+Normal removal handles unwanted partial owned environments. Delete selects either
+`registrationGeneration` plus `expectedEnvironmentGeneration` for a completed
+environment, or `creationIdempotencyKey` for an unfinished admitted creation;
+the two forms are mutually exclusive. The latter binds the same runtime,
+project and environment to the existing creation record. Reject a mismatched,
+superseded or completed creation key before effects. Reuse the mutation journal
+and exact resource inspection; do not fabricate generations or a ready profile.
+A successful partial deletion omits unavailable generations in its receipt;
+request identity still binds the result. Failed inspection preserves uncertainty
+and ownership records. Clear the creation reservation only after owned-resource
+absence and required registration/input cleanup are confirmed. The native strong
+boundary is unchanged; a creation key grants no additional authority.
 
 Current quotas count owned environments and pending creations once. Admission
 does not charge an exact retry twice or release capacity on an uncertain result.

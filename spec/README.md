@@ -59,10 +59,10 @@ procedure. No release gate or acceptance claim changes with this migration.
 lifecycle, thin native commands, and native strong enforcement in phase one.
 Its diagrams and six acceptance journeys define the focused target. The new
 package starts from main and imports no implementation progress from #165.
-Trusted full validation has passed, but T001 is reopened for the partial-creation
-Delete request conflict recorded in the package plan. Its bounded interface
-correction awaits owner approval. Existing implementation remains unqualified;
-structural validation alone does not establish contract readiness.
+The owner approved the bounded partial-creation Delete correction recorded in
+the package plan. T001 awaits validation of that amended contract. Existing
+implementation remains unqualified; structural validation alone does not
+establish runtime correctness.
 
 The [September 24 release checkpoint](reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
 records current package evidence and the ordered remaining work. Older dated

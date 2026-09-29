@@ -61,7 +61,10 @@ outlives environment removal. Unregister is a separate explicit operation.
   inspect the selected owned resources, then settle or continue. Do not infer
   absence from a transport error or create another environment blindly.
 - Failed launch: return the concrete failed step; allow ordinary launch after
-  correction and ordinary removal of partial owned resources. Bound individual
+  correction and ordinary removal of partial owned resources. Delete binds an
+  unfinished creation by its existing creation key instead of unavailable
+  completed-environment generations. Use the existing mutation journal and exact
+  ownership inspection, including after a lost deletion reply. Bound individual
   operations using existing facilities, without a lifetime retry lockout.
 - Missing inputs/image/auth: report the specific unavailable requirement at
   registration or launch. Do not add recurring probe containers or silent fallback.
