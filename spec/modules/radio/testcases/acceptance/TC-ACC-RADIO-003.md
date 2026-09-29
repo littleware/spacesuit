@@ -82,10 +82,8 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   stay eligible. Prove no history recovery, ingress job, attachment acquisition,
   thread creation or turn during unconfirmed readiness. Exercise cancellation
   during an ambiguous post, late completion, and reserved metadata capacity.
-  Preserve confirmed boundaries across upgrade; recover an old root-edit
-  attempt with a coarse same-second timestamp only by exact authenticated
-  marker/editor proof, then persist its resolution before a fresh-session reply
-  or pending cancellation cleanup. Never treat that edit time as a new cutoff.
+  Preserve confirmed boundaries across Controller/Hub restart without duplicate
+  model work. Task-view cancellation conveys no runtime removal authority.
   Verify one real Slack Ready reply and the first later ordinary message on
   the native qualification venue.
 - Duplicate modal deliveries retain one operation and immutable digest.
@@ -94,13 +92,11 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   readiness. Verify exact mapping reuse, no second environment or uncertain
   model replay, and explicit at-least-once uncertainty before the root receipt
   commit. Changed selections under the same identity conflict.
-- Verify Starting counts against capacity before provisioning. Exercise full
-  bounds, stopped retained storage, worker absence/revocation, crossed project
-  or runtime authority and configuration drift after operation selection,
-  default-allow and strong-mode launch, safe failure, exact retry and cancel
-  before/after native dispatch. Partial state remains owned and visible;
-  cancellation purges no files. Confirm local admin and health remain
-  responsive during the bounded worker wait and blocking launch I/O.
+- Verify pending creation counts once against capacity. Cover a corrected launch
+  failure, lost reply and interrupted effect with ordinary repeated launch or
+  confirmed removal of the same allocated environment. Check foreign resources
+  and unrelated environments survive. Default-allow needs no worker; strong mode
+  requires current native admission. Health remains responsive during effects.
 - Inspect retained records: at most 256 creation/lifecycle records combined,
   each creation at most 8 KiB within the existing 4 MiB Hub-state bound; no
   prompt or new content spool exists for creation. Compare ordinary first-

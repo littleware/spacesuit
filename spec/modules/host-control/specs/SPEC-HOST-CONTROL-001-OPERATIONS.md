@@ -260,18 +260,17 @@ scopes must remain intact or the destructive request is rejected.
     validate the provider installation; and register immutable owner,
     installation, project-channel, eligible-environment, and plan identities.
     Ordinary provider roots then create thread routes naturally; no pair/bind
-    messages or bot-created binding root are required. Enabling the optional
-    Runtime Controller and importing exact environment registrations from local
-    launch are separate from provider setup, carry no provider credential, and
-    expose no arbitrary runtime request. Registered Fresh creation uses the
-    separately enabled native worker and bounded Runtime Controller v2 contract;
-    ordinary setup/administration remains ephemeral. Reject stale,
+    messages or bot-created binding root are required. Private project registration
+    also enrolls the Hub route before any environment exists. Controller ownership
+    is independent of Radio; remote enablement grants Hub lifecycle access. Strong
+    mode retains native enforcement. Use the current closed runtime contract and
+    keep setup/administration ephemeral. Reject stale,
     ambiguous, cross-principal, cross-channel, unowned, or plan-divergent setup
     records.
     With no ready environment route, Socket Mode remains push/event-driven and
     host control permits no environment-session/app-server background work;
-    only explicitly accepted Fresh creation may use its enabled Controller and
-    native worker before a route exists. A live provider connection is not
+    only explicitly accepted Fresh creation uses the Controller before a route
+    exists; native enforcement is required only for strong mode. A live provider connection is not
     environment readiness.
 13. Implement status and doctor inspection, bounded log snapshots, redacted
     diagnostics archives, explicit recover, export, and ownership-proven

@@ -136,7 +136,8 @@ is explicit and cannot suppress default-allow project/lifecycle availability.
 
 A successful launch receipt carries existing non-secret readiness facts: exact
 environment/app-server identities and generations, plan fingerprint, architecture,
-Codex release/digest, SSH endpoint/user/host public key and session public identity.
+Codex release/digest, SSH endpoint/user/host public key and nullable session
+public identity (null only when Radio is disabled).
 These are the facts native launch already supplies, not new client admission
 counters. Hub private session credentials stay in the Hub. The Hub verifies the
 existing authenticated session and reserves the blank conversation before Ready;

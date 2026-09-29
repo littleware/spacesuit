@@ -89,8 +89,8 @@ When the owner creates an environment without a prompt then retries an interrupt
 Then one operation retains its exact allocated environment and resolved source through reconciliation
 And the same blank conversation becomes Ready only after workspace security session and registration proof
 And no model turn starts until a later ordinary owner message
-When the owner cancels another startup or selects explicit Reuse
-Then cancellation retains uncertain owned state for exact recovery and Reuse needs no Controller call
+When the owner dismisses an unsubmitted creation view or selects explicit Reuse
+Then dismissal creates no work and Reuse needs no Controller call
 And neither operation silently shares a Fresh workspace or dispatches an initial prompt
 ```
 

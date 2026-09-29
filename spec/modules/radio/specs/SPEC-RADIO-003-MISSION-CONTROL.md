@@ -172,18 +172,10 @@ typed definitive provider rejection can permit another reply attempt.
 Until the timestamp is durably known, input may already be post-Ready: leave
 it unacknowledged under existing provider retry instead of falsely rejecting
 it or keeping a local prompt buffer. Freeze conflicting root updates,
-including Cancel/unavailable progress, until that publication is reconciled. A cancel
-request closes admission immediately and remains visibly pending/uncertain in
-Home; retain the unused reservation until publication reconciliation permits
-the boundary commit and exact cancellation cleanup. A retained Ready state
-alone is never fresh session evidence. On upgrade, retain confirmed boundaries
-unchanged. A persisted attempt from the previous root-edit protocol remains
-distinct from an attempted reply. First read back its exact bot/app/root marker
-and editing bot to prove the old edit completed, without using its coarse edit
-timestamp as a cutoff. Persist that resolution before permitting a fresh-session
-Ready reply or pending cancellation cleanup. An unresolved old edit is never
-silently reinterpreted as an attempted reply or discarded.
-
+including task-view cancellation/unavailable progress, until publication is
+reconciled. Closing a view can close that view's input admission but never cancel
+or purge runtime resources. Retain its blank reservation until the publication
+outcome is known. A saved Ready flag alone is not fresh session evidence.
 After a failed launch, report its concrete cause and allow normal launch against
 the allocated environment, or ordinary confirmed removal. Repeated delivery uses
 the original operation identity; uncertain effects are inspected before more
@@ -808,9 +800,9 @@ provider-specific launch/render handling; no public interface or schema changes.
   channel names, prose, attachments, and agent output never select a target,
   capability, or action.
 - Thread operations consume only existing environment authority. Lifecycle
-  operations require an enabled Controller, an exact environment registration
-  produced by local launch, and independent validation; the Hub cannot
-  manufacture engine authority or create another environment.
+  operations require enabled remote access and independent Controller validation
+  of the saved project or exact environment. The Hub cannot manufacture engine
+  authority or create outside the selected registered project policy.
 - Agent summaries are untrusted provider-visible content and cannot author UI,
   commands, notification classifications, completion state, or lifecycle.
 

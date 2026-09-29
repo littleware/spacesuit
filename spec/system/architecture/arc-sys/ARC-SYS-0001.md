@@ -85,8 +85,9 @@ flowchart LR
   Session -->|"official app-server frames"| AppServer
   Host -->|"ensure / inspect / register, then exit"| Hub
   Hub -. "closed lifecycle API when enabled" .-> Controller["Runtime Controller"]
-  Controller -->|"locally registered environments only"| Docker
-  Worker["optional native Fresh launch worker"] -->|"bounded private claim / completion"| Controller
+  Host -->|"prepared inputs / lifecycle requests"| Controller
+  Controller -->|"shared owned lifecycle"| Docker
+  Worker["native strong-mode authority"] -->|"bounded private claim / completion"| Controller
   Worker -->|"registered inputs; common launch"| Host
   Primary --> Guard
   Guard -->|"hostname grants"| Gateway["Host-native policy DNS + pass-through gateway"]
@@ -132,7 +133,7 @@ or replacement phone, tablet, desktop, or web client.
 | Module | Responsibility | Records of truth | Principal provided contracts |
 |---|---|---|---|
 | `configuration-policy` | Strict configuration, hierarchical grant semantics, backend requirements, immutable redacted plan, plan diff, and authority report | Configuration schema, source provenance, requested and resolved plans, policy reports | Configuration, plan, diff, target-claim, capability-input, policy-report |
-| `host-control` | Ephemeral native commands, shared runtime-control logic, optional bounded Runtime Controller and native Fresh launch worker, identity, lifecycle, ownership, durability, locks, reconciliation, diagnostics, update, and cleanup | Project/environment identity, locally registered environment and Fresh-template records, Controller journal, ownership graph, resource receipts, run records | Operation, lifecycle, ownership, retention, run, lease, Runtime Controller, error, JSON/JSONL |
+| `host-control` | Ephemeral native commands, shared runtime-control logic, Controller-owned default-allow lifecycle and native strong enforcement, identity, lifecycle, ownership, durability, locks, reconciliation, diagnostics, update, and cleanup | Project/environment identity, saved prepared project inputs and environment inventory, Controller journal, ownership graph, resource receipts, run records | Operation, lifecycle, ownership, retention, run, lease, Runtime Controller, error, JSON/JSONL |
 | `workspace` | Independent managed Git acquisition and durable workspace lifecycle | Workspace plan and state, creation selectors, materialization and export manifests | Workspace plan, state, creation, receipt, export, recovery |
 | `projections` | Copied, generated, live read-only/read-write, environment, context, credential, secret, and selected live/copy authentication materialization | Projection plan, target claims, copy manifests, opaque secret and auth snapshots, receipts | Projection, target claim, secret, authentication, refresh, materialization |
 | `codex` | Official release resolution, app-server artifact and generated-schema compatibility, stdio or authenticated loopback transport, bounded cross-platform path-metadata normalization, source-qualified Desktop SSH/proxy attachment, and interactive/headless session supervision | Requested selector, exact runtime, Desktop build, digests, schema fingerprint, compatibility verdict, thread and transport records | Version selection, runtime, compatibility, thread, transport, headless run/event |
@@ -207,18 +208,12 @@ release evidence. It is not an implementation module and owns no runtime data.
     binary, or general protocol-aware relay. The
     shared bounded path-metadata compatibility boundary is the sole exception
     and remains pass-through unless the structural activation rule selects it.
-12. `host-control` owns Fresh template registration, capacity reservation,
-    creation intent and exact settlement under IFC-HOST-CONTROL-RUNTIME-002.
-    The worker's protected registration record is at most 64 KiB for 64
-    templates. Requests/receipts remain bounded in the existing Controller
-    journal and ordinary resource ownership remains in existing environment
-    records. Provider content never enters either boundary. The worker calls
-    the same native preparation/admission implementation as local launch;
-    configuration-policy, workspace, projections and network-control retain
-    their existing authority and records of truth. No second launcher,
-    credential snapshot, general command dispatcher or worker network listener
-    is introduced. Reboot autostart packaging remains outside this amendment.
-
+12. `host-control` owns saved prepared registration, capacity reservation,
+    creation intent and settlement in the existing Controller storage/journal.
+    CLI and Hub consume that same inventory. Configuration-policy, workspace,
+    projections and network-control retain their domain authority. Native strong
+    claims use the existing bounded private transport and share provider effects;
+    default-allow requires no worker. Provider content never becomes launch input.
 Workspace, Codex state, credentials, copied inputs, caches, engine data,
 runtime overlay, and compute remain distinct
 retention scopes even when one provider stores several of them together.

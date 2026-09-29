@@ -1335,9 +1335,16 @@
           "maxLength": 1024
         },
         "sessionPublicKey": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "planFingerprint": {
           "$ref": "#/$defs/digest"
