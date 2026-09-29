@@ -1622,6 +1622,13 @@ impl RuntimeController {
                     .expect("admission requires a recorded stop target"),
                 &request,
             ),
+            RuntimeControllerOperation::StartEnvironment => backend.start(
+                &profile,
+                recorded
+                    .as_ref()
+                    .expect("admission requires a recorded start target"),
+                &request,
+            ),
             RuntimeControllerOperation::RestartEnvironment => backend.restart(
                 &profile,
                 recorded
@@ -1833,7 +1840,8 @@ impl RuntimeController {
             ));
         }
         match request.operation {
-            RuntimeControllerOperation::StopEnvironment
+            RuntimeControllerOperation::StartEnvironment
+            | RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::RestartEnvironment
             | RuntimeControllerOperation::DeleteEnvironment => {
                 let environment = recorded.as_ref().ok_or_else(|| {
@@ -1857,7 +1865,11 @@ impl RuntimeController {
                         false,
                     ));
                 }
-                if request.operation == RuntimeControllerOperation::RestartEnvironment {
+                if matches!(
+                    request.operation,
+                    RuntimeControllerOperation::StartEnvironment
+                        | RuntimeControllerOperation::RestartEnvironment
+                ) {
                     if !environment.restart_supported {
                         return Err(RuntimeControllerError::new(
                             RuntimeControllerErrorCode::Forbidden,
@@ -1944,21 +1956,27 @@ impl RuntimeController {
         // possibly-mutated failure. An exact pre-mutation observation therefore
         // means the controller intent survived but no backend intent or effect
         // did, so replaying this same durable request/idempotency identity is the
-        // only safe way to cross that crash boundary.
-        let observation = if pending.request.operation
-            == RuntimeControllerOperation::RestartEnvironment
-            && journal_progress == MutationJournalProgress::Intent
-            && recorded
+        // only safe way to cross that crash boundary. Start also repeats the
+        // idempotent readiness check: observing running compute alone does not
+        // prove its app-server and SSH services are ready.
+        let observation = if journal_progress == MutationJournalProgress::Intent
+            && (pending.request.operation == RuntimeControllerOperation::StartEnvironment
+                || pending.request.operation == RuntimeControllerOperation::RestartEnvironment
+                    && recorded.as_ref().is_some_and(|recorded| {
+                        observation_matches_recorded(recorded, &observation)
+                    })) {
+            let recorded = recorded
                 .as_ref()
-                .is_some_and(|recorded| observation_matches_recorded(recorded, &observation))
-        {
-            let replayed = backend.restart(
-                &profile,
-                recorded
-                    .as_ref()
-                    .expect("matched restart observation has a recorded environment"),
-                &pending.request,
-            );
+                .expect("matched observation has a recorded environment");
+            let replayed = match pending.request.operation {
+                RuntimeControllerOperation::StartEnvironment => {
+                    backend.start(&profile, recorded, &pending.request)
+                }
+                RuntimeControllerOperation::RestartEnvironment => {
+                    backend.restart(&profile, recorded, &pending.request)
+                }
+                _ => unreachable!("only start and restart are replayed here"),
+            };
             match replayed {
                 Ok(observation) => observation,
                 Err(failure) if failure.may_have_mutated => return Ok(None),
@@ -2141,6 +2159,18 @@ fn evaluate_mutation(
         ));
     }
     match request.operation {
+        RuntimeControllerOperation::StartEnvironment
+            if recorded.is_none_or(|recorded| {
+                environment_generation != recorded.environment_generation
+                    || app_server_process_generation < recorded.app_server_process_generation
+                    || require_exact_ownership(&recorded.ownership, ownership.as_ref()).is_err()
+            }) =>
+        {
+            return Err(RuntimeControllerError::new(
+                RuntimeControllerErrorCode::Ownership,
+                false,
+            ));
+        }
         RuntimeControllerOperation::StopEnvironment
             if recorded.is_none_or(|recorded| {
                 environment_generation != recorded.environment_generation
@@ -2169,6 +2199,11 @@ fn evaluate_mutation(
         _ => {}
     }
     let outcome = match request.operation {
+        RuntimeControllerOperation::StartEnvironment
+            if running && retained_workspace && retained_codex_home =>
+        {
+            RuntimeControllerOutcome::Started
+        }
         RuntimeControllerOperation::StopEnvironment
             if environment_generation == request.expected_environment_generation.unwrap_or(0)
                 && recorded.is_some_and(|recorded| {

@@ -662,6 +662,7 @@ pub enum RuntimeControllerControlFailure {
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerOperation {
     ObserveEnvironment,
+    StartEnvironment,
     StopEnvironment,
     RestartEnvironment,
     DeleteEnvironment,
@@ -714,7 +715,8 @@ impl RuntimeControllerRequest {
                     && self.expected_environment_generation.is_some()
                     && self.retain_state == Some(true)
             }
-            RuntimeControllerOperation::RestartEnvironment => {
+            RuntimeControllerOperation::StartEnvironment
+            | RuntimeControllerOperation::RestartEnvironment => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
@@ -792,6 +794,7 @@ impl RuntimeControllerError {
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerOutcome {
     Observed,
+    Started,
     StoppedRetained,
     Restarted,
     Pending,
@@ -849,7 +852,7 @@ impl RuntimeControllerReceipt {
                         && self.ownership_fingerprint.is_none())
                         || (present && self.running.is_some()))
             }
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted => {
                 no_error
                     && present
                     && self.running == Some(true)
@@ -938,7 +941,8 @@ impl RuntimeControllerReceipt {
                 self.project_id == request.project_id
             };
         let generation_matches = match self.outcome {
-            RuntimeControllerOutcome::StoppedRetained
+            RuntimeControllerOutcome::Started
+            | RuntimeControllerOutcome::StoppedRetained
             | RuntimeControllerOutcome::Pending
             | RuntimeControllerOutcome::Deleted => {
                 self.environment_generation == request.expected_environment_generation
@@ -965,6 +969,9 @@ impl RuntimeControllerReceipt {
             (
                 RuntimeControllerOperation::ObserveEnvironment,
                 RuntimeControllerOutcome::Observed
+            ) | (
+                RuntimeControllerOperation::StartEnvironment,
+                RuntimeControllerOutcome::Started
             ) | (
                 RuntimeControllerOperation::StopEnvironment,
                 RuntimeControllerOutcome::StoppedRetained
@@ -1156,6 +1163,13 @@ pub trait RuntimeBackend {
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 
     fn stop_retained(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
+
+    fn start(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,

@@ -890,7 +890,8 @@ fn terminal_disposition(
 ) -> Result<TerminalDisposition, HostControlError> {
     match (receipt.outcome, provider_disposition) {
         (
-            RuntimeControllerOutcome::StoppedRetained
+            RuntimeControllerOutcome::Started
+            | RuntimeControllerOutcome::StoppedRetained
             | RuntimeControllerOutcome::Restarted
             | RuntimeControllerOutcome::Deleted,
             ProviderDisposition::Succeeded,

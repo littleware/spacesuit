@@ -115,7 +115,11 @@ complete ownership transfer; specification validation remains an entry check.
   compute replacement and missing app-server restoration select the next recorded
   generations; exact retained compute preserves its generation. Interrupted
   provider registration can finish under the same admitted launch before its
-  final readiness result. These changes remain unqualified.
+  final readiness result. The current start-environment request now uses the
+  Controller mutation journal and shared Docker start/restart executor. Start
+  preserves healthy compute/processes and restores missing services without a
+  stop; remote strong start remains forbidden. Client action wiring and product
+  qualification remain unfinished.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

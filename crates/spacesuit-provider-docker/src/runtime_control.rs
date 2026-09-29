@@ -391,6 +391,13 @@ impl DockerRuntimeBackendState {
             let realization = self.realizations.get(&pending.realization_digest);
             let registered = self.environments.get(&pending.request.environment_id);
             let operation_shape = match pending.request.operation {
+                RuntimeControllerOperation::StartEnvironment => {
+                    registered.is_some_and(|environment| {
+                        environment.environment_generation == pending.environment_generation
+                            && pending.request.expected_environment_generation
+                                == Some(environment.environment_generation)
+                    })
+                }
                 RuntimeControllerOperation::RestartEnvironment => {
                     registered.is_some_and(|environment| {
                         environment.environment_generation.checked_add(1)
@@ -416,11 +423,18 @@ impl DockerRuntimeBackendState {
                 || pending.target_app_server_process_generation == 0
                 || registered.is_none_or(|environment| {
                     environment.realization_digest != pending.realization_digest
-                        || environment
-                            .readiness
-                            .app_server_process_generation
-                            .checked_add(1)
-                            != Some(pending.target_app_server_process_generation)
+                        || if pending.request.operation
+                            == RuntimeControllerOperation::StartEnvironment
+                        {
+                            pending.target_app_server_process_generation
+                                < environment.readiness.app_server_process_generation
+                        } else {
+                            environment
+                                .readiness
+                                .app_server_process_generation
+                                .checked_add(1)
+                                != Some(pending.target_app_server_process_generation)
+                        }
                 })
                 || realization.is_none_or(|realization| {
                     pending.request.runtime_id != realization.runtime_id
@@ -1248,7 +1262,8 @@ impl DockerRuntimeBackend {
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
         let environment_generation = match pending.request.operation {
-            RuntimeControllerOperation::RestartEnvironment => pending.environment_generation,
+            RuntimeControllerOperation::StartEnvironment
+            | RuntimeControllerOperation::RestartEnvironment => pending.environment_generation,
             RuntimeControllerOperation::ObserveEnvironment
             | RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::DeleteEnvironment => return Err(definitive_failure()),
@@ -1427,6 +1442,100 @@ impl DockerRuntimeBackend {
             .map_err(|_| uncertain_failure())
     }
 
+    fn start_or_restart(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+        self.realization(profile)?;
+        if self.state.pending.is_some() {
+            return Err(definitive_failure());
+        }
+        let environment = self
+            .state
+            .environments
+            .get(&request.environment_id)
+            .cloned()
+            .ok_or_else(definitive_failure)?;
+        environment
+            .readiness
+            .validate_for_resources(&environment.resources)
+            .map_err(|_| definitive_failure())?;
+        if environment.environment_generation != recorded.environment_generation
+            || environment.resources.container_ownership != recorded.ownership
+            || environment.realization_digest != profile.realization_digest
+        {
+            return Err(definitive_failure());
+        }
+        // A retained strong-network environment can restart only after the
+        // native host has freshly admitted its policy and services. This
+        // closed Controller has no such authority, so reject before stopping
+        // or otherwise mutating the registered container.
+        if environment.resources.network_access == crate::DockerNetworkAccess::Isolated {
+            return Err(definitive_failure());
+        }
+        let recovery_only = is_service_recovery(request);
+        let starting = request.operation == RuntimeControllerOperation::StartEnvironment;
+        let prior = if recovery_only || starting {
+            let resources = self.inspect(request, environment.resources.clone())?;
+            if recovery_only
+                && (!resources.running
+                    || self
+                        .inspect_registered_app_server(
+                            request,
+                            &resources,
+                            &environment.readiness,
+                            environment.readiness.app_server_process_generation,
+                        )?
+                        .is_some())
+            {
+                return Err(definitive_failure());
+            }
+            resources
+        } else {
+            environment.resources
+        };
+        let current_process = if starting && prior.running {
+            self.discover_registered_app_server(&prior, &environment.readiness)?
+        } else {
+            None
+        };
+        let target_app_server_process_generation = match current_process {
+            Some(process) => process.process_generation,
+            None => environment
+                .readiness
+                .app_server_process_generation
+                .checked_add(1)
+                .ok_or_else(definitive_failure)?,
+        };
+        let target_environment_generation = if starting {
+            environment.environment_generation
+        } else {
+            environment
+                .environment_generation
+                .checked_add(1)
+                .ok_or_else(definitive_failure)?
+        };
+        self.save_pending(PendingDockerMutation {
+            request: request.clone(),
+            realization_digest: profile.realization_digest.clone(),
+            environment_generation: target_environment_generation,
+            target_app_server_process_generation,
+            resources: (recovery_only || starting).then(|| prior.clone()),
+            prior,
+            recovery_only,
+        })?;
+        match self.reconcile_pending_restart(profile) {
+            Ok(observation) => Ok(observation),
+            Err(failure) if !failure.may_have_mutated => {
+                self.clear_pending()?;
+                Err(failure)
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
     fn reconcile_pending_restart(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -1454,7 +1563,9 @@ impl DockerRuntimeBackend {
             {
                 return Err(definitive_failure());
             }
-            if resources.running {
+            if resources.running
+                && pending.request.operation == RuntimeControllerOperation::RestartEnvironment
+            {
                 resources = self.stop(&pending.request, resources)?;
             }
             let mut updated = pending.clone();
@@ -1646,84 +1757,22 @@ impl RuntimeBackend for DockerRuntimeBackend {
         Ok(observation)
     }
 
+    fn start(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+        self.start_or_restart(profile, recorded, request)
+    }
+
     fn restart(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
-        self.realization(profile)?;
-        if self.state.pending.is_some() {
-            return Err(definitive_failure());
-        }
-        let environment = self
-            .state
-            .environments
-            .get(&request.environment_id)
-            .cloned()
-            .ok_or_else(definitive_failure)?;
-        environment
-            .readiness
-            .validate_for_resources(&environment.resources)
-            .map_err(|_| definitive_failure())?;
-        if environment.environment_generation != recorded.environment_generation
-            || environment.resources.container_ownership != recorded.ownership
-            || environment.realization_digest != profile.realization_digest
-        {
-            return Err(definitive_failure());
-        }
-        // A retained strong-network environment can restart only after the
-        // native host has freshly admitted its policy and services. This
-        // closed Controller has no such authority, so reject before stopping
-        // or otherwise mutating the registered container.
-        if environment.resources.network_access == crate::DockerNetworkAccess::Isolated {
-            return Err(definitive_failure());
-        }
-        let recovery_only = is_service_recovery(request);
-        let prior = if recovery_only {
-            let resources = self.inspect(request, environment.resources.clone())?;
-            if !resources.running
-                || self
-                    .inspect_registered_app_server(
-                        request,
-                        &resources,
-                        &environment.readiness,
-                        environment.readiness.app_server_process_generation,
-                    )?
-                    .is_some()
-            {
-                return Err(definitive_failure());
-            }
-            resources
-        } else {
-            environment.resources
-        };
-        let target_app_server_process_generation = environment
-            .readiness
-            .app_server_process_generation
-            .checked_add(1)
-            .ok_or_else(definitive_failure)?;
-        let target_environment_generation = environment
-            .environment_generation
-            .checked_add(1)
-            .ok_or_else(definitive_failure)?;
-        self.save_pending(PendingDockerMutation {
-            request: request.clone(),
-            realization_digest: profile.realization_digest.clone(),
-            environment_generation: target_environment_generation,
-            target_app_server_process_generation,
-            resources: recovery_only.then(|| prior.clone()),
-            prior,
-            recovery_only,
-        })?;
-        match self.reconcile_pending_restart(profile) {
-            Ok(observation) => Ok(observation),
-            Err(failure) if !failure.may_have_mutated => {
-                self.clear_pending()?;
-                Err(failure)
-            }
-            Err(failure) => Err(failure),
-        }
+        self.start_or_restart(profile, recorded, request)
     }
 }
 
