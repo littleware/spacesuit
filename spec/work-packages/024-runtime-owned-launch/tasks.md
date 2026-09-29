@@ -196,7 +196,11 @@ in T004; source completion is not a qualified release claim.
 - Definition of done:
   - required behavior is proven, remaining manual cells are explicit,
   and the final diff contains no unexplained mechanism or duplicate lifecycle.
-- Status: in progress. Windows unit suites pass; Linux verification is running. A disposable
-  offline container using the production updater scripts passed lock contention,
-  prior-package mismatch, active-work deferral, publication and exact-package replay.
-  The six full acceptance journeys and real Slack/Remote work remain unproven.
+- Status: in progress. All unit suites pass across the final runs: 991 Windows
+  and 1,088 Linux tests; 19 explicit integration/manual cases per platform remain
+  ignored. Formatting, diff checks and trusted full specification validation pass.
+  The production updater canary passed lock contention, prior-identity rejection,
+  active-work deferral, publication and exact-package replay. Controller bridge
+  outbound reachability and zero published ports were checked. Task-owned canary
+  files and containers are removed. The six full acceptance journeys, real
+  Slack/Remote work and final whole-diff review remain open before merge.

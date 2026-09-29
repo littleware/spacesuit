@@ -248,7 +248,7 @@ publication), active work (75/no publication), successful publication, then exac
 published-package replay while work was active (0/no replacement). All passed.
 It used `spacesuit-base:wp024-qualification`, no host credentials or engine socket,
 and auto-removal. The task-local canary files under ignored `target/update-canary`
-are disposable, not evidence fixtures or production code.
+were removed after the checks; no fixture corpus is retained.
 
 `docker compose -f images/system/spacesuit-system.compose.yaml --profile
 remote-lifecycle config --format json` confirmed bridge networking, zero published
@@ -256,4 +256,22 @@ Controller ports and a read-only filesystem. A separate read-only, capability-
 dropped disposable bridge container fetched official Codex release metadata with
 `curl --fail --max-time 30` and received HTTP 200. This proves outbound reachability,
 not the full Controller update journey. Both canary containers were auto-removed.
-Linux unit checks and real Slack/Remote acceptance remain unqualified here.
+Real Slack/Remote acceptance remains unqualified.
+
+Final unit results: 991 Windows and 1,088 Linux tests passed across the final
+suite/target reruns, with 19 explicit integration/manual cases ignored on each.
+Linux ran the same workspace command in `rust:1.94.1-bookworm`, capped at 2 GB/two
+CPUs, with read-only source, a build-cache bind and a 64 MB temporary writable
+core test directory. The last fixture correction passed with
+`cargo test --workspace --bin spacesuit-runtime-controller --locked -j 2 --
+--quiet` (9 tests). The container had no engine socket or user credentials and
+was auto-removed. The Linux partial-environment authorization/delete test and
+lost-reply session recovery test pass; neither proves the real Slack journey.
+
+Trusted full specification validation passed at
+`9b32073f8376f4785f4dfdd598b1abe3182e7992`: exit `0`, elapsed `376546 ms`,
+anchor generation `1`, same base and enforcement root as above, clean checkout.
+The base-extracted bootstrap used the installed physical `Git/bin/git.exe`;
+its hardlinked `cmd`/`mingw64/bin` siblings were rejected before validation.
+No trust policy was changed. The temporary bootstrap directory was removed.
+This follow-up documentation records results only; T004 remains open.
