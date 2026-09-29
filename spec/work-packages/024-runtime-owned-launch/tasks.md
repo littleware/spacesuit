@@ -96,7 +96,10 @@ complete ownership transfer; specification validation remains an entry check.
   native lifecycle records, while healthy SSH uses its existing pinned endpoint.
   Desktop declaration ownership and pairing preference stay with the existing SSH
   files. Controller launch attaches its receipt through the existing private Hub
-  endpoint. Headless commands and remaining lifecycle/maintenance routing,
+  endpoint. Remote workspace enrollment is shared with the strong-mode caller;
+  default-allow launch performs it inside the Controller. Private prepared inputs
+  are staged before admission and retained across interrupted admission; rejected
+  or unadmitted staging is discarded. Headless commands and remaining lifecycle/maintenance routing,
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or
   product verification has run.

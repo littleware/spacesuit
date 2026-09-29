@@ -685,6 +685,15 @@ impl DockerLifecycle for DockerFoundationProvider {
                 process
             }
         };
+        let label = if resources.environment_instance_id.is_default() {
+            resources.owner_id.to_string()
+        } else {
+            format!(
+                "{} ({})",
+                resources.owner_id, resources.environment_instance_id
+            )
+        };
+        crate::lifecycle::register_remote_project(&mut provider, &resources, &process, &label)?;
         let ssh = provider
             .start_environment_ssh(
                 &resources,
@@ -1719,28 +1728,32 @@ impl DockerRuntimeControllerService {
         {
             self.register_project(launch.project.clone())?;
         }
+        // The existing Controller owner admits one launch at a time. Persist
+        // its complete inputs before journal admission; never overwrite inputs
+        // for an admitted operation, including a changed duplicate request.
+        let inputs = self.backend.store.root.join("environment-inputs");
+        ensure_private_directory(&inputs)?;
+        let staged = !known && self.controller.pending_launch_receipt().is_none();
+        if staged {
+            crate::project::write(&inputs.join("pending-launch.json"), &launch)?;
+        }
         let receipt = self.controller.handle_prepared_launch(
             request,
             launch.environment_instance.clone(),
             digest,
             launch.project.runtime_capability()?,
             &mut self.backend,
-        )?;
-        let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt else {
+        );
+        // Admission can reject without effects. If saving admission failed
+        // partway through, leave the bytes for recovery rather than guessing.
+        if receipt.is_ok() && staged && self.controller.pending_launch_receipt().is_none() {
+            fs::remove_file(inputs.join("pending-launch.json"))
+                .map_err(|error| storage_failure(&error))?;
+            sync_directory(&inputs)?;
+        }
+        let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt? else {
             return Err(HostControlError::provider_contract_mismatch());
         };
-        if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Pending {
-            let environment_id = receipt
-                .environment_id
-                .as_ref()
-                .ok_or_else(HostControlError::provider_contract_mismatch)?;
-            let inputs = self.backend.store.root.join("environment-inputs");
-            ensure_private_directory(&inputs)?;
-            crate::project::write(
-                &inputs.join(format!("{environment_id}.launch.json")),
-                &launch,
-            )?;
-        }
         Ok(receipt)
     }
 
@@ -1912,6 +1925,15 @@ impl DockerRuntimeControllerService {
             projects: BTreeMap::new(),
         };
         service.load_project_capabilities()?;
+        if service.controller.pending_launch_receipt().is_none() {
+            let inputs = service.backend.store.root.join("environment-inputs");
+            let stage = inputs.join("pending-launch.json");
+            match fs::remove_file(stage) {
+                Ok(()) => sync_directory(&inputs)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(storage_failure(&error)),
+            }
+        }
         Ok(service)
     }
 
@@ -2414,7 +2436,7 @@ impl DockerRuntimeControllerService {
     ) -> Result<FreshReceipt, HostControlError> {
         let inputs = self.backend.store.root.join("environment-inputs");
         ensure_private_directory(&inputs)?;
-        let input_path = inputs.join(format!("{environment_id}.launch.json"));
+        let input_path = inputs.join("pending-launch.json");
         let applied_path = inputs.join(format!("{environment_id}.json"));
         let launch: crate::DockerPreparedLaunch = if input_path.exists() {
             crate::project::read(&input_path)?

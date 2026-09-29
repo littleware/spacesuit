@@ -1370,7 +1370,13 @@ impl ActiveDockerEnvironment {
         process: &AppServerProcess,
         label: &str,
     ) -> Result<(), CommandError> {
-        super::remote::register_project(&mut self.provider, &self.resources, process, label)
+        spacesuit_provider_docker::lifecycle::register_remote_project(
+            &mut self.provider,
+            &self.resources,
+            process,
+            label,
+        )
+        .map_err(Into::into)
     }
 
     /// Transfer the provider instance that owns any active network-admission

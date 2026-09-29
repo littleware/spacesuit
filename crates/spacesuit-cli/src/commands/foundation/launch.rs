@@ -410,7 +410,7 @@ pub(crate) fn activate_runtime_project(
         rebuild,
         public_key,
     )?;
-    let mut provider = spacesuit_provider_docker::DockerFoundationProvider::new(
+    let provider = spacesuit_provider_docker::DockerFoundationProvider::new(
         runtime::selected_docker_target()?,
     );
     let selector = super::ssh_prepare::ConnectionSelector::new(
@@ -426,12 +426,6 @@ pub(crate) fn activate_runtime_project(
     } else {
         format!("{project} ({instance})")
     };
-    remote::register_project(
-        &mut provider,
-        &environment.resources,
-        &environment.process,
-        &label,
-    )?;
     let previous = clients.declaration.clone();
     super::desktop_project::register_connection(
         desktop_ssh.host_alias(),
