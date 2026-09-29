@@ -118,8 +118,9 @@ complete ownership transfer; specification validation remains an entry check.
   final readiness result. The current start-environment request now uses the
   Controller mutation journal and shared Docker start/restart executor. Start
   preserves healthy compute/processes and restores missing services without a
-  stop; remote strong start remains forbidden. Client action wiring and product
-  qualification remain unfinished.
+  stop; remote strong start remains forbidden. The existing Mission Control
+  Restart action uses Start for stopped compute and the same authenticated
+  session recovery before reporting ready. Product qualification remains unfinished.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

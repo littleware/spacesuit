@@ -430,8 +430,7 @@ pub enum HubLifecycleRetryProof<'a> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubLifecycleJob {
     pub job_id: RadioId,
-    /// Reconstruct an admitted request using its original wire version.
-    #[serde(default = "retained_controller_contract_version")]
+    /// The Controller contract selected for this admitted request.
     pub controller_contract_version: String,
     pub project_id: RadioId,
     pub provider_thread_id: RadioId,
@@ -479,7 +478,7 @@ impl HubLifecycleJob {
                 Some(HubLifecycleResult::Controller {
                     receipt,
                     recovery_complete: false,
-                }) if receipt.outcome == RuntimeControllerOutcome::Restarted
+                }) if matches!(receipt.outcome, RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted)
             )
     }
 
@@ -499,7 +498,14 @@ impl HubLifecycleJob {
     pub fn mutation_request(&self) -> Result<RuntimeControllerRequest, RadioError> {
         let (operation, retain_state) = match self.action {
             HubLifecycleAction::Stop => (RuntimeControllerOperation::StopEnvironment, Some(true)),
-            HubLifecycleAction::Restart => (RuntimeControllerOperation::RestartEnvironment, None),
+            HubLifecycleAction::Restart => (
+                if self.controller_capability_running {
+                    RuntimeControllerOperation::RestartEnvironment
+                } else {
+                    RuntimeControllerOperation::StartEnvironment
+                },
+                None,
+            ),
             HubLifecycleAction::Delete => {
                 (RuntimeControllerOperation::DeleteEnvironment, Some(false))
             }
@@ -538,10 +544,6 @@ impl HubLifecycleJob {
         })?;
         RadioId::new(format!("hub-{purpose}:{}", &digest.as_str()[7..]))
     }
-}
-
-fn retained_controller_contract_version() -> String {
-    "1.0.0".to_owned()
 }
 
 fn host_id(value: &RadioId) -> Result<HostControlId, RadioError> {
@@ -2355,7 +2357,7 @@ impl HubState {
 
         let mut next = self.clone();
         match receipt.outcome {
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted => {
                 let mut route = next
                     .environments
                     .get(&job.environment_id)
@@ -2367,16 +2369,6 @@ impl HubState {
                             "lifecycle environment route is missing",
                         )
                     })?;
-                if receipt.environment_generation
-                    != job.expected_environment_generation.checked_add(1)
-                    || receipt.app_server_process_generation
-                        != job.expected_app_server_process_generation.checked_add(1)
-                {
-                    return Err(error(
-                        RadioErrorCode::Conflict,
-                        "lifecycle controller receipt is stale",
-                    ));
-                }
                 let expected_route_generation = route.route_generation;
                 route.route_generation =
                     route.route_generation.checked_add(1).ok_or_else(|| {
@@ -2512,7 +2504,10 @@ impl HubState {
         if *recovery_complete {
             return Ok(());
         }
-        if receipt.outcome != RuntimeControllerOutcome::Restarted {
+        if !matches!(
+            receipt.outcome,
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted
+        ) {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "lifecycle recovery is not available",
@@ -3850,7 +3845,11 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
         Some(HubLifecycleResult::Controller {
             receipt,
             recovery_complete: true,
-        }) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
+        }) if matches!(
+            receipt.outcome,
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted
+        ) =>
+        {
             environment_exists && !unavailable
         }
         Some(HubLifecycleResult::Controller { receipt, .. })
@@ -3940,7 +3939,10 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
     };
     match &job.result {
         Some(HubLifecycleResult::Controller { receipt, .. })
-            if receipt.outcome == RuntimeControllerOutcome::Restarted =>
+            if matches!(
+                receipt.outcome,
+                RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted
+            ) =>
         {
             receipt.environment_generation == Some(route.environment_generation)
                 && receipt.app_server_process_generation
@@ -4012,7 +4014,7 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                         &RuntimeControllerOutcome::Pending | &RuntimeControllerOutcome::Deleted
                     ) | (
                         HubLifecycleAction::Restart,
-                        &RuntimeControllerOutcome::Restarted
+                        &RuntimeControllerOutcome::Started | &RuntimeControllerOutcome::Restarted
                     ) | (
                         _,
                         &RuntimeControllerOutcome::Failed | &RuntimeControllerOutcome::Uncertain
@@ -4023,6 +4025,11 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                         receipt.app_server_process_generation
                             == Some(job.expected_app_server_process_generation)
                     }
+                    RuntimeControllerOutcome::Started => receipt
+                        .app_server_process_generation
+                        .is_some_and(|generation| {
+                            generation >= job.expected_app_server_process_generation
+                        }),
                     RuntimeControllerOutcome::Restarted => {
                         receipt.app_server_process_generation
                             == job.expected_app_server_process_generation.checked_add(1)
@@ -4038,7 +4045,8 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                         (job.action, &receipt.outcome),
                         (
                             HubLifecycleAction::Restart,
-                            &RuntimeControllerOutcome::Restarted
+                            &RuntimeControllerOutcome::Started
+                                | &RuntimeControllerOutcome::Restarted
                         )
                     ))
         }

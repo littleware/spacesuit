@@ -6332,7 +6332,7 @@ impl HubLiveSlack {
                 Some(HubLifecycleResult::Controller {
                     receipt,
                     recovery_complete: true,
-                }) if receipt.outcome == RuntimeControllerOutcome::Restarted
+                }) if matches!(receipt.outcome, RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted)
             );
             if !requires_services
                 || environment_attachments_recovered(
@@ -6426,8 +6426,9 @@ impl HubLiveSlack {
                 }
                 // This executes on the live worker after its previous route I/O.
                 // Stop/Delete terminate remaining work through runtime shutdown;
-                // only Restart retains the existing task-drain requirement.
+                // only restarting running compute retains the task-drain requirement.
                 if job.action == HubLifecycleAction::Restart
+                    && job.controller_capability_running
                     && !self.environment_quiescent(
                         &runtime.state,
                         &config.state_root,
@@ -7096,6 +7097,7 @@ fn environment_is_draining_for_restart(state: &HubState, environment_id: &RadioI
                 && job.result.is_none()
                 && !job.controller_outcome_unknown
                 && job.action == HubLifecycleAction::Restart
+                && job.controller_capability_running
                 && pending_lifecycle_controller_work_is_authorized(state, job)
         })
 }
@@ -7307,6 +7309,13 @@ fn lifecycle_presentation(
                 ),
                 true,
             ),
+            RuntimeControllerOutcome::Started if *recovery_complete => (
+                format!(
+                    "Environment `{}` compute started and its agent session is ready.",
+                    job.environment_id
+                ),
+                true,
+            ),
             RuntimeControllerOutcome::Restarted if *recovery_complete => (
                 format!(
                     "Environment `{}` compute restarted and its agent session is ready.",
@@ -7314,7 +7323,7 @@ fn lifecycle_presentation(
                 ),
                 true,
             ),
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted => {
                 return Err(radio_error(
                     RadioErrorCode::InvalidState,
                     true,
