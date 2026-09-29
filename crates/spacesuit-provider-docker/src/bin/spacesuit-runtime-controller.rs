@@ -231,7 +231,7 @@ fn admin_response(
     match request {
         DockerControllerAdminRequest::RemoveComponents { request, preview } => {
             match service.remove_components(request, preview) {
-                Ok(receipt) => DockerControllerAdminResponse::ComponentRemoval { receipt },
+                Ok(response) => response,
                 Err(error) => DockerControllerAdminResponse::Failed {
                     failure: classify_error(&error),
                 },

@@ -38,7 +38,9 @@ use spacesuit_core::{
         PublicationProtocol, RealizedPrivateControlIngress, RealizedPublication,
         RequestedPublication, TlsHandling,
     },
-    operations::{ExportExecutor, ExportPreview, ExportReceipt, current_timestamp},
+    operations::{
+        ExportExecutor, ExportPreview, ExportReceipt, ResourceObservation, current_timestamp,
+    },
     process::{
         CancellationToken, NativeCommand, NativeProcessOutcome, NativeProcessTermination,
         SupervisedTermination, SupervisionLimits, supervise_child,
@@ -5666,7 +5668,7 @@ done
             return self.remove_retained_volumes(request);
         }
         let resources = match self.observe_cleanup_resources_checked(&request.resources) {
-            Ok(resources) => resources,
+            Ok((resources, _)) => resources,
             Err(ObservationIssue::Mismatch) => {
                 return Ok(Handled::rejected(
                     FoundationRejectionCode::DkrOwnershipMismatch,
@@ -10377,16 +10379,28 @@ done
         recorded: &DockerResourceSet,
     ) -> Result<DockerResourceSet, ProviderFailure> {
         self.observe_cleanup_resources_checked(recorded)
+            .map(|(resources, _)| resources)
+            .map_err(observation_failure)
+    }
+
+    /// Freshly present, ownership-verified resources for removal results.
+    pub fn remaining_resources(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<Vec<ResourceObservation>, ProviderFailure> {
+        self.observe_cleanup_resources_checked(recorded)
+            .map(|(_, observations)| observations)
             .map_err(observation_failure)
     }
 
     fn observe_cleanup_resources_checked(
         &mut self,
         recorded: &DockerResourceSet,
-    ) -> Result<DockerResourceSet, ObservationIssue> {
+    ) -> Result<(DockerResourceSet, Vec<ResourceObservation>), ObservationIssue> {
         if !recorded_resource_contract_matches(recorded, &self.target) {
             return Err(ObservationIssue::Mismatch);
         }
+        let mut present = Vec::new();
         let mut volumes: Vec<_> = [
             recorded
                 .volume_name
@@ -10410,6 +10424,7 @@ done
             if let Some(observed) = self.observe_volume(name)? {
                 require_fresh_ownership(&self.target, name, &observed.labels, ownership)
                     .map_err(|_| ObservationIssue::Mismatch)?;
+                present.push(ownership.clone());
             }
         }
         let mut refreshed = recorded.clone();
@@ -10423,6 +10438,7 @@ done
             if let Some(observed) = &observed {
                 require_fresh_ownership(&self.target, name, &observed.config.labels, ownership)
                     .map_err(|_| ObservationIssue::Mismatch)?;
+                present.push((*ownership).clone());
             }
             let running = observed.is_some_and(|container| container.state.running);
             if *name == &recorded.container_name {
@@ -10436,6 +10452,7 @@ done
         {
             require_fresh_ownership(&self.target, name, &network.labels, ownership)
                 .map_err(|_| ObservationIssue::Mismatch)?;
+            present.push(ownership.clone());
             if network.containers.values().any(|member| {
                 member.name != RADIO_HUB_CONTAINER
                     && !containers.iter().any(|(name, _)| **name == member.name)
@@ -10465,7 +10482,10 @@ done
                 }
             }
         }
-        Ok(refreshed)
+        let mut observations = crate::lifecycle::resource_observations(&refreshed)
+            .map_err(|_| ObservationIssue::Mismatch)?;
+        observations.retain(|resource| present.contains(&resource.recorded_ownership));
+        Ok((refreshed, observations))
     }
 
     pub(crate) fn fresh_resources_absent(

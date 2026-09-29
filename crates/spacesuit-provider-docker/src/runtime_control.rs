@@ -639,6 +639,11 @@ trait DockerLifecycle: Send {
         resources: &DockerResourceSet,
     ) -> Result<DockerResourceSet, ProviderFailure>;
 
+    fn remaining_resources(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure>;
+
     fn fresh_resources_absent(
         &mut self,
         _project: &Id,
@@ -848,6 +853,13 @@ impl DockerLifecycle for DockerFoundationProvider {
         resources: &DockerResourceSet,
     ) -> Result<DockerResourceSet, ProviderFailure> {
         DockerFoundationProvider::observe_cleanup_resources(self, resources)
+    }
+
+    fn remaining_resources(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure> {
+        DockerFoundationProvider::remaining_resources(self, resources)
     }
 
     fn fresh_resources_absent(
@@ -1855,6 +1867,17 @@ impl RuntimeBackend for DockerRuntimeBackend {
                 return Err(uncertain_failure());
             }
             if selection.is_some() {
+                let remaining = self
+                    .provider
+                    .remaining_resources(&environment.resources)
+                    .map_err(|_| uncertain_failure())?;
+                if preview.selected_candidates().any(|candidate| {
+                    remaining
+                        .iter()
+                        .any(|resource| resource.recorded_ownership == candidate.ownership)
+                }) {
+                    return Err(uncertain_failure());
+                }
                 let mut next = self.state.clone();
                 let retained = next
                     .environments
@@ -3002,10 +3025,30 @@ impl DockerRuntimeControllerService {
         &mut self,
         request: RuntimeControllerRequest,
         preview: spacesuit_core::operations::DestructivePreview,
-    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
-        self.controller
-            .remove_components(request, preview, &mut self.backend)
+        let receipt = self
+            .controller
+            .remove_components(request, preview, &mut self.backend)?;
+        let remaining_resources = if receipt.outcome == RuntimeControllerOutcome::Observed {
+            let resources = &self
+                .backend
+                .state
+                .environments
+                .get(&receipt.environment_id)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?
+                .resources;
+            self.backend
+                .provider
+                .remaining_resources(resources)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+        } else {
+            Vec::new()
+        };
+        Ok(DockerControllerAdminResponse::ComponentRemoval {
+            receipt,
+            remaining_resources,
+        })
     }
 
     pub fn handle_remote(
@@ -3746,6 +3789,7 @@ impl DockerControllerUnregistrationFences {
 pub enum DockerControllerAdminResponse {
     ComponentRemoval {
         receipt: RuntimeControllerReceipt,
+        remaining_resources: Vec<spacesuit_core::operations::ResourceObservation>,
     },
     RemovalPreview {
         environment: DockerEnvironmentSummary,

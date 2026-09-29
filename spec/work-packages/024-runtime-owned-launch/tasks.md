@@ -135,8 +135,10 @@ complete ownership transfer; specification validation remains an entry check.
   environment registration and inputs. Physical storage coupling is checked before
   stopping compute; stopped records can represent removed storage. Service recovery
   first checks for running owned compute so retained removal records do not trigger
-  repairs. These paths remain unqualified. Remove-all, accurate partial-resource
-  reporting and incomplete-creation cleanup still need integration.
+  repairs. Removal results inspect exact remaining owned resources instead of
+  reporting already removed ledger entries; selected-resource absence is checked
+  before partial success. These paths remain unqualified. Remove-all and
+  incomplete-creation cleanup still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

@@ -921,21 +921,7 @@ fn remove_runtime_environment(
     {
         return Err(HostControlError::destructive_refused().into());
     }
-    let mut remaining = ownership
-        .candidates
-        .iter()
-        .filter(|candidate| !candidate.selected)
-        .map(|candidate| ResourceObservation {
-            resource_kind: candidate.resource_kind.clone(),
-            recorded_ownership: candidate.ownership.clone(),
-            observed_ownership: Some(candidate.ownership.clone()),
-            durability: candidate.durability.clone(),
-            contained_scopes: candidate.contained_scopes.clone(),
-            activity: ResourceActivity::Inactive,
-            retained_dependency: candidate.retained_dependency,
-            estimated_bytes: candidate.estimated_bytes,
-        })
-        .collect::<Vec<_>>();
+    let retained_count = ownership.candidates.len() - ownership.selected_candidates().count();
     let preview = serde_json::json!({
         "schema": "spacesuit.remove-preview/v1", "mode": "environment",
         "projectId": project_id, "environmentId": environment_id,
@@ -948,7 +934,7 @@ fn remove_runtime_environment(
         &session,
         &components,
         &ownership,
-        remaining.len(),
+        retained_count,
     );
     if dry_run {
         return render_remove(format, &preview, &human);
@@ -974,7 +960,7 @@ fn remove_runtime_environment(
         idempotency_key: Id::new(format!("remove-{}", &invocation.as_str()[7..39]))?,
         retain_state: Some(false),
     };
-    let receipt = if full_removal {
+    let (receipt, remaining) = if full_removal {
         let response = system.controller_request(&RuntimeControllerControlRequest::Runtime {
             request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
         })?;
@@ -987,20 +973,34 @@ fn remove_runtime_environment(
             return Err(HostControlError::provider_contract_mismatch().into());
         };
         receipt.validate_for_request(&request)?;
-        receipt
+        (receipt, Vec::new())
     } else {
         let response =
             system.controller_admin(&DockerControllerAdminRequest::RemoveComponents {
                 request: request.clone(),
-                preview: ownership,
+                preview: ownership.clone(),
             })?;
-        let DockerControllerAdminResponse::ComponentRemoval { receipt } = response else {
+        let DockerControllerAdminResponse::ComponentRemoval {
+            receipt,
+            remaining_resources,
+        } = response
+        else {
             return Err(
                 HostControlError::backend_rejected("Controller component removal failed").into(),
             );
         };
         receipt.validate_for_component_removal(&request)?;
-        receipt
+        for resource in &remaining_resources {
+            resource.validate()?;
+            if resource.observed_ownership.as_ref() != Some(&resource.recorded_ownership)
+                || !ownership.candidates.iter().any(|candidate| {
+                    !candidate.selected && candidate.ownership == resource.recorded_ownership
+                })
+            {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+        }
+        (receipt, remaining_resources)
     };
     let completed = if full_removal {
         RuntimeControllerOutcome::Deleted
@@ -1021,10 +1021,6 @@ fn remove_runtime_environment(
             &environment_id,
             None,
         )?;
-    } else if receipt.running == Some(true) {
-        for resource in &mut remaining {
-            resource.activity = ResourceActivity::Active;
-        }
     }
     let result = serde_json::json!({
         "schema": "spacesuit.remove/v1", "mode": "environment",
