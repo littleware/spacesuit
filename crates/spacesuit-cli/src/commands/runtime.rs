@@ -37,10 +37,9 @@ use spacesuit_core::{
     },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
-        DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
-        DurabilityScope, EnvironmentSetGuard, EnvironmentStateRecord, ImageCompatibility,
-        LifecycleState, OperationScope, OperationsStore, ResolvedSchemaVersions, ResourceActivity,
-        ResourceObservation, TargetArchitecture, current_timestamp,
+        DestructiveOperation, DestructivePreview, DurabilityScope, EnvironmentSetGuard,
+        EnvironmentStateRecord, ImageCompatibility, LifecycleState, OperationScope,
+        OperationsStore, ResolvedSchemaVersions, TargetArchitecture, current_timestamp,
     },
     policy::evaluate_policy,
     process::{
@@ -64,19 +63,19 @@ use spacesuit_core::{
 use spacesuit_provider_docker::lifecycle::{
     accept_foundation_response, configure_workspace_request, configured_gpus,
     configured_private_engine_plan, configured_runtime_security, creation_nonce,
-    invoke_foundation_response, require_success,
+    invoke_foundation_response, require_success, resource_observations,
 };
 pub(crate) use spacesuit_provider_docker::lifecycle::{invoke_foundation, workspace_response};
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
     DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
-    DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerEngineDurability,
-    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent,
-    DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture, DockerImageResolver,
-    DockerPrivateEnginePlan, DockerProduct, DockerProjectionFileRecord, DockerResourceSet,
-    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
-    NetworkAdmissionEvidence, RemoveWorkspaceRequest, local_interface_inventory_digest,
+    DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerFoundationProvider,
+    DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent, DockerGpuSelection,
+    DockerGpuVendor, DockerHostArchitecture, DockerImageResolver, DockerPrivateEnginePlan,
+    DockerProduct, DockerProjectionFileRecord, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    FoundationRejectionCode, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
+    local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
@@ -4048,83 +4047,6 @@ fn compatibility_matches_runtime(
         && compatibility.environment_runtime_digest == runtime.runtime_digest
 }
 
-fn resource_observations(
-    resources: &DockerResourceSet,
-) -> Result<Vec<ResourceObservation>, CommandError> {
-    let mut primary = resource_observation(
-        "primary-container",
-        &resources.container_ownership,
-        DurabilityScope::Compute,
-        DurabilityDisposition::Replaceable,
-        resources.running,
-    )?;
-    let mut observations = Vec::new();
-    for (kind, ownership, scope) in [
-        (
-            "workspace-volume",
-            resources.volume_ownership.as_ref(),
-            DurabilityScope::Workspace,
-        ),
-        (
-            "codex-session-volume",
-            resources.codex_session_volume_ownership.as_ref(),
-            DurabilityScope::CodexSession,
-        ),
-    ] {
-        if let Some(ownership) = ownership {
-            observations.push(resource_observation(
-                kind,
-                ownership,
-                scope,
-                DurabilityDisposition::Durable,
-                resources.running,
-            )?);
-        } else {
-            primary.contained_scopes.push(scope);
-        }
-    }
-    observations.insert(0, primary);
-    if let Some(ownership) = &resources.network_ownership {
-        observations.push(resource_observation(
-            "environment-network",
-            ownership,
-            DurabilityScope::Compute,
-            DurabilityDisposition::Replaceable,
-            resources.running,
-        )?);
-    }
-    if let Some(engine) = &resources.private_engine {
-        let disposition = match resources.engine_authority.private().durability() {
-            DockerEngineDurability::Durable => DurabilityDisposition::Durable,
-            DockerEngineDurability::Replaceable => DurabilityDisposition::Replaceable,
-            DockerEngineDurability::Ephemeral => DurabilityDisposition::Ephemeral,
-            DockerEngineDurability::NotApplicable => {
-                return Err(HostControlError::provider_contract_mismatch().into());
-            }
-        };
-        for (kind, ownership) in [
-            ("private-engine-container", &engine.container_ownership),
-            (
-                "private-engine-state-volume",
-                &engine.state_volume_ownership,
-            ),
-            (
-                "private-engine-socket-volume",
-                &engine.socket_volume_ownership,
-            ),
-        ] {
-            observations.push(resource_observation(
-                kind,
-                ownership,
-                DurabilityScope::Engine,
-                disposition,
-                engine.running,
-            )?);
-        }
-    }
-    Ok(observations)
-}
-
 pub(crate) fn persist_docker_operation_state(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
@@ -4418,29 +4340,6 @@ fn remove_replaced_operation_record(
         store.remove_contract_record(&previous.evidence)?;
     }
     Ok(())
-}
-
-fn resource_observation(
-    resource_kind: &str,
-    ownership: &spacesuit_core::host_control::OwnershipProof,
-    scope: DurabilityScope,
-    disposition: DurabilityDisposition,
-    active: bool,
-) -> Result<ResourceObservation, CommandError> {
-    Ok(ResourceObservation {
-        contained_scopes: Vec::new(),
-        resource_kind: Id::new(resource_kind)?,
-        recorded_ownership: ownership.clone(),
-        observed_ownership: Some(ownership.clone()),
-        durability: DurabilityDecision::new(scope, disposition, true)?,
-        activity: if active {
-            ResourceActivity::Active
-        } else {
-            ResourceActivity::Inactive
-        },
-        retained_dependency: false,
-        estimated_bytes: None,
-    })
 }
 
 fn preserve_retained_seccomp(

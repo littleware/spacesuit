@@ -125,8 +125,13 @@ complete ownership transfer; specification validation remains an entry check.
   Controller journal and Docker cleanup, without a native claim. It removes
   exact resources, the Hub route/credential, private environment inputs and
   provider/core registrations; resource facts remain until cleanup completes.
-  Strong deletion retains its native claim. CLI removal routing, explicit
-  retention and cleanup of incomplete creation still need integration.
+  Strong deletion retains its native claim. Normal CLI full removal now requests
+  a Controller preview and submits that environment's deletion after confirmation;
+  its default-allow path no longer needs a native lifecycle record. The resource
+  preview calculation is shared with the native strong path. Host-owned SSH and
+  Desktop declarations use existing cleanup and ownership metadata in the SSH
+  file; Desktop's imported-connection limitation is unchanged. Explicit component
+  retention, remove-all and incomplete-creation cleanup still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

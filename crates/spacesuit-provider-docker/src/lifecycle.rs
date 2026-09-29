@@ -20,6 +20,10 @@ use spacesuit_core::{
     host_control::{
         HostControlError, HostControlErrorCode, Id, Journal, JournalEvent, TerminalDisposition,
     },
+    operations::{
+        DurabilityDecision, DurabilityDisposition, DurabilityScope, ResourceActivity,
+        ResourceObservation,
+    },
     projections::{ProjectionError, SecretBytes},
 };
 use std::collections::BTreeSet;
@@ -404,6 +408,107 @@ pub(crate) fn effect_failure(
     } else {
         HostControlError::backend_failure(failure.retryable)
     }
+}
+
+/// Describe exact recorded resources for lifecycle previews and state reporting.
+pub fn resource_observations(
+    resources: &DockerResourceSet,
+) -> Result<Vec<ResourceObservation>, HostControlError> {
+    let mut primary = resource_observation(
+        "primary-container",
+        &resources.container_ownership,
+        DurabilityScope::Compute,
+        DurabilityDisposition::Replaceable,
+        resources.running,
+    )?;
+    let mut observations = Vec::new();
+    for (kind, ownership, scope) in [
+        (
+            "workspace-volume",
+            resources.volume_ownership.as_ref(),
+            DurabilityScope::Workspace,
+        ),
+        (
+            "codex-session-volume",
+            resources.codex_session_volume_ownership.as_ref(),
+            DurabilityScope::CodexSession,
+        ),
+    ] {
+        if let Some(ownership) = ownership {
+            observations.push(resource_observation(
+                kind,
+                ownership,
+                scope,
+                DurabilityDisposition::Durable,
+                resources.running,
+            )?);
+        } else {
+            primary.contained_scopes.push(scope);
+        }
+    }
+    observations.insert(0, primary);
+    if let Some(ownership) = &resources.network_ownership {
+        observations.push(resource_observation(
+            "environment-network",
+            ownership,
+            DurabilityScope::Compute,
+            DurabilityDisposition::Replaceable,
+            resources.running,
+        )?);
+    }
+    if let Some(engine) = &resources.private_engine {
+        let disposition = match resources.engine_authority.private().durability() {
+            DockerEngineDurability::Durable => DurabilityDisposition::Durable,
+            DockerEngineDurability::Replaceable => DurabilityDisposition::Replaceable,
+            DockerEngineDurability::Ephemeral => DurabilityDisposition::Ephemeral,
+            DockerEngineDurability::NotApplicable => {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+        };
+        for (kind, ownership) in [
+            ("private-engine-container", &engine.container_ownership),
+            (
+                "private-engine-state-volume",
+                &engine.state_volume_ownership,
+            ),
+            (
+                "private-engine-socket-volume",
+                &engine.socket_volume_ownership,
+            ),
+        ] {
+            observations.push(resource_observation(
+                kind,
+                ownership,
+                DurabilityScope::Engine,
+                disposition,
+                engine.running,
+            )?);
+        }
+    }
+    Ok(observations)
+}
+
+fn resource_observation(
+    resource_kind: &str,
+    ownership: &spacesuit_core::host_control::OwnershipProof,
+    scope: DurabilityScope,
+    disposition: DurabilityDisposition,
+    active: bool,
+) -> Result<ResourceObservation, HostControlError> {
+    Ok(ResourceObservation {
+        contained_scopes: Vec::new(),
+        resource_kind: Id::new(resource_kind)?,
+        recorded_ownership: ownership.clone(),
+        observed_ownership: Some(ownership.clone()),
+        durability: DurabilityDecision::new(scope, disposition, true)?,
+        activity: if active {
+            ResourceActivity::Active
+        } else {
+            ResourceActivity::Inactive
+        },
+        retained_dependency: false,
+        estimated_bytes: None,
+    })
 }
 
 /// Selected files and services, using the same provider operations as native

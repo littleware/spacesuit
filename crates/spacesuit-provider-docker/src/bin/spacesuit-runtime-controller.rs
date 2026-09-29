@@ -229,6 +229,16 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::PreviewRemoval {
+            project_id,
+            environment_id,
+            components,
+        } => match service.removal_preview(&project_id, &environment_id, components) {
+            Ok(preview) => preview,
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::Inventory => match service.inventory() {
             Ok(inventory) => inventory,
             Err(error) => DockerControllerAdminResponse::Failed {

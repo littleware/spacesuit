@@ -2831,6 +2831,77 @@ impl DockerRuntimeControllerService {
         Ok(snapshot)
     }
 
+    /// Build the same exact-resource preview used by the native strong path.
+    /// Activity is projected after the requested stop; deletion rechecks ownership.
+    pub fn removal_preview(
+        &self,
+        project_id: &Id,
+        environment_id: &Id,
+        components: Vec<spacesuit_core::operations::DurabilityScope>,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        use spacesuit_core::operations::{
+            DestructiveOperation, DestructivePreview, DurabilityScope, OperationScope,
+            ResourceActivity,
+        };
+        if components.is_empty()
+            || components.iter().any(|scope| {
+                !matches!(
+                    scope,
+                    DurabilityScope::Compute
+                        | DurabilityScope::Workspace
+                        | DurabilityScope::CodexSession
+                        | DurabilityScope::Engine
+                )
+            })
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        let environment = self
+            .capability_snapshot()?
+            .environments
+            .into_iter()
+            .find(|environment| {
+                &environment.project_id == project_id
+                    && &environment.environment_id == environment_id
+            })
+            .ok_or_else(|| {
+                HostControlError::invalid("selected environment is not in the Controller inventory")
+            })?;
+        let registered = self
+            .backend
+            .state
+            .environments
+            .get(environment_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let realization = self
+            .backend
+            .state
+            .realizations
+            .get(&registered.realization_digest)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let mut observations = crate::lifecycle::resource_observations(&registered.resources)?;
+        for resource in &mut observations {
+            resource.activity = ResourceActivity::Inactive;
+        }
+        let preview = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            OperationScope::Environment {
+                project_id: project_id.clone(),
+                environment_id: environment_id.clone(),
+            },
+            Some(realization.plan_fingerprint.clone()),
+            components,
+            &observations,
+        )?;
+        Ok(DockerControllerAdminResponse::RemovalPreview {
+            environment: DockerEnvironmentSummary {
+                environment,
+                environment_instance: registered.resources.environment_instance_id.clone(),
+            },
+            preview,
+        })
+    }
+
     /// Read the Controller inventory, adding only the provider's session name.
     /// No host catalog or live project input is needed to list environments.
     pub fn inventory(&self) -> Result<DockerControllerAdminResponse, HostControlError> {
@@ -3459,6 +3530,11 @@ pub struct DockerEnvironmentSummary {
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
     Inventory,
+    PreviewRemoval {
+        project_id: Id,
+        environment_id: Id,
+        components: Vec<spacesuit_core::operations::DurabilityScope>,
+    },
     LaunchPrepared {
         launch: Box<crate::DockerPreparedLaunch>,
     },
@@ -3606,6 +3682,10 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    RemovalPreview {
+        environment: DockerEnvironmentSummary,
+        preview: spacesuit_core::operations::DestructivePreview,
+    },
     Inventory {
         projects: Vec<RuntimeProjectCapability>,
         environments: Vec<DockerEnvironmentSummary>,

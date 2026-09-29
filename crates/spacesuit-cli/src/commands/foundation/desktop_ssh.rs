@@ -260,6 +260,23 @@ pub(crate) fn unregister(
         .ok_or_else(|| HostControlError::invalid("the native user home is unavailable"))?;
     let ssh = home.join(".ssh");
     existing_directory(&ssh)?;
+    validate_project(project.as_str())?;
+    let (key, _) = identity_names(project.as_str(), environment_instance, environment_id);
+    if key.contains(':') {
+        return Err(HostControlError::invalid("the SSH identity filename is unsafe").into());
+    }
+    let saved = if declaration.is_none() {
+        read_regular_file(
+            &ssh.join("spacesuit").join(format!("{key}.conf")),
+            MAX_SSH_CONFIG_BYTES,
+        )?
+        .map(|bytes| read_client_registration(&bytes))
+        .transpose()?
+        .and_then(|registration| registration.declaration)
+    } else {
+        None
+    };
+    let declaration = declaration.or(saved.as_ref());
     let desktop_directory = match declaration {
         Some(declaration) => declaration.directory.clone(),
         None => super::desktop_project::codex_home()?.join("codex-app"),
@@ -1148,9 +1165,9 @@ mod tests {
         let alias = selector_alias(&selector);
         let marker = fixture.0.join("arguments");
         let helper = fixture.0.join(if cfg!(windows) {
-            "native %PATH% $() & ; (å) ' helper.ps1"
+            "native %PATH% $() & ; (Ã¥) ' helper.ps1"
         } else {
-            "native %PATH% $() & ; (å) '\"\\ helper"
+            "native %PATH% $() & ; (Ã¥) '\"\\ helper"
         });
         let script = if cfg!(windows) {
             format!(
