@@ -229,6 +229,15 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::RefreshAuthentication {
+            request,
+            authentication,
+        } => match service.refresh_authentication(request, authentication) {
+            Ok(response) => response,
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::RemoveComponents { request, preview } => {
             match service.remove_components(request, preview) {
                 Ok(response) => response,

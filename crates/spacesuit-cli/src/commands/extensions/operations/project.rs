@@ -236,6 +236,45 @@ struct EnvironmentSelection {
     session: Option<EnvironmentInstanceId>,
 }
 
+impl EnvironmentSelection {
+    fn runtime_environment(
+        &self,
+        system: &spacesuit_provider_docker::DockerRadioSystem,
+    ) -> Result<spacesuit_provider_docker::DockerEnvironmentSummary, CommandError> {
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
+        let project_id = match &self.project {
+            Some(project) => Id::new(project)?,
+            None => Id::new(ConfigurationDocument::from_path(&self.config)?.project_id())?,
+        };
+        let DockerControllerAdminResponse::Inventory { environments, .. } =
+            system.controller_admin(&DockerControllerAdminRequest::Inventory)?
+        else {
+            return Err(
+                HostControlError::backend_rejected("Controller inventory is unavailable").into(),
+            );
+        };
+        environments
+            .into_iter()
+            .find(|entry| {
+                entry.environment.project_id == project_id
+                    && match &self.environment {
+                        Some(id) => entry.environment.environment_id.as_str() == id,
+                        None => {
+                            entry.environment_instance == self.session.clone().unwrap_or_default()
+                        }
+                    }
+            })
+            .ok_or_else(|| {
+                HostControlError::invalid(
+                    "the selected environment is not in the Controller inventory",
+                )
+            })
+            .map_err(Into::into)
+    }
+}
+
 #[derive(Clone, Debug, Args)]
 pub struct StopCommand {
     #[command(flatten)]
@@ -252,41 +291,9 @@ impl StopCommand {
             RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
             RuntimeControllerRequest,
         };
-        use spacesuit_provider_docker::{
-            DockerControllerAdminRequest, DockerControllerAdminResponse,
-        };
-
-        let project_id = match &self.selection.project {
-            Some(project) => Id::new(project)?,
-            None => {
-                Id::new(ConfigurationDocument::from_path(&self.selection.config)?.project_id())?
-            }
-        };
         let system = radio::radio_system()?;
-        let DockerControllerAdminResponse::Inventory { environments, .. } =
-            system.controller_admin(&DockerControllerAdminRequest::Inventory)?
-        else {
-            return Err(
-                HostControlError::backend_rejected("Controller inventory is unavailable").into(),
-            );
-        };
-        let selected = environments
-            .into_iter()
-            .find(|entry| {
-                entry.environment.project_id == project_id
-                    && match &self.selection.environment {
-                        Some(id) => entry.environment.environment_id.as_str() == id,
-                        None => {
-                            entry.environment_instance
-                                == self.selection.session.clone().unwrap_or_default()
-                        }
-                    }
-            })
-            .ok_or_else(|| {
-                HostControlError::invalid(
-                    "the selected environment is not in the Controller inventory",
-                )
-            })?;
+        let selected = self.selection.runtime_environment(&system)?;
+        let project_id = selected.environment.project_id.clone();
         let environment = selected.environment;
         let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
         let request = RuntimeControllerRequest {
@@ -643,6 +650,10 @@ struct AuthRefreshCommand {
 
 impl AuthRefreshCommand {
     fn run(self) -> Result<(), CommandError> {
+        let configuration = ConfigurationDocument::from_path(&self.selection.config)?;
+        if !configuration.network_control_enabled() {
+            return self.run_runtime(configuration);
+        }
         let (store, state) = selected_environment(&self.selection)?;
         let (environment_set, state) = lock_unchanged_environment(&store, &state)?;
         require_ready(&state)?;
@@ -669,7 +680,7 @@ impl AuthRefreshCommand {
             }
             AuthenticationCapture::Available(snapshot) => snapshot,
         };
-        let report = if configuration.network_control_enabled() {
+        let report = {
             let config_path = self.selection.config.canonicalize().map_err(|_| {
                 HostControlError::invalid("the selected configuration is unavailable")
             })?;
@@ -697,24 +708,106 @@ impl AuthRefreshCommand {
                 drop(environment_set);
                 controller.refresh_authentication(state_digest, source_version)?
             }
-        } else {
-            let mut active = crate::commands::runtime::reopen_ready_environment(store, state)?;
-            active.authentication_refresh_source(&configuration, None)?;
-            if let Some(report) =
-                unchanged_authentication_report(&mut active.provider, &active.resources, &snapshot)?
-            {
-                report
-            } else {
-                let (materialization, clients) =
-                    refresh_active_authentication(&mut active, &configuration, snapshot)?;
-                authentication_refresh_report(&active, materialization, &clients)
-            }
         };
         match self.format {
             OperationFormat::Json => print_json(&report),
             OperationFormat::Human
                 if report.get("unchanged").and_then(serde_json::Value::as_bool) == Some(true) =>
             {
+                println!("authentication unchanged; Codex and connected clients were left running")
+            }
+            OperationFormat::Human => println!(
+                "authentication refreshed and Codex restarted; reconnect any open Codex clients"
+            ),
+        }
+        Ok(())
+    }
+}
+
+impl AuthRefreshCommand {
+    fn run_runtime(self, configuration: ConfigurationDocument) -> Result<(), CommandError> {
+        use spacesuit_core::{
+            projections::AuthenticationDelivery,
+            runtime_control::{
+                RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
+                RuntimeControllerOutcome, RuntimeControllerRequest,
+            },
+        };
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
+        let system = radio::radio_system()?;
+        let selected = self.selection.runtime_environment(&system)?;
+        let environment = selected.environment;
+        if environment.project_id.as_str() != configuration.project_id() || !environment.running {
+            return Err(HostControlError::invalid(
+                "authentication refresh requires the selected running project environment",
+            )
+            .into());
+        }
+        let intent = configured_authentication_intent(&configuration, selected.plan_fingerprint)?
+            .ok_or_else(|| {
+            HostControlError::invalid("the accepted configuration has no authentication projection")
+        })?;
+        let authentication = if intent.delivery() == AuthenticationDelivery::Live {
+            None
+        } else {
+            match capture_authentication(intent, selected.authentication_source_version) {
+                AuthenticationCapture::Available(snapshot) => Some(snapshot),
+                AuthenticationCapture::Unavailable(decision) => {
+                    match self.format {
+                        OperationFormat::Json => print_json(&json!({
+                            "schema": "spacesuit.auth-refresh/v1", "projectId": environment.project_id,
+                            "environmentId": environment.environment_id, "decision": decision,
+                        })),
+                        OperationFormat::Human => println!(
+                            "authentication source unavailable; no target or running Codex process was changed"
+                        ),
+                    }
+                    return Ok(());
+                }
+            }
+        };
+        let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::RefreshAuthentication,
+            runtime_id: environment.runtime_id,
+            project_id: Some(environment.project_id.clone()),
+            environment_id: environment.environment_id.clone(),
+            profile_generation: Some(environment.profile_generation),
+            expected_environment_generation: Some(environment.environment_generation),
+            idempotency_key: Id::new(format!("auth-refresh-{}", &invocation.as_str()[7..39]))?,
+            retain_state: None,
+        };
+        let response =
+            system.controller_admin(&DockerControllerAdminRequest::RefreshAuthentication {
+                request: request.clone(),
+                authentication,
+            })?;
+        let DockerControllerAdminResponse::AuthenticationRefresh { receipt } = response else {
+            return Err(HostControlError::backend_rejected(
+                "Controller authentication refresh failed",
+            )
+            .into());
+        };
+        receipt.validate_for_request(&request)?;
+        if receipt.outcome != RuntimeControllerOutcome::Observed {
+            return Err(HostControlError::backend_rejected(format!(
+                "authentication refresh did not complete ({:?})",
+                receipt.error_code
+            ))
+            .into());
+        }
+        let unchanged = receipt.app_server_process_generation
+            == Some(environment.app_server_process_generation);
+        match self.format {
+            OperationFormat::Json => print_json(&json!({
+                "schema": "spacesuit.auth-refresh/v1", "projectId": environment.project_id,
+                "environmentId": environment.environment_id, "unchanged": unchanged,
+                "codexRestarted": !unchanged, "appServerGeneration": receipt.app_server_process_generation,
+            })),
+            OperationFormat::Human if unchanged => {
                 println!("authentication unchanged; Codex and connected clients were left running")
             }
             OperationFormat::Human => println!(

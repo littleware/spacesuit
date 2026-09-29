@@ -59,6 +59,7 @@ pub(crate) struct PendingMutation {
     pub request_digest: Digest,
     pub request: RuntimeControllerRequest,
     pub removal: Option<crate::operations::DestructivePreview>,
+    pub prepared_input_digest: Option<Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete: Option<PendingDelete>,
 }
@@ -67,8 +68,18 @@ impl PendingMutation {
     pub fn digest_for(
         request: &RuntimeControllerRequest,
         removal: Option<&crate::operations::DestructivePreview>,
+        prepared_input_digest: Option<&Digest>,
     ) -> Result<Digest, HostControlError> {
         let digest = request.digest()?;
+        if let Some(inputs) = prepared_input_digest {
+            if request.operation != super::RuntimeControllerOperation::RefreshAuthentication
+                || removal.is_some()
+            {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            return Digest::of_json(&serde_json::json!({"request": digest, "inputs": inputs}))
+                .map_err(|_| HostControlError::provider_contract_mismatch());
+        }
         let Some(removal) = removal else {
             return Ok(digest);
         };
@@ -478,8 +489,11 @@ impl DurableControllerState {
             }
             if !pending.request.is_mutation()
                 || pending.request.runtime_id != self.runtime_id
-                || PendingMutation::digest_for(&pending.request, pending.removal.as_ref())?
-                    != pending.request_digest
+                || PendingMutation::digest_for(
+                    &pending.request,
+                    pending.removal.as_ref(),
+                    pending.prepared_input_digest.as_ref(),
+                )? != pending.request_digest
             {
                 return Err(HostControlError::invalid(
                     "runtime-controller pending intent is inconsistent",

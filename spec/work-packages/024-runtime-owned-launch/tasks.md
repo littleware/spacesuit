@@ -141,10 +141,17 @@ complete ownership transfer; specification validation remains an entry check.
   and retains the last copied-auth source version in the existing environment
   record. Changed copied credentials stop the old app-server before publication;
   unchanged sources preserve container-refreshed credentials, and unavailable
-  copy sources preserve the current target. These paths remain unqualified. Remove-all and
+  copy sources preserve the current target. Default-allow auth refresh now selects
+  Controller inventory and submits only captured copy input (or a live-mode
+  restart request). The Controller binds private input to its existing journal,
+  stops the prior app-server before changed copy publication, restores services
+  and updates the existing Hub route. Exact-request continuation uses observed
+  process facts, without another progress record. Temporary refresh inputs are
+  discarded after completion or unadmitted startup recovery. The native command
+  retains only the strong-mode implementation. These paths remain unqualified. Remove-all and
   incomplete-creation cleanup still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
-  Codex auto-update, partial-environment recovery/removal, native-path deletion
+  native strong live-auth refresh without copy publication, Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or
   product verification has run.
 

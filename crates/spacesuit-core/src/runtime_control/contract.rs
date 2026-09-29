@@ -665,6 +665,7 @@ pub enum RuntimeControllerOperation {
     StartEnvironment,
     StopEnvironment,
     RestartEnvironment,
+    RefreshAuthentication,
     DeleteEnvironment,
 }
 
@@ -716,7 +717,8 @@ impl RuntimeControllerRequest {
                     && self.retain_state == Some(true)
             }
             RuntimeControllerOperation::StartEnvironment
-            | RuntimeControllerOperation::RestartEnvironment => {
+            | RuntimeControllerOperation::RestartEnvironment
+            | RuntimeControllerOperation::RefreshAuthentication => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
@@ -977,7 +979,8 @@ impl RuntimeControllerReceipt {
                 self.environment_generation == request.expected_environment_generation
             }
             RuntimeControllerOutcome::Observed => {
-                !component_removal
+                (!component_removal
+                    && request.operation != RuntimeControllerOperation::RefreshAuthentication)
                     || self.environment_generation == request.expected_environment_generation
             }
         };
@@ -991,6 +994,9 @@ impl RuntimeControllerReceipt {
             (request.operation, self.outcome),
             (
                 RuntimeControllerOperation::ObserveEnvironment,
+                RuntimeControllerOutcome::Observed
+            ) | (
+                RuntimeControllerOperation::RefreshAuthentication,
                 RuntimeControllerOutcome::Observed
             ) | (
                 RuntimeControllerOperation::StartEnvironment,
@@ -1221,6 +1227,14 @@ pub trait RuntimeBackend {
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
+
+    fn refresh_authentication(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+        prepared_input_digest: Option<&Digest>,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 }
 

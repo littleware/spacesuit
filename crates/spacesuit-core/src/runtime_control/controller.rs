@@ -1469,7 +1469,7 @@ impl RuntimeController {
         request: RuntimeControllerRequest,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
-        self.handle_request(request, None, backend)
+        self.handle_request(request, None, None, backend)
     }
 
     /// Private administration carries a confirmed, exact component selection.
@@ -1480,14 +1480,33 @@ impl RuntimeController {
         selection: crate::operations::DestructivePreview,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
-        PendingMutation::digest_for(&request, Some(&selection))?;
-        self.handle_request(request, Some(selection), backend)
+        PendingMutation::digest_for(&request, Some(&selection), None)?;
+        self.handle_request(request, Some(selection), None, backend)
+    }
+
+    pub fn pending_authentication_input(&self) -> Option<&Id> {
+        self.state
+            .pending
+            .as_ref()
+            .filter(|pending| pending.prepared_input_digest.is_some())
+            .map(|pending| &pending.request.idempotency_key)
+    }
+
+    /// Bind privately captured authentication to the ordinary mutation journal.
+    pub fn refresh_authentication<B: RuntimeBackend>(
+        &mut self,
+        request: RuntimeControllerRequest,
+        input_digest: Digest,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        self.handle_request(request, None, Some(input_digest), backend)
     }
 
     fn handle_request<B: RuntimeBackend>(
         &mut self,
         request: RuntimeControllerRequest,
         removal: Option<crate::operations::DestructivePreview>,
+        prepared_input_digest: Option<Digest>,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         if let Err(error) = request.validate() {
@@ -1506,7 +1525,11 @@ impl RuntimeController {
             return self.observe(&request, backend);
         }
 
-        let request_digest = PendingMutation::digest_for(&request, removal.as_ref())?;
+        let request_digest = PendingMutation::digest_for(
+            &request,
+            removal.as_ref(),
+            prepared_input_digest.as_ref(),
+        )?;
         if let Some(stored) = self.state.receipts.get(&request.idempotency_key) {
             return if stored.request_digest == request_digest {
                 Ok(stored.receipt.clone())
@@ -1576,7 +1599,8 @@ impl RuntimeController {
             Err(error) => return validated_failure(&request, error),
         };
         self.store.ensure_append_capacity(3)?;
-        let operation_id = operation_id(&request_digest)?;
+        // Public operation IDs must not expose a digest of credential bytes.
+        let operation_id = operation_id(&request.digest()?)?;
         let native_delete = request.operation == RuntimeControllerOperation::DeleteEnvironment
             && match backend.requires_native_delete(
                 &profile,
@@ -1638,6 +1662,7 @@ impl RuntimeController {
             request_digest: request_digest.clone(),
             request: request.clone(),
             removal,
+            prepared_input_digest: prepared_input_digest.clone(),
             delete,
         };
         let mut intended = self.state.clone();
@@ -1688,6 +1713,14 @@ impl RuntimeController {
                     .expect("admission requires a recorded restart target"),
                 &request,
             ),
+            RuntimeControllerOperation::RefreshAuthentication => backend.refresh_authentication(
+                &profile,
+                recorded
+                    .as_ref()
+                    .expect("admission requires an authentication target"),
+                &request,
+                prepared_input_digest.as_ref(),
+            ),
             RuntimeControllerOperation::ObserveEnvironment
             | RuntimeControllerOperation::DeleteEnvironment => {
                 unreachable!("observations return before mutation admission")
@@ -1695,25 +1728,7 @@ impl RuntimeController {
         };
         match result {
             Ok(observation) => {
-                let evaluated =
-                    evaluate_mutation(&request, &profile, recorded.as_ref(), observation);
-                match evaluated {
-                    Ok((receipt, environment)) => self.finalize(
-                        receipt,
-                        Some(environment),
-                        ProviderDisposition::Succeeded,
-                        TerminalDisposition::Succeeded,
-                    ),
-                    Err(error) => {
-                        let receipt = RuntimeControllerReceipt::failed(&request, error);
-                        self.finalize(
-                            receipt,
-                            None,
-                            ProviderDisposition::ContractMismatch,
-                            TerminalDisposition::Failed,
-                        )
-                    }
-                }
+                self.finalize_observation(&request, &profile, recorded.as_ref(), observation)
             }
             Err(failure) if failure.may_have_mutated => {
                 if let Some(receipt) = self.reconcile_pending(backend)? {
@@ -1895,6 +1910,7 @@ impl RuntimeController {
             RuntimeControllerOperation::StartEnvironment
             | RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::RestartEnvironment
+            | RuntimeControllerOperation::RefreshAuthentication
             | RuntimeControllerOperation::DeleteEnvironment => {
                 let environment = recorded.as_ref().ok_or_else(|| {
                     RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false)
@@ -1914,6 +1930,14 @@ impl RuntimeController {
                 {
                     return Err(RuntimeControllerError::new(
                         RuntimeControllerErrorCode::Conflict,
+                        false,
+                    ));
+                }
+                if request.operation == RuntimeControllerOperation::RefreshAuthentication
+                    && (!environment.running || !environment.restart_supported)
+                {
+                    return Err(RuntimeControllerError::new(
+                        RuntimeControllerErrorCode::Forbidden,
                         false,
                     ));
                 }
@@ -2086,6 +2110,39 @@ impl RuntimeController {
                 )
                 .map(Some);
         }
+        if pending.request.operation == RuntimeControllerOperation::RefreshAuthentication {
+            let result = backend.refresh_authentication(
+                &profile,
+                recorded.as_ref().expect("registered authentication target"),
+                &pending.request,
+                pending.prepared_input_digest.as_ref(),
+            );
+            return match result {
+                Ok(observation) => self
+                    .finalize_observation(
+                        &pending.request,
+                        &profile,
+                        recorded.as_ref(),
+                        observation,
+                    )
+                    .map(Some),
+                Err(failure) if failure.may_have_mutated => Ok(None),
+                Err(failure) => self
+                    .finalize(
+                        RuntimeControllerReceipt::failed(
+                            &pending.request,
+                            RuntimeControllerError::new(
+                                RuntimeControllerErrorCode::Runtime,
+                                failure.retryable,
+                            ),
+                        ),
+                        None,
+                        ProviderDisposition::Failed,
+                        TerminalDisposition::Failed,
+                    )
+                    .map(Some),
+            };
+        }
         let observation =
             match backend.observe(&profile, &pending.request.environment_id, recorded.as_ref()) {
                 Ok(observation) => observation,
@@ -2157,6 +2214,29 @@ impl RuntimeController {
                 )
                 .map(Some)
             }
+        }
+    }
+
+    fn finalize_observation(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: Option<&RuntimeEnvironmentRecord>,
+        observation: RuntimeEnvironmentObservation,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        match evaluate_mutation(request, profile, recorded, observation) {
+            Ok((receipt, environment)) => self.finalize(
+                receipt,
+                Some(environment),
+                ProviderDisposition::Succeeded,
+                TerminalDisposition::Succeeded,
+            ),
+            Err(error) => self.finalize(
+                RuntimeControllerReceipt::failed(request, error),
+                None,
+                ProviderDisposition::ContractMismatch,
+                TerminalDisposition::Failed,
+            ),
         }
     }
 
@@ -2314,6 +2394,7 @@ fn evaluate_mutation(
     }
     match request.operation {
         RuntimeControllerOperation::StartEnvironment
+        | RuntimeControllerOperation::RefreshAuthentication
             if recorded.is_none_or(|recorded| {
                 environment_generation != recorded.environment_generation
                     || app_server_process_generation < recorded.app_server_process_generation
@@ -2353,6 +2434,11 @@ fn evaluate_mutation(
         _ => {}
     }
     let outcome = match request.operation {
+        RuntimeControllerOperation::RefreshAuthentication
+            if running && retained_workspace && retained_codex_home =>
+        {
+            RuntimeControllerOutcome::Observed
+        }
         RuntimeControllerOperation::StartEnvironment
             if running && retained_workspace && retained_codex_home =>
         {
@@ -3583,6 +3669,7 @@ mod tests {
             request_digest: request.digest().unwrap(),
             request,
             removal: None,
+            prepared_input_digest: None,
             delete: None,
         });
         assert!(
