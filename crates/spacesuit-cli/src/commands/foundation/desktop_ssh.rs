@@ -34,6 +34,14 @@ const MAX_SSH_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_PUBLIC_KEY_BYTES: u64 = 1024;
 const MAX_PRIVATE_KEY_BYTES: u64 = 16 * 1024;
 const CONNECTION_PREFIX: &str = "# Spacesuit SSH connection: ";
+const CLIENT_STATE_PREFIX: &str = "# Spacesuit client registration: ";
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ClientRegistration {
+    pub declaration: Option<DesktopDeclaration>,
+    pub pairing_offered: bool,
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -63,6 +71,38 @@ impl DesktopSshIdentity {
     pub(crate) fn public_key(&self) -> &[u8] {
         &self.public_key
     }
+
+    pub(super) fn client_registration(&self) -> Result<ClientRegistration, CommandError> {
+        let path = self.directory.join(format!("{}.conf", self.key_id));
+        let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
+            return Ok(ClientRegistration::default());
+        };
+        read_client_registration(&bytes)
+    }
+
+    pub(super) fn record_client_registration(
+        &self,
+        state: &ClientRegistration,
+    ) -> Result<(), CommandError> {
+        let path = self.directory.join(format!("{}.conf", self.key_id));
+        let bytes = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)?
+            .ok_or_else(|| ssh_io("SSH registration is missing"))?;
+        let text =
+            std::str::from_utf8(&bytes).map_err(|_| ssh_io("SSH registration is invalid"))?;
+        let mut updated = format!(
+            "{CLIENT_STATE_PREFIX}{}\n",
+            serde_json::to_string(state).map_err(|_| ssh_io("client registration encoding"))?
+        );
+        for line in text
+            .lines()
+            .filter(|line| !line.starts_with(CLIENT_STATE_PREFIX))
+        {
+            updated.push_str(line);
+            updated.push('\n');
+        }
+        replace_file(&path, updated.as_bytes(), Some(0o600))?;
+        Ok(())
+    }
 }
 
 pub(crate) fn prepare_identity(
@@ -89,6 +129,23 @@ pub(crate) fn prepare_identity(
         directory,
         public_key: format!("{public_key}\n").into_bytes(),
     })
+}
+
+fn read_client_registration(bytes: &[u8]) -> Result<ClientRegistration, CommandError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| ssh_io("SSH registration is invalid"))?;
+    let mut records = text
+        .lines()
+        .filter_map(|line| line.strip_prefix(CLIENT_STATE_PREFIX));
+    let state = records
+        .next()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| ssh_io("client registration is invalid"))?
+        .unwrap_or_default();
+    if records.next().is_some() {
+        return Err(ssh_io("client registration is duplicated"));
+    }
+    Ok(state)
 }
 
 fn validate_project(project: &str) -> Result<(), CommandError> {
@@ -371,8 +428,16 @@ pub(super) fn register(
         }
         None => (String::new(), String::new()),
     };
+    let client_registration = match previous.as_deref() {
+        Some(bytes) => format!(
+            "{CLIENT_STATE_PREFIX}{}\n",
+            serde_json::to_string(&read_client_registration(bytes)?)
+                .map_err(|_| ssh_io("client registration encoding"))?
+        ),
+        None => String::new(),
+    };
     let configuration = format!(
-        "{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
+        "{client_registration}{connection}Host {alias}\n{preparation}  Include ~/.ssh/spacesuit/{}.endpoint\nMatch originalhost {alias}\n  HostName spacesuit-unavailable.invalid\n{failed_preparation}",
         identity.key_id,
     );
     // Preparation may be called while OpenSSH is reading this static wrapper.

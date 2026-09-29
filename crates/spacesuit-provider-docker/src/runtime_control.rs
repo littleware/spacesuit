@@ -1612,6 +1612,42 @@ impl RuntimeBackend for DockerRuntimeBackend {
     }
 }
 
+fn register_launch_in_hub(
+    receipt: &FreshReceipt,
+    set_default: bool,
+) -> Result<(), HostControlError> {
+    let mut requests = vec![(
+        "register-environment",
+        serde_json::json!({"receipt": receipt}),
+    )];
+    if set_default {
+        requests.push((
+            "set-default-environment",
+            serde_json::json!({
+                "projectId": receipt.project_id, "environmentId": receipt.environment_id,
+            }),
+        ));
+    }
+    for (action, body) in requests {
+        let body = zeroize::Zeroizing::new(
+            serde_json::to_vec(&body)
+                .map_err(|_| HostControlError::provider_contract_mismatch())?,
+        );
+        let result = crate::radio_system::hub_admin_for_context("default", [action], body)?;
+        let result: serde_json::Value = serde_json::from_slice(&result)
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if result["ok"] != true
+            || result["result"]["kind"] != "accepted"
+            || result["result"]["action"] != action
+        {
+            return Err(HostControlError::backend_rejected(
+                "Hub environment attachment did not complete",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Closed Docker lifecycle service used by the controller executable.
 pub struct DockerRuntimeControllerService {
     controller: RuntimeController,
@@ -1717,79 +1753,97 @@ impl DockerRuntimeControllerService {
         key: &Id,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
         let receipt = self.controller.fresh_receipt(key)?.clone();
-        let connection = if receipt.outcome
-            == spacesuit_core::runtime_control::FreshOutcome::Created
-        {
-            let environment = receipt
-                .environment_id
-                .as_ref()
-                .and_then(|id| self.backend.state.environments.get(id))
-                .ok_or_else(|| {
-                    HostControlError::invalid("launched environment is no longer registered")
-                })?
-                .clone();
-            let resources = self
-                .backend
-                .provider
-                .observe_cleanup_resources(&environment.resources)
-                .map_err(crate::lifecycle::effect_failure)?;
-            let response = self
-                .backend
-                .provider
-                .invoke(ProviderRequest {
-                    operation_id: Id::new("query-launch-codex")?,
-                    idempotency_key: key.clone(),
-                    intent_digest: environment.realization_digest,
-                    payload: DockerFoundationRequest::InspectCodex(resources.clone()),
-                })
-                .map_err(crate::lifecycle::effect_failure)?;
-            let DockerFoundationResponse::CodexRuntime(runtime) =
-                crate::lifecycle::accept_foundation_response(response)?.payload
-            else {
-                return Err(HostControlError::provider_contract_mismatch());
+        let connection =
+            if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Created {
+                let environment = receipt
+                    .environment_id
+                    .as_ref()
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?;
+                Some(Box::new(
+                    self.environment_connection(&receipt.project_id, environment)?,
+                ))
+            } else {
+                None
             };
-            let readiness = environment.readiness;
-            let process = self
-                .backend
-                .provider
-                .discover_app_server(
-                    &resources,
-                    &readiness.app_server_instance_id,
-                    &runtime.runtime_digest,
-                )
-                .map_err(crate::lifecycle::effect_failure)?
-                .ok_or_else(|| HostControlError::invalid("launched app-server is unavailable"))?;
-            let radio_endpoint = readiness
-                .radio_authorized_public_key
-                .as_ref()
-                .map(|_| {
-                    let publication =
-                        spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh()
-                            .map_err(|_| HostControlError::provider_contract_mismatch())?;
-                    Ok::<_, HostControlError>(crate::DockerRadioSshEndpoint {
-                        host: resources.container_name.clone(),
-                        port: publication.environment_port,
-                        runtime_user: resources.runtime_user.clone(),
-                    })
-                })
-                .transpose()?;
-            Some(Box::new(DockerLaunchedEnvironment {
-                environment_generation: environment.environment_generation,
-                resources,
-                runtime,
-                process,
-                ssh: DockerDesktopSshReady {
-                    endpoint: readiness.ssh_endpoint,
-                    radio_endpoint,
-                    host_public_key: readiness.ssh_host_public_key,
-                },
-            }))
-        } else {
-            None
-        };
         Ok(DockerControllerAdminResponse::Launch {
             receipt,
             connection,
+        })
+    }
+
+    pub fn environment_connection(
+        &mut self,
+        project_id: &Id,
+        environment_id: &Id,
+    ) -> Result<DockerLaunchedEnvironment, HostControlError> {
+        let environment = self
+            .backend
+            .state
+            .environments
+            .get(environment_id)
+            .filter(|environment| &environment.resources.owner_id == project_id)
+            .ok_or_else(|| HostControlError::invalid("selected environment is not registered"))?
+            .clone();
+        let resources = self
+            .backend
+            .provider
+            .observe_cleanup_resources(&environment.resources)
+            .map_err(crate::lifecycle::effect_failure)?;
+        if !resources.running {
+            return Err(HostControlError::invalid(
+                "selected environment is stopped; run spacesuit launch",
+            ));
+        }
+        let response = self
+            .backend
+            .provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("query-launch-codex")?,
+                idempotency_key: environment_id.clone(),
+                intent_digest: environment.realization_digest,
+                payload: DockerFoundationRequest::InspectCodex(resources.clone()),
+            })
+            .map_err(crate::lifecycle::effect_failure)?;
+        let DockerFoundationResponse::CodexRuntime(runtime) =
+            crate::lifecycle::accept_foundation_response(response)?.payload
+        else {
+            return Err(HostControlError::provider_contract_mismatch());
+        };
+        let readiness = environment.readiness;
+        let process = self
+            .backend
+            .provider
+            .discover_app_server(
+                &resources,
+                &readiness.app_server_instance_id,
+                &runtime.runtime_digest,
+            )
+            .map_err(crate::lifecycle::effect_failure)?
+            .ok_or_else(|| HostControlError::invalid("launched app-server is unavailable"))?;
+        let radio_endpoint = readiness
+            .radio_authorized_public_key
+            .as_ref()
+            .map(|_| {
+                let publication =
+                    spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh()
+                        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+                Ok::<_, HostControlError>(crate::DockerRadioSshEndpoint {
+                    host: resources.container_name.clone(),
+                    port: publication.environment_port,
+                    runtime_user: resources.runtime_user.clone(),
+                })
+            })
+            .transpose()?;
+        Ok(DockerLaunchedEnvironment {
+            environment_generation: environment.environment_generation,
+            resources,
+            runtime,
+            process,
+            ssh: DockerDesktopSshReady {
+                endpoint: readiness.ssh_endpoint,
+                radio_endpoint,
+                host_public_key: readiness.ssh_host_public_key,
+            },
         })
     }
 
@@ -2514,7 +2568,7 @@ impl DockerRuntimeControllerService {
             realization_digest: realization.digest()?,
             project_quota: project.project_quota,
         };
-        let (ssh_host, ssh_port, ssh_user) = if launch.desktop_public_key.is_some() {
+        let (ssh_host, ssh_port, ssh_user) = if key.is_none() {
             (
                 launched.ssh.endpoint.host_address.clone(),
                 launched.ssh.endpoint.host_port,
@@ -2559,6 +2613,15 @@ impl DockerRuntimeControllerService {
         )?;
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;
         sync_directory(&inputs)?;
+        if project.configuration.radio_enabled() {
+            let receipt = self.controller.runtime_launch_receipt(
+                &request.idempotency_key,
+                &profile,
+                &environment,
+                connection.clone(),
+            )?;
+            register_launch_in_hub(&receipt, instance.is_default())?;
+        }
         self.controller.finish_runtime_launch(
             &request.idempotency_key,
             profile,
@@ -2935,6 +2998,10 @@ pub enum DockerControllerAdminRequest {
     QueryLaunch {
         idempotency_key: Id,
     },
+    EnvironmentConnection {
+        project_id: Id,
+        environment_id: Id,
+    },
     RegisterProject {
         project: Box<DockerPreparedProject>,
     },
@@ -3072,6 +3139,9 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    EnvironmentConnection {
+        connection: Box<DockerLaunchedEnvironment>,
+    },
     Launch {
         receipt: FreshReceipt,
         connection: Option<Box<DockerLaunchedEnvironment>>,

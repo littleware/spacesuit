@@ -1223,14 +1223,14 @@ impl RuntimeController {
         )
     }
 
-    pub fn finish_runtime_launch(
-        &mut self,
+    pub fn runtime_launch_receipt(
+        &self,
         key: &Id,
-        profile: RegisteredEnvironmentProfile,
-        environment: RuntimeEnvironmentRecord,
+        profile: &RegisteredEnvironmentProfile,
+        environment: &RuntimeEnvironmentRecord,
         connection: RuntimeConnectionFacts,
     ) -> Result<FreshReceipt, HostControlError> {
-        if let Some(receipt) = self.validate_launch_result(key, &profile, &environment)? {
+        if let Some(receipt) = self.validate_launch_result(key, profile, environment)? {
             return Ok(receipt);
         }
         connection.validate()?;
@@ -1242,6 +1242,20 @@ impl RuntimeController {
         receipt.app_server_process_generation = Some(environment.app_server_process_generation);
         receipt.ownership_fingerprint = Some(environment.ownership_fingerprint()?);
         receipt.connection = Some(connection);
+        Ok(receipt)
+    }
+
+    pub fn finish_runtime_launch(
+        &mut self,
+        key: &Id,
+        profile: RegisteredEnvironmentProfile,
+        environment: RuntimeEnvironmentRecord,
+        connection: RuntimeConnectionFacts,
+    ) -> Result<FreshReceipt, HostControlError> {
+        if let Some(receipt) = self.validate_launch_result(key, &profile, &environment)? {
+            return Ok(receipt);
+        }
+        let receipt = self.runtime_launch_receipt(key, &profile, &environment, connection)?;
         let mut next = self.state.clone();
         next.profiles.insert(profile.profile_id.clone(), profile);
         next.environments

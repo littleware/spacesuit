@@ -518,6 +518,21 @@ struct EnvironmentBody {
 
 #[cfg(unix)]
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum EnvironmentRegistrationBody {
+    Native(EnvironmentBody),
+    Runtime(RuntimeEnvironmentBody),
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuntimeEnvironmentBody {
+    receipt: spacesuit_core::runtime_control::FreshReceipt,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DefaultEnvironmentBody {
     project_id: RadioId,
@@ -10311,22 +10326,26 @@ impl HubRuntime {
         let process_generation = receipt
             .app_server_process_generation
             .ok_or_else(malformed)?;
-        if let Some(route) = next.environment(&environment_id) {
-            // Native strong creation registers through the same Hub API before
-            // completion. Repeated receipt delivery must not revise that route.
-            if route.project_id != project_id
-                || route.environment_generation != environment_generation
-                || route.app_server_process_generation != process_generation
-            {
+        let facts = receipt.connection.as_ref().ok_or_else(malformed)?;
+        let previous = next.environment(&environment_id).cloned();
+        if let Some(route) = &previous {
+            if route.project_id != project_id {
                 return Err(radio_error(
                     RadioErrorCode::Conflict,
                     false,
-                    "created environment differs from its registered route",
+                    "created environment belongs to another project",
                 ));
             }
-            return Ok(());
+            if route.environment_generation == environment_generation
+                && route.app_server_process_generation == process_generation
+                && route.plan_fingerprint == facts.plan_fingerprint
+                && route.session.host.as_str() == facts.ssh_host
+                && route.session.port == facts.ssh_port
+                && route.session.user.as_str() == facts.ssh_user.as_str()
+            {
+                return Ok(());
+            }
         }
-        let facts = receipt.connection.as_ref().ok_or_else(malformed)?;
         let credential_ref = RadioId::new(format!(
             "environment-{environment_id}-generation-{environment_generation}"
         ))?;
@@ -10350,12 +10369,14 @@ impl HubRuntime {
             &facts.ssh_host_public_key,
         )?;
         self.ssh_credentials.ensure_complete(&credential_ref)?;
+        let expected = previous.as_ref().map(|route| route.route_generation);
+        let route_generation = expected.unwrap_or(0).checked_add(1).ok_or_else(malformed)?;
         next.bind_environment(
-            None,
+            expected,
             HubEnvironmentRoute {
                 project_id,
                 environment_id: environment_id.clone(),
-                route_generation: 1,
+                route_generation,
                 environment_generation,
                 app_server_instance_id: RadioId::new(format!("app-server-{environment_id}"))?,
                 app_server_process_generation: process_generation,
@@ -10650,10 +10671,20 @@ impl HubRuntime {
                 next.detach_project(&request.project_id)?;
             }
             AdminAction::RegisterEnvironment => {
-                let request: EnvironmentBody = decode_body(body)?;
-                self.ssh_credentials
-                    .ensure_complete(&request.route.session.credential_ref)?;
-                next.bind_environment(request.expected_route_generation, request.route)?;
+                match decode_body::<EnvironmentRegistrationBody>(body)? {
+                    EnvironmentRegistrationBody::Native(request) => {
+                        self.ssh_credentials
+                            .ensure_complete(&request.route.session.credential_ref)?;
+                        next.bind_environment(request.expected_route_generation, request.route)?;
+                    }
+                    EnvironmentRegistrationBody::Runtime(request) => {
+                        let receipt = RuntimeControllerRemoteReceipt::Fresh(request.receipt);
+                        receipt.validate().map_err(|_| {
+                            HubRuntimeError::new("HUB_PROTOCOL", "invalid launch receipt")
+                        })?;
+                        self.bind_created_environment(&mut next, &receipt)?;
+                    }
+                }
             }
             AdminAction::MarkEnvironmentUnavailable => {
                 let request: EnvironmentAvailabilityBody = decode_body(body)?;

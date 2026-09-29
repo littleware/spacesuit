@@ -229,6 +229,17 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::EnvironmentConnection {
+            project_id,
+            environment_id,
+        } => match service.environment_connection(&project_id, &environment_id) {
+            Ok(connection) => DockerControllerAdminResponse::EnvironmentConnection {
+                connection: Box::new(connection),
+            },
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::LaunchPrepared { launch } => {
             match service.launch_prepared(*launch) {
                 Ok(receipt) => DockerControllerAdminResponse::Launch {

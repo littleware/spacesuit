@@ -9,14 +9,14 @@ use serde::Deserialize;
 use serde_json::json;
 use spacesuit_core::{
     codex::{RemotePairing, RemoteStatus},
-    configuration::{Digest, ProjectConfigurationOverrides},
+    configuration::ProjectConfigurationOverrides,
     environment::derive_environment_id,
     host_control::{HostControlError, Id},
     operations::OperationsStore,
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, AppServerRequest, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerNetworkAccess, DockerResourceSet, app_server_requests,
+    AppServerProcess, DockerFoundationProvider, DockerNetworkAccess, DockerResourceSet,
+    app_server_requests,
 };
 
 use super::{
@@ -64,41 +64,12 @@ impl RemoteCommand {
             project_id.as_str(),
             &target.session.selected(),
         )?)?;
-        let store = OperationsStore::for_current_user()?;
-        let state = store
-            .read_environment(&project_id, &environment_id)?
-            .ok_or_else(|| {
-                HostControlError::invalid("launch the selected session before using Remote")
-            })?;
-        let record = runtime::load_docker_operation_record(&store, &state)?;
-        let generation = record.app_server_process_generation().ok_or_else(|| {
-            HostControlError::invalid("the selected session has no running app-server")
-        })?;
-        let identity = record.codex_runtime().ok_or_else(|| {
-            HostControlError::invalid("the selected session has no Codex runtime")
-        })?;
-        let mut provider = if record.resources().network_access == DockerNetworkAccess::Isolated {
+        let connection = runtime::runtime_environment_connection(&project_id, &environment_id)?;
+        let mut provider = if connection.resources.network_access == DockerNetworkAccess::Isolated {
             super::foundation::existing_network_controller(&prepared, &target.session.selected())?
                 .provider()?
         } else {
-            DockerFoundationProvider::new(record.target().clone())
-        };
-        let mut journal = store.open_or_create_journal(&project_id, &environment_id)?;
-        let inspection = AppServerRequest::new(
-            record.resources().clone(),
-            Id::new(format!("app-server-{environment_id}"))?,
-            generation,
-            identity.runtime_digest.clone(),
-        )?;
-        let response = runtime::invoke_foundation(
-            &mut provider,
-            &mut journal,
-            "inspect-remote-app-server",
-            Digest::of_text("inspect-remote-app-server"),
-            DockerFoundationRequest::InspectAppServer(inspection),
-        )?;
-        let DockerFoundationResponse::AppServer(process) = response.payload else {
-            return Err(HostControlError::provider_contract_mismatch().into());
+            DockerFoundationProvider::new(runtime::selected_docker_target()?)
         };
         let requests = match self.action {
             RemoteAction::Pair(_) => vec![
@@ -108,8 +79,12 @@ impl RemoteCommand {
             RemoteAction::Status(_) => vec![("remoteControl/status/read", json!({}))],
             RemoteAction::Disable(_) => vec![("remoteControl/disable", json!({}))],
         };
-        let mut results =
-            app_server_requests(&mut provider, record.resources(), &process, &requests)?;
+        let mut results = app_server_requests(
+            &mut provider,
+            &connection.resources,
+            &connection.process,
+            &requests,
+        )?;
         let result = results
             .pop()
             .ok_or_else(HostControlError::provider_contract_mismatch)?;

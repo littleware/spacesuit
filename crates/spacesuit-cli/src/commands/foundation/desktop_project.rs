@@ -35,6 +35,18 @@ pub(super) fn register(
     label: &str,
     active: &mut ActiveDockerEnvironment,
 ) -> Result<(), CommandError> {
+    let previous = active.desktop_declaration().cloned();
+    register_connection(alias, label, previous.as_ref(), |declaration| {
+        active.record_desktop_declaration(declaration)
+    })
+}
+
+pub(super) fn register_connection(
+    alias: &str,
+    label: &str,
+    previous: Option<&DesktopDeclaration>,
+    mut record: impl FnMut(DesktopDeclaration) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
     let home = codex_home()?;
     ensure_directory(&home, true)?;
     let directory = home.join("codex-app");
@@ -42,14 +54,13 @@ pub(super) fn register(
         &directory,
         alias,
         label,
-        active
-            .desktop_declaration()
+        previous
             .filter(|declaration| declaration.directory == directory)
             .map(|declaration| declaration.ownership),
     )?;
     // A crash before this write leaves unknown ownership, which cleanup
     // conservatively preserves. Never adopt an existing manual declaration.
-    active.record_desktop_declaration(DesktopDeclaration {
+    record(DesktopDeclaration {
         directory,
         ownership,
     })?;

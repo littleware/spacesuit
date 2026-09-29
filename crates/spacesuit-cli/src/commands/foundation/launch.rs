@@ -275,10 +275,6 @@ impl LaunchCommand {
         let overrides = request.overrides.resolve(&project_root);
         let prepared = prepare_project(&project_root, &overrides)?;
         runtime::validate_activation_configuration(&prepared.configuration, request.rebuild)?;
-        runtime::validate_project_radio_relaunch_transition(
-            &prepared.configuration,
-            &request.environment_instance,
-        )?;
         let host_workspace = prepared.canonical_root.clone();
         let statusline = prepared.configuration.codex_statusline();
         let native_client = request
@@ -292,6 +288,10 @@ impl LaunchCommand {
             })
             .transpose()?;
         if prepared.configuration.network_control_enabled() {
+            runtime::validate_project_radio_relaunch_transition(
+                &prepared.configuration,
+                &request.environment_instance,
+            )?;
             desktop_ssh::reconcile();
             let controller = controller::ensure(
                 &prepared,
@@ -334,41 +334,126 @@ impl LaunchCommand {
             );
         }
         let mut launched =
-            activate_prepared_project(prepared, &request.environment_instance, request.rebuild)?;
+            activate_runtime_project(prepared, &request.environment_instance, request.rebuild)?;
         if request.can_offer_pairing() {
             let attempt = (|| {
-                if (request.pair || !launched.active.remote_pairing_offered())
+                if (request.pair || !launched.clients.pairing_offered)
                     && remote::pair_on_launch(
-                        &mut launched.active.provider,
-                        &launched.active.resources,
-                        &launched.process,
+                        &mut launched.provider,
+                        &launched.environment.resources,
+                        &launched.environment.process,
                         request.pair,
                         request.connect,
                     )?
                 {
-                    launched.active.mark_remote_pairing_offered()?;
+                    launched.clients.pairing_offered = true;
+                    launched
+                        .identity
+                        .record_client_registration(&launched.clients)?;
                 }
                 Ok(())
             })();
             finish_pairing_attempt(attempt, request.pair)?;
         }
         if let Some(native_client) = &native_client {
-            return native_client.run_with_launched_project(&mut launched, host_workspace);
+            return native_client.run_with_environment(
+                launched.provider,
+                launched.environment.resources,
+                launched.environment.process,
+                host_workspace,
+            );
         }
-        let codex_update = launched.active.codex_update_result().cloned();
         render_launch_result(
-            &launched.active.resources,
-            &launched.runtime,
-            &launched.process,
+            &launched.environment.resources,
+            &launched.environment.runtime,
+            &launched.environment.process,
             &launched.desktop_ssh,
-            launched.radio.clone(),
-            launched.remote_lifecycle.clone(),
-            codex_update,
-            launched.active.environment_instance_id().clone(),
-            launched.active.environment_generation(),
+            launched.radio,
+            RemoteLifecycleLaunchStatus::ready(),
+            None,
+            request.environment_instance,
+            launched.environment.environment_generation,
             request.output_format,
         )
     }
+}
+
+/// Host-only client connections. Resource ownership remains in the Controller.
+pub(crate) struct RuntimeLaunchedProject {
+    pub environment: spacesuit_provider_docker::DockerLaunchedEnvironment,
+    pub provider: spacesuit_provider_docker::DockerFoundationProvider,
+    desktop_ssh: desktop_ssh::DesktopSshRegistration,
+    identity: desktop_ssh::DesktopSshIdentity,
+    clients: desktop_ssh::ClientRegistration,
+    radio: RadioLaunchStatus,
+}
+
+pub(crate) fn activate_runtime_project(
+    prepared: PreparedProject,
+    instance: &spacesuit_core::environment::EnvironmentInstanceId,
+    rebuild: bool,
+) -> Result<RuntimeLaunchedProject, CommandError> {
+    let project = prepared.configuration.project_id().to_owned();
+    let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
+        &project, instance,
+    )?)?;
+    let radio_enabled = prepared.configuration.radio_enabled();
+    let identity = desktop_ssh::prepare_identity(&project, instance, &environment_id)?;
+    let public_key = std::str::from_utf8(identity.public_key())
+        .map_err(|_| HostControlError::provider_contract_mismatch())?
+        .trim()
+        .to_owned();
+    let environment = runtime::launch_through_runtime(
+        &prepared.canonical_root,
+        prepared.configuration,
+        instance.clone(),
+        rebuild,
+        public_key,
+    )?;
+    let mut provider = spacesuit_provider_docker::DockerFoundationProvider::new(
+        runtime::selected_docker_target()?,
+    );
+    let selector = super::ssh_prepare::ConnectionSelector::new(
+        &prepared.canonical_root,
+        environment.resources.owner_id.clone(),
+        environment_id,
+        instance.clone(),
+    )?;
+    let mut clients = identity.client_registration()?;
+    let desktop_ssh = desktop_ssh::register(&identity, environment.ssh.clone(), Some(&selector))?;
+    let label = if instance.is_default() {
+        project
+    } else {
+        format!("{project} ({instance})")
+    };
+    remote::register_project(
+        &mut provider,
+        &environment.resources,
+        &environment.process,
+        &label,
+    )?;
+    let previous = clients.declaration.clone();
+    super::desktop_project::register_connection(
+        desktop_ssh.host_alias(),
+        &label,
+        previous.as_ref(),
+        |declaration| {
+            clients.declaration = Some(declaration);
+            identity.record_client_registration(&clients)
+        },
+    )?;
+    Ok(RuntimeLaunchedProject {
+        environment,
+        provider,
+        desktop_ssh,
+        identity,
+        clients,
+        radio: if radio_enabled {
+            RadioLaunchStatus::ready()
+        } else {
+            RadioLaunchStatus::disabled()
+        },
+    })
 }
 
 impl LaunchRequest {
@@ -415,7 +500,7 @@ fn render_launch_result(
     )?;
     let resource_record = ContractRecordReference::new(
         "IFC-BACKEND-DOCKER-PROVIDER-001",
-        "1.0.0",
+        "4.0.0",
         "docker-resource-set",
         resources.container_ownership.resource_id.as_str(),
         resource_digest,

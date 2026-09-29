@@ -2718,6 +2718,33 @@ pub(crate) fn register_prepared_project(
     publish_registered_project(&system, project)
 }
 
+/// Read current connection facts; this neither starts compute nor requires a
+/// native environment record or a live project registration source.
+pub(crate) fn runtime_environment_connection(
+    project_id: &Id,
+    environment_id: &Id,
+) -> Result<spacesuit_provider_docker::DockerLaunchedEnvironment, CommandError> {
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    let system = super::radio::radio_system()?;
+    let response =
+        system.controller_admin(&DockerControllerAdminRequest::EnvironmentConnection {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+        })?;
+    match response {
+        DockerControllerAdminResponse::EnvironmentConnection { connection }
+            if connection.resources.owner_id == *project_id
+                && connection.resources.environment_id == *environment_id =>
+        {
+            Ok(*connection)
+        }
+        _ => Err(HostControlError::invalid(
+            "selected environment is unavailable; run spacesuit launch",
+        )
+        .into()),
+    }
+}
+
 /// Prepare local inputs, submit one launch, and return connection facts. The
 /// Controller owns the operation and resources even if this client disconnects.
 pub(crate) fn launch_through_runtime(

@@ -20,7 +20,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::commands::CommandError;
 
-use super::{LaunchedProject, controller::ControllerHandle};
+use super::controller::ControllerHandle;
 
 struct InstalledNativeCodex {
     path: PathBuf,
@@ -84,24 +84,6 @@ impl PreparedNativeClient {
         } else {
             Err(HostControlError::process_exit().into())
         }
-    }
-
-    pub(crate) fn run_with_launched_project(
-        &self,
-        launched: &mut LaunchedProject,
-        host_workspace: PathBuf,
-    ) -> Result<(), CommandError> {
-        self.run_with_environment(
-            launched.active.take_session_provider(),
-            launched.active.resources.clone(),
-            launched.process.clone(),
-            host_workspace,
-        )?;
-        let _environment_set = launched.active.lock_native_client_compatibility()?;
-        launched
-            .active
-            .record_native_client_compatibility(&self.installed.release, &launched.runtime)?;
-        Ok(())
     }
 
     /// Attach through existing provider transport using returned connection facts.

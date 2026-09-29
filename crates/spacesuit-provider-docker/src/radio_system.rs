@@ -676,7 +676,8 @@ fn decode_controller_admin_response(
     let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
         .map_err(|_| HostControlError::backend_failure(false))?;
     let response_succeeded = match &response {
-        DockerControllerAdminResponse::Launch { .. }
+        DockerControllerAdminResponse::EnvironmentConnection { .. }
+        | DockerControllerAdminResponse::Launch { .. }
         | DockerControllerAdminResponse::ProjectRegistered { .. }
         | DockerControllerAdminResponse::Projects { .. }
         | DockerControllerAdminResponse::ProjectUnregistered { .. }
