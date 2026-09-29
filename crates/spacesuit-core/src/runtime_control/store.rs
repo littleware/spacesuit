@@ -442,9 +442,19 @@ impl DurableControllerState {
                 }
             } else if pending.request.operation
                 == super::RuntimeControllerOperation::DeleteEnvironment
+                && self
+                    .environments
+                    .get(&pending.request.environment_id)
+                    .is_none_or(|environment| {
+                        Some(&environment.project_id) != pending.request.project_id.as_ref()
+                            || Some(environment.profile_generation)
+                                != pending.request.profile_generation
+                            || Some(environment.environment_generation)
+                                != pending.request.expected_environment_generation
+                    })
             {
                 return Err(HostControlError::invalid(
-                    "pending Delete omitted its frozen claim",
+                    "pending runtime Delete has no matching owned environment",
                 ));
             }
             if !pending.request.is_mutation()

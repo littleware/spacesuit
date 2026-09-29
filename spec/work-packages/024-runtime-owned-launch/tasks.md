@@ -121,6 +121,12 @@ complete ownership transfer; specification validation remains an entry check.
   stop; remote strong start remains forbidden. The existing Mission Control
   Restart action uses Start for stopped compute and the same authenticated
   session recovery before reporting ready. Product qualification remains unfinished.
+  Registered default-allow full deletion now executes through the existing
+  Controller journal and Docker cleanup, without a native claim. It removes
+  exact resources, the Hub route/credential, private environment inputs and
+  provider/core registrations; resource facts remain until cleanup completes.
+  Strong deletion retains its native claim. CLI removal routing, explicit
+  retention and cleanup of incomplete creation still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

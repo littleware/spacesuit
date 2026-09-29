@@ -614,6 +614,12 @@ trait DockerLifecycle: Send {
         generation: u64,
         request_key: &Id,
     ) -> Result<(), HostControlError>;
+    fn remove_hub_route(
+        &mut self,
+        project: &Id,
+        environment: &Id,
+        generation: u64,
+    ) -> Result<(), HostControlError>;
     fn launch(
         &mut self,
         project: &DockerPreparedProject,
@@ -666,6 +672,14 @@ impl DockerLifecycle for DockerFoundationProvider {
         request_key: &Id,
     ) -> Result<(), HostControlError> {
         fence_hub_environment(project, environment, generation, request_key)
+    }
+    fn remove_hub_route(
+        &mut self,
+        project: &Id,
+        environment: &Id,
+        generation: u64,
+    ) -> Result<(), HostControlError> {
+        remove_hub_environment(project, environment, generation)
     }
     fn launch(
         &mut self,
@@ -1715,6 +1729,135 @@ impl RuntimeBackend for DockerRuntimeBackend {
         Ok(observation)
     }
 
+    fn requires_native_delete(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+    ) -> Result<bool, RuntimeBackendFailure> {
+        self.registered_resource_set_fingerprint(profile, recorded)?;
+        Ok(self.state.environments[&recorded.environment_id]
+            .resources
+            .network_access
+            == crate::DockerNetworkAccess::Isolated)
+    }
+
+    fn delete(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+    ) -> Result<(), RuntimeBackendFailure> {
+        let environment = self
+            .state
+            .environments
+            .get(&recorded.environment_id)
+            .cloned();
+        if let Some(environment) = environment {
+            if self.requires_native_delete(profile, recorded)?
+                || environment.resources.container_ownership != recorded.ownership
+                || self.state.pending.is_some()
+            {
+                return Err(definitive_failure());
+            }
+            if environment.readiness.radio_authorized_public_key.is_some() {
+                self.provider
+                    .fence_hub_route(
+                        &recorded.project_id,
+                        &recorded.environment_id,
+                        recorded.environment_generation,
+                        &request.idempotency_key,
+                    )
+                    .map_err(|_| unavailable_failure())?;
+            }
+            let mut resources = self
+                .provider
+                .observe_cleanup_resources(&environment.resources)
+                .map_err(|_| uncertain_failure())?;
+            if resources.running
+                || resources
+                    .private_engine
+                    .as_ref()
+                    .is_some_and(|engine| engine.running)
+            {
+                resources = self
+                    .stop(request, resources)
+                    .map_err(|_| uncertain_failure())?;
+            }
+            let mut scopes = std::collections::BTreeSet::from([
+                crate::DockerCleanupScope::Compute,
+                crate::DockerCleanupScope::Workspace,
+                crate::DockerCleanupScope::CodexSession,
+            ]);
+            if resources.private_engine.is_some() {
+                scopes.insert(crate::DockerCleanupScope::Engine);
+            }
+            let cleanup = crate::RemoveWorkspaceRequest::new(
+                resources,
+                request.idempotency_key.clone(),
+                scopes.clone(),
+            )
+            .map_err(|_| uncertain_failure())?;
+            let response = self
+                .provider_request(request, DockerFoundationRequest::Remove(cleanup))
+                .map_err(|_| uncertain_failure())?;
+            let DockerFoundationResponse::Cleanup(receipt) = response else {
+                return Err(uncertain_failure());
+            };
+            if receipt.destructive_authorization_id != request.idempotency_key
+                || receipt.authorized_scopes != scopes
+                || receipt.target_fingerprint != *self.state.target.fingerprint()
+                || receipt.owner_id != recorded.project_id
+                || receipt.environment_id != recorded.environment_id
+                || !self
+                    .provider
+                    .fresh_resources_absent(&recorded.project_id, &recorded.environment_id)
+                    .map_err(|_| uncertain_failure())?
+            {
+                return Err(uncertain_failure());
+            }
+            if environment.readiness.radio_authorized_public_key.is_some() {
+                self.provider
+                    .remove_hub_route(
+                        &recorded.project_id,
+                        &recorded.environment_id,
+                        recorded.environment_generation,
+                    )
+                    .map_err(|_| uncertain_failure())?;
+            }
+            let inputs = self.store.root.join("environment-inputs");
+            let input = inputs.join(format!("{}.json", recorded.environment_id));
+            reject_irregular_file(&input).map_err(|_| uncertain_failure())?;
+            match fs::remove_file(&input) {
+                Ok(()) => sync_directory(&inputs).map_err(|_| uncertain_failure())?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(uncertain_failure()),
+            }
+            self.unregister_environment(
+                &recorded.runtime_id,
+                &recorded.project_id,
+                &recorded.environment_id,
+                &recorded.profile_id,
+                recorded.profile_generation,
+                recorded.environment_generation,
+            )
+            .map_err(|_| uncertain_failure())?;
+        } else if self
+            .state
+            .realizations
+            .values()
+            .any(|realization| realization.profile_id == profile.profile_id)
+            || !self
+                .provider
+                .fresh_resources_absent(&recorded.project_id, &recorded.environment_id)
+                .map_err(|_| uncertain_failure())?
+        {
+            return Err(uncertain_failure());
+        }
+        // Absence of the provider record is written only after Docker, Hub and
+        // selected private inputs are gone. The core journal can now settle.
+        Ok(())
+    }
+
     fn stop_retained(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -1848,6 +1991,67 @@ fn fence_hub_environment(
             .saturating_mul(2)
             .min(std::time::Duration::from_secs(1));
     }
+}
+
+fn remove_hub_environment(
+    project: &Id,
+    environment: &Id,
+    generation: u64,
+) -> Result<(), HostControlError> {
+    let result = hub_admin(
+        "get-environment",
+        &serde_json::json!({"environmentId": environment}),
+    )?;
+    if result["ok"] != true || result["result"]["kind"] != "environment-route" {
+        return Err(HostControlError::backend_rejected(
+            "Hub route observation failed",
+        ));
+    }
+    let route = result["result"]
+        .get("route")
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    // Hub cleanup removes its credential before committing route absence. A
+    // missing route therefore completes an interrupted removal; a present route
+    // supplies its current credential, including after retained compute restart.
+    if route.is_null() {
+        return Ok(());
+    }
+    if route["projectId"].as_str() != Some(project.as_str())
+        || route["environmentId"].as_str() != Some(environment.as_str())
+        || route["environmentGeneration"].as_u64() != Some(generation)
+    {
+        return Err(HostControlError::backend_rejected(
+            "Hub route does not match the selected environment",
+        ));
+    }
+    let credential = Id::new(
+        route["session"]["credentialRef"]
+            .as_str()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .to_owned(),
+    )?;
+    let route_generation = route["routeGeneration"]
+        .as_u64()
+        .filter(|value| *value > 0)
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    let result = hub_admin(
+        "unregister-environment",
+        &serde_json::json!({
+            "projectId": project, "environmentId": environment,
+            "expectedRouteGeneration": route_generation,
+            "expectedEnvironmentGeneration": generation,
+            "expectedCredentialRef": credential,
+        }),
+    )?;
+    if result["ok"] != true
+        || result["result"]["kind"] != "accepted"
+        || result["result"]["action"] != "unregister-environment"
+    {
+        return Err(HostControlError::backend_rejected(
+            "Hub environment cleanup did not complete",
+        ));
+    }
+    Ok(())
 }
 
 fn register_launch_in_hub(

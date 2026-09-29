@@ -1135,12 +1135,9 @@ pub struct RuntimeBackendFailure {
 
 /// The complete backend seam. A concrete adapter owns its typed realization
 /// addressed by `RegisteredEnvironmentProfile::realization_digest`; no
-/// provider payload crosses the Runtime Controller request. A mutation backend
-/// must durably record its own intent before its first provider effect or any
-/// possibly-mutated failure, and `observe` must reconcile that intent. If no
-/// backend intent or effect survived, an exact observation of the recorded
-/// pre-mutation state permits the controller to replay the same durable request
-/// and idempotency identity.
+/// provider payload crosses the Runtime Controller request. The Controller journals
+/// intent before invoking effects. Backends preserve exact resource facts so the
+/// same durable request can inspect and reconcile an interrupted operation.
 pub trait RuntimeBackend {
     fn registered_project(
         &self,
@@ -1161,6 +1158,21 @@ pub trait RuntimeBackend {
         environment_id: &Id,
         recorded: Option<&RuntimeEnvironmentRecord>,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
+
+    fn requires_native_delete(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+    ) -> Result<bool, RuntimeBackendFailure>;
+
+    /// Idempotent full cleanup of the selected owned resources and backend/Hub
+    /// registrations. Keep the resource facts until their cleanup is complete.
+    fn delete(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+    ) -> Result<(), RuntimeBackendFailure>;
 
     fn stop_retained(
         &mut self,

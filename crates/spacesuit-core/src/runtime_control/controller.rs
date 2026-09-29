@@ -1556,10 +1556,26 @@ impl RuntimeController {
         };
         self.store.ensure_append_capacity(3)?;
         let operation_id = operation_id(&request_digest)?;
-        let delete = if request.operation == RuntimeControllerOperation::DeleteEnvironment {
-            let host = self
-                .delete_host_for(&profile.project_id)
-                .expect("admitted Delete host");
+        let native_delete = request.operation == RuntimeControllerOperation::DeleteEnvironment
+            && match backend.requires_native_delete(
+                &profile,
+                recorded.as_ref().expect("admitted Delete target"),
+            ) {
+                Ok(required) => required,
+                Err(_) => {
+                    return validated_failure(
+                        &request,
+                        RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false),
+                    );
+                }
+            };
+        let delete = if native_delete {
+            let Some(host) = self.delete_host_for(&profile.project_id) else {
+                return validated_failure(
+                    &request,
+                    RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false),
+                );
+            };
             let fingerprint = match backend.registered_resource_set_fingerprint(
                 &profile,
                 recorded.as_ref().expect("admitted Delete target"),
@@ -1609,8 +1625,16 @@ impl RuntimeController {
         })?;
 
         if request.operation == RuntimeControllerOperation::DeleteEnvironment {
-            return delete_pending_receipt(
-                self.state.pending.as_ref().expect("admitted Delete intent"),
+            if native_delete {
+                return delete_pending_receipt(
+                    self.state.pending.as_ref().expect("admitted Delete intent"),
+                );
+            }
+            return self.execute_runtime_delete(
+                &profile,
+                recorded.as_ref().expect("admitted Delete target"),
+                &request,
+                backend,
             );
         }
 
@@ -1883,14 +1907,6 @@ impl RuntimeController {
                         ));
                     }
                 }
-                if request.operation == RuntimeControllerOperation::DeleteEnvironment
-                    && self.delete_host_for(project_id).is_none()
-                {
-                    return Err(RuntimeControllerError::new(
-                        RuntimeControllerErrorCode::Forbidden,
-                        false,
-                    ));
-                }
             }
             RuntimeControllerOperation::ObserveEnvironment => unreachable!(),
         }
@@ -1916,6 +1932,51 @@ impl RuntimeController {
             <= self.state.installation_quota.max_running_environments as usize
             && project_running.saturating_add(1)
                 <= profile.project_quota.max_running_environments as usize
+    }
+
+    fn execute_runtime_delete<B: RuntimeBackend>(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        match backend.delete(profile, recorded, request) {
+            Ok(()) => {
+                let mut receipt = RuntimeControllerReceipt::failed(
+                    request,
+                    RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
+                );
+                receipt.outcome = RuntimeControllerOutcome::Deleted;
+                receipt.error_code = None;
+                receipt.retryable = None;
+                receipt.running = Some(false);
+                receipt.retained_workspace = Some(false);
+                receipt.retained_codex_home = Some(false);
+                self.finalize(
+                    receipt,
+                    None,
+                    ProviderDisposition::Succeeded,
+                    TerminalDisposition::Succeeded,
+                )
+            }
+            Err(failure) if failure.may_have_mutated => validated_failure(
+                request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
+            ),
+            Err(failure) => self.finalize(
+                RuntimeControllerReceipt::failed(
+                    request,
+                    RuntimeControllerError::new(
+                        RuntimeControllerErrorCode::Runtime,
+                        failure.retryable,
+                    ),
+                ),
+                None,
+                ProviderDisposition::Failed,
+                TerminalDisposition::Failed,
+            ),
+        }
     }
 
     fn reconcile_pending<B: RuntimeBackend>(
@@ -1945,6 +2006,16 @@ impl RuntimeController {
         };
         if &profile.project_id != project_id {
             return Ok(None);
+        }
+        if pending.request.operation == RuntimeControllerOperation::DeleteEnvironment {
+            return self
+                .execute_runtime_delete(
+                    &profile,
+                    recorded.as_ref().expect("registered Delete target"),
+                    &pending.request,
+                    backend,
+                )
+                .map(Some);
         }
         let observation =
             match backend.observe(&profile, &pending.request.environment_id, recorded.as_ref()) {
@@ -2066,6 +2137,20 @@ impl RuntimeController {
             environment.validate()?;
             next.environments
                 .insert(environment.environment_id.clone(), environment);
+        }
+        if receipt.outcome == RuntimeControllerOutcome::Deleted
+            && let Some(removed) = next.environments.remove(&receipt.environment_id)
+        {
+            next.retired_profile_generation = next
+                .retired_profile_generation
+                .max(removed.profile_generation);
+            if !next
+                .environments
+                .values()
+                .any(|environment| environment.profile_id == removed.profile_id)
+            {
+                next.profiles.remove(&removed.profile_id);
+            }
         }
         next.receipts.insert(
             receipt.idempotency_key.clone(),
