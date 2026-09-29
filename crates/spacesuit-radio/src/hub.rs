@@ -67,10 +67,9 @@ use crate::mission_control::{
     MissionControlNavigationIntent, MissionControlNotificationChoice, MissionControlPendingRequest,
     MissionControlPendingRequestKind, MissionControlProject, MissionControlSnapshot,
     MissionControlTaskCursor, MissionControlTaskLink, MissionControlThreadCounts,
-    MissionControlThreadState, MissionControlView, ProviderCreationMode, ProviderCreationProgress,
-    ProviderCreationSelection, ProviderCreationSource, mission_control_navigation_intents,
-    mission_control_revision, task_state_label, visible_mission_control_blank_tasks,
-    visible_mission_control_tasks,
+    MissionControlThreadState, MissionControlView, ProviderCreationMode, ProviderCreationSelection,
+    ProviderCreationSource, mission_control_navigation_intents, mission_control_revision,
+    task_state_label, visible_mission_control_blank_tasks, visible_mission_control_tasks,
 };
 #[cfg(unix)]
 use crate::mission_control_correlation::{
@@ -4848,9 +4847,6 @@ impl HubLiveSlack {
                     provider_thread_id: None,
                     environment_id,
                     provider_attachment_id: None,
-                    retry_key: None,
-                    cancel_key: None,
-                    cancel_confirmed: false,
                     receipt: None,
                     client_failure: None,
                     presented_revision: None,
@@ -4898,9 +4894,6 @@ impl HubLiveSlack {
                 .borrow_mut()
                 .connection
                 .acknowledge_new_task_submission(&request.delivery_id);
-        }
-        if matches!(request.action, SlackNewTaskAction::Progress { .. }) {
-            return self.handle_creation_progress(runtime, request, observed_at);
         }
         if !runtime.state.mode().enabled() {
             return self.router.acknowledge(&request.delivery_id);
@@ -5108,103 +5101,10 @@ impl HubLiveSlack {
                 Ok(())
             }
             SlackNewTaskAction::Close { .. } => self.router.acknowledge(&request.delivery_id),
-            SlackNewTaskAction::Submit { .. } | SlackNewTaskAction::Progress { .. } => {
+            SlackNewTaskAction::Submit { .. } => {
                 unreachable!("mutating creation paths handled before view actions")
             }
         }
-    }
-
-    fn handle_creation_progress(
-        &mut self,
-        runtime: &mut HubRuntime,
-        request: &SlackNewTaskRequest,
-        observed_at: &RadioTimestamp,
-    ) -> Result<(), RadioError> {
-        let SlackNewTaskAction::Progress {
-            action,
-            conversation_id,
-            provider_thread_id,
-            request_id,
-        } = &request.action
-        else {
-            unreachable!("creation progress action")
-        };
-        let digest = Digest::of_json(&json!({"action": format!("{action:?}"), "correlation": request.launcher_correlation, "channel": conversation_id, "root": provider_thread_id}))
-            .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation action is not canonical"))?;
-        // Provider redelivery observes the durable outcome before token expiry.
-        match runtime
-            .state
-            .creation_seen(&self.provider_registration_id, request_id, &digest)
-        {
-            Ok(true) | Err(_) => return self.router.acknowledge(&request.delivery_id),
-            Ok(false) => {}
-        }
-        let Some(job) = runtime
-            .state
-            .creation_for_root(
-                &self.provider_registration_id,
-                conversation_id,
-                provider_thread_id,
-            )
-            .cloned()
-            .filter(|job| {
-                job.principal_id == request.owner_user_id
-                    && runtime.state.creation_authority_current(job)
-            })
-        else {
-            return self.router.acknowledge(&request.delivery_id);
-        };
-        let static_action = match action {
-            ProviderCreationProgress::Retry => MissionControlStaticAction::RetryCreation,
-            ProviderCreationProgress::Cancel => MissionControlStaticAction::CancelCreation,
-        };
-        let claims = creation_progress_claims(&job)?;
-        let authenticates = |claims: &[u8]| {
-            runtime
-                .mission_control_correlations
-                .authenticates(
-                    &request.launcher_correlation,
-                    MissionControlCorrelationPurpose::Creation,
-                    static_action,
-                    claims,
-                    observed_at,
-                )
-                .unwrap_or(false)
-        };
-        let pending_cancel = matches!(action, ProviderCreationProgress::Cancel)
-            && job.ready_publication_pending()
-            && job.presented_revision.as_ref().is_some_and(|revision| {
-                creation_progress_claims_at_revision(&job, revision)
-                    .is_ok_and(|claims| authenticates(&claims))
-            });
-        if !authenticates(&claims) && !pending_cancel {
-            self.router.acknowledge(&request.delivery_id)?;
-            // A current root may replace expired controls; this grants no mutation.
-            return self.present_creation(runtime, &job, observed_at, true);
-        }
-        let key = HostControlId::new(request_id.as_str().to_owned()).map_err(|_| {
-            radio_error(
-                RadioErrorCode::InvalidState,
-                false,
-                "creation action identity is incompatible",
-            )
-        })?;
-        let mut next = runtime.state.clone();
-        let result = match action {
-            ProviderCreationProgress::Retry => next.request_creation_retry(&job.job_id, key),
-            ProviderCreationProgress::Cancel => next.request_creation_cancel(&job.job_id, key),
-        };
-        if result.is_ok() {
-            next.remember_event(
-                &self.provider_registration_id,
-                conversation_id,
-                request_id.clone(),
-                digest,
-            )?;
-            runtime.commit(next)?;
-            self.lifecycle_retry_after.remove(&job.job_id);
-        }
-        self.router.acknowledge(&request.delivery_id)
     }
 
     fn drive_one_creation(
@@ -5236,8 +5136,6 @@ impl HubLiveSlack {
                 &job.conversation_id,
                 &job.job_id,
                 creation_progress_text(&job),
-                None,
-                None,
             );
             match posted {
                 Ok(root) => {
@@ -5259,7 +5157,6 @@ impl HubLiveSlack {
             HubCreationProgress::Queued
                 | HubCreationProgress::Preparing
                 | HubCreationProgress::Uncertain
-                | HubCreationProgress::CancelPending
         ) && self.runtime_controller_job_in_flight.is_none()
             && !self.runtime_controller_probe_in_flight
             && let Some(request) = job.controller_request()
@@ -5349,17 +5246,6 @@ impl HubLiveSlack {
                 runtime.commit(next)?;
             }
         }
-        if job.progress == HubCreationProgress::Cancelled
-            && job.provider_attachment_id.is_some()
-            && !job.ready_publication_pending()
-            && let Err(error) = self.retire_cancelled_creation_reservation(runtime, config, &job)
-        {
-            self.lifecycle_retry_after.insert(
-                job.job_id.clone(),
-                Instant::now() + live_retry_delay(&error),
-            );
-            return Ok(());
-        }
         let current = runtime
             .state
             .creation_job(&job.job_id)
@@ -5370,71 +5256,6 @@ impl HubLiveSlack {
             Instant::now() + APP_HOME_REFRESH_INTERVAL,
         );
         self.present_creation(runtime, &current, observed_at, false)?;
-        Ok(())
-    }
-
-    fn retire_cancelled_creation_reservation(
-        &mut self,
-        runtime: &mut HubRuntime,
-        config: &HubConfig,
-        job: &HubCreationJob,
-    ) -> Result<(), RadioError> {
-        let Some(attachment_id) = &job.provider_attachment_id else {
-            return Ok(());
-        };
-        // Validate the exact reservation before touching only its local empty
-        // Radio state. The creation remains durable until cleanup and commit.
-        let mut next = runtime.state.clone();
-        next.release_cancelled_creation_attachment(&job.job_id)?;
-        let attachment = runtime
-            .state
-            .provider_attachment(attachment_id)
-            .expect("validated cancelled reservation");
-        let binding =
-            persisted_attachment_binding_with_readiness(&runtime.state, attachment, false)?;
-        let unused = |core: &RadioCore| {
-            core.binding()
-                .same_route_across_runtime_replacement(&binding)
-                && core.is_unused_reservation()
-        };
-        if self
-            .services
-            .get(attachment_id)
-            .is_some_and(|service| !unused(service.service.controller().core()))
-        {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "cancelled reservation contains task work",
-            ));
-        }
-        let controller_root = config
-            .state_root
-            .join("controllers")
-            .join(attachment_id.as_str());
-        if RadioStateStore::open(controller_root.join("state"))?
-            .read()?
-            .as_ref()
-            .is_some_and(|core| !unused(core))
-        {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "cancelled reservation contains retained task work",
-            ));
-        }
-        self.remove_service(attachment_id);
-        remove_safe_directory(&controller_root).map_err(|_| {
-            radio_error(
-                RadioErrorCode::Storage,
-                true,
-                "cancelled blank reservation cleanup is pending",
-            )
-        })?;
-        HubContentKeyStore::open(&config.secrets_root, attachment_id)?.delete()?;
-        runtime.commit(next)?;
-        self.retry_after.remove(attachment_id);
-        self.retry_started_at.remove(attachment_id);
         Ok(())
     }
 
@@ -5462,10 +5283,7 @@ impl HubLiveSlack {
             if ready
                 && matches!(
                     job.ready_delivery,
-                    None | Some(
-                        HubCreationReadyDelivery::RootConfirmed
-                            | HubCreationReadyDelivery::Rejected { retryable: true }
-                    )
+                    None | Some(HubCreationReadyDelivery::Rejected { retryable: true })
                 )
             {
                 let mut next = runtime.state.clone();
@@ -5531,23 +5349,6 @@ impl HubLiveSlack {
         if !force && job.presented_revision.as_ref() == Some(&revision) {
             return Ok(());
         }
-        let claims = creation_progress_claims(job)?;
-        let issue = |action| {
-            runtime.mission_control_correlations.issue(
-                MissionControlCorrelationPurpose::Creation,
-                action,
-                &claims,
-                observed_at,
-            )
-        };
-        let retry = job
-            .can_retry()
-            .then(|| issue(MissionControlStaticAction::RetryCreation))
-            .transpose()?;
-        let cancel = job
-            .can_cancel()
-            .then(|| issue(MissionControlStaticAction::CancelCreation))
-            .transpose()?;
         let text = if connection_unavailable {
             "The environment session is unavailable. No task message was sent. Restore the environment connection and wait for Ready before sending your first message."
         } else {
@@ -5557,18 +5358,11 @@ impl HubLiveSlack {
             &job.conversation_id,
             root,
             text,
-            retry.as_ref(),
-            cancel.as_ref(),
         );
         match result {
             Ok(()) => {
                 let mut next = runtime.state.clone();
                 next.record_creation_presentation(&job.job_id, revision)?;
-                if job.progress == HubCreationProgress::Cancelled
-                    && job.provider_attachment_id.is_none()
-                {
-                    next.settle_creation(&job.job_id)?;
-                }
                 runtime.commit(next)?;
             }
             Err(error) => {
@@ -5594,37 +5388,15 @@ impl HubLiveSlack {
                 .provider_thread_id
                 .as_ref()
                 .expect("attempted Ready has a root");
-            if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted) {
-                shared
-                    .connection
-                    .read_creation_ready_root(
-                        &job.conversation_id,
-                        root,
-                        &job.provider.application_id,
-                        &marker,
-                    )
-                    .map(|()| None)
-            } else {
-                shared
-                    .connection
-                    .read_creation_ready_reply(
-                        &job.conversation_id,
-                        root,
-                        &job.provider.application_id,
-                        &marker,
-                    )
-                    .map(Some)
-            }
+            shared.connection.read_creation_ready_reply(
+                &job.conversation_id,
+                root,
+                &job.provider.application_id,
+                &marker,
+            )
         };
         match result {
-            Ok(Some(cutoff)) => {
-                self.complete_creation_ready(runtime, job, Some(cutoff), observed_at)
-            }
-            Ok(None) => {
-                let mut next = runtime.state.clone();
-                next.confirm_creation_ready_root(&job.job_id)?;
-                runtime.commit(next)
-            }
+            Ok(cutoff) => self.complete_creation_ready(runtime, job, Some(cutoff), observed_at),
             Err(error) => {
                 self.lifecycle_retry_after.insert(
                     job.job_id.clone(),
@@ -5654,8 +5426,6 @@ impl HubLiveSlack {
                 &job.conversation_id,
                 job.provider_thread_id.as_ref().expect("Ready has a root"),
                 SLACK_CREATION_READY_TEXT,
-                None,
-                None,
             );
             if let Err(error) = result {
                 self.lifecycle_retry_after.insert(
@@ -7794,72 +7564,33 @@ fn creation_ready_marker(job: &HubCreationJob) -> Result<String, RadioError> {
 #[cfg(unix)]
 fn creation_progress_text(job: &HubCreationJob) -> &'static str {
     if job.ready_publication_pending() {
-        return if matches!(
-            job.progress,
-            HubCreationProgress::CancelPending | HubCreationProgress::Cancelled
-        ) {
-            "Cancellation is waiting for Slack to confirm the Ready update. No task has started."
-        } else {
-            "Ready publication is unconfirmed. Input is pending while the Slack update is checked."
-        };
+        return "Ready publication is unconfirmed. Input is pending while the Slack update is checked.";
     }
     if matches!(
         job.ready_delivery,
         Some(HubCreationReadyDelivery::Rejected { .. })
     ) && job.progress == HubCreationProgress::Ready
     {
-        return "Slack could not publish Ready. Task input is closed. Check the Slack connection or cancel this creation.";
-    }
-    if job.progress == HubCreationProgress::Failed && job.cancel_key.is_some() {
-        return "Cancellation could not be confirmed. No task message was sent. Check this creation on the registered host before taking further action; any existing environment is retained.";
-    }
-    if job.progress == HubCreationProgress::Failed
-        && matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Failed && receipt.operation_id.is_none())
-        && job.client_failure.is_none()
-    {
-        return "The host did not admit this creation. Check the registered setup and available capacity, then open New task to submit a new request. No environment or task message was created by this request.";
+        return "Slack could not publish Ready. Task input is closed. Check the Slack connection.";
     }
     match job.progress {
         HubCreationProgress::Queued => {
-            "Starting — waiting to prepare the selected environment. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+            "Starting - waiting to prepare the selected environment. Wait for Ready before sending your first message."
         }
         HubCreationProgress::Admitted | HubCreationProgress::Preparing => {
-            "Starting — preparing the environment. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+            "Starting - preparing the environment. Wait for Ready before sending your first message."
         }
         HubCreationProgress::Connecting => {
-            "Starting — connecting the environment session. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+            "Starting - connecting the environment session. Wait for Ready before sending your first message."
         }
         HubCreationProgress::Ready => SLACK_CREATION_READY_TEXT,
         HubCreationProgress::Failed => {
-            "Creation failed. No task message was sent. Review the current host and environment state, then use Retry when available or Cancel."
+            "Creation failed. No task message was sent. Correct the reported cause, then launch the selected environment again or remove it."
         }
         HubCreationProgress::Uncertain => {
-            "Creation outcome is uncertain. No task message was sent. Retry reconciles this same creation before any further attempt; Cancel may also require host reconciliation."
-        }
-        HubCreationProgress::CancelPending => {
-            "Cancelling — waiting for the host to reconcile this creation. A retained environment may remain; cancellation does not delete it. No task message was sent."
-        }
-        HubCreationProgress::Cancelled => {
-            "Creation cancelled. No task message was sent. Any environment already created is retained; cancellation does not delete it."
+            "The creation outcome is uncertain. No task message was sent. Check the selected environment before launching again or removing it."
         }
     }
-}
-
-#[cfg(unix)]
-fn creation_progress_claims(job: &HubCreationJob) -> Result<Vec<u8>, RadioError> {
-    creation_progress_claims_at_revision(job, &job.presentation_revision()?)
-}
-
-#[cfg(unix)]
-fn creation_progress_claims_at_revision(
-    job: &HubCreationJob,
-    revision: &Digest,
-) -> Result<Vec<u8>, RadioError> {
-    serde_json::to_vec(&json!({"kind":"spacesuit-creation-progress-v1", "job":job.job_id, "provider":crate::storage_compat::creation_provider_identity(&job.provider)?,
-        "providerRegistration":job.provider_registration_id, "owner":job.principal_id, "project":job.project_id,
-        "projectRegistration":job.project_channel_registration_id, "channel":job.conversation_id,
-        "root":job.provider_thread_id, "revision":revision}))
-        .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation progress is not canonical"))
 }
 
 #[cfg(unix)]
@@ -7934,9 +7665,7 @@ enum SelectedCreationTarget {
     Reuse(HubEnvironmentRoute),
     Fresh {
         runtime_id: HostControlId,
-        host_id: HostControlId,
-        host_generation: u64,
-        template: FreshTemplateCapability,
+        template: spacesuit_core::runtime_control::RuntimeProjectCapability,
     },
 }
 
@@ -7971,16 +7700,12 @@ impl SelectedCreationTarget {
             },
             Self::Fresh {
                 runtime_id,
-                host_id,
-                host_generation,
                 template,
             } => HubCreationTarget::Fresh {
                 request: Box::new(CreateFreshRequest {
                     contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                     operation: CreateFreshOperation::CreateFreshEnvironment,
                     runtime_id: runtime_id.clone(),
-                    host_id: host_id.clone(),
-                    host_generation: *host_generation,
                     project_id: template.project_id.clone(),
                     template_id: template.template_id.clone(),
                     template_revision: template.template_revision.clone(),
@@ -8080,22 +7805,17 @@ fn creation_targets(
             .map(SelectedCreationTarget::Reuse)
             .collect(),
         ProviderCreationMode::Fresh => capability
-            .and_then(|capability| {
+            .map(|capability| {
                 capability
-                    .fresh_host
-                    .as_ref()
-                    .filter(|host| host.available)
-                    .map(|host| (capability, host))
-            })
-            .map(|(capability, host)| {
-                host.templates
+                    .projects
                     .iter()
-                    .filter(|template| template.project_id.as_str() == project.project_id.as_str())
+                    .filter(|template| {
+                        template.available
+                            && template.project_id.as_str() == project.project_id.as_str()
+                    })
                     .cloned()
                     .map(|template| SelectedCreationTarget::Fresh {
                         runtime_id: capability.runtime_id.clone(),
-                        host_id: host.host_id.clone(),
-                        host_generation: host.host_generation,
                         template,
                     })
                     .collect()
@@ -8291,12 +8011,18 @@ fn creation_projection(
                 Some("Shares files with existing tasks".to_owned()),
             ),
             SelectedCreationTarget::Fresh {
-                host_id, template, ..
+                runtime_id,
+                template,
+                ..
             } => (
-                format!("{} · {}", host_id.as_str(), template.template_id.as_str())
-                    .chars()
-                    .take(75)
-                    .collect(),
+                format!(
+                    "{} · {}",
+                    runtime_id.as_str(),
+                    template.template_id.as_str()
+                )
+                .chars()
+                .take(75)
+                .collect(),
                 Some("Independent workspace and Codex history".to_owned()),
             ),
         };
@@ -9768,8 +9494,7 @@ fn mission_control_blank_tasks(
             state: if matches!(
                 job.ready_delivery,
                 Some(
-                    HubCreationReadyDelivery::Attempted
-                        | HubCreationReadyDelivery::ReplyAttempted
+                    HubCreationReadyDelivery::ReplyAttempted
                         | HubCreationReadyDelivery::Rejected { .. }
                 )
             ) {
@@ -9777,9 +9502,7 @@ fn mission_control_blank_tasks(
             } else {
                 match job.progress {
                     HubCreationProgress::Failed => MissionControlBlankTaskState::Failed,
-                    HubCreationProgress::Uncertain | HubCreationProgress::Cancelled => {
-                        MissionControlBlankTaskState::Unavailable
-                    }
+                    HubCreationProgress::Uncertain => MissionControlBlankTaskState::Unavailable,
                     _ => MissionControlBlankTaskState::Starting,
                 }
             },
@@ -19933,9 +19656,6 @@ mod tests {
             provider_thread_id: None,
             environment_id: None,
             provider_attachment_id: None,
-            retry_key: None,
-            cancel_key: None,
-            cancel_confirmed: false,
             receipt: None,
             client_failure: None,
             presented_revision: None,
@@ -20359,9 +20079,6 @@ mod tests {
             provider_thread_id: None,
             environment_id: Some(environment.environment_id.clone()),
             provider_attachment_id: None,
-            retry_key: None,
-            cancel_key: None,
-            cancel_confirmed: false,
             receipt: None,
             client_failure: None,
             presented_revision: None,

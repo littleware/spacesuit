@@ -27,9 +27,8 @@ mod runtime_controller_client;
 mod service;
 pub use provider_requests::{
     ProviderCreationContext, ProviderCreationMode, ProviderCreationOperation,
-    ProviderCreationProgress, ProviderCreationSelection, ProviderCreationSource,
-    ProviderInteractionIntent, ProviderInteractionRequest, ProviderSetting,
-    ProviderSettingsOperation,
+    ProviderCreationSelection, ProviderCreationSource, ProviderInteractionIntent,
+    ProviderInteractionRequest, ProviderSetting, ProviderSettingsOperation,
 };
 mod slack;
 #[cfg_attr(not(unix), allow(dead_code))]

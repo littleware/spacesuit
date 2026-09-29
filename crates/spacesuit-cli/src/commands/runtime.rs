@@ -3095,7 +3095,7 @@ fn activate_for_project_with_configuration(
             return Err(HostControlError::provider_contract_mismatch().into());
         }
         let source_prefix = format!("{}-source-", operation.claim.operation_id);
-        let source_operation = Id::new(format!("{source_prefix}{}", operation.claim.attempt))?;
+        let source_operation = Id::new(format!("{source_prefix}resolve"))?;
         if operation.workspace.is_none() {
             for record in journal.records() {
                 if let JournalEvent::Intent { operation_id, .. } = &record.event
@@ -3829,56 +3829,23 @@ pub(crate) fn recover_fresh_registration(
     }))
 }
 
-fn fresh_registration_successor(
-    previous: &spacesuit_core::runtime_control::FreshClaim,
-    current: &spacesuit_core::runtime_control::FreshClaim,
-) -> bool {
-    let cancellation = previous.attempt == current.attempt
-        && previous.attempt_idempotency_key == current.attempt_idempotency_key
-        && !previous.cancellation_requested
-        && current.cancellation_requested;
-    let retry = !previous.cancellation_requested
-        && previous.attempt.checked_add(1) == Some(current.attempt)
-        && previous.attempt_idempotency_key != current.attempt_idempotency_key;
-    if !cancellation && !retry {
-        return false;
-    }
-    let mut expected = previous.clone();
-    expected.attempt = current.attempt;
-    expected
-        .attempt_idempotency_key
-        .clone_from(&current.attempt_idempotency_key);
-    expected.cancellation_requested = current.cancellation_requested;
-    expected == *current
-}
-
-// The caller verifies the current Controller claim before acquiring the native
-// environment-set lock. A retry may reuse this exact pending registration;
-// it cannot adopt another source, configuration, target, or environment.
-pub(crate) fn advance_fresh_registration_attempt(
+// Strong worker completion may resume only its exact pending registration.
+pub(crate) fn pending_fresh_registration(
     store: &OperationsStore,
     claim: &spacesuit_core::runtime_control::FreshClaim,
     target: &Digest,
 ) -> Result<Option<EnvironmentStateRecord>, CommandError> {
-    let Some(mut state) = store.read_environment(&claim.project_id, &claim.environment_id)? else {
+    let Some(state) = store.read_environment(&claim.project_id, &claim.environment_id)? else {
         return Ok(None);
     };
-    let Some(mut record) = prior_docker_operation_record(store, Some(&state))? else {
+    let Some(record) = prior_docker_operation_record(store, Some(&state))? else {
         return Ok(None);
     };
     if record.fresh_registration.is_none() {
         return Ok(None);
     }
-    if record.target.fingerprint() != target
-        || !record.fresh_claim.as_ref().is_some_and(|previous| {
-            previous == claim || fresh_registration_successor(previous, claim)
-        })
-    {
+    if record.target.fingerprint() != target || record.fresh_claim.as_ref() != Some(claim) {
         return Err(HostControlError::destructive_refused().into());
-    }
-    if record.fresh_claim.as_ref() != Some(claim) {
-        record.fresh_claim = Some(claim.clone());
-        persist_docker_operation_state(store, &mut state, &record, LifecycleState::Ready)?;
     }
     Ok(Some(state))
 }

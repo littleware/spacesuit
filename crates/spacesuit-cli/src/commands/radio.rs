@@ -1742,8 +1742,26 @@ fn register_lifecycle_profile(
                         profile,
                         realization,
                         environment_generation: active.environment_generation(),
-                        readiness,
+                        connection: spacesuit_core::runtime_control::RuntimeConnectionFacts {
+                            ssh_host: ssh.endpoint.host_address.clone(),
+                            ssh_port: ssh.endpoint.host_port,
+                            ssh_user: ssh.endpoint.runtime_user.clone(),
+                            ssh_host_public_key: ssh.host_public_key.clone(),
+                            session_public_key: readiness.radio_authorized_public_key.clone(),
+                            plan_fingerprint: active.plan_fingerprint().clone(),
+                            architecture: match codex_runtime.architecture {
+                                spacesuit_provider_docker::DockerHostArchitecture::Amd64 => {
+                                    spacesuit_core::operations::TargetArchitecture::Amd64
+                                }
+                                spacesuit_provider_docker::DockerHostArchitecture::Arm64 => {
+                                    spacesuit_core::operations::TargetArchitecture::Arm64
+                                }
+                            },
+                            codex_release: codex_runtime.release.clone(),
+                            codex_digest: codex_runtime.runtime_digest.clone(),
+                        },
                         resources: Box::new(active.resources.clone()),
+                        readiness,
                     }),
                 },
             }
@@ -1762,7 +1780,6 @@ fn register_lifecycle_profile(
                 (Some(claim), DockerControllerAdminResponse::FreshCompleted { receipt })
                     if receipt.outcome == FreshOutcome::Created
                         && receipt.operation_id.as_ref() == Some(&claim.operation_id)
-                        && receipt.attempt == Some(claim.attempt)
                         && receipt.runtime_id == claim.runtime_id
                         && receipt.project_id == claim.project_id
                         && receipt.environment_id.as_ref() == Some(&claim.environment_id)

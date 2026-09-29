@@ -4,18 +4,17 @@ mod store;
 mod wire;
 
 pub use contract::{
-    CancelFreshOperation, CancelFreshRequest, CreateFreshOperation, CreateFreshRequest,
-    DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshCancelOutcome, FreshCancelReceipt,
-    FreshClaim, FreshClaimFence, FreshHostCapability, FreshHostRegistration, FreshOutcome,
-    FreshReceipt, FreshReceiptOperation, FreshTemplateCapability,
-    RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RetryFreshOperation,
-    RetryFreshRequest, RuntimeBackend, RuntimeBackendFailure, RuntimeControllerCapabilitySnapshot,
-    RuntimeControllerControlFailure, RuntimeControllerControlRequest,
-    RuntimeControllerControlResponse, RuntimeControllerEnvironmentCapability,
-    RuntimeControllerError, RuntimeControllerErrorCode, RuntimeControllerOperation,
-    RuntimeControllerOutcome, RuntimeControllerQuota, RuntimeControllerReceipt,
-    RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
-    RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+    CreateFreshOperation, CreateFreshRequest, DeleteClaim, DeleteClaimFence, DeleteHostResult,
+    FreshClaim, FreshClaimFence, FreshHostRegistration, FreshOutcome, FreshReceipt,
+    FreshReceiptOperation, FreshTemplateCapability, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+    RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeConnectionFacts,
+    RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
+    RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+    RuntimeControllerEnvironmentCapability, RuntimeControllerError, RuntimeControllerErrorCode,
+    RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerQuota,
+    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+    RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+    RuntimeProjectCapability, RuntimeProjectLaunchMode,
 };
 pub use controller::{FreshWaitLease, RuntimeController};
 pub use wire::{

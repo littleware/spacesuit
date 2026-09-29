@@ -52,18 +52,14 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - saved registration is sufficient for default-allow launch and
   does not depend on a running native worker or a copied host home.
-- Status: in progress. Shared Docker request construction, journaled effects,
-  workspace start, workspace credential selection and projection delivery are
-  extracted from the CLI into the provider. Private prepared registration and
-  project register/list/unregister commands are wired, including existing Hub
-  enrollment with zero environments. Native launch now refreshes registration by
-  default using its existing captured inputs and image; disabling auto-update
-  preserves the saved definition. Shared workspace policy/source selection and
-  saved-input request construction are implemented. The existing SSH provider
-  now exposes Hub-only readiness without requiring a Desktop key. Controller
-  execution, full lifecycle ownership and client routing remain unfinished.
-  Changes have been formatted and diff-reviewed; no compilation or product
-  verification has run.
+- Status: implementation complete; qualification remains in T004. Shared Docker
+  policy, workspace effects, credentials and projection delivery are extracted.
+  Private prepared registration and project register/list/unregister commands
+  include existing Hub enrollment with zero environments. Native launch refreshes
+  registration by default from the same captured inputs and image; autoUpdate
+  false preserves the saved definition. Saved inputs construct the shared
+  workspace request. Live/copy auth and Hub-only SSH readiness are represented.
+  These changes are formatted and diff-reviewed, not compiled or runtime-tested.
 
 ### T003 - Route all clients through Controller ownership
 
@@ -83,7 +79,13 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - one default-allow lifecycle owner serves both clients, with no
   authoritative CLI catalog or duplicate operation state machine.
-- Status: pending.
+- Status: in progress. The current v5 creation request, saved-project capabilities
+  and connection facts are wired into the existing Controller state and private
+  Docker registration. Runtime launch admission no longer requires a native host;
+  native claims remain for strong mode. Attempt/cancel history and Slack creation
+  retry/cancel controls are removed. Docker launch execution, ordinary lifecycle
+  routing, remaining native-path deletion and remaining consumer/test-fixture
+  conversion are unfinished. No compilation or product verification has run.
 
 ### T004 - Verify the finished architecture and prepare review
 

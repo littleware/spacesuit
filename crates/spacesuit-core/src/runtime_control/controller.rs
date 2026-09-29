@@ -15,15 +15,14 @@ use crate::{
 };
 
 use super::{
-    CancelFreshOperation, CancelFreshRequest, CreateFreshRequest, DeleteClaim, DeleteClaimFence,
-    DeleteHostResult, FreshCancelOutcome, FreshCancelReceipt, FreshClaim, FreshClaimFence,
-    FreshHostCapability, FreshHostRegistration, FreshOutcome, FreshReceipt, FreshReceiptOperation,
-    RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure,
+    CreateFreshRequest, DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim,
+    FreshClaimFence, FreshHostRegistration, FreshOutcome, FreshReceipt, FreshReceiptOperation,
+    RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeConnectionFacts,
     RuntimeControllerCapabilitySnapshot, RuntimeControllerEnvironmentCapability,
     RuntimeControllerError, RuntimeControllerErrorCode, RuntimeControllerOperation,
     RuntimeControllerOutcome, RuntimeControllerQuota, RuntimeControllerReceipt,
     RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
-    RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+    RuntimeEnvironmentObservation, RuntimeEnvironmentRecord, RuntimeProjectLaunchMode,
     contract::RUNTIME_CONTROLLER_CONTRACT_VERSION,
     store::{
         DurableControllerState, FreshCreation, MutationJournalProgress, PendingDelete,
@@ -500,10 +499,12 @@ impl RuntimeController {
                 .as_ref()
                 .and_then(|key| self.state.fresh_creations.get(key))
                 .is_some_and(|creation| {
-                    &creation.claim.runtime_id == runtime
-                        && &creation.claim.host_id == host
-                        && creation.claim.host_generation == generation
-                        && creation.claimed_attempts.contains(&creation.claim.attempt)
+                    creation.claimed
+                        && creation.native_claim.as_ref().is_some_and(|claim| {
+                            &claim.runtime_id == runtime
+                                && &claim.host_id == host
+                                && claim.host_generation == generation
+                        })
                 });
         if !reconciliation {
             self.match_fresh_host(runtime, host, generation)?;
@@ -751,62 +752,77 @@ impl RuntimeController {
         self.finalize(receipt, None, provider, terminal).map(Some)
     }
 
-    fn admit_fresh(
+    fn admit_fresh<B: RuntimeBackend>(
         &self,
         request: &CreateFreshRequest,
-        reserved: bool,
-    ) -> Result<RuntimeControllerQuota, RuntimeControllerErrorCode> {
-        let host = self
-            .state
-            .fresh_host
-            .as_ref()
-            .filter(|host| {
-                !self.state.fresh_revoked
-                    && host.host_id == request.host_id
-                    && host.host_generation == request.host_generation
-                    && self.fresh_wait_matches(&host.host_id, host.host_generation)
-            })
-            .ok_or(RuntimeControllerErrorCode::Registration)?;
-        let template = host
-            .templates
-            .iter()
-            .find(|template| {
-                template.project_id == request.project_id
-                    && template.template_id == request.template_id
-                    && template.template_revision == request.template_revision
-            })
-            .ok_or(RuntimeControllerErrorCode::Registration)?;
-        if self.state.pending.is_some() || (!reserved && self.state.fresh_pending.is_some()) {
+        backend: &B,
+    ) -> Result<(RuntimeControllerQuota, Option<(Id, u64)>), RuntimeControllerErrorCode> {
+        let project = backend
+            .registered_project(&request.runtime_id, &request.project_id)
+            .map_err(|_| RuntimeControllerErrorCode::Registration)?;
+        if project.validate().is_err()
+            || project.project_id != request.project_id
+            || project.template_id != request.template_id
+            || project.template_revision != request.template_revision
+            || project.project_quota.max_environments
+                > self.state.installation_quota.max_environments
+            || project.project_quota.max_running_environments
+                > self.state.installation_quota.max_running_environments
+        {
+            return Err(RuntimeControllerErrorCode::Registration);
+        }
+        let native_host = match project.launch_mode {
+            RuntimeProjectLaunchMode::Runtime if project.available => None,
+            RuntimeProjectLaunchMode::Runtime => {
+                return Err(RuntimeControllerErrorCode::Registration);
+            }
+            RuntimeProjectLaunchMode::NativeStrong => {
+                let host = self
+                    .state
+                    .fresh_host
+                    .as_ref()
+                    .filter(|host| {
+                        !self.state.fresh_revoked
+                            && self.fresh_wait_matches(&host.host_id, host.host_generation)
+                            && host.templates.iter().any(|template| {
+                                template.project_id == request.project_id
+                                    && template.template_id == request.template_id
+                                    && template.template_revision == request.template_revision
+                            })
+                    })
+                    .ok_or(RuntimeControllerErrorCode::Registration)?;
+                Some((host.host_id.clone(), host.host_generation))
+            }
+        };
+        if self.state.pending.is_some() || self.state.fresh_pending.is_some() {
             return Err(RuntimeControllerErrorCode::Conflict);
         }
-        if !reserved
-            && (self.state.environments.len()
-                >= self.state.installation_quota.max_environments as usize
-                || self
-                    .state
-                    .environments
-                    .values()
-                    .filter(|env| env.running)
-                    .count()
-                    >= self.state.installation_quota.max_running_environments as usize
-                || self
-                    .state
-                    .environments
-                    .values()
-                    .filter(|env| env.project_id == request.project_id)
-                    .count()
-                    >= template.project_quota.max_environments as usize
-                || self
-                    .state
-                    .environments
-                    .values()
-                    .filter(|env| env.project_id == request.project_id && env.running)
-                    .count()
-                    >= template.project_quota.max_running_environments as usize)
+        if self.state.environments.len() >= self.state.installation_quota.max_environments as usize
+            || self
+                .state
+                .environments
+                .values()
+                .filter(|env| env.running)
+                .count()
+                >= self.state.installation_quota.max_running_environments as usize
+            || self
+                .state
+                .environments
+                .values()
+                .filter(|env| env.project_id == request.project_id)
+                .count()
+                >= project.project_quota.max_environments as usize
+            || self
+                .state
+                .environments
+                .values()
+                .filter(|env| env.project_id == request.project_id && env.running)
+                .count()
+                >= project.project_quota.max_running_environments as usize
         {
             return Err(RuntimeControllerErrorCode::Quota);
         }
-        Ok(template.project_quota)
+        Ok((project.project_quota, native_host))
     }
 
     pub fn handle_remote<B: RuntimeBackend>(
@@ -815,161 +831,80 @@ impl RuntimeController {
         backend: &mut B,
     ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
         request.validate()?;
-        if let RuntimeControllerRemoteRequest::Retained(request) = request {
-            return self
-                .handle(request, backend)
-                .map(RuntimeControllerRemoteReceipt::Retained);
-        }
-        if request.runtime_id() != &self.state.runtime_id {
+        let create = match request {
+            RuntimeControllerRemoteRequest::Retained(request) => {
+                return self
+                    .handle(request, backend)
+                    .map(RuntimeControllerRemoteReceipt::Retained);
+            }
+            RuntimeControllerRemoteRequest::CreateFresh(create) => create,
+        };
+        if create.runtime_id != self.state.runtime_id {
             return Err(HostControlError::invalid(
                 "Fresh request targets another runtime",
             ));
         }
-        let digest = request.digest()?;
-        if let Some(stored) = self.state.fresh_receipts.get(request.idempotency_key()) {
+        let digest = RuntimeControllerRemoteRequest::CreateFresh(create.clone()).digest()?;
+        if let Some(stored) = self.state.fresh_receipts.get(&create.idempotency_key) {
             return if stored.request_digest == digest {
                 Ok(stored.receipt.clone())
             } else {
-                self.fresh_rejection(&request, RuntimeControllerErrorCode::Conflict)
+                Ok(Self::fresh_rejection(
+                    &create,
+                    RuntimeControllerErrorCode::Conflict,
+                ))
             };
         }
-        if self.state.receipts.contains_key(request.idempotency_key()) {
-            return self.fresh_rejection(&request, RuntimeControllerErrorCode::Conflict);
+        if self.state.receipts.contains_key(&create.idempotency_key) {
+            return Ok(Self::fresh_rejection(
+                &create,
+                RuntimeControllerErrorCode::Conflict,
+            ));
         }
-        if !self
-            .state
-            .has_capacity_for_receipt(request.idempotency_key())
-        {
-            return self.fresh_rejection(&request, RuntimeControllerErrorCode::Quota);
-        }
-        if let RuntimeControllerRemoteRequest::CancelFresh(cancel) = &request {
-            return self.cancel_fresh(cancel, digest);
+        if !self.state.has_capacity_for_receipt(&create.idempotency_key) {
+            return Ok(Self::fresh_rejection(
+                &create,
+                RuntimeControllerErrorCode::Quota,
+            ));
         }
         if self.state.pending.is_some() {
-            let create = match &request {
-                RuntimeControllerRemoteRequest::CreateFresh(create) => create,
-                RuntimeControllerRemoteRequest::RetryFresh(retry) => {
-                    &self
-                        .state
-                        .fresh_creations
-                        .get(&retry.creation_idempotency_key)
-                        .ok_or_else(|| {
-                            HostControlError::invalid("Fresh retry creation is unknown")
-                        })?
-                        .request
-                }
-                _ => unreachable!(),
-            };
-            if self.admit_fresh(create, false) == Err(RuntimeControllerErrorCode::Registration) {
-                let receipt =
-                    self.fresh_rejection(&request, RuntimeControllerErrorCode::Registration)?;
-                return self.store_fresh_reply(self.state.clone(), digest, receipt);
-            }
             let _ = self.reconcile_pending(backend)?;
         }
-        let mut next = self.state.clone();
-        let admission = match &request {
-            RuntimeControllerRemoteRequest::CreateFresh(create) => self
-                .admit_fresh(create, false)
-                .map(|quota| (create.clone(), quota, None)),
-            RuntimeControllerRemoteRequest::RetryFresh(retry) => {
-                let creation = self
-                    .state
-                    .fresh_creations
-                    .get(&retry.creation_idempotency_key)
-                    .ok_or_else(|| HostControlError::invalid("Fresh retry creation is unknown"))?;
-                let previous =
-                    self.fresh_attempt_receipt(&creation.claim.attempt_idempotency_key)?;
-                if previous.outcome == FreshOutcome::Created {
-                    let mut receipt = previous.clone();
-                    receipt.contract_version = retry.contract_version.clone();
-                    receipt.operation = FreshReceiptOperation::Retry;
-                    receipt.idempotency_key = retry.idempotency_key.clone();
-                    return self.store_fresh_reply(
-                        next,
-                        digest,
-                        RuntimeControllerRemoteReceipt::Fresh(receipt),
-                    );
-                }
-                if creation.cancelled
-                    || creation.claim.attempt >= 3
-                    || !matches!(
-                        previous.outcome,
-                        FreshOutcome::Failed | FreshOutcome::Uncertain
-                    )
-                {
-                    Err(RuntimeControllerErrorCode::Conflict)
-                } else {
-                    self.admit_fresh(
-                        &creation.request,
-                        previous.outcome == FreshOutcome::Uncertain,
-                    )
-                    .map(|quota| (creation.request.clone(), quota, Some(creation.clone())))
-                }
-            }
-            _ => unreachable!(),
-        };
-        let (create, quota, previous) = match admission {
-            Ok(value) => value,
+        let (project_quota, native_host) = match self.admit_fresh(&create, backend) {
+            Ok(admission) => admission,
             Err(error) => {
-                let receipt = self.fresh_rejection(&request, error)?;
-                return self.store_fresh_reply(next, digest, receipt);
+                return self.store_fresh_reply(
+                    self.state.clone(),
+                    digest,
+                    Self::fresh_rejection(&create, error),
+                );
             }
         };
-        self.store.ensure_append_capacity(6)?;
-        let mut creation = if let Some(mut creation) = previous {
-            creation.claim.attempt += 1;
-            creation.claim.attempt_idempotency_key = request.idempotency_key().clone();
-            creation
-                .attempt_keys
-                .push(request.idempotency_key().clone());
-            creation.project_quota = quota;
-            creation
-        } else {
-            let environment_instance_id = crate::environment::EnvironmentInstanceId::new(format!(
-                "fresh-{}",
-                &digest.as_str()[7..39]
-            ))
-            .map_err(|_| HostControlError::invalid("Fresh instance identity cannot be derived"))?;
-            let environment_id = Id::new(
-                crate::environment::derive_environment_id(
-                    create.project_id.as_str(),
-                    &environment_instance_id,
-                )
-                .map_err(|_| {
-                    HostControlError::invalid("Fresh environment identity cannot be derived")
-                })?,
-            )?;
-            FreshCreation {
-                request: create.clone(),
-                claim: FreshClaim {
-                    operation_id: operation_id(&digest)?,
-                    request_digest: digest.clone(),
-                    runtime_id: create.runtime_id.clone(),
-                    host_id: create.host_id.clone(),
-                    host_generation: create.host_generation,
-                    creation_idempotency_key: create.idempotency_key.clone(),
-                    project_id: create.project_id.clone(),
-                    template_id: create.template_id.clone(),
-                    template_revision: create.template_revision.clone(),
-                    environment_instance_id,
-                    environment_id,
-                    cancellation_requested: false,
-                    attempt: 1,
-                    attempt_idempotency_key: create.idempotency_key.clone(),
-                    source_ref: create.source_ref.clone(),
-                },
-                project_quota: quota,
-                claimed_attempts: Default::default(),
-                attempt_keys: vec![create.idempotency_key.clone()],
-                cancelled: false,
-            }
+        self.store.ensure_append_capacity(3)?;
+        let mut creation = FreshCreation {
+            request: create.clone(),
+            project_quota,
+            native_claim: None,
+            claimed: false,
         };
-        // A retry of uncertain work is reconciliation of the same resources.
-        if creation.claim.attempt > 1 && self.state.fresh_pending.is_some() {
-            creation.claimed_attempts.insert(creation.claim.attempt);
+        if let Some((host_id, host_generation)) = native_host {
+            creation.native_claim = Some(FreshClaim {
+                operation_id: creation.operation_id()?,
+                request_digest: digest.clone(),
+                runtime_id: create.runtime_id.clone(),
+                host_id,
+                host_generation,
+                creation_idempotency_key: create.idempotency_key.clone(),
+                project_id: create.project_id.clone(),
+                template_id: create.template_id.clone(),
+                template_revision: create.template_revision.clone(),
+                environment_instance_id: creation.instance_id()?,
+                environment_id: creation.environment_id()?,
+                source_ref: create.source_ref.clone(),
+            });
         }
-        let receipt = fresh_snapshot(&creation.claim, request.contract_version());
+        let receipt = fresh_snapshot(&creation)?;
+        let mut next = self.state.clone();
         next.fresh_pending = Some(create.idempotency_key.clone());
         next.fresh_creations
             .insert(create.idempotency_key, creation);
@@ -977,52 +912,17 @@ impl RuntimeController {
     }
 
     fn fresh_rejection(
-        &self,
-        request: &RuntimeControllerRemoteRequest,
+        request: &CreateFreshRequest,
         code: RuntimeControllerErrorCode,
-    ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
-        if let RuntimeControllerRemoteRequest::CancelFresh(request) = request {
-            return Ok(RuntimeControllerRemoteReceipt::FreshCancel(
-                FreshCancelReceipt {
-                    contract_version: request.contract_version.clone(),
-                    operation: CancelFreshOperation::CancelFreshEnvironment,
-                    idempotency_key: request.idempotency_key.clone(),
-                    creation_idempotency_key: request.creation_idempotency_key.clone(),
-                    runtime_id: request.runtime_id.clone(),
-                    outcome: FreshCancelOutcome::Failed,
-                    operation_id: None,
-                    error_code: Some(code),
-                    retryable: Some(code == RuntimeControllerErrorCode::Quota),
-                },
-            ));
-        }
-        let (project, creation, operation) = match request {
-            RuntimeControllerRemoteRequest::CreateFresh(v) => (
-                v.project_id.clone(),
-                v.idempotency_key.clone(),
-                FreshReceiptOperation::Create,
-            ),
-            RuntimeControllerRemoteRequest::RetryFresh(v) => (
-                self.state
-                    .fresh_creations
-                    .get(&v.creation_idempotency_key)
-                    .ok_or_else(|| HostControlError::invalid("Fresh retry creation is unknown"))?
-                    .claim
-                    .project_id
-                    .clone(),
-                v.creation_idempotency_key.clone(),
-                FreshReceiptOperation::Retry,
-            ),
-            _ => unreachable!(),
-        };
-        Ok(RuntimeControllerRemoteReceipt::Fresh(FreshReceipt {
-            contract_version: request.contract_version().to_owned(),
-            operation,
-            idempotency_key: request.idempotency_key().clone(),
-            runtime_id: request.runtime_id().clone(),
-            project_id: project,
+    ) -> RuntimeControllerRemoteReceipt {
+        RuntimeControllerRemoteReceipt::Fresh(FreshReceipt {
+            contract_version: request.contract_version.clone(),
+            operation: FreshReceiptOperation::Create,
+            idempotency_key: request.idempotency_key.clone(),
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
             outcome: FreshOutcome::Failed,
-            creation_idempotency_key: creation,
+            creation_idempotency_key: request.idempotency_key.clone(),
             operation_id: None,
             environment_id: None,
             profile_id: None,
@@ -1030,18 +930,13 @@ impl RuntimeController {
             environment_generation: None,
             app_server_process_generation: None,
             ownership_fingerprint: None,
-            cancellation_requested: None,
+            connection: None,
             error_code: Some(code),
             retryable: Some(code == RuntimeControllerErrorCode::Quota),
-            attempt: None,
-        }))
+        })
     }
 
-    fn save_fresh_state(
-        &mut self,
-        mut next: DurableControllerState,
-    ) -> Result<(), HostControlError> {
-        next.contract_version = RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned();
+    fn save_fresh_state(&mut self, next: DurableControllerState) -> Result<(), HostControlError> {
         self.store.save(&next)?;
         self.state = next;
         #[cfg(test)]
@@ -1067,7 +962,7 @@ impl RuntimeController {
         Ok(receipt)
     }
 
-    fn fresh_attempt_receipt(&self, key: &Id) -> Result<&FreshReceipt, HostControlError> {
+    fn fresh_receipt(&self, key: &Id) -> Result<&FreshReceipt, HostControlError> {
         match self
             .state
             .fresh_receipts
@@ -1076,9 +971,47 @@ impl RuntimeController {
         {
             Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) => Ok(receipt),
             _ => Err(HostControlError::invalid(
-                "Fresh attempt receipt is missing",
+                "Fresh operation receipt is missing",
             )),
         }
+    }
+
+    /// Default-allow creation runs in this Controller's existing execution loop.
+    /// Native claims are reserved for the strong-network worker.
+    pub fn pending_runtime_launch(
+        &self,
+    ) -> Result<
+        Option<(
+            CreateFreshRequest,
+            crate::environment::EnvironmentInstanceId,
+        )>,
+        HostControlError,
+    > {
+        let Some(key) = &self.state.fresh_pending else {
+            return Ok(None);
+        };
+        let creation = &self.state.fresh_creations[key];
+        if creation.native_claim.is_some()
+            || self.fresh_receipt(key)?.outcome != FreshOutcome::Pending
+        {
+            return Ok(None);
+        }
+        Ok(Some((creation.request.clone(), creation.instance_id()?)))
+    }
+
+    pub fn native_host_available(&self, runtime: &Id, host: &Id, generation: u64) -> bool {
+        self.match_fresh_host(runtime, host, generation).is_ok()
+            && !self.state.fresh_revoked
+            && self.fresh_wait_matches(host, generation)
+    }
+
+    pub fn project_native_host_available(&self, project: &Id) -> bool {
+        self.state.fresh_host.as_ref().is_some_and(|host| {
+            host.templates
+                .iter()
+                .any(|template| &template.project_id == project)
+                && self.native_host_available(&host.runtime_id, &host.host_id, host.host_generation)
+        })
     }
 
     pub fn claim_fresh_launch(
@@ -1091,12 +1024,10 @@ impl RuntimeController {
             self.match_fresh_host(runtime, host, generation)?;
             return Ok(None);
         };
-        let creation = self
-            .state
-            .fresh_creations
-            .get(key)
-            .ok_or_else(|| HostControlError::invalid("Fresh pending creation is missing"))?;
-        let claim = &creation.claim;
+        let creation = &self.state.fresh_creations[key];
+        let Some(claim) = &creation.native_claim else {
+            return Ok(None);
+        };
         if &claim.runtime_id != runtime
             || &claim.host_id != host
             || claim.host_generation != generation
@@ -1105,26 +1036,18 @@ impl RuntimeController {
                 "Fresh claim targets another worker",
             ));
         }
-        if self
-            .fresh_attempt_receipt(&claim.attempt_idempotency_key)?
-            .outcome
-            == FreshOutcome::Uncertain
-        {
+        if self.fresh_receipt(key)?.outcome == FreshOutcome::Uncertain {
             return Ok(None);
         }
-        if !creation.claimed_attempts.contains(&claim.attempt) {
-            self.match_fresh_host(runtime, host, generation)?;
-            if self.state.fresh_revoked {
-                return Ok(None);
-            }
+        if !creation.claimed && !self.native_host_available(runtime, host, generation) {
+            return Ok(None);
         }
         let claim = claim.clone();
         let mut next = self.state.clone();
         next.fresh_creations
             .get_mut(key)
-            .expect("validated creation")
-            .claimed_attempts
-            .insert(claim.attempt);
+            .expect("pending creation")
+            .claimed = true;
         self.save_fresh_state(next)?;
         Ok(Some(claim))
     }
@@ -1133,47 +1056,28 @@ impl RuntimeController {
         &self,
         fence: &FreshClaimFence,
     ) -> Result<FreshClaim, HostControlError> {
-        let creation = self
-            .state
+        self.state
             .fresh_creations
             .values()
-            .find(|creation| creation.claim.operation_id == fence.operation_id)
-            .ok_or_else(|| HostControlError::invalid("Fresh completion operation is unknown"))?;
-        let mut claim = creation.claim.clone();
-        claim.attempt = fence.attempt;
-        if claim.fence() != *fence || !creation.claimed_attempts.contains(&fence.attempt) {
-            return Err(HostControlError::invalid(
-                "Fresh completion fence does not match",
-            ));
-        }
-        claim.attempt_idempotency_key = creation
-            .attempt_keys
-            .get(usize::from(fence.attempt) - 1)
-            .ok_or_else(|| HostControlError::invalid("Fresh completion attempt is unknown"))?
-            .clone();
-        Ok(claim)
+            .filter(|creation| creation.claimed)
+            .filter_map(|creation| creation.native_claim.as_ref())
+            .find(|claim| claim.fence() == *fence)
+            .cloned()
+            .ok_or_else(|| HostControlError::invalid("Fresh completion fence does not match"))
     }
 
-    pub fn prepare_fresh_completion(
+    fn prepare_launch_completion(
         &self,
-        fence: &FreshClaimFence,
+        key: &Id,
     ) -> Result<Option<FreshReceipt>, HostControlError> {
-        let claim = self.fresh_claim_for_completion(fence)?;
-        let receipt = self.fresh_attempt_receipt(&claim.attempt_idempotency_key)?;
-        let current = self
-            .state
-            .fresh_creations
-            .get(&claim.creation_idempotency_key)
-            .expect("validated creation");
-        if current.claim.attempt != claim.attempt
-            || !matches!(
-                receipt.outcome,
-                FreshOutcome::Pending | FreshOutcome::Uncertain
-            )
-        {
+        let receipt = self.fresh_receipt(key)?;
+        if !matches!(
+            receipt.outcome,
+            FreshOutcome::Pending | FreshOutcome::Uncertain
+        ) {
             return Ok(Some(receipt.clone()));
         }
-        if self.state.fresh_pending.as_ref() != Some(&claim.creation_idempotency_key) {
+        if self.state.fresh_pending.as_ref() != Some(key) {
             return Err(HostControlError::invalid(
                 "Fresh completion has no reservation",
             ));
@@ -1181,31 +1085,45 @@ impl RuntimeController {
         Ok(None)
     }
 
-    pub fn validate_fresh_import(
+    pub fn prepare_fresh_completion(
         &self,
         fence: &FreshClaimFence,
+    ) -> Result<Option<FreshReceipt>, HostControlError> {
+        self.prepare_launch_completion(
+            &self
+                .fresh_claim_for_completion(fence)?
+                .creation_idempotency_key,
+        )
+    }
+
+    fn validate_launch_result(
+        &self,
+        key: &Id,
         profile: &RegisteredEnvironmentProfile,
         environment: &RuntimeEnvironmentRecord,
     ) -> Result<Option<FreshReceipt>, HostControlError> {
-        let claim = self.fresh_claim_for_completion(fence)?;
+        let creation = self
+            .state
+            .fresh_creations
+            .get(key)
+            .ok_or_else(|| HostControlError::invalid("Fresh operation is unknown"))?;
         profile.validate()?;
         environment.validate()?;
-        if profile.runtime_id != claim.runtime_id
-            || profile.project_id != claim.project_id
-            || environment.environment_id != claim.environment_id
-            || environment.runtime_id != claim.runtime_id
-            || environment.project_id != claim.project_id
+        if profile.runtime_id != creation.request.runtime_id
+            || profile.project_id != creation.request.project_id
+            || environment.environment_id != creation.environment_id()?
+            || environment.runtime_id != profile.runtime_id
+            || environment.project_id != profile.project_id
             || environment.profile_id != profile.profile_id
             || environment.profile_generation != profile.generation
             || !environment.running
-            || profile.project_quota
-                != self.state.fresh_creations[&claim.creation_idempotency_key].project_quota
+            || profile.project_quota != creation.project_quota
         {
             return Err(HostControlError::invalid(
-                "Fresh import crosses its reserved identity",
+                "Fresh result crosses its reserved identity",
             ));
         }
-        if let Some(receipt) = self.prepare_fresh_completion(fence)? {
+        if let Some(receipt) = self.prepare_launch_completion(key)? {
             if receipt.outcome == FreshOutcome::Created
                 && (receipt.profile_id.as_ref() != Some(&profile.profile_id)
                     || receipt.profile_generation != Some(profile.generation)
@@ -1216,7 +1134,7 @@ impl RuntimeController {
                         != Some(&environment.ownership_fingerprint()?))
             {
                 return Err(HostControlError::invalid(
-                    "Fresh repeated import changed its receipt",
+                    "Fresh repeated completion changed its result",
                 ));
             }
             return Ok(Some(receipt));
@@ -1225,28 +1143,40 @@ impl RuntimeController {
         Ok(None)
     }
 
-    pub fn finish_fresh_created(
-        &mut self,
+    pub fn validate_fresh_import(
+        &self,
         fence: &FreshClaimFence,
+        profile: &RegisteredEnvironmentProfile,
+        environment: &RuntimeEnvironmentRecord,
+    ) -> Result<Option<FreshReceipt>, HostControlError> {
+        self.validate_launch_result(
+            &self
+                .fresh_claim_for_completion(fence)?
+                .creation_idempotency_key,
+            profile,
+            environment,
+        )
+    }
+
+    pub fn finish_runtime_launch(
+        &mut self,
+        key: &Id,
         profile: RegisteredEnvironmentProfile,
         environment: RuntimeEnvironmentRecord,
+        connection: RuntimeConnectionFacts,
     ) -> Result<FreshReceipt, HostControlError> {
-        if let Some(receipt) = self.validate_fresh_import(fence, &profile, &environment)? {
+        if let Some(receipt) = self.validate_launch_result(key, &profile, &environment)? {
             return Ok(receipt);
         }
-        let claim = self.fresh_claim_for_completion(fence)?;
-        let mut receipt = fresh_snapshot(
-            &claim,
-            &self
-                .fresh_attempt_receipt(&claim.attempt_idempotency_key)?
-                .contract_version,
-        );
+        connection.validate()?;
+        let mut receipt = fresh_snapshot(&self.state.fresh_creations[key])?;
         receipt.outcome = FreshOutcome::Created;
         receipt.profile_id = Some(profile.profile_id.clone());
         receipt.profile_generation = Some(profile.generation);
         receipt.environment_generation = Some(environment.environment_generation);
         receipt.app_server_process_generation = Some(environment.app_server_process_generation);
         receipt.ownership_fingerprint = Some(environment.ownership_fingerprint()?);
+        receipt.connection = Some(connection);
         let mut next = self.state.clone();
         next.profiles.insert(profile.profile_id.clone(), profile);
         next.environments
@@ -1254,64 +1184,80 @@ impl RuntimeController {
         self.settle_fresh(next, receipt)
     }
 
+    pub fn finish_fresh_created(
+        &mut self,
+        fence: &FreshClaimFence,
+        profile: RegisteredEnvironmentProfile,
+        environment: RuntimeEnvironmentRecord,
+        connection: RuntimeConnectionFacts,
+    ) -> Result<FreshReceipt, HostControlError> {
+        let claim = self.fresh_claim_for_completion(fence)?;
+        self.finish_runtime_launch(
+            &claim.creation_idempotency_key,
+            profile,
+            environment,
+            connection,
+        )
+    }
+
+    pub fn finish_runtime_launch_failure(
+        &mut self,
+        key: &Id,
+        code: RuntimeControllerErrorCode,
+        uncertain: bool,
+    ) -> Result<FreshReceipt, HostControlError> {
+        if let Some(receipt) = self.prepare_launch_completion(key)? {
+            return Ok(receipt);
+        }
+        if !uncertain && code == RuntimeControllerErrorCode::Uncertain {
+            return Err(HostControlError::invalid(
+                "no-effect cannot assert uncertainty",
+            ));
+        }
+        let creation = &self.state.fresh_creations[key];
+        let mut receipt = fresh_snapshot(creation)?;
+        receipt.outcome = if uncertain {
+            FreshOutcome::Uncertain
+        } else {
+            FreshOutcome::Failed
+        };
+        receipt.error_code = Some(if uncertain {
+            RuntimeControllerErrorCode::Uncertain
+        } else {
+            code
+        });
+        receipt.retryable = Some(true);
+        if uncertain {
+            self.store_fresh_reply(
+                self.state.clone(),
+                creation.digest()?,
+                RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+            )?;
+            Ok(receipt)
+        } else {
+            self.settle_fresh(self.state.clone(), receipt)
+        }
+    }
+
     pub fn finish_fresh_no_effect(
         &mut self,
         fence: &FreshClaimFence,
         code: RuntimeControllerErrorCode,
     ) -> Result<FreshReceipt, HostControlError> {
-        if code == RuntimeControllerErrorCode::Uncertain {
-            return Err(HostControlError::invalid(
-                "Fresh no-effect cannot assert uncertainty",
-            ));
-        }
-        if let Some(receipt) = self.prepare_fresh_completion(fence)? {
-            return Ok(receipt);
-        }
-        let claim = self.fresh_claim_for_completion(fence)?;
-        let mut receipt = fresh_snapshot(
-            &claim,
-            &self
-                .fresh_attempt_receipt(&claim.attempt_idempotency_key)?
-                .contract_version,
-        );
-        receipt.outcome = if claim.cancellation_requested {
-            FreshOutcome::Cancelled
-        } else {
-            FreshOutcome::Failed
-        };
-        if receipt.outcome == FreshOutcome::Failed {
-            receipt.error_code = Some(code);
-            receipt.retryable = Some(claim.attempt < 3);
-        }
-        self.settle_fresh(self.state.clone(), receipt)
+        let key = self
+            .fresh_claim_for_completion(fence)?
+            .creation_idempotency_key;
+        self.finish_runtime_launch_failure(&key, code, false)
     }
 
     pub fn finish_fresh_uncertain(
         &mut self,
         fence: &FreshClaimFence,
     ) -> Result<FreshReceipt, HostControlError> {
-        if let Some(receipt) = self.prepare_fresh_completion(fence)? {
-            return Ok(receipt);
-        }
-        let claim = self.fresh_claim_for_completion(fence)?;
-        let mut receipt = fresh_snapshot(
-            &claim,
-            &self
-                .fresh_attempt_receipt(&claim.attempt_idempotency_key)?
-                .contract_version,
-        );
-        receipt.outcome = FreshOutcome::Uncertain;
-        receipt.error_code = Some(RuntimeControllerErrorCode::Uncertain);
-        receipt.retryable = Some(claim.attempt < 3);
-        let digest = self.state.fresh_receipts[&claim.attempt_idempotency_key]
-            .request_digest
-            .clone();
-        self.store_fresh_reply(
-            self.state.clone(),
-            digest,
-            RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
-        )?;
-        Ok(receipt)
+        let key = self
+            .fresh_claim_for_completion(fence)?
+            .creation_idempotency_key;
+        self.finish_runtime_launch_failure(&key, RuntimeControllerErrorCode::Uncertain, true)
     }
 
     fn settle_fresh(
@@ -1319,95 +1265,16 @@ impl RuntimeController {
         mut next: DurableControllerState,
         receipt: FreshReceipt,
     ) -> Result<FreshReceipt, HostControlError> {
-        let stored = self
-            .state
-            .fresh_receipts
-            .get(&receipt.idempotency_key)
-            .ok_or_else(|| HostControlError::invalid("Fresh settlement attempt is missing"))?;
-        let digest = stored.request_digest.clone();
-        let reply = RuntimeControllerRemoteReceipt::Fresh(receipt.clone());
-        next.fresh_pending = None;
-        if receipt.outcome == FreshOutcome::Cancelled {
-            next.fresh_creations
-                .get_mut(&receipt.creation_idempotency_key)
-                .expect("validated creation")
-                .cancelled = true;
-        }
-        self.store_fresh_reply(next, digest, reply)?;
-        Ok(receipt)
-    }
-
-    fn cancel_fresh(
-        &mut self,
-        request: &CancelFreshRequest,
-        digest: Digest,
-    ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
-        let Some(creation) = self
-            .state
-            .fresh_creations
-            .get(&request.creation_idempotency_key)
-        else {
-            let receipt = self.fresh_rejection(
-                &RuntimeControllerRemoteRequest::CancelFresh(request.clone()),
-                RuntimeControllerErrorCode::Registration,
-            )?;
-            return self.store_fresh_reply(self.state.clone(), digest, receipt);
-        };
-        let claim = creation.claim.clone();
-        let mut next = self.state.clone();
-        let current = self
-            .fresh_attempt_receipt(&claim.attempt_idempotency_key)?
+        let digest = self.state.fresh_receipts[&receipt.idempotency_key]
+            .request_digest
             .clone();
-        let outcome = if matches!(
-            current.outcome,
-            FreshOutcome::Created | FreshOutcome::Failed | FreshOutcome::Cancelled
-        ) {
-            next.fresh_creations
-                .get_mut(&request.creation_idempotency_key)
-                .expect("validated creation")
-                .cancelled = true;
-            FreshCancelOutcome::AlreadyTerminal
-        } else if creation.claimed_attempts.contains(&claim.attempt) {
-            next.fresh_creations
-                .get_mut(&request.creation_idempotency_key)
-                .expect("validated creation")
-                .claim
-                .cancellation_requested = true;
-            let mut updated = current;
-            updated.cancellation_requested = Some(true);
-            next.fresh_receipts
-                .get_mut(&claim.attempt_idempotency_key)
-                .expect("validated attempt")
-                .receipt = RuntimeControllerRemoteReceipt::Fresh(updated);
-            FreshCancelOutcome::ReconciliationRequired
-        } else {
-            let mut cancelled = fresh_snapshot(&claim, &current.contract_version);
-            cancelled.outcome = FreshOutcome::Cancelled;
-            cancelled.cancellation_requested = Some(true);
-            next.fresh_creations
-                .get_mut(&request.creation_idempotency_key)
-                .expect("validated creation")
-                .claim
-                .cancellation_requested = true;
-            self.settle_fresh(next, cancelled)?;
-            next = self.state.clone();
-            FreshCancelOutcome::Cancelled
-        };
+        next.fresh_pending = None;
         self.store_fresh_reply(
             next,
             digest,
-            RuntimeControllerRemoteReceipt::FreshCancel(FreshCancelReceipt {
-                contract_version: request.contract_version.clone(),
-                operation: CancelFreshOperation::CancelFreshEnvironment,
-                idempotency_key: request.idempotency_key.clone(),
-                creation_idempotency_key: request.creation_idempotency_key.clone(),
-                runtime_id: request.runtime_id.clone(),
-                outcome,
-                operation_id: Some(claim.operation_id),
-                error_code: None,
-                retryable: None,
-            }),
-        )
+            RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+        )?;
+        Ok(receipt)
     }
 
     /// Returns the exact bounded lifecycle authority currently registered in
@@ -1455,17 +1322,7 @@ impl RuntimeController {
             runtime_id: self.state.runtime_id.clone(),
             installation_quota: self.state.installation_quota,
             environments,
-            fresh_host: self
-                .state
-                .fresh_host
-                .as_ref()
-                .filter(|_| !self.state.fresh_revoked)
-                .map(|host| FreshHostCapability {
-                    host_id: host.host_id.clone(),
-                    host_generation: host.host_generation,
-                    available: self.fresh_wait_matches(&host.host_id, host.host_generation),
-                    templates: host.templates.clone(),
-                }),
+            projects: Vec::new(),
         };
         snapshot.validate()?;
         Ok(snapshot)
@@ -1727,9 +1584,7 @@ impl RuntimeController {
                 );
             }
         };
-        if request.contract_version == "3.0.0"
-            && observation == RuntimeEnvironmentObservation::Absent
-        {
+        if observation == RuntimeEnvironmentObservation::Absent {
             let mut receipt = RuntimeControllerReceipt::failed(
                 request,
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false),
@@ -2256,31 +2111,26 @@ fn restart_successor_ownership_matches(
     recorded == observed
 }
 
-fn fresh_snapshot(claim: &FreshClaim, version: &str) -> FreshReceipt {
-    FreshReceipt {
-        contract_version: version.to_owned(),
-        operation: if claim.attempt == 1 {
-            FreshReceiptOperation::Create
-        } else {
-            FreshReceiptOperation::Retry
-        },
-        idempotency_key: claim.attempt_idempotency_key.clone(),
-        runtime_id: claim.runtime_id.clone(),
-        project_id: claim.project_id.clone(),
+fn fresh_snapshot(creation: &FreshCreation) -> Result<FreshReceipt, HostControlError> {
+    Ok(FreshReceipt {
+        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+        operation: FreshReceiptOperation::Create,
+        idempotency_key: creation.request.idempotency_key.clone(),
+        runtime_id: creation.request.runtime_id.clone(),
+        project_id: creation.request.project_id.clone(),
         outcome: FreshOutcome::Pending,
-        creation_idempotency_key: claim.creation_idempotency_key.clone(),
-        operation_id: Some(claim.operation_id.clone()),
-        environment_id: Some(claim.environment_id.clone()),
+        creation_idempotency_key: creation.request.idempotency_key.clone(),
+        operation_id: Some(creation.operation_id()?),
+        environment_id: Some(creation.environment_id()?),
         profile_id: None,
         profile_generation: None,
         environment_generation: None,
         app_server_process_generation: None,
         ownership_fingerprint: None,
-        cancellation_requested: Some(claim.cancellation_requested),
+        connection: None,
         error_code: None,
         retryable: None,
-        attempt: Some(claim.attempt),
-    }
+    })
 }
 
 pub(crate) fn operation_id(request_digest: &Digest) -> Result<Id, HostControlError> {
@@ -2917,26 +2767,6 @@ mod tests {
         );
     }
 
-    fn fresh_retry(creation: &str, key: &str) -> RuntimeControllerRemoteRequest {
-        RuntimeControllerRemoteRequest::RetryFresh(super::super::RetryFreshRequest {
-            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation: super::super::RetryFreshOperation::RetryFreshEnvironment,
-            runtime_id: id("runtime-1"),
-            creation_idempotency_key: id(creation),
-            idempotency_key: id(key),
-        })
-    }
-
-    fn fresh_cancel(creation: &str, key: &str) -> RuntimeControllerRemoteRequest {
-        RuntimeControllerRemoteRequest::CancelFresh(CancelFreshRequest {
-            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation: CancelFreshOperation::CancelFreshEnvironment,
-            runtime_id: id("runtime-1"),
-            creation_idempotency_key: id(creation),
-            idempotency_key: id(key),
-        })
-    }
-
     fn run_fresh(
         controller: &mut RuntimeController,
         request: RuntimeControllerRemoteRequest,
@@ -2981,55 +2811,6 @@ mod tests {
             ownership: ownership(claim.environment_id.as_str()),
         };
         (profile, environment)
-    }
-
-    #[test]
-    fn v3_host_upgrade_preserves_v2_fresh_requests_and_receipts() {
-        let directory = TestDirectory::new();
-        let (mut controller, _lease) = fresh_controller(&directory);
-        controller
-            .state
-            .fresh_host
-            .as_mut()
-            .unwrap()
-            .contract_version = "2.0.0".to_owned();
-        controller.store.save(&controller.state).unwrap();
-        let original_host = controller.state.fresh_host.clone().unwrap();
-        let mut upgraded = original_host.clone();
-        upgraded.contract_version = RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned();
-        controller.register_fresh_host(upgraded.clone()).unwrap();
-        assert_eq!(controller.state.fresh_host.as_ref(), Some(&original_host));
-        upgraded.target_fingerprint = Digest::of_text("different-host-target");
-        assert!(controller.register_fresh_host(upgraded).is_err());
-        let mut create = fresh_create("v2-create");
-        if let RuntimeControllerRemoteRequest::CreateFresh(request) = &mut create {
-            request.contract_version = "2.0.0".to_owned();
-        }
-        assert_eq!(
-            run_fresh(&mut controller, create.clone()).contract_version,
-            "2.0.0"
-        );
-        let first = fresh_claim(&mut controller);
-        let failed = controller
-            .finish_fresh_no_effect(&first.fence(), RuntimeControllerErrorCode::Runtime)
-            .unwrap();
-        assert_eq!(failed.contract_version, "2.0.0");
-        let retry = fresh_retry("v2-create", "v3-retry");
-        assert_eq!(
-            run_fresh(&mut controller, retry.clone()).contract_version,
-            RUNTIME_CONTROLLER_CONTRACT_VERSION
-        );
-        let second = fresh_claim(&mut controller);
-        let (profile, environment) = fresh_import(&second);
-        let created = controller
-            .finish_fresh_created(&second.fence(), profile, environment)
-            .unwrap();
-        assert_eq!(
-            created.contract_version,
-            RUNTIME_CONTROLLER_CONTRACT_VERSION
-        );
-        assert_eq!(run_fresh(&mut controller, retry), created);
-        assert_eq!(run_fresh(&mut controller, create), failed);
     }
 
     #[test]
@@ -3124,136 +2905,6 @@ mod tests {
             Some(created)
         );
         assert_one_complete_mutation_journal(&directory.path().join("fresh"));
-    }
-
-    #[test]
-    fn fresh_retry_preserves_identity_and_prior_attempt_receipts() {
-        let directory = TestDirectory::new();
-        let (mut controller, _lease) = fresh_controller(&directory);
-        let create = fresh_create("create-1");
-        run_fresh(&mut controller, create.clone());
-        let first = fresh_claim(&mut controller);
-        let failed = controller
-            .finish_fresh_no_effect(&first.fence(), RuntimeControllerErrorCode::Runtime)
-            .unwrap();
-        assert_eq!(run_fresh(&mut controller, create), failed);
-        let retry = fresh_retry("create-1", "retry-2");
-        let pending = run_fresh(&mut controller, retry.clone());
-        let second = fresh_claim(&mut controller);
-        assert_eq!(second.attempt, 2);
-        assert_eq!(second.environment_id, first.environment_id);
-        assert_eq!(
-            second.environment_instance_id,
-            first.environment_instance_id
-        );
-        assert_eq!(second.request_digest, first.request_digest);
-        assert_eq!(
-            controller
-                .finish_fresh_no_effect(&first.fence(), RuntimeControllerErrorCode::Runtime)
-                .unwrap(),
-            failed
-        );
-        assert_eq!(run_fresh(&mut controller, retry.clone()), pending);
-        controller
-            .finish_fresh_no_effect(&second.fence(), RuntimeControllerErrorCode::Runtime)
-            .unwrap();
-        run_fresh(&mut controller, fresh_retry("create-1", "retry-3"));
-        let third = fresh_claim(&mut controller);
-        controller
-            .finish_fresh_no_effect(&third.fence(), RuntimeControllerErrorCode::Runtime)
-            .unwrap();
-        assert_eq!(
-            run_fresh(&mut controller, fresh_retry("create-1", "retry-4")).error_code,
-            Some(RuntimeControllerErrorCode::Conflict)
-        );
-        assert_eq!(journal_events(&directory.path().join("fresh")).len(), 9);
-    }
-
-    #[test]
-    fn fresh_uncertainty_reserves_quota_and_requires_explicit_retry() {
-        let directory = TestDirectory::new();
-        let (mut controller, _lease) = fresh_controller(&directory);
-        run_fresh(&mut controller, fresh_create("create-1"));
-        let first = fresh_claim(&mut controller);
-        let uncertain = controller.finish_fresh_uncertain(&first.fence()).unwrap();
-        assert!(
-            controller
-                .claim_fresh_launch(&id("runtime-1"), &id("host-1"), 1)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            run_fresh(&mut controller, fresh_create("create-2")).error_code,
-            Some(RuntimeControllerErrorCode::Conflict)
-        );
-        assert!(controller.state.fresh_pending.is_some());
-        run_fresh(&mut controller, fresh_retry("create-1", "retry-2"));
-        let second = fresh_claim(&mut controller);
-        assert_eq!(
-            controller.prepare_fresh_completion(&first.fence()).unwrap(),
-            Some(uncertain)
-        );
-        assert_eq!(controller.state.fresh_pending, Some(id("create-1")));
-        assert_eq!(second.environment_id, first.environment_id);
-        let (profile, environment) = fresh_import(&second);
-        controller
-            .finish_fresh_created(&second.fence(), profile, environment)
-            .unwrap();
-        assert!(controller.state.fresh_pending.is_none());
-        assert_eq!(controller.state.environments.len(), 1);
-        assert_eq!(journal_events(&directory.path().join("fresh")).len(), 6);
-    }
-
-    #[test]
-    fn fresh_cancel_before_claim_releases_and_after_claim_requires_reconciliation() {
-        let directory = TestDirectory::new();
-        let (mut controller, _lease) = fresh_controller(&directory);
-        run_fresh(&mut controller, fresh_create("create-1"));
-        let cancel = fresh_cancel("create-1", "cancel-1");
-        let cancelled = controller
-            .handle_remote(cancel.clone(), &mut FakeBackend::default())
-            .unwrap();
-        assert!(matches!(
-            cancelled,
-            RuntimeControllerRemoteReceipt::FreshCancel(FreshCancelReceipt {
-                outcome: FreshCancelOutcome::Cancelled,
-                ..
-            })
-        ));
-        assert_eq!(
-            controller
-                .handle_remote(cancel, &mut FakeBackend::default())
-                .unwrap(),
-            cancelled
-        );
-        assert!(controller.state.fresh_pending.is_none());
-        assert_eq!(
-            run_fresh(&mut controller, fresh_retry("create-1", "retry-1")).error_code,
-            Some(RuntimeControllerErrorCode::Conflict)
-        );
-        run_fresh(&mut controller, fresh_create("create-2"));
-        let claim = fresh_claim(&mut controller);
-        let cancel = controller
-            .handle_remote(
-                fresh_cancel("create-2", "cancel-2"),
-                &mut FakeBackend::default(),
-            )
-            .unwrap();
-        assert!(matches!(
-            cancel,
-            RuntimeControllerRemoteReceipt::FreshCancel(FreshCancelReceipt {
-                outcome: FreshCancelOutcome::ReconciliationRequired,
-                ..
-            })
-        ));
-        assert!(controller.state.fresh_pending.is_some());
-        let (profile, environment) = fresh_import(&claim);
-        let created = controller
-            .finish_fresh_created(&claim.fence(), profile, environment)
-            .unwrap();
-        assert_eq!(created.outcome, FreshOutcome::Created);
-        assert_eq!(created.cancellation_requested, Some(true));
-        assert_eq!(controller.state.environments.len(), 1);
     }
 
     #[test]
@@ -3353,111 +3004,6 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         assert!(restored.next_profile_generation().is_err());
         assert_eq!(std::fs::read(path).unwrap(), before);
-    }
-
-    #[test]
-    fn v1_durable_replay_keeps_nested_versions_and_digests() {
-        let directory = TestDirectory::new();
-        let mut controller = controller(&directory);
-        let mut request = restart("v1-restart");
-        request.contract_version = "1.0.0".to_owned();
-        controller.state.contract_version = "1.0.0".to_owned();
-        controller
-            .state
-            .profiles
-            .get_mut(&id("profile-1"))
-            .unwrap()
-            .contract_version = "1.0.0".to_owned();
-        controller.store.save(&controller.state).unwrap();
-        let receipt = controller
-            .handle(request.clone(), &mut FakeBackend::default())
-            .unwrap();
-        let receipt_digest = receipt.digest().unwrap();
-        assert_eq!(receipt.contract_version, "1.0.0");
-        drop(controller);
-        let mut controller = RuntimeController::open(
-            directory.path().join("controller"),
-            id("runtime-1"),
-            quota(),
-        )
-        .unwrap();
-        let replay = controller
-            .handle(request.clone(), &mut FakeBackend::default())
-            .unwrap();
-        assert_eq!(replay.digest().unwrap(), receipt_digest);
-        assert_eq!(
-            controller
-                .profile(&id("profile-1"))
-                .unwrap()
-                .contract_version,
-            "1.0.0"
-        );
-        request.contract_version = "2.0.0".to_owned();
-        assert_eq!(
-            controller
-                .handle(request, &mut FakeBackend::default())
-                .unwrap()
-                .error_code,
-            Some(RuntimeControllerErrorCode::Conflict)
-        );
-    }
-
-    #[test]
-    fn fresh_reopen_repairs_intent_retry_and_completion_journal_boundaries() {
-        let directory = TestDirectory::new();
-        let root = directory.path().join("fresh");
-        let (mut controller, _lease) = fresh_controller(&directory);
-        controller.fault_point = Some(RuntimeControllerFaultPoint::FreshStateSavedBeforeJournal);
-        assert!(
-            controller
-                .handle_remote(fresh_create("create-1"), &mut FakeBackend::default())
-                .is_err()
-        );
-        drop(controller);
-        let mut controller =
-            RuntimeController::open(root.clone(), id("runtime-1"), quota()).unwrap();
-        assert_eq!(journal_events(&root).len(), 1);
-        let first = fresh_claim(&mut controller);
-        controller.finish_fresh_uncertain(&first.fence()).unwrap();
-        let _reconnected = controller
-            .begin_fresh_wait(&id("runtime-1"), &id("host-1"), 1)
-            .unwrap();
-        controller.fault_point = Some(RuntimeControllerFaultPoint::FreshStateSavedBeforeJournal);
-        assert!(
-            controller
-                .handle_remote(
-                    fresh_retry("create-1", "retry-2"),
-                    &mut FakeBackend::default()
-                )
-                .is_err()
-        );
-        drop(controller);
-        let mut controller =
-            RuntimeController::open(root.clone(), id("runtime-1"), quota()).unwrap();
-        assert_eq!(journal_events(&root).len(), 4);
-        let second = fresh_claim(&mut controller);
-        assert_eq!(second.attempt, 2);
-        assert_eq!(
-            second.environment_instance_id,
-            first.environment_instance_id
-        );
-        let (profile, environment) = fresh_import(&second);
-        controller.fault_point = Some(RuntimeControllerFaultPoint::FreshStateSavedBeforeJournal);
-        assert!(
-            controller
-                .finish_fresh_created(&second.fence(), profile, environment)
-                .is_err()
-        );
-        drop(controller);
-        let controller = RuntimeController::open(root.clone(), id("runtime-1"), quota()).unwrap();
-        assert_eq!(journal_events(&root).len(), 6);
-        let receipt = controller
-            .prepare_fresh_completion(&second.fence())
-            .unwrap()
-            .unwrap();
-        assert_eq!(receipt.outcome, FreshOutcome::Created);
-        assert!(controller.environment(&second.environment_id).is_some());
-        assert!(controller.state.fresh_pending.is_none());
     }
 
     #[test]

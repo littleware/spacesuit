@@ -46,6 +46,7 @@ struct Published {
     // A snapshot must not extend connection authority or retain a true liveness
     // bit while Docker blocks the next publication.
     lease: Weak<FreshWaitLease>,
+    native_environments: std::collections::BTreeSet<Id>,
 }
 
 impl Published {
@@ -54,11 +55,18 @@ impl Published {
             Ok(capability) => {
                 let mut capability = capability.clone();
                 if self.lease.strong_count() == 0 {
-                    if let Some(host) = &mut capability.fresh_host {
-                        host.available = false;
+                    for project in &mut capability.projects {
+                        if project.launch_mode == spacesuit_core::runtime_control::RuntimeProjectLaunchMode::NativeStrong {
+                            project.available = false;
+                        }
                     }
                     for environment in &mut capability.environments {
-                        environment.delete_supported = false;
+                        if self
+                            .native_environments
+                            .contains(&environment.environment_id)
+                        {
+                            environment.delete_supported = false;
+                        }
                     }
                 }
                 RuntimeControllerControlResponse::Healthy {
@@ -106,6 +114,7 @@ impl Owner {
             .map_err(|_| io::Error::other("controller publication failed"))? = Published {
             capability,
             lease: self.lease.clone(),
+            native_environments: self.service.native_environment_ids(),
         };
         Ok(())
     }
@@ -136,15 +145,11 @@ impl Owner {
                         claim: Box::new(claim),
                     }));
                 }
-                let available =
-                    self.service
-                        .capability_snapshot()?
-                        .fresh_host
-                        .is_some_and(|host| {
-                            host.host_id == wait.host_id
-                                && host.host_generation == wait.host_generation
-                                && host.available
-                        });
+                let available = self.service.native_host_available(
+                    &wait.runtime_id,
+                    &wait.host_id,
+                    wait.host_generation,
+                );
                 Ok((!available).then_some(DockerControllerAdminResponse::FreshEmpty))
             })();
             match claim {
@@ -242,6 +247,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     let published = Arc::new(RwLock::new(Published {
         capability: Ok(service.capability_snapshot()?),
         lease: Weak::new(),
+        native_environments: service.native_environment_ids(),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
     let connections = Connections {

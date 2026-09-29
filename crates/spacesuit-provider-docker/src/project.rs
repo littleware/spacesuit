@@ -181,6 +181,27 @@ impl DockerPreparedProject {
         Ok(request)
     }
 
+    pub fn runtime_capability(
+        &self,
+    ) -> Result<spacesuit_core::runtime_control::RuntimeProjectCapability, HostControlError> {
+        use spacesuit_core::runtime_control::{RuntimeProjectCapability, RuntimeProjectLaunchMode};
+        let template = self.capability()?;
+        let strong = self.configuration.network_control_enabled();
+        Ok(RuntimeProjectCapability {
+            project_id: template.project_id,
+            template_id: template.template_id,
+            template_revision: template.template_revision,
+            project_quota: template.project_quota,
+            configured_ref: template.configured_ref,
+            launch_mode: if strong {
+                RuntimeProjectLaunchMode::NativeStrong
+            } else {
+                RuntimeProjectLaunchMode::Runtime
+            },
+            available: !strong,
+        })
+    }
+
     pub fn capability(&self) -> Result<FreshTemplateCapability, HostControlError> {
         let project_id = Id::new(self.configuration.project_id())?;
         // Credential bytes never participate in a public template revision.

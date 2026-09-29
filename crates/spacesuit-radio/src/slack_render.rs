@@ -1149,10 +1149,8 @@ pub(crate) fn render_provider_view(
         ProviderViewPresentation::NewTask { correlation, view } => {
             crate::slack_transport::render_slack_new_task_view_native(correlation, view)
         }
-        ProviderViewPresentation::CreationProgress {
-            text,
-            retry,
-            cancel,
-        } => crate::slack_transport::render_slack_creation_progress_native(text, retry, cancel),
+        ProviderViewPresentation::CreationProgress { text } => {
+            crate::slack_transport::render_slack_creation_progress_native(text)
+        }
     }
 }

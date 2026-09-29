@@ -18,8 +18,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::contract::{ProviderRouteCandidate, QuestionAnswer};
 use crate::mission_control::{
     MissionControlCreationField, MissionControlCreationPage, MissionControlCreationTaskPage,
-    MissionControlCreationView, ProviderCreationMode, ProviderCreationProgress,
-    ProviderCreationSelection, ProviderCreationSource,
+    MissionControlCreationView, ProviderCreationMode, ProviderCreationSelection,
+    ProviderCreationSource,
 };
 use crate::slack::{
     MISSION_CONTROL_ANSWER_ACTION_ID, MISSION_CONTROL_ENVIRONMENT_ACTION_ID,
@@ -109,8 +109,6 @@ const NEW_TASK_SHARED_PREVIOUS_ACTION_ID: &str = "spacesuit_radio_new_task_share
 const NEW_TASK_SHARED_NEXT_ACTION_ID: &str = "spacesuit_radio_new_task_shared_next";
 const NEW_TASK_REFRESH_ACTION_ID: &str = "spacesuit_radio_new_task_refresh";
 const MAX_NEW_TASK_METADATA_BYTES: usize = 112;
-const CREATION_RETRY_ACTION_ID: &str = "spacesuit_radio_creation_retry";
-const CREATION_CANCEL_ACTION_ID: &str = "spacesuit_radio_creation_cancel";
 const MAX_SLACK_QUESTION_ANSWER_CHARACTERS: usize = 3_000;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 const APP_TOKEN_SERVICE: &str = "dev.spacesuit.radio-slack-app-token";
@@ -165,12 +163,6 @@ pub(crate) enum SlackNewTaskAction {
     Close {
         view_id: RadioId,
     },
-    Progress {
-        action: ProviderCreationProgress,
-        conversation_id: RadioId,
-        provider_thread_id: RadioId,
-        request_id: RadioId,
-    },
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -191,7 +183,6 @@ impl fmt::Debug for SlackNewTaskRequest {
             SlackNewTaskAction::Page { .. } => "Page",
             SlackNewTaskAction::Submit { .. } => "Submit",
             SlackNewTaskAction::Close { .. } => "Close",
-            SlackNewTaskAction::Progress { .. } => "Progress",
         };
         formatter
             .debug_struct("SlackNewTaskRequest")
@@ -2937,7 +2928,7 @@ impl SlackConnection {
         request_id: &RadioId,
         text: &str,
     ) -> Result<RadioId, RadioError> {
-        self.post_creation_root(conversation_id, request_id, text, None, None)
+        self.post_creation_root(conversation_id, request_id, text)
     }
 
     #[cfg(unix)]
@@ -2946,10 +2937,8 @@ impl SlackConnection {
         conversation_id: &RadioId,
         request_id: &RadioId,
         text: &str,
-        retry: Option<&RadioId>,
-        cancel: Option<&RadioId>,
     ) -> Result<RadioId, RadioError> {
-        let mut body = render_slack_creation_progress(text, retry, cancel)?;
+        let mut body = render_slack_creation_progress(text)?;
         body["channel"] = json!(conversation_id);
         body["client_msg_id"] = json!(deterministic_client_message_id(request_id, 0));
         body["unfurl_links"] = json!(false);
@@ -2974,11 +2963,9 @@ impl SlackConnection {
         conversation_id: &RadioId,
         provider_thread_id: &RadioId,
         text: &str,
-        retry: Option<&RadioId>,
-        cancel: Option<&RadioId>,
     ) -> Result<(), RadioError> {
         validate_permalink_coordinates(conversation_id, provider_thread_id)?;
-        let mut body = render_slack_creation_progress(text, retry, cancel)?;
+        let mut body = render_slack_creation_progress(text)?;
         body["channel"] = json!(conversation_id);
         body["ts"] = json!(provider_thread_id);
         let response = self.transport.call_bot("chat.update", &body)?;
@@ -3003,7 +2990,7 @@ impl SlackConnection {
         marker: &str,
     ) -> Result<SlackCreationReadyUpdate, RadioError> {
         validate_permalink_coordinates(conversation_id, root)?;
-        let mut body = render_slack_creation_progress(SLACK_CREATION_READY_TEXT, None, None)?;
+        let mut body = render_slack_creation_progress(SLACK_CREATION_READY_TEXT)?;
         body["blocks"][0]["block_id"] = json!(marker);
         body["channel"] = json!(conversation_id);
         body["thread_ts"] = json!(root);
@@ -3022,32 +3009,6 @@ impl SlackConnection {
             application_id,
             marker,
             response.retry_after_seconds,
-        )
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn read_creation_ready_root(
-        &self,
-        conversation_id: &RadioId,
-        root: &RadioId,
-        application_id: &RadioId,
-        marker: &str,
-    ) -> Result<(), RadioError> {
-        validate_permalink_coordinates(conversation_id, root)?;
-        let response = self.transport.call_bot_history(
-            "conversations.replies",
-            &json!({
-                "channel": conversation_id, "ts": root, "oldest": root,
-                "inclusive": true, "limit": 1,
-            }),
-        )?;
-        confirmed_creation_ready_root(
-            &response.value,
-            conversation_id,
-            root,
-            &self.identity,
-            application_id,
-            marker,
         )
     }
 
@@ -4346,9 +4307,6 @@ impl SlackSocketDelivery {
         if self.kind != SlackSocketPayloadKind::Interactive {
             return Ok(None);
         }
-        if let Some(request) = self.new_task_progress_candidate(identity, application_id)? {
-            return Ok(Some(request));
-        }
         let action_id = self
             .payload
             .pointer("/actions/0/action_id")
@@ -4561,109 +4519,6 @@ impl SlackSocketDelivery {
             owner_user_id,
             launcher_correlation: metadata.launcher_correlation,
             action,
-        }))
-    }
-
-    fn new_task_progress_candidate(
-        &self,
-        identity: &SlackAuthIdentity,
-        application_id: &RadioId,
-    ) -> Result<Option<SlackNewTaskRequest>, RadioError> {
-        let action = match self
-            .payload
-            .pointer("/actions/0/action_id")
-            .and_then(Value::as_str)
-        {
-            Some(CREATION_RETRY_ACTION_ID) => ProviderCreationProgress::Retry,
-            Some(CREATION_CANCEL_ACTION_ID) => ProviderCreationProgress::Cancel,
-            _ => return Ok(None),
-        };
-        let team_id = json_id(&self.payload, "/team/id")?;
-        let api_app_id = json_id(&self.payload, "/api_app_id")?;
-        if team_id != identity.team_id || api_app_id != *application_id {
-            return Err(provider_error(
-                RadioErrorCode::Identity,
-                false,
-                "Slack creation control changed installation identity",
-            ));
-        }
-        let actions = self
-            .payload
-            .get("actions")
-            .and_then(Value::as_array)
-            .filter(|actions| actions.len() == 1)
-            .ok_or_else(|| interaction_error("Slack creation control is malformed"))?;
-        let conversation_id = json_id(&self.payload, "/container/channel_id")?;
-        let provider_thread_id = json_id(&self.payload, "/container/message_ts")?;
-        slack_timestamp(&provider_thread_id)?;
-        if self.payload.get("type").and_then(Value::as_str) != Some("block_actions")
-            || self
-                .payload
-                .pointer("/container/type")
-                .and_then(Value::as_str)
-                != Some("message")
-            || self
-                .payload
-                .pointer("/container/is_ephemeral")
-                .and_then(Value::as_bool)
-                == Some(true)
-            || json_id(&self.payload, "/channel/id")? != conversation_id
-            || json_id(&self.payload, "/message/ts")? != provider_thread_id
-            || self
-                .payload
-                .pointer("/message/type")
-                .and_then(Value::as_str)
-                != Some("message")
-            || json_id(&self.payload, "/message/bot_id")? != identity.bot_id
-            || self
-                .payload
-                .pointer("/message/user")
-                .is_some_and(|value| value.as_str() != Some(identity.bot_user_id.as_str()))
-            || self
-                .payload
-                .pointer("/message/app_id")
-                .is_some_and(|value| value.as_str() != Some(application_id.as_str()))
-            || self
-                .payload
-                .pointer("/message/thread_ts")
-                .is_some_and(|value| value.as_str() != Some(provider_thread_id.as_str()))
-            || actions[0].get("type").and_then(Value::as_str) != Some("button")
-            || actions[0].get("selected_option").is_some()
-        {
-            return Err(interaction_error(
-                "Slack creation control is not from its app-authored root",
-            ));
-        }
-        let launcher_correlation = new_task_correlation(actions[0].get("value"))?;
-        let action_timestamp = json_id_value(&actions[0], "action_ts")?;
-        slack_timestamp(&action_timestamp)?;
-        let owner_user_id = json_id(&self.payload, "/user/id")?;
-        let provider = crate::ProviderIdentity::slack(
-            stable_slack_id("installation", &[team_id.as_str(), application_id.as_str()])?,
-            team_id,
-            api_app_id,
-        );
-        let request_id = stable_slack_id(
-            "creation-progress",
-            &[
-                provider.installation_id.as_str(),
-                owner_user_id.as_str(),
-                conversation_id.as_str(),
-                provider_thread_id.as_str(),
-                action_timestamp.as_str(),
-            ],
-        )?;
-        Ok(Some(SlackNewTaskRequest {
-            delivery_id: self.delivery_id.clone(),
-            provider,
-            owner_user_id,
-            launcher_correlation,
-            action: SlackNewTaskAction::Progress {
-                action,
-                conversation_id,
-                provider_thread_id,
-                request_id,
-            },
         }))
     }
 
@@ -6533,45 +6388,19 @@ fn new_task_text(value: &str) -> Value {
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn render_slack_creation_progress(
-    text: &str,
-    retry: Option<&RadioId>,
-    cancel: Option<&RadioId>,
-) -> Result<Value, RadioError> {
+pub(crate) fn render_slack_creation_progress(text: &str) -> Result<Value, RadioError> {
     crate::slack_render::render_provider_view(
-        crate::provider_requests::ProviderViewPresentation::CreationProgress {
-            text,
-            retry,
-            cancel,
-        },
+        crate::provider_requests::ProviderViewPresentation::CreationProgress { text },
     )
 }
 
-pub(crate) fn render_slack_creation_progress_native(
-    text: &str,
-    retry: Option<&RadioId>,
-    cancel: Option<&RadioId>,
-) -> Result<Value, RadioError> {
+pub(crate) fn render_slack_creation_progress_native(text: &str) -> Result<Value, RadioError> {
     if text.is_empty() || text.chars().count() > 1_500 {
         return Err(interaction_error(
             "Slack creation status is outside its native bound",
         ));
     }
-    let mut blocks = vec![json!({"type": "section", "text": new_task_text(text)})];
-    let mut actions = Vec::new();
-    for (token, action_id, label) in [
-        (retry, CREATION_RETRY_ACTION_ID, "Retry setup"),
-        (cancel, CREATION_CANCEL_ACTION_ID, "Cancel startup"),
-    ] {
-        if let Some(token) = token {
-            new_task_correlation(Some(&json!(token)))?;
-            actions.push(json!({"type": "button", "action_id": action_id, "text": new_task_text(label), "value": token}));
-        }
-    }
-    if !actions.is_empty() {
-        blocks.push(json!({"type": "actions", "elements": actions}));
-    }
-    Ok(json!({"text": text, "blocks": blocks}))
+    Ok(json!({"text": text, "blocks": [{"type": "section", "text": new_task_text(text)}]}))
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -8627,7 +8456,7 @@ pub(crate) fn creation_job_identity(
     owner: &RadioId,
     native_view_id: &RadioId,
 ) -> Result<RadioId, RadioError> {
-    let digest = Digest::of_json(&json!({"kind": "spacesuit-new-task/v1", "provider": crate::storage_compat::creation_provider_identity(provider)?, "owner": owner, "nativeSubmission": native_view_id}))
+    let digest = Digest::of_json(&json!({"kind": "spacesuit-new-task/v1", "provider": provider, "owner": owner, "nativeSubmission": native_view_id}))
         .map_err(|_| provider_error(RadioErrorCode::Integrity, false, "creation identity cannot be canonicalized"))?;
     RadioId::new(format!("creation-{}", &digest.as_str()[7..]))
 }
@@ -8636,12 +8465,7 @@ pub(crate) fn creation_job_identity(
 impl SlackNewTaskRequest {
     pub(crate) fn owner_request(&self) -> Result<ProviderInteractionRequest, RadioError> {
         let correlation = OpaqueRef::new(self.launcher_correlation.as_str())?;
-        let intent = if let SlackNewTaskAction::Progress { action, .. } = &self.action {
-            ProviderInteractionIntent::CreationProgress {
-                interaction_correlation_ref: correlation,
-                operation: *action,
-            }
-        } else {
+        let intent = {
             let operation = match &self.action {
                 SlackNewTaskAction::Open { context, .. } => {
                     ProviderCreationOperation::Open { context: *context }
@@ -8666,7 +8490,6 @@ impl SlackNewTaskRequest {
                     selection: selection.clone(),
                 },
                 SlackNewTaskAction::Close { .. } => ProviderCreationOperation::Close,
-                SlackNewTaskAction::Progress { .. } => unreachable!(),
             };
             ProviderInteractionIntent::NewTask {
                 interaction_correlation_ref: correlation,

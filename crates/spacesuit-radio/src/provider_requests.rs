@@ -39,10 +39,6 @@ pub enum ProviderInteractionIntent {
         interaction_correlation_ref: OpaqueRef,
         operation: ProviderCreationOperation,
     },
-    CreationProgress {
-        interaction_correlation_ref: OpaqueRef,
-        operation: ProviderCreationProgress,
-    },
     ResumeThread {
         requested_thread_id: RadioId,
     },
@@ -149,13 +145,6 @@ pub struct ProviderCreationSelection {
     pub mode: ProviderCreationMode,
     pub target: Option<RadioId>,
     pub source: ProviderCreationSource,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProviderCreationProgress {
-    Retry,
-    Cancel,
 }
 
 impl ProviderInteractionRequest {
@@ -315,8 +304,6 @@ pub(crate) enum ProviderViewPresentation<'a> {
     },
     CreationProgress {
         text: &'a str,
-        retry: Option<&'a RadioId>,
-        cancel: Option<&'a RadioId>,
     },
 }
 

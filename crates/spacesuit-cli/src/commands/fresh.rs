@@ -454,9 +454,6 @@ fn run_worker() -> Result<(), CommandError> {
             if operation.recover_registration()? {
                 return Ok(());
             }
-            if claim.cancellation_requested {
-                return Err(invalid());
-            }
             let mut prepared = operation.prepare()?;
             // Persist before handing work to a child, which may survive this
             // worker or its startup timeout. A single Docker absence snapshot
@@ -464,23 +461,15 @@ fn run_worker() -> Result<(), CommandError> {
             launch_may_have_effects = true;
             operation.mark_launch_started()?;
             prepared.fresh = Some(operation);
-            if prepared.configuration.network_control_enabled() {
-                foundation::ensure_network_controller(
-                    &prepared,
-                    &ProjectConfigurationOverrides::default(),
-                    &claim.environment_instance_id,
-                    false,
-                )?;
-            } else {
-                let mut launched = foundation::activate_prepared_project(
-                    prepared,
-                    &claim.environment_instance_id,
-                    false,
-                )?;
-                while !launched.retry_fresh_registration()? {
-                    std::thread::sleep(std::time::Duration::from_secs(5));
-                }
+            if !prepared.configuration.network_control_enabled() {
+                return Err(invalid());
             }
+            foundation::ensure_network_controller(
+                &prepared,
+                &ProjectConfigurationOverrides::default(),
+                &claim.environment_instance_id,
+                false,
+            )?;
             Ok::<(), CommandError>(())
         })();
         if attempt.is_err() {
@@ -616,23 +605,7 @@ impl FreshOperation {
         previous: &FreshClaim,
         target: &Digest,
     ) -> Result<(), CommandError> {
-        if !self.launch_started
-            || &self.target != target
-            || !(1..=3).contains(&previous.attempt)
-            || !(1..=3).contains(&self.claim.attempt)
-            || previous.attempt > self.claim.attempt
-            || (previous.attempt == self.claim.attempt)
-                != (previous.attempt_idempotency_key == self.claim.attempt_idempotency_key)
-            || previous.cancellation_requested
-                && (!self.claim.cancellation_requested || previous.attempt != self.claim.attempt)
-        {
-            return Err(invalid());
-        }
-        let mut expected = self.claim.clone();
-        expected.attempt = previous.attempt;
-        expected.attempt_idempotency_key = previous.attempt_idempotency_key.clone();
-        expected.cancellation_requested = previous.cancellation_requested;
-        if expected != *previous {
+        if !self.launch_started || &self.target != target || &self.claim != previous {
             return Err(invalid());
         }
         self.validate_mapping(registration)
@@ -640,11 +613,10 @@ impl FreshOperation {
 
     fn recover_registration(&self) -> Result<bool, CommandError> {
         self.validate_mapping(&read_registration()?.ok_or_else(invalid)?)?;
-        self.check_claim(true)?;
+        self.check_current_claim()?;
         let store = OperationsStore::for_current_user()?;
         let environment_set = store.lock_environment_set()?;
-        let Some(state) =
-            runtime::advance_fresh_registration_attempt(&store, &self.claim, &self.target)?
+        let Some(state) = runtime::pending_fresh_registration(&store, &self.claim, &self.target)?
         else {
             return Ok(false);
         };
@@ -684,9 +656,7 @@ impl FreshOperation {
     ) -> Result<(), CommandError> {
         // Completion observes the already launched realization. It must not
         // reload configuration or block on edits made during that session.
-        let mut expected = self.claim.clone();
-        expected.cancellation_requested = claim.cancellation_requested;
-        if expected != *claim {
+        if &self.claim != claim {
             return Err(invalid());
         }
         self.validate_mapping(registration)
@@ -697,10 +667,6 @@ impl FreshOperation {
     }
 
     pub(crate) fn check_current_claim(&self) -> Result<(), CommandError> {
-        self.check_claim(false)
-    }
-
-    fn check_claim(&self, allow_cancelled: bool) -> Result<(), CommandError> {
         let response =
             radio::radio_system()?.controller_admin(&Request::WaitAndClaimFreshLaunch {
                 runtime_id: self.claim.runtime_id.clone(),
@@ -708,11 +674,7 @@ impl FreshOperation {
                 host_generation: self.claim.host_generation,
             })?;
         match response {
-            Response::FreshClaim { claim }
-                if *claim == self.claim && (allow_cancelled || !claim.cancellation_requested) =>
-            {
-                Ok(())
-            }
+            Response::FreshClaim { claim } if *claim == self.claim => Ok(()),
             _ => Err(invalid()),
         }
     }
@@ -721,21 +683,13 @@ impl FreshOperation {
         let _environment_set = store.lock_environment_set()?;
         let mut journal = store.open_or_create_journal(&claim.project_id, &claim.environment_id)?;
         let mut operation = match Self::from_journal(&store, &journal, &claim.operation_id)? {
-            Some(mut existing) => {
-                let mut expected = existing.claim.clone();
-                expected.attempt = claim.attempt;
-                expected.attempt_idempotency_key = claim.attempt_idempotency_key.clone();
-                expected.cancellation_requested = claim.cancellation_requested;
-                if expected != claim || existing.template != template || existing.target != target {
+            Some(existing) => {
+                if existing.claim != claim
+                    || existing.template != template
+                    || existing.target != target
+                {
                     return Err(invalid());
                 }
-                if existing.claim.attempt != claim.attempt {
-                    // A new launch attempt resolves its current configured
-                    // source. The running realization, if any, lives in the
-                    // native environment record and is recovered separately.
-                    existing.workspace = None;
-                }
-                existing.claim = claim;
                 existing
             }
             None => {
@@ -1070,64 +1024,6 @@ mod tests {
     }
 
     #[test]
-    fn local_fresh_recovery_uses_the_latest_journaled_attempt_without_a_retry() {
-        let project = ProjectDirectory::new();
-        let (registration, mut operation) = project.registered();
-        let previous = operation.claim.clone();
-        operation.launch_started = true;
-        operation.claim.attempt = 3;
-        operation.claim.attempt_idempotency_key = Id::new("third-attempt").unwrap();
-        let recovered: FreshOperation =
-            serde_json::from_slice(&serde_json::to_vec(&operation).unwrap()).unwrap();
-        recovered
-            .validate_local_recovery(&registration, &previous, &operation.target)
-            .unwrap();
-        assert_eq!(recovered.claim.attempt, 3);
-        assert_eq!(recovered.claim.operation_id, previous.operation_id);
-        assert_eq!(recovered.claim.environment_id, previous.environment_id);
-        assert_eq!(
-            recovered.claim.environment_instance_id,
-            previous.environment_instance_id
-        );
-        assert_eq!(recovered.claim.source_ref, previous.source_ref);
-        for dimension in [
-            "operation",
-            "request",
-            "source",
-            "environment",
-            "host",
-            "attempt",
-            "target",
-        ] {
-            let mut crossed = previous.clone();
-            let mut target = operation.target.clone();
-            match dimension {
-                "operation" => crossed.operation_id = Id::new("other-operation").unwrap(),
-                "request" => crossed.request_digest = Digest::of_text("other-request"),
-                "source" => crossed.source_ref = Some(parse_ref("branch:other").unwrap()),
-                "environment" => crossed.environment_id = Id::new("other-environment").unwrap(),
-                "host" => crossed.host_generation += 1,
-                "attempt" => crossed.attempt = 4,
-                "target" => target = Digest::of_text("other-target"),
-                _ => unreachable!(),
-            }
-            assert!(
-                recovered
-                    .validate_local_recovery(&registration, &crossed, &target)
-                    .is_err(),
-                "{dimension}"
-            );
-        }
-        let mut changed_key = recovered.claim.clone();
-        changed_key.attempt_idempotency_key = Id::new("different-third-attempt").unwrap();
-        assert!(
-            recovered
-                .validate_local_recovery(&registration, &changed_key, &operation.target)
-                .is_err()
-        );
-    }
-
-    #[test]
     fn fresh_launch_start_survives_worker_loss_and_preserves_exact_attempt() {
         let project = ProjectDirectory::new();
         let (registration, mut operation) = project.registered();
@@ -1186,62 +1082,6 @@ mod tests {
 
     // TC-CON-HOST-CONTROL-002: every actual launch reads current YAML while
     // the registration and any explicit source selection keep their authority.
-    #[test]
-    fn fresh_launch_and_retry_read_current_yaml_under_the_same_registered_mapping() {
-        let project = ProjectDirectory::new();
-        let (registration, mut operation) = project.registered();
-        let prepared = operation.prepare_registered(&registration).unwrap();
-        assert_eq!(prepared.fresh.as_ref(), Some(&operation));
-        let first_digest = prepared.configuration.configuration_digest().clone();
-        let explicit_ref = operation.claim.source_ref.clone();
-        let path = project.0.join(".devcontainer/spacesuit.yaml");
-        let original = fs::read_to_string(&path).unwrap();
-        fs::write(&path, original.replace("branch:main", "branch:changed")).unwrap();
-        operation.claim.attempt += 1;
-        operation.claim.attempt_idempotency_key = Id::new("retry-current-yaml").unwrap();
-        let prepared = operation.prepare_registered(&registration).unwrap();
-        assert_ne!(prepared.configuration.configuration_digest(), &first_digest);
-        assert_eq!(
-            prepared.fresh.as_ref().unwrap().claim.source_ref,
-            explicit_ref
-        );
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(
-                &prepared.configuration.canonical_bytes().unwrap()
-            )
-            .unwrap()
-            .pointer("/workspace/repository/ref")
-            .and_then(serde_json::Value::as_str),
-            Some("branch:changed")
-        );
-        let refreshed = Template::for_project(
-            &prepared,
-            operation.template.capability.template_id.clone(),
-            operation.template.capability.project_quota,
-            &registration.target,
-        )
-        .unwrap();
-        assert_eq!(
-            refreshed.capability.template_revision,
-            operation.claim.template_revision
-        );
-        assert_eq!(
-            refreshed.capability.configured_ref,
-            Some(parse_ref("branch:changed").unwrap())
-        );
-        assert_eq!(
-            operation.template.capability.configured_ref,
-            Some(parse_ref("branch:main").unwrap())
-        );
-        fs::write(&path, original.replace("enabled: true", "enabled: false")).unwrap();
-        assert!(operation.prepare_registered(&registration).is_err());
-        fs::write(
-            &path,
-            original.replace("name: fresh-project", "name: another-project"),
-        )
-        .unwrap();
-        assert!(operation.prepare_registered(&registration).is_err());
-    }
 
     #[test]
     fn fresh_preparation_rejects_changed_registration_authority() {

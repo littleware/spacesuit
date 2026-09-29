@@ -15,11 +15,12 @@ use spacesuit_core::{
         DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence,
         FreshHostRegistration, FreshReceipt, FreshTemplateCapability,
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
-        RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
-        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
-        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord,
+        RuntimeBackendFailure, RuntimeConnectionFacts, RuntimeController,
+        RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
+        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+        RuntimeProjectCapability, RuntimeProjectLaunchMode,
     },
 };
 
@@ -688,6 +689,21 @@ struct DockerRuntimeBackend {
 }
 
 impl DockerRuntimeBackend {
+    fn prepared_project(
+        &self,
+        runtime: &Id,
+        project_id: &Id,
+    ) -> Result<DockerPreparedProject, HostControlError> {
+        let root = self.store.root.join("projects");
+        ensure_private_directory(&root)?;
+        let project = crate::project::read(&root.join(format!("{project_id}.json")))?;
+        project.validate(runtime, &self.state.target)?;
+        if project.configuration.project_id() != project_id.as_str() {
+            return Err(HostControlError::invalid("saved project identity differs"));
+        }
+        Ok(project)
+    }
+
     /// Open the backend inside the controller container. Resource ownership is
     /// still bound to the exact logical host target, while Docker commands use
     /// the mounted engine socket's local `default` context.
@@ -1300,6 +1316,15 @@ impl DockerRuntimeBackend {
 }
 
 impl RuntimeBackend for DockerRuntimeBackend {
+    fn registered_project(
+        &self,
+        runtime: &Id,
+        project_id: &Id,
+    ) -> Result<RuntimeProjectCapability, HostControlError> {
+        self.prepared_project(runtime, project_id)?
+            .runtime_capability()
+    }
+
     fn registered_resource_set_fingerprint(
         &self,
         profile: &RegisteredEnvironmentProfile,
@@ -1514,6 +1539,9 @@ impl RuntimeBackend for DockerRuntimeBackend {
 pub struct DockerRuntimeControllerService {
     controller: RuntimeController,
     backend: DockerRuntimeBackend,
+    // Derived public metadata only. Keep credential-bearing project files out
+    // of frequent health publication reads.
+    projects: BTreeMap<Id, RuntimeProjectCapability>,
 }
 
 impl DockerRuntimeControllerService {
@@ -1543,6 +1571,8 @@ impl DockerRuntimeControllerService {
             ));
         }
         crate::project::write(&path, &project)?;
+        self.projects
+            .insert(capability.project_id.clone(), project.runtime_capability()?);
         Ok(capability)
     }
 
@@ -1550,42 +1580,48 @@ impl DockerRuntimeControllerService {
         &self,
         project_id: &Id,
     ) -> Result<DockerPreparedProject, HostControlError> {
-        let root = self.backend.store.root.join("projects");
-        ensure_private_directory(&root)?;
-        let project = crate::project::read(&root.join(format!("{project_id}.json")))?;
-        project.validate(
+        self.backend.prepared_project(
             &self.controller.capability_snapshot()?.runtime_id,
-            &self.backend.state.target,
-        )?;
-        if project.configuration.project_id() != project_id.as_str() {
-            return Err(HostControlError::invalid("saved project identity differs"));
-        }
-        Ok(project)
+            project_id,
+        )
     }
 
-    pub fn registered_projects(&self) -> Result<Vec<FreshTemplateCapability>, HostControlError> {
+    pub fn registered_projects(&self) -> Result<Vec<RuntimeProjectCapability>, HostControlError> {
+        let mut projects = self.projects.values().cloned().collect::<Vec<_>>();
+        for project in &mut projects {
+            if project.launch_mode == RuntimeProjectLaunchMode::NativeStrong {
+                project.available = self
+                    .controller
+                    .project_native_host_available(&project.project_id);
+            }
+        }
+        Ok(projects)
+    }
+
+    fn load_project_capabilities(&mut self) -> Result<(), HostControlError> {
         let root = self.backend.store.root.join("projects");
         ensure_private_directory(&root)?;
-        let mut projects = Vec::new();
-        for entry in fs::read_dir(&root).map_err(|error| storage_failure(&error))? {
+        for entry in fs::read_dir(root).map_err(|error| storage_failure(&error))? {
             let path = entry.map_err(|error| storage_failure(&error))?.path();
             if path.extension().and_then(|value| value.to_str()) != Some("json") {
                 continue;
             }
-            let project_id = Id::new(
+            let id = Id::new(
                 path.file_stem()
                     .and_then(|value| value.to_str())
                     .ok_or_else(|| HostControlError::invalid("saved project name is invalid"))?,
             )?;
-            if projects.len() >= 64 {
+            if self.projects.len() >= 64 {
                 return Err(HostControlError::invalid(
                     "registered project capacity is full",
                 ));
             }
-            projects.push(self.prepared_project(&project_id)?.capability()?);
+            self.projects.insert(
+                id.clone(),
+                self.prepared_project(&id)?.runtime_capability()?,
+            );
         }
-        projects.sort_by(|left, right| left.project_id.cmp(&right.project_id));
-        Ok(projects)
+        Ok(())
     }
 
     pub fn unregister_project(&mut self, project_id: &Id) -> Result<(), HostControlError> {
@@ -1597,6 +1633,7 @@ impl DockerRuntimeControllerService {
             fs::remove_file(&path).map_err(|error| storage_failure(&error))?;
             sync_directory(&root)?;
         }
+        self.projects.remove(project_id);
         Ok(())
     }
 
@@ -1608,10 +1645,13 @@ impl DockerRuntimeControllerService {
     ) -> Result<Self, HostControlError> {
         let root = root.into();
         ensure_private_directory(&root)?;
-        Ok(Self {
+        let mut service = Self {
             controller: RuntimeController::open(root.join("controller"), runtime_id, quota)?,
             backend: DockerRuntimeBackend::open_mounted_engine(root.join("docker"), target)?,
-        })
+            projects: BTreeMap::new(),
+        };
+        service.load_project_capabilities()?;
+        Ok(service)
     }
 
     /// Reconcile locally owned runtime facts. Only this state owner allocates
@@ -2004,7 +2044,40 @@ impl DockerRuntimeControllerService {
     pub fn capability_snapshot(
         &self,
     ) -> Result<RuntimeControllerCapabilitySnapshot, HostControlError> {
-        self.controller.capability_snapshot()
+        let mut snapshot = self.controller.capability_snapshot()?;
+        snapshot.projects = self.registered_projects()?;
+        for environment in &mut snapshot.environments {
+            if self
+                .backend
+                .state
+                .environments
+                .get(&environment.environment_id)
+                .is_some_and(|stored| {
+                    stored.resources.network_access == crate::DockerNetworkAccess::Unrestricted
+                })
+            {
+                environment.delete_supported = true;
+            }
+        }
+        snapshot.validate()?;
+        Ok(snapshot)
+    }
+
+    pub fn native_host_available(&self, runtime: &Id, host: &Id, generation: u64) -> bool {
+        self.controller
+            .native_host_available(runtime, host, generation)
+    }
+
+    pub fn native_environment_ids(&self) -> std::collections::BTreeSet<Id> {
+        self.backend
+            .state
+            .environments
+            .iter()
+            .filter(|(_, environment)| {
+                environment.resources.network_access != crate::DockerNetworkAccess::Unrestricted
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     pub fn handle(
@@ -2249,6 +2322,7 @@ impl DockerRuntimeControllerService {
                     environment_generation,
                     readiness,
                     resources,
+                    connection,
                 } = *import;
                 if resources.environment_instance_id != claim.environment_instance_id {
                     return Err(HostControlError::invalid(
@@ -2287,7 +2361,7 @@ impl DockerRuntimeControllerService {
                     ));
                 }
                 self.controller
-                    .finish_fresh_created(&fence, profile, environment)
+                    .finish_fresh_created(&fence, profile, environment, connection)
             }
             DockerFreshHostResult::NoEffect { error_code } => {
                 if error_code == RuntimeControllerErrorCode::Uncertain {
@@ -2350,6 +2424,7 @@ pub struct DockerFreshEnvironmentImport {
     pub realization: DockerRuntimeRealization,
     pub environment_generation: u64,
     pub readiness: DockerEnvironmentReadinessRegistration,
+    pub connection: RuntimeConnectionFacts,
     pub resources: Box<DockerResourceSet>,
 }
 
@@ -2524,7 +2599,7 @@ pub enum DockerControllerAdminResponse {
         project: FreshTemplateCapability,
     },
     Projects {
-        projects: Vec<FreshTemplateCapability>,
+        projects: Vec<RuntimeProjectCapability>,
     },
     ProjectUnregistered {
         project_id: Id,

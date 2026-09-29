@@ -295,21 +295,6 @@ pub(crate) fn settings_digest(
     ).as_bytes()))
 }
 
-/// Existing creation identities and signed progress controls retain their
-/// original domain bytes across a metadata upgrade.
-#[cfg(unix)]
-pub(crate) fn creation_provider_identity(
-    provider: &crate::ProviderIdentity,
-) -> Result<Value, RadioError> {
-    let mut value = serde_json::to_value(provider).map_err(|_| invalid())?;
-    if provider.provider_kind.as_str() == "slack" {
-        let object = value.as_object_mut().ok_or_else(invalid)?;
-        let kind = object.remove("providerKind").ok_or_else(invalid)?;
-        object.insert("provider".into(), kind);
-    }
-    Ok(value)
-}
-
 // Remove only the obsolete projection. Admitted jobs keep their original
 // request versions, target revisions, receipts and delivery identities.
 fn migrate_hub_inventory(mut value: Value, kind: MetadataKind) -> Result<Value, RadioError> {
