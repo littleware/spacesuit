@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-09-29'
 version: 5.0.0
 provided_by:
   module: host-control
@@ -348,14 +348,16 @@ setup requests. They carry project/display/owner/credential references, never
 arbitrary provider API methods. Network effects run on the existing Hub live
 worker and use its normal state compare-and-swap. Explicit project registration also performs this existing enrollment before
 any environment exists; automatic launch registration is enabled by default.
-Exact retained SSH repair may return a deterministic replacement credential;
-native launch journals and re-registers that successor before retiring the old
-identity, without replacing compute or replaying accepted work.
+Exact retained SSH repair may return a deterministic replacement credential.
+For default-allow, the Controller journals and re-registers that successor
+before retiring the old identity, without replacing compute or replaying
+accepted work. Strong mode retains its existing native enforcement path.
 
 The private enable-for-launch operation preserves explicit Disable/Panic.
 Ensure-environment-credential accepts an optional bounded observed SSH endpoint
 and host public key from trusted local runtime readiness. A changed retained
 pin selects an exact deterministic credential successor; it does not overwrite
-the old pin or admit provider-supplied endpoint data. Native host-key repair is
-limited to normal local launch of the verified owned environment. Remote
-restart retains its exact recorded host-key check.
+the old pin or admit provider-supplied endpoint data. Host-key repair remains
+limited to normal local launch of the verified owned environment; the CLI
+requests Controller execution for default-allow. Remote restart retains its
+exact recorded host-key check.

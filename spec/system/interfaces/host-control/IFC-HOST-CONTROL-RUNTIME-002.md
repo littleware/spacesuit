@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-28'
+updated: '2026-09-29'
 version: 5.0.0
 provided_by:
   module: host-control
@@ -83,7 +83,9 @@ the source exists only on the host; remote requests cannot invent that access.
 Capabilities include current project definitions even when no environment exists,
 their revisions, configured source refs, quotas and launch availability. Project
 default means the saved definition's ref, or the repository default when absent.
-Native file edits take effect remotely only after registration/auto-update.
+Configuration and copied-input edits change the saved remote definition only
+after registration/auto-update. Content changes through existing live bindings
+remain visible with their declared access without re-registration.
 Environment capabilities are derived from Controller inventory; the Hub stores
 routing/authorization, not another lifecycle profile. Generation/revision fields
 fence actual mutations, never healthy client attachment or ordinary messages.
