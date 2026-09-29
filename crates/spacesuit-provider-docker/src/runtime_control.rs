@@ -2438,8 +2438,16 @@ impl DockerRuntimeControllerService {
         ensure_private_directory(&inputs)?;
         let input_path = inputs.join("pending-launch.json");
         let applied_path = inputs.join(format!("{environment_id}.json"));
-        let launch: crate::DockerPreparedLaunch = if input_path.exists() {
-            crate::project::read(&input_path)?
+        let staged: Option<crate::DockerPreparedLaunch> = if input_path.exists() {
+            Some(crate::project::read(&input_path)?)
+        } else {
+            None
+        };
+        // An interrupted pre-admission write has no authority over a later
+        // remote Fresh request. Only matching admitted inputs may be reused.
+        let staged = staged.filter(|launch| launch.idempotency_key == request.idempotency_key);
+        let launch: crate::DockerPreparedLaunch = if let Some(launch) = staged {
+            launch
         } else if applied_path.exists() {
             crate::project::read(&applied_path)?
         } else if input_digest.is_none() {
@@ -2466,9 +2474,7 @@ impl DockerRuntimeControllerService {
                 "selected launch inputs differ from the admitted operation",
             ));
         }
-        if !input_path.exists() {
-            crate::project::write(&input_path, &launch)?;
-        }
+        crate::project::write(&input_path, &launch)?;
         let project = &launch.project;
         let prior = self.backend.state.environments.get(environment_id);
         let ensure = project.workspace_request(
