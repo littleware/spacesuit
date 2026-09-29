@@ -102,8 +102,9 @@ replace the contradictory native-only/retry-limit/one-way-only clauses.
 
 No Rust, runtime deployment, tool/policy change or product verification is part
 of this reconciliation. Historical work-package evidence is not rewritten.
-T001 is complete; T002 may implement the approved contract. T002-T004 remain
-unfinished, and runtime correctness is not yet proven.
+T001 is complete. This validation establishes implementation eligibility only;
+current implementation progress is recorded in tasks.md. Runtime correctness
+is not yet proven.
 
 The follow-up semantic review reconciles remaining inherited clauses in
 HLR-PLATFORM-008, Radio authority/security guidance and contract test intent:
@@ -157,3 +158,14 @@ amended schema identifiers match their interface versions. The focused drift
 check passed with the same unchanged baseline OPS-004 Windows encoding warning.
 The subsequent documentation commit records this receipt and fixes only Markdown
 table/line wrapping. No product tests, deployment or paid CI ran.
+
+### Current-checkout contract confirmation
+
+On 2026-09-28, semantic review confirmed the approved ownership, live/copy auth,
+scope exclusions and six acceptance journeys without further contract changes.
+Trusted full validation passed at `c15f5360b0c4e85a38250604ec157b7f2f523cda`:
+exit `0`, elapsed `361770 ms`, anchor generation `1`, with the same base and
+unchanged enforcement root above. The exact validator command is the
+implementation-entry command with this revision as `--head-ref`; no local
+amendments were present. Generated views remain untracked. This receipt does
+not qualify the unfinished implementation or change task completion status.
