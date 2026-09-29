@@ -9,8 +9,8 @@ use crate::configuration::{
 use crate::host_control::Id;
 
 use super::{
-    AuthenticationIntent, ProjectionDescriptor, ProjectionError, ProjectionManifest,
-    ProjectionSourceKind, ProjectionTargetMechanism,
+    AuthenticationDelivery, AuthenticationIntent, ProjectionDescriptor, ProjectionError,
+    ProjectionManifest, ProjectionSourceKind, ProjectionTargetMechanism,
     contract::{ManagedCodexRequirementsIntent, ProjectionDeclaration},
     kubeconfig::{KUBECONFIG_PROJECTION_ID, copied_declaration},
 };
@@ -25,6 +25,7 @@ struct DerivedConfiguration {
 }
 
 struct AuthenticationDeclaration {
+    delivery: AuthenticationDelivery,
     projection_id: String,
     target_claim_id: String,
     target_path: String,
@@ -594,13 +595,26 @@ fn derive_authentication_input(
     }
     let id = text(item, "id")?;
     let target_path = format!("/home/{}/.codex/auth.json", runtime_user(value)?);
+    let delivery = match text(item, "mode")? {
+        "live" => AuthenticationDelivery::Live,
+        "copy" => AuthenticationDelivery::Copy,
+        _ => {
+            return Err(ProjectionError::contract(
+                "unsupported authentication delivery mode",
+            ));
+        }
+    };
     let target_claim_id = claim_id(ProjectionTargetMechanism::CodexAuthentication, id, None);
     push_claim(
         derived,
         target_claim_id.clone(),
         TargetKind::Path,
         target_path.clone(),
-        TargetAccess::Create,
+        if delivery == AuthenticationDelivery::Live {
+            TargetAccess::ReadWrite
+        } else {
+            TargetAccess::Create
+        },
     );
     push_descriptor(
         derived,
@@ -622,6 +636,7 @@ fn derive_authentication_input(
         }
     };
     derived.authentication = Some(AuthenticationDeclaration {
+        delivery,
         projection_id: id.to_owned(),
         target_claim_id,
         target_path,
@@ -657,6 +672,7 @@ fn resolve_authentication(
         },
     };
     Ok(AuthenticationIntent {
+        delivery: declaration.delivery,
         projection_id: Id::new(declaration.projection_id).map_err(|_| {
             ProjectionError::contract("the authentication projection identifier is invalid")
         })?,
@@ -885,6 +901,7 @@ mod tests {
                 "enabled": enabled,
                 "items": [{
                     "id": "codex-owner",
+                    "mode": "copy",
                     "source": source,
                     "target": {
                         "kind": "codex-authentication-file",

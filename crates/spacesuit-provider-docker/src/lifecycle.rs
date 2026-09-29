@@ -1,0 +1,331 @@
+//! Shared Docker lifecycle effects. Callers own operation admission and journaling.
+use crate::{
+    ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
+    DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
+    DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
+    DockerHostNamespace, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
+    DockerResourceSet, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    DockerUserNamespaceIntent, EnsureWorkspaceRequest,
+};
+use jiff::Timestamp;
+use spacesuit_core::{
+    backend::{ProviderRequest, ProviderResponse, ProviderStatus, invoke},
+    configuration::{
+        ConfigurationDocument, Digest, GpuFunctionConfiguration, GpuSelectionConfiguration,
+        GpuVendorConfiguration, RuntimeHostNamespace, RuntimeSeccompConfiguration,
+        RuntimeUserNamespaceConfiguration,
+    },
+    host_control::{
+        HostControlError, HostControlErrorCode, Id, Journal, JournalEvent, TerminalDisposition,
+    },
+};
+
+const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
+const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
+const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
+
+pub fn configured_runtime_security(
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+) -> Result<DockerRuntimeSecurityIntent, HostControlError> {
+    if configuration.private_engine_access() == "allow"
+        && target.product() != DockerProduct::DockerDesktop
+    {
+        return Err(HostControlError::backend_unsupported());
+    }
+    let runtime = configuration.runtime_security();
+    let seccomp = match runtime.seccomp {
+        RuntimeSeccompConfiguration::RuntimeDefault => {
+            DockerRuntimeSecurityIntent::development().seccomp
+        }
+        RuntimeSeccompConfiguration::Unconfined { acknowledged } => {
+            DockerSeccompIntent::Unconfined { acknowledged }
+        }
+        RuntimeSeccompConfiguration::Custom { .. } => {
+            return Err(HostControlError::backend_unsupported());
+        }
+    };
+    let user_namespace = match runtime.user_namespace {
+        RuntimeUserNamespaceConfiguration::RuntimeDefault => {
+            DockerUserNamespaceIntent::RuntimeDefault
+        }
+        RuntimeUserNamespaceConfiguration::Host => DockerUserNamespaceIntent::Host,
+        RuntimeUserNamespaceConfiguration::Private => {
+            return Err(HostControlError::backend_unsupported());
+        }
+    };
+    let host_namespaces = runtime
+        .host_namespaces
+        .into_iter()
+        .map(|namespace| match namespace {
+            RuntimeHostNamespace::Network => DockerHostNamespace::Network,
+            RuntimeHostNamespace::Pid => DockerHostNamespace::Pid,
+            RuntimeHostNamespace::Ipc => DockerHostNamespace::Ipc,
+            RuntimeHostNamespace::Uts => DockerHostNamespace::Uts,
+            RuntimeHostNamespace::Cgroup => DockerHostNamespace::Cgroup,
+        })
+        .collect();
+    let intent = DockerRuntimeSecurityIntent {
+        privileged: runtime.privileged,
+        no_new_privileges: runtime.no_new_privileges,
+        capability_add: runtime.linux_capabilities.add.into_iter().collect(),
+        capability_drop: runtime.linux_capabilities.drop.into_iter().collect(),
+        seccomp,
+        user_namespace,
+        host_namespaces,
+        sys_ptrace: runtime.debugging.sys_ptrace,
+    };
+    intent.validate()?;
+    Ok(intent)
+}
+
+pub fn configured_gpus(
+    configuration: &ConfigurationDocument,
+) -> Result<Vec<DockerGpuIntent>, HostControlError> {
+    configuration
+        .gpu_grants()
+        .into_iter()
+        .map(|grant| {
+            let vendor = match grant.vendor {
+                GpuVendorConfiguration::Nvidia => DockerGpuVendor::Nvidia,
+                GpuVendorConfiguration::Amd => DockerGpuVendor::Amd,
+                GpuVendorConfiguration::Intel => DockerGpuVendor::Intel,
+            };
+            let selection = match grant.selection {
+                GpuSelectionConfiguration::All => DockerGpuSelection::All,
+                GpuSelectionConfiguration::Specific { device_ids } => {
+                    DockerGpuSelection::Specific {
+                        device_handles: device_ids,
+                    }
+                }
+            };
+            let functions = grant
+                .functions
+                .into_iter()
+                .map(|function| match function {
+                    GpuFunctionConfiguration::Compute => DockerGpuFunction::Compute,
+                    GpuFunctionConfiguration::Utility => DockerGpuFunction::Utility,
+                    GpuFunctionConfiguration::Graphics => DockerGpuFunction::Graphics,
+                    GpuFunctionConfiguration::Video => DockerGpuFunction::Video,
+                    GpuFunctionConfiguration::Display => DockerGpuFunction::Display,
+                })
+                .collect();
+            let gpu = DockerGpuIntent {
+                grant_id: Id::new(grant.id)?,
+                vendor,
+                selection,
+                functions,
+            };
+            gpu.validate()?;
+            Ok(gpu)
+        })
+        .collect()
+}
+
+pub fn configure_engine_authority(
+    ensure: EnsureWorkspaceRequest,
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+    private_engine_plan: Option<DockerPrivateEnginePlan>,
+) -> Result<EnsureWorkspaceRequest, HostControlError> {
+    let host = match configuration.host_engine_access() {
+        "deny" => DockerHostEngineRequest::deny(),
+        "raw" => {
+            DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(target))
+        }
+        _ => return Err(HostControlError::provider_contract_mismatch()),
+    };
+    match configuration.private_engine_access() {
+        "deny" => {
+            if private_engine_plan.is_some() {
+                return Err(HostControlError::provider_contract_mismatch());
+            }
+            ensure.with_engine_authority(
+                target,
+                DockerEngineAuthorityRequest::new(
+                    host,
+                    DockerPrivateEngineRequest::deny(),
+                    target,
+                )?,
+            )
+        }
+        "allow" => {
+            let durability = match configuration.private_engine_durability() {
+                "durable" => DockerEngineDurability::Durable,
+                "replaceable" => DockerEngineDurability::Replaceable,
+                "ephemeral" => DockerEngineDurability::Ephemeral,
+                _ => return Err(HostControlError::provider_contract_mismatch()),
+            };
+            let plan =
+                private_engine_plan.ok_or_else(HostControlError::provider_contract_mismatch)?;
+            ensure.with_private_engine(target, host, durability, plan)
+        }
+        _ => Err(HostControlError::provider_contract_mismatch()),
+    }
+}
+
+pub fn configured_private_engine_plan(
+    configuration: &ConfigurationDocument,
+) -> Result<Option<DockerPrivateEnginePlan>, HostControlError> {
+    match configuration.private_engine_access() {
+        "deny" => Ok(None),
+        "allow" => {
+            let resources = configuration
+                .private_engine_resources()
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            let plan = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+                ContainerImage::new(PRIVATE_ENGINE_IMAGE)?,
+                PRIVATE_ENGINE_STORAGE_DRIVER,
+                Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
+            )?
+            .with_runtime_resources(resources)?;
+            Ok(Some(plan))
+        }
+        _ => Err(HostControlError::provider_contract_mismatch()),
+    }
+}
+
+pub fn invoke_foundation(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    kind: &str,
+    intent_digest: Digest,
+    payload: DockerFoundationRequest,
+) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
+    accept_foundation_response(invoke_foundation_response(
+        provider,
+        journal,
+        kind,
+        intent_digest,
+        payload,
+    )?)
+}
+
+pub fn invoke_foundation_response(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    kind: &str,
+    intent_digest: Digest,
+    payload: DockerFoundationRequest,
+) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
+    let sequence = journal.records().len();
+    let operation_id = Id::new(format!("{kind}-{sequence}"))?;
+    let timestamp = Timestamp::now().to_string();
+    let response = match invoke(
+        provider,
+        journal,
+        &timestamp,
+        &timestamp,
+        ProviderRequest {
+            idempotency_key: Id::new(format!("{operation_id}-key"))?,
+            operation_id: operation_id.clone(),
+            intent_digest,
+            payload,
+        },
+    ) {
+        Ok(response) => response,
+        Err(error) => {
+            let disposition = if error.code == HostControlErrorCode::PartialState {
+                TerminalDisposition::Partial
+            } else {
+                TerminalDisposition::Failed
+            };
+            journal.append(
+                Timestamp::now().to_string(),
+                JournalEvent::Terminal {
+                    operation_id,
+                    disposition,
+                },
+            )?;
+            return Err(error);
+        }
+    };
+    let terminal = match response.status {
+        ProviderStatus::Succeeded => TerminalDisposition::Succeeded,
+        ProviderStatus::Partial => TerminalDisposition::Partial,
+        ProviderStatus::Failed | ProviderStatus::Unsupported => TerminalDisposition::Failed,
+    };
+    journal.append(
+        Timestamp::now().to_string(),
+        JournalEvent::Terminal {
+            operation_id,
+            disposition: terminal,
+        },
+    )?;
+    Ok(response)
+}
+
+pub fn accept_foundation_response(
+    response: ProviderResponse<DockerFoundationResponse>,
+) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
+    if let DockerFoundationResponse::Rejected(rejection) = &response.payload {
+        return Err(HostControlError::backend_rejected(
+            rejection.message.clone(),
+        ));
+    }
+    require_success(&response)?;
+    Ok(response)
+}
+
+pub fn require_success<T>(response: &ProviderResponse<T>) -> Result<(), HostControlError> {
+    match response.status {
+        ProviderStatus::Succeeded => Ok(()),
+        ProviderStatus::Unsupported => Err(HostControlError::backend_unsupported()),
+        ProviderStatus::Failed => Err(HostControlError::backend_failure(false)),
+        ProviderStatus::Partial => Err(HostControlError::partial_state()),
+    }
+}
+
+pub fn workspace_response(
+    response: ProviderResponse<DockerFoundationResponse>,
+) -> Result<DockerResourceSet, HostControlError> {
+    match response.payload {
+        DockerFoundationResponse::Workspace(resources) => Ok(*resources),
+        _ => Err(HostControlError::provider_contract_mismatch()),
+    }
+}
+
+/// Ensure the selected workspace and start its exact owned compute if stopped.
+pub fn ensure_started_workspace(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    intent: Digest,
+    request: EnsureWorkspaceRequest,
+) -> Result<DockerResourceSet, HostControlError> {
+    let resources = workspace_response(invoke_foundation(
+        provider,
+        journal,
+        "ensure-workspace",
+        intent,
+        DockerFoundationRequest::EnsureWorkspace(request),
+    )?)?;
+    if resources.running {
+        return Ok(resources);
+    }
+    let intent = Digest::of_json(&serde_json::json!({
+        "kind": "start-workspace", "resources": &resources,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    workspace_response(invoke_foundation(
+        provider,
+        journal,
+        "start-workspace",
+        intent,
+        DockerFoundationRequest::Start(resources),
+    )?)
+}
+
+/// Apply captured inputs through the existing exact-target provider operations.
+pub fn materialize_projections(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    previous: &[crate::DockerProjectionFileRecord],
+    files: Vec<spacesuit_core::projections::ProjectionFile>,
+    context: Vec<spacesuit_core::projections::ContextInjectionFile>,
+    requirements: Option<spacesuit_core::projections::PreparedManagedCodexRequirements>,
+) -> Result<Vec<crate::DockerProjectionFileRecord>, spacesuit_core::backend::ProviderFailure> {
+    let files = provider.reconcile_projection_files(resources, previous, files)?;
+    provider.publish_context_injection(resources, context)?;
+    provider.reconcile_codex_managed_requirements(resources, requirements)?;
+    Ok(files)
+}

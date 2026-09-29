@@ -1061,7 +1061,7 @@ impl EnsureWorkspaceRequest {
         let valid = mount_targets.len() == mounts.len()
             && environment_names.len() == environment.len()
             && mounts.iter().all(|mount| {
-                mount.source_path().is_absolute()
+                mount.has_valid_engine_source()
                     && mount.target_path().starts_with('/')
                     && mount.target_path() != "/"
             })

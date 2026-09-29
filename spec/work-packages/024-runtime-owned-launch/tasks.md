@@ -51,7 +51,11 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - saved registration is sufficient for default-allow launch and
   does not depend on a running native worker or a copied host home.
-- Status: pending.
+- Status: in progress. Shared Docker request construction, journaled effects,
+  workspace start and projection delivery are extracted from the CLI into the
+  provider. Auth live/copy selection and the default-on registration preference
+  are implemented at the input layer. Prepared registration, Controller ownership
+  and client routing remain unfinished; no product verification has run.
 
 ### T003 - Route all clients through Controller ownership
 

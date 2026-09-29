@@ -353,6 +353,15 @@ impl ConfigurationDocument {
             .expect("validated configuration has a project name")
     }
 
+    /// Launch refreshes the saved remote definition unless explicitly disabled.
+    #[must_use]
+    pub fn project_registration_auto_update(&self) -> bool {
+        self.authored_value
+            .pointer("/project/registration/autoUpdate")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
     /// Exact upstream `config.toml`-shaped settings selected for Codex.
     #[must_use]
     pub fn codex_configuration(&self) -> Option<&serde_json::Map<String, Value>> {

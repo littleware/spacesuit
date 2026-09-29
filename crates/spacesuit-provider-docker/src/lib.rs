@@ -1,6 +1,7 @@
 mod codex_image;
 mod contract;
 mod environment_build;
+pub mod lifecycle;
 mod provider;
 mod radio_system;
 mod runtime_control;

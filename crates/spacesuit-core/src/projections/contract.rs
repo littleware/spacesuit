@@ -177,6 +177,22 @@ impl ProjectionMount {
         &self.source_path
     }
 
+    /// Engine bindings retain the registering host's path syntax, even when
+    /// consumed by a Linux Controller on Docker Desktop.
+    #[must_use]
+    pub fn has_valid_engine_source(&self) -> bool {
+        self.source_path.to_str().is_some_and(|source| {
+            let bytes = source.as_bytes();
+            let absolute = source.starts_with('/')
+                || source.starts_with("\\\\")
+                || (bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'/' | b'\\'));
+            absolute && source.len() <= 4096 && !source.chars().any(char::is_control)
+        })
+    }
+
     #[must_use]
     pub fn target_claim_id_digest(&self) -> &Digest {
         &self.target_claim_id_digest
@@ -594,6 +610,7 @@ impl fmt::Debug for ForwardedSecret {
 /// A selected official Codex authentication source. The host path is private
 /// and deliberately absent from Debug and serialized contracts.
 pub struct AuthenticationIntent {
+    pub(crate) delivery: AuthenticationDelivery,
     pub(crate) projection_id: Id,
     pub(crate) plan_fingerprint: Digest,
     pub(crate) target_claim_id_digest: Digest,
@@ -602,6 +619,11 @@ pub struct AuthenticationIntent {
 }
 
 impl AuthenticationIntent {
+    #[must_use]
+    pub fn delivery(&self) -> AuthenticationDelivery {
+        self.delivery
+    }
+
     #[must_use]
     pub fn projection_id(&self) -> &str {
         self.projection_id.as_str()
@@ -627,6 +649,7 @@ impl fmt::Debug for AuthenticationIntent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AuthenticationIntent")
+            .field("delivery", &self.delivery)
             .field("projection_id", &self.projection_id)
             .field("plan_fingerprint", &self.plan_fingerprint)
             .field("target_claim_id_digest", &self.target_claim_id_digest)
@@ -634,6 +657,14 @@ impl fmt::Debug for AuthenticationIntent {
             .field("target_path", &self.target_path)
             .finish()
     }
+}
+
+/// How the selected auth file is delivered, independent of credential type.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthenticationDelivery {
+    Live,
+    Copy,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
