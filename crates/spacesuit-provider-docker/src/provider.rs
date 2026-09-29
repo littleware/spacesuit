@@ -1544,6 +1544,13 @@ fn drain_admission_output<R: Read + Send + 'static>(mut reader: R) -> thread::Jo
     })
 }
 
+// Inspected handles for one cleanup invocation; never persisted as another ledger.
+struct CreationResources {
+    containers: Vec<(String, OwnershipProof, String)>,
+    volumes: Vec<(String, OwnershipProof)>,
+    networks: Vec<(NetworkObservation, OwnershipProof, Id)>,
+}
+
 impl DockerFoundationProvider {
     #[must_use]
     pub fn new(target: DockerTarget) -> Self {
@@ -10513,14 +10520,14 @@ done
         Ok((refreshed, observations))
     }
 
-    /// Delete only resources from admitted default-allow launch effects. An
-    /// interrupted Ensure may not have returned a complete DockerResourceSet.
-    pub(crate) fn remove_creation_resources(
+    /// Inspect partial resources with the same ownership and attachment checks
+    /// used by removal. This is also the source of the native confirmation preview.
+    fn inspect_creation_resources(
         &mut self,
         project: &Id,
         instance: &EnvironmentInstanceId,
         effects: &[(Id, Id)],
-    ) -> Result<(), ProviderFailure> {
+    ) -> Result<CreationResources, ProviderFailure> {
         let environment = Id::new(
             spacesuit_core::environment::derive_environment_id(project.as_str(), instance)
                 .map_err(|_| provider_contract())?,
@@ -10639,6 +10646,48 @@ done
                 return Err(provider_contract());
             }
         }
+        Ok(CreationResources {
+            containers,
+            volumes,
+            networks,
+        })
+    }
+
+    pub(crate) fn preview_creation_resources(
+        &mut self,
+        project: &Id,
+        instance: &EnvironmentInstanceId,
+        effects: &[(Id, Id)],
+    ) -> Result<Vec<OwnershipProof>, ProviderFailure> {
+        let resources = self.inspect_creation_resources(project, instance, effects)?;
+        let mut proofs = resources
+            .containers
+            .into_iter()
+            .map(|(_, proof, _)| proof)
+            .chain(resources.volumes.into_iter().map(|(_, proof)| proof))
+            .chain(resources.networks.into_iter().map(|(_, proof, _)| proof))
+            .collect::<Vec<_>>();
+        proofs.sort_by(|left, right| left.resource_id.cmp(&right.resource_id));
+        Ok(proofs)
+    }
+
+    /// An interrupted Ensure may not have returned a complete DockerResourceSet.
+    pub(crate) fn remove_creation_resources(
+        &mut self,
+        project: &Id,
+        instance: &EnvironmentInstanceId,
+        effects: &[(Id, Id)],
+    ) -> Result<(), ProviderFailure> {
+        let environment = Id::new(
+            spacesuit_core::environment::derive_environment_id(project.as_str(), instance)
+                .map_err(|_| provider_contract())?,
+        )
+        .map_err(|_| provider_contract())?;
+        let CreationResources {
+            containers,
+            volumes,
+            networks,
+        } = self.inspect_creation_resources(project, instance, effects)?;
         (|| {
             for (name, proof, id) in &containers {
                 if let Some(observed) = self.observe_container(name).map_err(observation_failure)? {

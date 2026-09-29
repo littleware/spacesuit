@@ -120,6 +120,8 @@ pub struct ListCommand {
 struct ListedProject {
     project_id: Id,
     environments: Vec<spacesuit_provider_docker::DockerEnvironmentSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unfinished_environment: Option<spacesuit_provider_docker::DockerUnfinishedEnvironment>,
 }
 
 #[derive(Serialize)]
@@ -149,6 +151,7 @@ impl ListCommand {
         let DockerControllerAdminResponse::Inventory {
             projects,
             environments,
+            unfinished_environment,
         } = response
         else {
             return Err(
@@ -164,6 +167,11 @@ impl ListCommand {
                 environments
                     .iter()
                     .map(|entry| entry.environment.project_id.clone()),
+            )
+            .chain(
+                unfinished_environment
+                    .iter()
+                    .map(|entry| entry.launch.project_id.clone()),
             )
             .collect::<std::collections::BTreeSet<_>>();
         if selected
@@ -186,6 +194,10 @@ impl ListCommand {
                 .into_iter()
                 .filter(|id| selected.as_ref().is_none_or(|selected| selected == id))
                 .map(|project_id| ListedProject {
+                    unfinished_environment: unfinished_environment
+                        .as_ref()
+                        .filter(|entry| entry.launch.project_id == project_id)
+                        .cloned(),
                     environments: environments
                         .iter()
                         .filter(|entry| entry.environment.project_id == project_id)
@@ -203,6 +215,18 @@ impl ListCommand {
                 }
                 for project in report.projects {
                     println!("project {}", project.project_id);
+                    if let Some(entry) = project.unfinished_environment {
+                        println!(
+                            "  environment {} {} ({:?})",
+                            entry.environment_instance,
+                            if entry.removal.is_some() {
+                                "removal incomplete; use remove again"
+                            } else {
+                                "launch unfinished; use launch or remove normally"
+                            },
+                            entry.launch.outcome
+                        );
+                    }
                     for entry in project.environments {
                         let environment = entry.environment;
                         println!(

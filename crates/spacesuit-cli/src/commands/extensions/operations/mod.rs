@@ -1017,10 +1017,34 @@ fn remove_runtime_environment(
 
     let system = radio::radio_system()?;
     let (full_removal, components) = remove_component_selection(components);
-    let DockerControllerAdminResponse::RemovalPreview {
-        environment,
-        preview: ownership,
-    } = system.controller_admin(&DockerControllerAdminRequest::PreviewRemoval {
+    let make_request = |runtime_id,
+                        profile_generation,
+                        expected_environment_generation,
+                        creation_idempotency_key: Option<Id>| {
+        let invocation = creation_idempotency_key.as_ref().map_or_else(
+            || {
+                Digest::of_text(&format!(
+                    "{}:{}",
+                    std::process::id(),
+                    jiff::Timestamp::now()
+                ))
+            },
+            |key| Digest::of_text(&format!("remove-creation:{key}")),
+        );
+        Ok::<_, HostControlError>(RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::DeleteEnvironment,
+            runtime_id,
+            project_id: Some(project_id.clone()),
+            environment_id: environment_id.clone(),
+            profile_generation,
+            expected_environment_generation,
+            creation_idempotency_key,
+            idempotency_key: Id::new(format!("remove-{}", &invocation.as_str()[7..39]))?,
+            retain_state: Some(false),
+        })
+    };
+    let response = system.controller_admin(&DockerControllerAdminRequest::PreviewRemoval {
         operation: DestructiveOperation::Remove,
         project_id: project_id.clone(),
         environment_id: environment_id.clone(),
@@ -1029,36 +1053,114 @@ fn remove_runtime_environment(
             .copied()
             .map(DurabilityScope::from)
             .collect(),
-    })?
-    else {
-        return Err(HostControlError::backend_rejected(
-            "Controller removal preview is unavailable",
-        )
-        .into());
+    })?;
+    let (request, ownership, preview, human) = match response {
+        DockerControllerAdminResponse::RemovalPreview {
+            environment,
+            preview: ownership,
+        } => {
+            if environment.environment.project_id != project_id
+                || environment.environment.environment_id != environment_id
+                || environment.environment_instance != session
+                || !environment.environment.delete_supported
+                || full_removal
+                    && ownership.selected_candidates().count() != ownership.candidates.len()
+            {
+                return Err(HostControlError::destructive_refused().into());
+            }
+            let retained_count =
+                ownership.candidates.len() - ownership.selected_candidates().count();
+            let preview = serde_json::json!({
+                "schema": "spacesuit.remove-preview/v1", "mode": "environment",
+                "projectId": project_id, "environmentId": environment_id,
+                "lifecycle": if environment.environment.running { "ready" } else { "stopped" },
+                "session": session, "fullRemoval": full_removal, "components": components,
+                "ownership": ownership, "sharedServices": "retained",
+            });
+            let human = environment_remove_human_preview(
+                &project_id,
+                &session,
+                &components,
+                &ownership,
+                retained_count,
+            );
+            let selected = environment.environment;
+            (
+                make_request(
+                    selected.runtime_id,
+                    Some(selected.profile_generation),
+                    Some(selected.environment_generation),
+                    None,
+                )?,
+                Some(ownership),
+                preview,
+                human,
+            )
+        }
+        DockerControllerAdminResponse::UnfinishedRemovalPreview {
+            environment,
+            resources,
+        } => {
+            let launch = environment.launch;
+            launch.validate()?;
+            if !full_removal
+                || launch.project_id != project_id
+                || launch.environment_id.as_ref() != Some(&environment_id)
+                || environment.environment_instance != session
+                || resources.iter().any(|proof| proof.owner_id != project_id)
+            {
+                return Err(HostControlError::destructive_refused().into());
+            }
+            let preview = serde_json::json!({
+                "schema": "spacesuit.remove-preview/v1", "mode": "environment",
+                "projectId": project_id, "environmentId": environment_id,
+                "lifecycle": "unfinished", "session": session, "fullRemoval": true,
+                "components": components, "ownedResources": resources, "sharedServices": "retained",
+            });
+            let mut human = format!(
+                "Remove unfinished environment {project_id}/{session} and all {} owned resources:",
+                resources.len()
+            );
+            for resource in &resources {
+                human.push_str(&format!("\n  {}", resource.resource_id));
+            }
+            human.push_str(
+                "\nProject registration, host mount sources and shared services are retained.",
+            );
+            (
+                match environment.removal {
+                    Some(request)
+                        if request.runtime_id == launch.runtime_id
+                            && request.project_id.as_ref() == Some(&project_id)
+                            && request.environment_id == environment_id
+                            && request.creation_idempotency_key.as_ref()
+                                == Some(&launch.creation_idempotency_key) =>
+                    {
+                        request
+                    }
+                    Some(_) => return Err(HostControlError::provider_contract_mismatch().into()),
+                    None => make_request(
+                        launch.runtime_id,
+                        None,
+                        None,
+                        Some(launch.creation_idempotency_key),
+                    )?,
+                },
+                None,
+                preview,
+                human,
+            )
+        }
+        _ => {
+            return Err(HostControlError::backend_rejected(
+                "Controller removal preview is unavailable",
+            )
+            .into());
+        }
     };
-    if environment.environment.project_id != project_id
-        || environment.environment.environment_id != environment_id
-        || environment.environment_instance != session
-        || !environment.environment.delete_supported
-        || full_removal && ownership.selected_candidates().count() != ownership.candidates.len()
-    {
-        return Err(HostControlError::destructive_refused().into());
-    }
-    let retained_count = ownership.candidates.len() - ownership.selected_candidates().count();
-    let preview = serde_json::json!({
-        "schema": "spacesuit.remove-preview/v1", "mode": "environment",
-        "projectId": project_id, "environmentId": environment_id,
-        "lifecycle": if environment.environment.running { "ready" } else { "stopped" },
-        "session": session, "fullRemoval": full_removal, "components": components,
-        "ownership": ownership, "sharedServices": "retained",
-    });
-    let human = environment_remove_human_preview(
-        &project_id,
-        &session,
-        &components,
-        &ownership,
-        retained_count,
-    );
+    request
+        .validate()
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
     if dry_run {
         return render_remove(format, &preview, &human);
     }
@@ -1066,24 +1168,6 @@ fn remove_runtime_environment(
     if !yes && !confirm_remove("Permanently remove these resources?")? {
         return render_remove_cancelled(format);
     }
-    let selected = environment.environment;
-    let invocation = Digest::of_text(&format!(
-        "{}:{}",
-        std::process::id(),
-        jiff::Timestamp::now()
-    ));
-    let request = RuntimeControllerRequest {
-        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-        operation: RuntimeControllerOperation::DeleteEnvironment,
-        runtime_id: selected.runtime_id,
-        project_id: Some(project_id.clone()),
-        environment_id: environment_id.clone(),
-        profile_generation: Some(selected.profile_generation),
-        expected_environment_generation: Some(selected.environment_generation),
-        creation_idempotency_key: None,
-        idempotency_key: Id::new(format!("remove-{}", &invocation.as_str()[7..39]))?,
-        retain_state: Some(false),
-    };
     let (receipt, remaining) = if full_removal {
         let response = system.controller_request(&RuntimeControllerControlRequest::Runtime {
             request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
@@ -1099,6 +1183,7 @@ fn remove_runtime_environment(
         receipt.validate_for_request(&request)?;
         (receipt, Vec::new())
     } else {
+        let ownership = ownership.ok_or_else(HostControlError::destructive_refused)?;
         let response =
             system.controller_admin(&DockerControllerAdminRequest::RemoveComponents {
                 request: request.clone(),

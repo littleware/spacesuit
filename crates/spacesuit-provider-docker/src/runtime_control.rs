@@ -688,6 +688,13 @@ trait DockerLifecycle: Send {
         resources: &DockerResourceSet,
     ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure>;
 
+    fn preview_creation_resources(
+        &mut self,
+        project: &Id,
+        instance: &spacesuit_core::environment::EnvironmentInstanceId,
+        effects: &[(Id, Id)],
+    ) -> Result<Vec<spacesuit_core::host_control::OwnershipProof>, ProviderFailure>;
+
     fn remove_creation_resources(
         &mut self,
         project: &Id,
@@ -988,6 +995,15 @@ impl DockerLifecycle for DockerFoundationProvider {
         resources: &DockerResourceSet,
     ) -> Result<Vec<spacesuit_core::operations::ResourceObservation>, ProviderFailure> {
         DockerFoundationProvider::remaining_resources(self, resources)
+    }
+
+    fn preview_creation_resources(
+        &mut self,
+        project: &Id,
+        instance: &spacesuit_core::environment::EnvironmentInstanceId,
+        effects: &[(Id, Id)],
+    ) -> Result<Vec<spacesuit_core::host_control::OwnershipProof>, ProviderFailure> {
+        DockerFoundationProvider::preview_creation_resources(self, project, instance, effects)
     }
 
     fn remove_creation_resources(
@@ -3518,12 +3534,50 @@ impl DockerRuntimeControllerService {
     /// Build the same exact-resource preview used by the native strong path.
     /// Activity is projected after the requested stop; deletion rechecks ownership.
     pub fn removal_preview(
-        &self,
+        &mut self,
         operation: spacesuit_core::operations::DestructiveOperation,
         project_id: &Id,
         environment_id: &Id,
         components: Vec<spacesuit_core::operations::DurabilityScope>,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        if let Some(environment) = self.unfinished_environment().filter(|environment| {
+            &environment.launch.project_id == project_id
+                && environment.launch.environment_id.as_ref() == Some(environment_id)
+        }) {
+            use spacesuit_core::operations::{DestructiveOperation, DurabilityScope};
+            if operation != DestructiveOperation::Remove
+                || components.len() != 4
+                || [
+                    DurabilityScope::Compute,
+                    DurabilityScope::Workspace,
+                    DurabilityScope::CodexSession,
+                    DurabilityScope::Engine,
+                ]
+                .iter()
+                .any(|scope| !components.contains(scope))
+            {
+                return Err(HostControlError::destructive_refused());
+            }
+            let effects = self
+                .controller
+                .runtime_launch_attempts(project_id, &environment.environment_instance)
+                .iter()
+                .map(|attempt| {
+                    crate::lifecycle::launch_operation_id(attempt).and_then(|operation| {
+                        crate::lifecycle::effect_identity(&operation, "ensure-workspace")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let resources = self
+                .backend
+                .provider
+                .preview_creation_resources(project_id, &environment.environment_instance, &effects)
+                .map_err(crate::lifecycle::effect_failure)?;
+            return Ok(DockerControllerAdminResponse::UnfinishedRemovalPreview {
+                environment,
+                resources,
+            });
+        }
         let environment = self
             .capability_snapshot()?
             .environments
@@ -3585,11 +3639,29 @@ impl DockerRuntimeControllerService {
         Ok(realization.plan_fingerprint.clone())
     }
 
+    fn unfinished_environment(&self) -> Option<DockerUnfinishedEnvironment> {
+        self.controller
+            .unfinished_runtime_launch()
+            .map(
+                |(launch, environment_instance)| DockerUnfinishedEnvironment {
+                    launch,
+                    environment_instance,
+                    removal: self.controller.pending_creation_removal().cloned(),
+                },
+            )
+    }
+
     pub fn inventory(&self) -> Result<DockerControllerAdminResponse, HostControlError> {
         let snapshot = self.capability_snapshot()?;
+        let unfinished_environment = self.unfinished_environment();
         let environments = snapshot
             .environments
             .into_iter()
+            .filter(|environment| {
+                unfinished_environment.as_ref().is_none_or(|unfinished| {
+                    unfinished.launch.environment_id.as_ref() != Some(&environment.environment_id)
+                })
+            })
             .map(|environment| {
                 let resources = &self
                     .backend
@@ -3617,6 +3689,7 @@ impl DockerRuntimeControllerService {
         Ok(DockerControllerAdminResponse::Inventory {
             projects: snapshot.projects,
             environments,
+            unfinished_environment,
         })
     }
 
@@ -4411,6 +4484,15 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
     Ok(code)
 }
 
+/// Existing launch identity, without an invented ready profile or generation.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerUnfinishedEnvironment {
+    pub launch: FreshReceipt,
+    pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
+    pub removal: Option<RuntimeControllerRequest>,
+}
+
 /// Non-secret inventory facts for local command selection and display.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -4606,6 +4688,11 @@ pub enum DockerControllerAdminResponse {
     Inventory {
         projects: Vec<RuntimeProjectCapability>,
         environments: Vec<DockerEnvironmentSummary>,
+        unfinished_environment: Option<DockerUnfinishedEnvironment>,
+    },
+    UnfinishedRemovalPreview {
+        environment: DockerUnfinishedEnvironment,
+        resources: Vec<spacesuit_core::host_control::OwnershipProof>,
     },
     EnvironmentConnection {
         connection: Box<DockerLaunchedEnvironment>,

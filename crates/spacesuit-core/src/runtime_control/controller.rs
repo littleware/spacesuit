@@ -1138,6 +1138,53 @@ impl RuntimeController {
             .and_then(|key| self.fresh_receipt(key).ok())
     }
 
+    /// The unfinished environment remains selectable while its Delete is pending.
+    pub fn unfinished_runtime_launch(
+        &self,
+    ) -> Option<(FreshReceipt, crate::environment::EnvironmentInstanceId)> {
+        let key = self.state.fresh_pending.as_ref().or_else(|| {
+            self.state
+                .pending
+                .as_ref()?
+                .request
+                .creation_idempotency_key
+                .as_ref()
+        })?;
+        let creation = self.state.fresh_creations.get(key)?;
+        if creation.native_claim.is_some() {
+            return None;
+        }
+        Some((
+            self.fresh_receipt(key).ok()?.clone(),
+            creation.environment_instance.clone(),
+        ))
+    }
+
+    pub fn pending_creation_removal(&self) -> Option<&RuntimeControllerRequest> {
+        self.state
+            .pending
+            .as_ref()
+            .map(|pending| &pending.request)
+            .filter(|request| request.creation_idempotency_key.is_some())
+    }
+
+    pub fn runtime_launch_attempts(
+        &self,
+        project: &Id,
+        instance: &crate::environment::EnvironmentInstanceId,
+    ) -> Vec<CreateFreshRequest> {
+        self.state
+            .fresh_creations
+            .values()
+            .filter(|attempt| {
+                attempt.native_claim.is_none()
+                    && &attempt.request.project_id == project
+                    && &attempt.environment_instance == instance
+            })
+            .map(|attempt| attempt.request.clone())
+            .collect()
+    }
+
     /// Default-allow creation runs in this Controller's existing execution loop.
     /// Native claims are reserved for the strong-network worker.
     pub fn pending_runtime_launch(
@@ -1858,16 +1905,7 @@ impl RuntimeController {
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         let creation = self.state.creation_for_deletion(request)?.clone();
         let attempts = self
-            .state
-            .fresh_creations
-            .values()
-            .filter(|attempt| {
-                attempt.native_claim.is_none()
-                    && attempt.request.project_id == creation.request.project_id
-                    && attempt.environment_instance == creation.environment_instance
-            })
-            .map(|attempt| attempt.request.clone())
-            .collect::<Vec<_>>();
+            .runtime_launch_attempts(&creation.request.project_id, &creation.environment_instance);
         if let Err(failure) =
             backend.remove_creation(request, &creation.environment_instance, &attempts)
         {

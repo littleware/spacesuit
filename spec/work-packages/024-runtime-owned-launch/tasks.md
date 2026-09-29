@@ -189,9 +189,16 @@ complete ownership transfer; specification validation remains an entry check.
   project/environment/target/nonce and resource roles, preflights foreign
   attachments, and rechecks ownership before removal. Hub routes, selected input
   files and provider registrations are removed before the core Delete settles.
-  This path is formatted and source-reviewed only. Client inventory/selection,
-  partial-removal preview and affected fixtures still need integration; no
-  compilation or product verification has run.
+  Native inventory now exposes the unfinished environment from its existing
+  creation record, including while removal is pending, without a ready profile
+  or invented generations. Ordinary full removal uses a read-only owned-resource
+  preview and the same Delete transport; repeated removal reuses any pending
+  request. Preview and cleanup share inspection. The CLI keeps confirmation,
+  dry-run and Desktop declaration cleanup. These paths are formatted and
+  source-reviewed only. Slack's lifecycle caller still assumes completed
+  generations and needs the approved creation-key selection; remove-all and
+  affected fixtures remain unfinished. No compilation or product verification
+  has run.
 
 ### T004 - Verify the finished architecture and prepare review
 
