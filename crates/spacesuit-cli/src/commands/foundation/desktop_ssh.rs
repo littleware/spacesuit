@@ -41,6 +41,16 @@ const CLIENT_STATE_PREFIX: &str = "# Spacesuit client registration: ";
 pub(super) struct ClientRegistration {
     pub declaration: Option<DesktopDeclaration>,
     pub pairing_offered: bool,
+    container: Option<ConnectionContainer>,
+}
+
+/// Connection cleanup facts only; the Controller owns environment lifecycle.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConnectionContainer {
+    target: spacesuit_provider_docker::DockerTarget,
+    id: Id,
+    name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -80,6 +90,31 @@ impl DesktopSshIdentity {
         read_client_registration(&bytes)
     }
 
+    pub(super) fn record_container(
+        &self,
+        target: &spacesuit_provider_docker::DockerTarget,
+        resources: &spacesuit_provider_docker::DockerResourceSet,
+    ) -> Result<(), CommandError> {
+        let (key, _) = identity_names(
+            resources.owner_id.as_str(),
+            &resources.environment_instance_id,
+            &resources.environment_id,
+        );
+        if key != self.key_id {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        let mut state = self.client_registration()?;
+        state.container = Some(ConnectionContainer {
+            target: target.clone(),
+            id: resources
+                .compute_instance_id
+                .clone()
+                .ok_or_else(HostControlError::provider_contract_mismatch)?,
+            name: resources.container_name.clone(),
+        });
+        self.record_client_registration(&state)
+    }
+
     pub(super) fn record_client_registration(
         &self,
         state: &ClientRegistration,
@@ -100,7 +135,9 @@ impl DesktopSshIdentity {
             updated.push_str(line);
             updated.push('\n');
         }
-        replace_file(&path, updated.as_bytes(), Some(0o600))?;
+        if bytes != updated.as_bytes() {
+            replace_file(&path, updated.as_bytes(), Some(0o600))?;
+        }
         Ok(())
     }
 }
@@ -190,7 +227,53 @@ pub(super) fn reconcile_locked(_environment_set: &EnvironmentSetGuard) {
             return Ok(());
         }
         let store = OperationsStore::for_current_user()?;
+        let directory = ssh.join("spacesuit");
         let mut provider: Option<DockerFoundationProvider> = None;
+        for entry in fs::read_dir(&directory).map_err(|_| ssh_io("SSH directory inspection"))? {
+            let path = entry
+                .map_err(|_| ssh_io("SSH directory inspection"))?
+                .path();
+            if path.extension().is_none_or(|extension| extension != "conf") {
+                continue;
+            }
+            let Some(bytes) = read_regular_file(&path, MAX_SSH_CONFIG_BYTES)? else {
+                continue;
+            };
+            let Some(selector) = read_selector(&bytes)? else {
+                continue;
+            };
+            let (key, _) = identity_names(
+                selector.project_id.as_str(),
+                &selector.session,
+                &selector.environment_id,
+            );
+            if path != directory.join(format!("{key}.conf")) {
+                continue;
+            }
+            let registration = read_client_registration(&bytes)?;
+            let Some(container) = registration.container else {
+                continue;
+            };
+            let provider = match &mut provider {
+                Some(provider) => provider,
+                slot @ None => slot.insert(DockerFoundationProvider::new(
+                    runtime::selected_docker_target()?,
+                )),
+            };
+            if provider.target() == &container.target
+                && provider
+                    .container_identity_absent(&container.id, &container.name)
+                    .map_err(runtime::provider_failure)?
+            {
+                unregister(
+                    &selector.project_id,
+                    &selector.session,
+                    &selector.environment_id,
+                    registration.declaration.as_ref(),
+                )?;
+            }
+        }
+        // Strong-mode registration retains its native ownership proof.
         for project in store.project_ids()? {
             for environment in store.environment_ids(&project)? {
                 let Some(mut state) = store.read_environment(&project, &environment)? else {
@@ -200,6 +283,11 @@ pub(super) fn reconcile_locked(_environment_set: &EnvironmentSetGuard) {
                     continue;
                 }
                 let record = runtime::load_docker_operation_record(&store, &state)?;
+                if record.resources().network_access
+                    != spacesuit_provider_docker::DockerNetworkAccess::Isolated
+                {
+                    continue;
+                }
                 validate_project(project.as_str())?;
                 let (key, _) = identity_names(
                     project.as_str(),
@@ -1269,17 +1357,21 @@ mod tests {
     }
 
     // TC-ACC-HOST-CONTROL-001: use one explicitly supplied disposable project,
-    // local image and CLI binary. Never import its project into Desktop.
+    // local image, initialized runtime and CLI binary. Desktop setup uses a temporary home.
     #[test]
     #[ignore = "requires SPACESUIT_DESKTOP_CLEANUP_PROJECT and SPACESUIT_DESKTOP_CLEANUP_EXE"]
-    fn native_removal_retires_registrations_after_stop_component_and_external_deletion() {
-        use spacesuit_core::{configuration::ConfigurationDocument, operations::OperationsStore};
+    fn removal_retires_registrations_after_stop_component_and_external_deletion() {
+        use spacesuit_core::configuration::ConfigurationDocument;
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
 
         let root = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_PROJECT").unwrap());
         let executable = PathBuf::from(env::var("SPACESUIT_DESKTOP_CLEANUP_EXE").unwrap());
         let configuration =
             ConfigurationDocument::from_path(root.join(".devcontainer/spacesuit.yaml")).unwrap();
         assert!(!configuration.radio_enabled());
+        assert!(!configuration.network_control_enabled());
         let project = Id::new(configuration.project_id()).unwrap();
         let session = EnvironmentInstanceId::default();
         let environment =
@@ -1287,7 +1379,25 @@ mod tests {
         let selector =
             ConnectionSelector::new(&root, project.clone(), environment.clone(), session.clone())
                 .unwrap();
-        let store = OperationsStore::for_current_user().unwrap();
+        let registered = || {
+            let system = crate::commands::radio::radio_system().unwrap();
+            let DockerControllerAdminResponse::Inventory {
+                environments,
+                unfinished_environment,
+                ..
+            } = system
+                .controller_admin(&DockerControllerAdminRequest::Inventory)
+                .unwrap()
+            else {
+                panic!("Controller inventory is unavailable");
+            };
+            environments
+                .iter()
+                .any(|entry| entry.environment.environment_id == environment)
+                || unfinished_environment
+                    .as_ref()
+                    .is_some_and(|entry| entry.launch.environment_id.as_ref() == Some(&environment))
+        };
         let ssh_path = dirs::home_dir()
             .unwrap()
             .join(".ssh/spacesuit")
@@ -1308,46 +1418,29 @@ mod tests {
         };
 
         for mode in ["full", "component", "external"] {
-            assert!(
-                store
-                    .read_environment(&project, &environment)
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(!registered());
             assert!(
                 !ssh_path.exists(),
                 "the fixture must not replace an existing SSH alias"
             );
-            let mut active = crate::commands::runtime::activate_persistent_for_project_instance_with_configuration(
-                &root, configuration.clone(), &session, false, None,
-            ).unwrap();
-            let container = active.resources.container_name.clone();
+            cli(&[
+                "launch",
+                "--project",
+                root.to_str().unwrap(),
+                "--format",
+                "json",
+            ]);
+            let launched = runtime::runtime_environment_connection(&project, &environment).unwrap();
+            let container = launched.resources.container_name.clone();
             let volumes: Vec<_> = [
-                &active.resources.volume_name,
-                &active.resources.codex_session_volume_name,
+                &launched.resources.volume_name,
+                &launched.resources.codex_session_volume_name,
             ]
             .into_iter()
             .flatten()
             .cloned()
             .collect();
-            {
-                let _guard = store.lock_environment_set().unwrap();
-                active
-                    .record_desktop_declaration(DesktopDeclaration {
-                        directory: fixture.0.join("codex-app"),
-                        ownership: DesktopDeclarationOwnership::Connection,
-                    })
-                    .unwrap();
-            }
-            drop(active);
-            fixture.declare(&selector);
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&ssh_path)
-                .unwrap()
-                .write_all(registration_text(&selector).as_bytes())
-                .unwrap();
+            let alias_before = fs::read_to_string(&ssh_path).unwrap();
             let config_before = fs::read(&config_path).unwrap();
 
             cli(&[
@@ -1358,10 +1451,7 @@ mod tests {
                 "--format",
                 "json",
             ]);
-            assert_eq!(
-                fs::read_to_string(&ssh_path).unwrap(),
-                registration_text(&selector)
-            );
+            assert_eq!(fs::read_to_string(&ssh_path).unwrap(), alias_before);
             assert_eq!(fs::read(&config_path).unwrap(), config_before);
             if mode == "external" {
                 let output = std::process::Command::new("docker")
@@ -1392,10 +1482,12 @@ mod tests {
                     session.clone(),
                 )
                 .unwrap();
+                let clients = read_client_registration(alias_before.as_bytes()).unwrap();
                 fs::write(
                     &ssh_path,
                     format!(
-                        "{}Match originalhost {} exec {}\n  HostName 127.0.0.1\n  ProxyCommand none\nMatch originalhost {}\n  HostName spacesuit-unavailable.invalid\n{}",
+                        "{CLIENT_STATE_PREFIX}{}\n{}Match originalhost {} exec {}\n  HostName 127.0.0.1\n  ProxyCommand none\nMatch originalhost {}\n  HostName spacesuit-unavailable.invalid\n{}",
+                        serde_json::to_string(&clients).unwrap(),
                         registration_text(&selector),
                         selector_alias(&selector),
                         preparation_command(&executable, &deleted_checkout).unwrap(),
@@ -1426,22 +1518,7 @@ mod tests {
                 let config: serde_json::Value =
                     serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
                 assert_eq!(config["remoteConnections"], serde_json::json!([]));
-                assert!(
-                    store
-                        .read_environment(&project, &environment)
-                        .unwrap()
-                        .is_some()
-                );
-                let current = store
-                    .read_environment(&project, &environment)
-                    .unwrap()
-                    .unwrap();
-                assert!(
-                    runtime::load_docker_operation_record(&store, &current)
-                        .unwrap()
-                        .desktop_declaration()
-                        .is_none()
-                );
+                assert!(registered());
                 assert_eq!(
                     volumes.len(),
                     2,
@@ -1464,10 +1541,7 @@ mod tests {
                 })).unwrap()).unwrap();
             } else {
                 cli(&["stop", "--project", project.as_str(), "--format", "json"]);
-                assert_eq!(
-                    fs::read_to_string(&ssh_path).unwrap(),
-                    registration_text(&selector)
-                );
+                assert_eq!(fs::read_to_string(&ssh_path).unwrap(), alias_before);
                 assert_eq!(fs::read(&config_path).unwrap(), config_before);
                 let output = std::process::Command::new(&executable)
                     .args(["__ssh-prepare", "--selector", &selector.encode().unwrap()])
@@ -1517,12 +1591,7 @@ mod tests {
             } else {
                 assert_eq!(config["remoteConnections"], serde_json::json!([]));
             }
-            assert!(
-                store
-                    .read_environment(&project, &environment)
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(!registered());
         }
     }
 }

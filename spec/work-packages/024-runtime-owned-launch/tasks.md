@@ -154,6 +154,15 @@ Implemented, unqualified:
   deferral reasons. Explicit update routing is still unfinished,
   and Controller outbound networking still awaits the security decision. This
   is source-reviewed only, not proof that runtime downloading works.
+- Local SSH/setup registration cleanup reads the existing client registration,
+  retaining only its Docker target, immutable compute ID and name. It proves both
+  the original ID and name absent before removing an owned alias/declaration;
+  stopped/replaced/renamed compute, changed targets and failed queries preserve
+  it. No native default-allow lifecycle record or Controller availability is
+  needed for this local cleanup. Strong-mode cleanup retains its native proof.
+  The existing acceptance fixture now launches through the CLI/Controller and
+  checks Controller inventory. It has not been run. Desktop's separately saved
+  connections still have the documented manual-removal limitation.
 - Shared removal selection/execution replaces duplicated CLI handling. Historical
   state/profile tests and compatibility defaults are removed, including the
   native registration-hint decoder and its historical-format test; current ownership

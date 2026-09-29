@@ -333,6 +333,7 @@ impl LaunchCommand {
                 request.output_format,
             );
         }
+        desktop_ssh::reconcile();
         let mut launched =
             activate_runtime_project(prepared, &request.environment_instance, request.rebuild)?;
         if request.can_offer_pairing() {
@@ -438,8 +439,9 @@ pub(crate) fn activate_runtime_project(
         environment.resources.environment_id.clone(),
         instance.clone(),
     )?;
-    let mut clients = identity.client_registration()?;
     let desktop_ssh = desktop_ssh::register(&identity, environment.ssh.clone(), Some(&selector))?;
+    identity.record_container(provider.target(), &environment.resources)?;
+    let mut clients = identity.client_registration()?;
     let label = if instance.is_default() {
         project
     } else {

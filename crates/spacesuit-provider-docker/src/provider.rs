@@ -10402,11 +10402,25 @@ done
             .compute_instance_id
             .as_ref()
             .ok_or_else(provider_contract)?;
-        if !valid_lower_hex(id.as_str(), 64) {
+        self.container_identity_absent(id, &recorded.container_name)
+    }
+
+    /// Read-only deletion proof for a cached client connection. Both the
+    /// original immutable ID and name must be absent on this exact target.
+    pub fn container_identity_absent(
+        &mut self,
+        id: &Id,
+        name: &str,
+    ) -> Result<bool, ProviderFailure> {
+        if !valid_lower_hex(id.as_str(), 64)
+            || name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
             return Err(provider_contract());
         }
-        Ok(!self.container_exists(id.as_str())?
-            && !self.container_exists(&recorded.container_name)?)
+        Ok(!self.container_exists(id.as_str())? && !self.container_exists(name)?)
     }
 
     /// Observe only the frozen removal set, accepting freshly proven absence

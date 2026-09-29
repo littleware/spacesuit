@@ -35,6 +35,7 @@ pub(crate) struct SshPrepareCommand {
 impl SshPrepareCommand {
     pub(crate) fn run(self) -> Result<(), CommandError> {
         let selector = ConnectionSelector::decode(&self.selector)?;
+        desktop_ssh::reconcile();
         let endpoint = recover_endpoint(&selector)?;
         socket_address(&endpoint)?;
         Ok(())
@@ -146,8 +147,9 @@ fn recover_endpoint(
             &selector.session,
             &selector.environment_id,
         )?;
-        return desktop_ssh::register(&identity, current.ssh, Some(selector))
-            .map(|registration| registration.endpoint().clone());
+        let registration = desktop_ssh::register(&identity, current.ssh, Some(selector))?;
+        identity.record_container(&runtime::selected_docker_target()?, &current.resources)?;
+        return Ok(registration.endpoint().clone());
     }
     let store = OperationsStore::for_current_user()?;
     let environment_set = lock_environment_set(&store)?;
