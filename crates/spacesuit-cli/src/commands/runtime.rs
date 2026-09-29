@@ -2276,51 +2276,14 @@ pub(crate) fn activate_persistent_for_project_instance_with_configuration(
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     let store = OperationsStore::for_current_user()?;
     let _environment_set = store.lock_environment_set()?;
-    activate_persistent_for_project_instance_with_configuration_locked(
+    activate_fresh_or_retained_locked(
         &_environment_set,
         project_root,
         configuration,
         environment_instance,
         rebuild,
         private_control_ingress,
-    )
-}
-
-pub(crate) fn activate_persistent_for_project_instance_with_configuration_locked(
-    _environment_set: &EnvironmentSetGuard,
-    project_root: &Path,
-    configuration: ConfigurationDocument,
-    environment_instance: &EnvironmentInstanceId,
-    rebuild: bool,
-    private_control_ingress: Option<PrivateControlIngress>,
-) -> Result<ActiveDockerEnvironment, CommandError> {
-    activate_fresh_or_retained_locked(
-        _environment_set,
-        project_root,
-        configuration,
-        environment_instance,
-        rebuild,
-        private_control_ingress,
         None,
-    )
-}
-
-pub(crate) fn activate_fresh_or_retained_locked(
-    _environment_set: &EnvironmentSetGuard,
-    project_root: &Path,
-    configuration: ConfigurationDocument,
-    environment_instance: &EnvironmentInstanceId,
-    rebuild: bool,
-    private_control_ingress: Option<PrivateControlIngress>,
-    fresh: Option<super::fresh::FreshOperation>,
-) -> Result<ActiveDockerEnvironment, CommandError> {
-    activate_for_project_with_configuration(
-        project_root,
-        configuration,
-        environment_instance,
-        rebuild,
-        private_control_ingress,
-        fresh,
     )
 }
 
@@ -2724,7 +2687,8 @@ pub(crate) fn await_runtime_launch(
     }
 }
 
-fn activate_for_project_with_configuration(
+pub(crate) fn activate_fresh_or_retained_locked(
+    _environment_set: &EnvironmentSetGuard,
     project_root: &Path,
     configuration: ConfigurationDocument,
     environment_instance: &EnvironmentInstanceId,
