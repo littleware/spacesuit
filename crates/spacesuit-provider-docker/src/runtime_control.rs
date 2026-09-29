@@ -875,9 +875,20 @@ impl DockerLifecycle for DockerFoundationProvider {
             "inspect-codex",
             DockerFoundationRequest::InspectCodex(resources.clone()),
         )?;
-        let DockerFoundationResponse::CodexRuntime(runtime) = response.payload else {
+        let DockerFoundationResponse::CodexRuntime(mut runtime) = response.payload else {
             return Err(HostControlError::provider_contract_mismatch());
         };
+        if project.configuration.codex_auto_update_enabled() {
+            (runtime, _) = crate::codex_update::update_with(
+                &mut provider,
+                &resources,
+                runtime,
+                false,
+                |provider, kind, _intent, payload| {
+                    crate::lifecycle::invoke_effect_response(provider, operation, kind, payload)
+                },
+            )?;
+        }
         let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
         let mut existing_process = provider
             .discover_app_server(&resources, &instance, &runtime.runtime_digest)

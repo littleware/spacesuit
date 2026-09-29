@@ -1,8 +1,190 @@
 use std::{io::Read, time::Duration};
 
-use serde::Deserialize;
-use spacesuit_core::{configuration::Digest, host_control::HostControlError};
-use spacesuit_provider_docker::DockerHostArchitecture;
+use crate::{
+    CodexRuntimeIdentity, CodexUpdateRequest, DockerFoundationProvider, DockerFoundationRequest,
+    DockerFoundationResponse, DockerHostArchitecture, DockerResourceSet, FoundationRejectionCode,
+};
+use serde::{Deserialize, Serialize};
+use spacesuit_core::{
+    backend::{ProviderResponse, ProviderStatus},
+    configuration::Digest,
+    host_control::HostControlError,
+};
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexUpdateResult {
+    pub disposition: CodexUpdateDisposition,
+    pub previous_release: String,
+    pub release: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodexUpdateDisposition {
+    Current,
+    Updated,
+    Deferred,
+}
+
+/// Preparation does not replace files or stop a running process.
+enum PreparedCodexUpdate {
+    Retained(CodexUpdateResult),
+    Package(Box<CodexUpdateRequest>),
+}
+
+impl CodexUpdateResult {
+    pub fn retained(current: &CodexRuntimeIdentity, reason: Option<String>) -> Self {
+        Self {
+            disposition: if reason.is_some() {
+                CodexUpdateDisposition::Deferred
+            } else {
+                CodexUpdateDisposition::Current
+            },
+            previous_release: current.release.clone(),
+            release: current.release.clone(),
+            reason,
+        }
+    }
+}
+
+/// Shared official-release selection for runtime and native strong-mode launch.
+fn prepare(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    current: &CodexRuntimeIdentity,
+    explicit: bool,
+) -> Result<PreparedCodexUpdate, HostControlError> {
+    let retained =
+        |reason| PreparedCodexUpdate::Retained(CodexUpdateResult::retained(current, reason));
+    let latest = match latest(current.architecture) {
+        Ok(latest) => latest,
+        Err(error) if !explicit => return Ok(retained(Some(error.message().to_owned()))),
+        Err(error) => return Err(error.into_host_control()),
+    };
+    let Some(is_newer) = is_newer(&latest.release, &current.release) else {
+        return if explicit {
+            Err(HostControlError::provider_contract_mismatch())
+        } else {
+            Ok(retained(Some(
+                "the active Codex release cannot be compared safely".to_owned(),
+            )))
+        };
+    };
+    if !is_newer {
+        return Ok(retained(None));
+    }
+    if !provider
+        .codex_runtime_is_quiescent(resources)
+        .map_err(crate::lifecycle::effect_failure)?
+    {
+        return Ok(retained(Some(
+            "the environment has active Codex work".to_owned(),
+        )));
+    }
+    let archive = match download(&latest) {
+        Ok(archive) => archive,
+        Err(error) if !explicit => return Ok(retained(Some(error.message().to_owned()))),
+        Err(error) => return Err(error.into_host_control()),
+    };
+    Ok(PreparedCodexUpdate::Package(Box::new(
+        CodexUpdateRequest::new(
+            resources.clone(),
+            latest.release,
+            latest.architecture,
+            latest.package_digest,
+            archive,
+        )?,
+    )))
+}
+
+/// Apply the existing updater through the lifecycle owner's invocation boundary.
+/// Automatic checks may defer only a proven nonmutating failure; an uncertain
+/// replacement must remain an error for the owning operation to reconcile.
+pub fn update_with(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    current: CodexRuntimeIdentity,
+    explicit: bool,
+    mut invoke: impl FnMut(
+        &mut DockerFoundationProvider,
+        &str,
+        Digest,
+        DockerFoundationRequest,
+    ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
+) -> Result<(CodexRuntimeIdentity, CodexUpdateResult), HostControlError> {
+    let request = match prepare(provider, resources, &current, explicit)? {
+        PreparedCodexUpdate::Retained(result) => return Ok((current, result)),
+        PreparedCodexUpdate::Package(request) => request,
+    };
+    let intent = Digest::of_json(&serde_json::json!({
+        "kind": "update-codex-runtime",
+        "environment": resources.environment_id,
+        "fromRelease": &current.release,
+        "toRelease": &request.release,
+        "packageDigest": &request.package_digest,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    let kind = format!(
+        "update-codex-runtime-{}",
+        &request.package_digest.as_str()[7..31]
+    );
+    let response = invoke(
+        provider,
+        &kind,
+        intent,
+        DockerFoundationRequest::UpdateCodex(request),
+    )?;
+    if !explicit && let Some(reason) = deferral_reason(&response) {
+        let inspection = crate::lifecycle::accept_foundation_response(invoke(
+            provider,
+            "inspect-image-codex",
+            Digest::of_json(
+                &serde_json::json!({"kind": "inspect-image-codex", "resources": resources}),
+            )
+            .map_err(|_| HostControlError::provider_contract_mismatch())?,
+            DockerFoundationRequest::InspectCodex(resources.clone()),
+        )?)?;
+        if matches!(inspection.payload, DockerFoundationResponse::CodexRuntime(ref observed) if observed == &current)
+        {
+            let result = CodexUpdateResult::retained(&current, Some(reason.to_owned()));
+            return Ok((current, result));
+        }
+        return Err(HostControlError::partial_state());
+    }
+    let updated = match crate::lifecycle::accept_foundation_response(response)?.payload {
+        DockerFoundationResponse::CodexRuntime(runtime) => runtime,
+        _ => return Err(HostControlError::provider_contract_mismatch()),
+    };
+    let result = CodexUpdateResult {
+        disposition: CodexUpdateDisposition::Updated,
+        previous_release: current.release,
+        release: updated.release.clone(),
+        reason: None,
+    };
+    Ok((updated, result))
+}
+
+pub fn deferral_reason(response: &ProviderResponse<DockerFoundationResponse>) -> Option<&str> {
+    match (
+        &response.status,
+        &response.receipt_digest,
+        &response.payload,
+    ) {
+        (ProviderStatus::Failed, None, DockerFoundationResponse::Rejected(rejection))
+            if matches!(
+                rejection.code,
+                FoundationRejectionCode::DkrArtifactIntegrity
+                    | FoundationRejectionCode::DkrProcessConflict
+            ) =>
+        {
+            Some(&rejection.message)
+        }
+        _ => None,
+    }
+}
 
 const RELEASE_API: &str = "https://api.github.com/repos/openai/codex/releases/latest";
 const MAXIMUM_RELEASE_BYTES: u64 = 1024 * 1024;

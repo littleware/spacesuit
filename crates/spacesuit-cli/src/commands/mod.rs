@@ -1,4 +1,3 @@
-mod codex_update;
 mod completion;
 mod config;
 mod extensions;

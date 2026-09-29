@@ -62,7 +62,7 @@ use spacesuit_provider_docker::lifecycle::{
 };
 pub(crate) use spacesuit_provider_docker::lifecycle::{invoke_foundation, workspace_response};
 use spacesuit_provider_docker::{
-    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
+    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, ContainerImage,
     DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
     DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerHostArchitecture, DockerImageResolver,
@@ -73,7 +73,9 @@ use spacesuit_provider_docker::{
 };
 use zeroize::Zeroizing;
 
-use super::{CommandError, codex_update};
+use super::CommandError;
+use spacesuit_provider_docker::codex_update;
+pub(crate) use spacesuit_provider_docker::codex_update::CodexUpdateResult;
 
 const DEVCONTAINER_COMPOSE_PATH: &str = ".devcontainer/spacesuit.compose.yaml";
 
@@ -90,24 +92,6 @@ pub(crate) struct ActiveDockerEnvironment {
     _network_services: Option<HostPolicyServices>,
     _network_admission: Option<AdmissionSupervisor>,
     operation_record: DockerOperationRecord,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CodexUpdateResult {
-    pub disposition: CodexUpdateDisposition,
-    pub previous_release: String,
-    pub release: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum CodexUpdateDisposition {
-    Current,
-    Updated,
-    Deferred,
 }
 
 // Keep the existing record field readable by prior native releases. Historical
@@ -1808,121 +1792,39 @@ impl ActiveDockerEnvironment {
         explicit: bool,
     ) -> Result<CodexRuntimeIdentity, CommandError> {
         self.codex_update_checked = true;
-        let latest = match codex_update::latest(current.architecture) {
-            Ok(latest) => latest,
-            Err(error) if !explicit => {
-                self.codex_update_result = Some(CodexUpdateResult {
-                    disposition: CodexUpdateDisposition::Deferred,
-                    previous_release: current.release.clone(),
-                    release: current.release.clone(),
-                    reason: Some(error.message().to_owned()),
-                });
-                return Ok(current);
-            }
-            Err(error) => return Err(error.into_host_control().into()),
-        };
-        let Some(is_newer) = codex_update::is_newer(&latest.release, &current.release) else {
-            if explicit {
-                return Err(HostControlError::provider_contract_mismatch().into());
-            }
-            self.codex_update_result = Some(CodexUpdateResult {
-                disposition: CodexUpdateDisposition::Deferred,
-                previous_release: current.release.clone(),
-                release: current.release.clone(),
-                reason: Some("the active Codex release cannot be compared safely".to_owned()),
-            });
-            return Ok(current);
-        };
-        if !is_newer {
-            self.codex_update_result = Some(CodexUpdateResult {
-                disposition: CodexUpdateDisposition::Current,
-                previous_release: current.release.clone(),
-                release: current.release.clone(),
-                reason: None,
-            });
-            return Ok(current);
-        }
-        if !self
-            .provider
-            .codex_runtime_is_quiescent(&self.resources)
-            .map_err(provider_failure)?
-        {
-            self.codex_update_result = Some(CodexUpdateResult {
-                disposition: CodexUpdateDisposition::Deferred,
-                previous_release: current.release.clone(),
-                release: current.release.clone(),
-                reason: Some("the environment has active Codex work".to_owned()),
-            });
-            return Ok(current);
-        }
-        let archive = match codex_update::download(&latest) {
-            Ok(archive) => archive,
-            Err(error) if !explicit => {
-                self.codex_update_result = Some(CodexUpdateResult {
-                    disposition: CodexUpdateDisposition::Deferred,
-                    previous_release: current.release.clone(),
-                    release: current.release.clone(),
-                    reason: Some(error.message().to_owned()),
-                });
-                return Ok(current);
-            }
-            Err(error) => return Err(error.into_host_control().into()),
-        };
-        let request = CodexUpdateRequest::new(
-            self.resources.clone(),
-            latest.release.clone(),
-            latest.architecture,
-            latest.package_digest.clone(),
-            archive,
-        )?;
-        let intent = Digest::of_json(&json!({
-            "kind": "update-codex-runtime",
-            "environment": self.resources.environment_id,
-            "fromRelease": &current.release,
-            "toRelease": &latest.release,
-            "packageDigest": &latest.package_digest,
-        }))?;
-        if self.inspect_codex_runtime()? == current
-            && self
-                .provider
-                .codex_runtime_is_quiescent(&self.resources)
-                .map_err(provider_failure)?
-        {
-            settle_interrupted_codex_updates(&mut self.journal, &self.resources, &intent)?;
-        }
-        let response = invoke_foundation_response(
+        let journal = &mut self.journal;
+        let resources = &self.resources;
+        let expected = current.clone();
+        let (runtime, result) = codex_update::update_with(
             &mut self.provider,
-            &mut self.journal,
-            &format!(
-                "update-codex-runtime-{}",
-                &latest.package_digest.as_str()[7..31]
-            ),
-            intent,
-            DockerFoundationRequest::UpdateCodex(Box::new(request)),
+            resources,
+            current,
+            explicit,
+            |provider, kind, intent, payload| {
+                if matches!(&payload, DockerFoundationRequest::UpdateCodex(_)) {
+                    let inspection = invoke_foundation(
+                        provider,
+                        journal,
+                        "inspect-image-codex",
+                        Digest::of_json(
+                            &json!({"kind": "inspect-image-codex", "resources": resources}),
+                        )
+                        .map_err(|_| HostControlError::provider_contract_mismatch())?,
+                        DockerFoundationRequest::InspectCodex(resources.clone()),
+                    )?;
+                    if matches!(inspection.payload, DockerFoundationResponse::CodexRuntime(ref runtime) if runtime == &expected)
+                        && provider
+                            .codex_runtime_is_quiescent(resources)
+                            .map_err(spacesuit_provider_docker::lifecycle::effect_failure)?
+                    {
+                        settle_interrupted_codex_updates(journal, resources, &intent)?;
+                    }
+                }
+                invoke_foundation_response(provider, journal, kind, intent, payload)
+            },
         )?;
-        if !explicit
-            && let Some(reason) = codex_update_deferral_reason(&response)
-            && self.inspect_codex_runtime()? == current
-        {
-            self.codex_update_result = Some(CodexUpdateResult {
-                disposition: CodexUpdateDisposition::Deferred,
-                previous_release: current.release.clone(),
-                release: current.release.clone(),
-                reason: Some(reason.to_owned()),
-            });
-            return Ok(current);
-        }
-        let updated = match accept_foundation_response(response)?.payload {
-            DockerFoundationResponse::CodexRuntime(runtime) => runtime,
-            _ => return Err(HostControlError::provider_contract_mismatch().into()),
-        };
-        self.codex_update_result = Some(CodexUpdateResult {
-            disposition: CodexUpdateDisposition::Updated,
-            previous_release: current.release,
-            release: updated.release.clone(),
-            reason: None,
-        });
-        Ok(updated)
+        self.codex_update_result = Some(result);
+        Ok(runtime)
     }
 
     fn persist_codex_runtime(
@@ -3686,27 +3588,6 @@ pub(crate) fn settle_failed_network_attempts(
     Ok(())
 }
 
-fn codex_update_deferral_reason(
-    response: &ProviderResponse<DockerFoundationResponse>,
-) -> Option<&str> {
-    match (
-        &response.status,
-        &response.receipt_digest,
-        &response.payload,
-    ) {
-        (ProviderStatus::Failed, None, DockerFoundationResponse::Rejected(rejection))
-            if matches!(
-                rejection.code,
-                FoundationRejectionCode::DkrArtifactIntegrity
-                    | FoundationRejectionCode::DkrProcessConflict
-            ) =>
-        {
-            Some(&rejection.message)
-        }
-        _ => None,
-    }
-}
-
 /// Called only after fresh inspection proves the prior package is still active
 /// and quiescent. A later exact container stop also proves an abandoned updater
 /// cannot still publish after that observation. Never infer this from an ID.
@@ -3714,13 +3595,14 @@ fn settle_interrupted_codex_updates(
     journal: &mut Journal,
     resources: &DockerResourceSet,
     retry_intent: &Digest,
-) -> Result<(), CommandError> {
+) -> Result<(), HostControlError> {
     let mut stopped = resources.clone();
     stopped.running = false;
     if let Some(engine) = &mut stopped.private_engine {
         engine.running = false;
     }
-    let stopped_digest = Digest::of_json(&json!(stopped))?;
+    let stopped_digest = Digest::of_json(&json!(stopped))
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
     let mut pending = BTreeMap::<Id, bool>::new();
     for record in journal.records() {
         match &record.event {
@@ -5345,7 +5227,8 @@ mod tests {
                         message: "rejected before publication".to_owned(),
                     });
                     assert_eq!(
-                        super::codex_update_deferral_reason(&response).is_some(),
+                        spacesuit_provider_docker::codex_update::deferral_reason(&response)
+                            .is_some(),
                         status == ProviderStatus::Failed
                             && receipt.is_none()
                             && matches!(

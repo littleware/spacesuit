@@ -1,4 +1,5 @@
 mod codex_image;
+pub mod codex_update;
 mod contract;
 mod environment_build;
 pub mod lifecycle;

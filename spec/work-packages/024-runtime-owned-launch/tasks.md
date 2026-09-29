@@ -143,6 +143,15 @@ Implemented, unqualified:
   and binds the archive source to the inspected immutable compute ID. Native
   strong export retains its host lifecycle lock. No archive transfer protocol,
   Controller-side archive staging or new store is added. This is unqualified.
+- Official Codex release selection, bounded download/digest verification and
+  automatic-update decisions are moved from the CLI into shared provider code.
+  Runtime launch now calls that same updater before app-server startup, using
+  the existing Controller launch journal; native strong launch supplies its
+  native journal. Active Codex processes still defer replacement, and uncertain
+  publication remains an error. The existing HTTP dependency moves with the code;
+  no third-party package is added. Explicit update routing is still unfinished,
+  and Controller outbound networking still awaits the security decision. This
+  is source-reviewed only, not proof that runtime downloading works.
 - Shared removal selection/execution replaces duplicated CLI handling. Historical
   state/profile tests and compatibility defaults are removed; current ownership
   and recovery assertions remain.
@@ -154,7 +163,9 @@ Remaining, in order:
    The public capability snapshot currently omits unfinished launches; owner
    approval is pending for exposing the existing receipt there, so CLI-created
    unfinished environments are also selectable in Slack.
-2. Route explicit/automatic Codex update through Controller maintenance.
+2. Route explicit Codex update through Controller maintenance, return automatic
+   update outcomes in launch output, and resolve the pending Controller
+   outbound-networking decision for official downloads.
 3. Delete replaced native default-allow ownership/orchestration and convert the
    affected current consumers and fixtures.
 4. Proceed to T004 only after the architecture above is complete.

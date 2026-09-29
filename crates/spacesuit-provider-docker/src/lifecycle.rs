@@ -435,22 +435,28 @@ pub(crate) fn invoke_effect(
     kind: &str,
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
+    accept_foundation_response(invoke_effect_response(provider, operation, kind, payload)?)
+}
+
+pub(crate) fn invoke_effect_response(
+    provider: &mut DockerFoundationProvider,
+    operation: &ProviderRequest<EnsureWorkspaceRequest>,
+    kind: &str,
+    payload: DockerFoundationRequest,
+) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
     use spacesuit_core::backend::Provider;
     let (operation_id, idempotency_key) = effect_identity(&operation.operation_id, kind)?;
-    let response = provider
+    provider
         .invoke(ProviderRequest {
             operation_id,
             idempotency_key,
             intent_digest: operation.intent_digest.clone(),
             payload,
         })
-        .map_err(effect_failure)?;
-    accept_foundation_response(response)
+        .map_err(effect_failure)
 }
 
-pub(crate) fn effect_failure(
-    failure: spacesuit_core::backend::ProviderFailure,
-) -> HostControlError {
+pub fn effect_failure(failure: spacesuit_core::backend::ProviderFailure) -> HostControlError {
     if failure.may_have_mutated {
         HostControlError::partial_state()
     } else {
