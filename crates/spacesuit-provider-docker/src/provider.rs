@@ -12162,7 +12162,7 @@ fn https_remote_authority(repository: &RepositoryIdentity) -> Option<&str> {
         .map(|(authority, _)| authority)
 }
 
-fn ssh_remote_authority(repository: &RepositoryIdentity) -> Option<&str> {
+pub(crate) fn ssh_remote_authority(repository: &RepositoryIdentity) -> Option<&str> {
     if repository.canonical_remote().kind() != GitRemoteKind::Ssh {
         return None;
     }

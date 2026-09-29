@@ -19,6 +19,8 @@ pub use contract::{
 };
 pub use controller::{FreshWaitLease, RuntimeController};
 pub use wire::{
-    MAX_RUNTIME_CONTROLLER_FRAME_BYTES, read_bounded_runtime_controller_json,
-    read_runtime_controller_frame, write_runtime_controller_frame,
+    MAX_PREPARED_PROJECT_BYTES, MAX_RUNTIME_CONTROLLER_FRAME_BYTES,
+    read_bounded_runtime_controller_admin_json, read_bounded_runtime_controller_json,
+    read_runtime_controller_admin_frame, read_runtime_controller_frame,
+    write_runtime_controller_admin_frame, write_runtime_controller_frame,
 };

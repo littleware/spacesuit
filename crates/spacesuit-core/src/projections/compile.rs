@@ -45,6 +45,217 @@ pub fn projection_target_claims(
     Ok(derive(configuration)?.target_claims)
 }
 
+/// Validate transported selected inputs without reopening any host source.
+/// The caller is the private registration boundary, never the Hub request path.
+pub fn validate_prepared_projections(
+    configuration: &ConfigurationDocument,
+    prepared: &super::PreparedProjectionSet,
+    plan_fingerprint: &Digest,
+    authentication: Option<&super::AuthenticationSnapshot>,
+) -> Result<(), ProjectionError> {
+    let derived = derive(configuration)?;
+    compile_target_claims(&derived.target_claims, &[])
+        .map_err(|_| ProjectionError::target("prepared projection claims collide"))?;
+    let claim = |id: &Id, digest: &Digest| {
+        derived
+            .descriptors
+            .iter()
+            .find(|descriptor| {
+                descriptor.id == id.as_str() && descriptor.target_claim_id_digests.contains(digest)
+            })
+            .and_then(|_| {
+                derived
+                    .target_claims
+                    .iter()
+                    .find(|claim| Digest::of_text(&claim.claim_id) == *digest)
+            })
+            .ok_or_else(|| ProjectionError::target("prepared input has no declared target"))
+    };
+    prepared
+        .files
+        .iter()
+        .map(|file| file.content.len())
+        .chain(
+            prepared
+                .context_injection
+                .iter()
+                .map(|file| file.content.len()),
+        )
+        .chain(
+            prepared
+                .environment
+                .iter()
+                .map(|binding| binding.value.len()),
+        )
+        .chain(
+            prepared
+                .forwarded_secrets
+                .iter()
+                .map(|secret| secret.value.len()),
+        )
+        .chain(
+            prepared
+                .managed_codex_requirements
+                .iter()
+                .map(|file| file.content.len()),
+        )
+        .chain(authentication.iter().map(|snapshot| snapshot.secret.len()))
+        .try_fold(0usize, |total, size| {
+            total
+                .checked_add(size)
+                .filter(|total| *total <= 256 * 1024 * 1024)
+                .ok_or_else(|| ProjectionError::source("prepared inputs exceed their byte bound"))
+        })?;
+    let mut targets = std::collections::BTreeSet::new();
+    let mut accept_file = |target: &str| -> Result<(), ProjectionError> {
+        if !safe_prepared_path(target)
+            || !targets.insert(target.to_owned())
+            || targets.len() > 10_000
+        {
+            return Err(ProjectionError::target(
+                "prepared targets are invalid or repeated",
+            ));
+        }
+        Ok(())
+    };
+    for mount in &prepared.mounts {
+        let expected = claim(&mount.projection_id, &mount.target_claim_id_digest)?;
+        let access = if mount.writable {
+            TargetAccess::ReadWrite
+        } else {
+            TargetAccess::ReadOnly
+        };
+        if expected.target_kind != TargetKind::Path
+            || expected.normalized_target != mount.target_path
+            || expected.access != access
+            || !mount.has_valid_engine_source()
+        {
+            return Err(ProjectionError::target(
+                "prepared mount differs from its declaration",
+            ));
+        }
+        accept_file(&mount.target_path)?;
+    }
+    for file in &prepared.files {
+        let expected = claim(&file.projection_id, &file.target_claim_id_digest)?;
+        if expected.target_kind != TargetKind::Path
+            || !matches!(
+                expected.access,
+                TargetAccess::Create | TargetAccess::Exclusive
+            )
+            || !(file.target_path == expected.normalized_target
+                || (expected.access == TargetAccess::Create
+                    && file
+                        .target_path
+                        .starts_with(&format!("{}/", expected.normalized_target))))
+            || file.permissions > 0o777
+            || file.content.expose(Digest::of_bytes) != file.integrity_digest
+        {
+            return Err(ProjectionError::target(
+                "prepared file differs from its declaration",
+            ));
+        }
+        accept_file(&file.target_path)?;
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for binding in &prepared.environment {
+        let expected = claim(&binding.projection_id, &binding.target_claim_id_digest)?;
+        if expected.target_kind != TargetKind::Namespace
+            || expected.normalized_target != format!("environment:{}", binding.name)
+            || !names.insert(&binding.name)
+            || Digest::of_bytes(binding.value.as_bytes()) != binding.value_digest
+        {
+            return Err(ProjectionError::target(
+                "prepared environment binding differs from its declaration",
+            ));
+        }
+    }
+    for secret in &prepared.forwarded_secrets {
+        let expected = claim(&secret.projection_id, &secret.target_claim_id_digest)?;
+        if expected.target_kind != TargetKind::ResourceName
+            || expected.normalized_target
+                != format!("secret-channel:runtime-forward:{}", secret.consumer)
+            || secret.value.is_empty()
+        {
+            return Err(ProjectionError::target(
+                "prepared secret differs from its declared consumer",
+            ));
+        }
+    }
+    if prepared.context_injection.len() > 64 {
+        return Err(ProjectionError::source("too many prepared context files"));
+    }
+    for file in &prepared.context_injection {
+        if !derived.descriptors.iter().any(|descriptor| {
+            descriptor.id == file.projection_id.as_str()
+                && descriptor.target_claim_id_digests.is_empty()
+        }) || file.preferred_name.is_empty()
+            || matches!(file.preferred_name.as_str(), "." | "..")
+            || file.preferred_name.contains(['/', '\\'])
+            || file.preferred_name.chars().any(char::is_control)
+            || file.content.expose(Digest::of_bytes) != file.integrity_digest
+        {
+            return Err(ProjectionError::target(
+                "prepared context differs from its declaration",
+            ));
+        }
+    }
+    match (derived.authentication, authentication) {
+        (None, None) => {}
+        (Some(expected), None)
+            if expected.delivery == AuthenticationDelivery::Live
+                && prepared.mounts.iter().any(|mount| {
+                    mount.projection_id.as_str() == expected.projection_id
+                        && mount.target_path == expected.target_path
+                        && mount.writable
+                }) => {}
+        (Some(expected), Some(snapshot))
+            if expected.delivery == AuthenticationDelivery::Copy
+                && snapshot.plan_fingerprint == *plan_fingerprint
+                && expected.projection_id == snapshot.projection_id.as_str()
+                && expected.target_path == snapshot.target_path
+                && Digest::of_text(&expected.target_claim_id)
+                    == snapshot.target_claim_id_digest
+                && !snapshot.secret.is_empty()
+                && snapshot.secret.expose(Digest::of_bytes) == snapshot.integrity_digest => {}
+        _ => return Err(ProjectionError::authentication_unavailable()),
+    }
+    match (
+        &prepared.managed_codex_requirements,
+        configuration.codex_commit_attribution(),
+    ) {
+        (None, None) => {}
+        (Some(prepared), Some(identity)) => {
+            let expected = super::prepare::prepare_managed_codex_requirements(
+                ManagedCodexRequirementsIntent::new(identity),
+            )?;
+            if prepared.integrity_digest != expected.integrity_digest
+                || prepared.content.expose(Digest::of_bytes) != expected.integrity_digest
+            {
+                return Err(ProjectionError::contract(
+                    "prepared managed requirements differ",
+                ));
+            }
+        }
+        _ => {
+            return Err(ProjectionError::contract(
+                "prepared managed requirements are incomplete",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn safe_prepared_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path != "/"
+        && path.len() <= 4096
+        && !path.chars().any(char::is_control)
+        && !path[1..]
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+}
+
 /// Compile enabled projection intent only when the plan binds the exact
 /// configuration and contains every globally accepted projection claim.
 pub fn compile_projection_manifest(

@@ -408,34 +408,36 @@ impl Connections {
     }
 
     fn admin(&self, stream: &mut UnixStream) -> io::Result<()> {
-        let response =
-            match read_runtime_controller_frame::<DockerControllerAdminRequest>(&mut *stream) {
-                Ok(DockerControllerAdminRequest::QueryInstallationQuota) => {
-                    DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
-                }
-                Ok(request) => {
-                    let waiting = matches!(
-                        request,
-                        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
-                            | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
-                    );
-                    match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
-                        Ok(reply) if waiting => {
-                            return wait_for_host(stream, reply, Instant::now() + WAIT_TIMEOUT);
-                        }
-                        Ok(reply) => match reply.recv() {
-                            Ok(AdminReply::Complete(response)) => *response,
-                            _ => DockerControllerAdminResponse::Failed {
-                                failure: RuntimeControllerControlFailure::Unavailable,
-                            },
-                        },
-                        Err(failure) => DockerControllerAdminResponse::Failed { failure },
+        let response = match spacesuit_core::runtime_control::read_runtime_controller_admin_frame::<
+            DockerControllerAdminRequest,
+        >(&mut *stream)
+        {
+            Ok(DockerControllerAdminRequest::QueryInstallationQuota) => {
+                DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
+            }
+            Ok(request) => {
+                let waiting = matches!(
+                    request,
+                    DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+                        | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+                );
+                match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
+                    Ok(reply) if waiting => {
+                        return wait_for_host(stream, reply, Instant::now() + WAIT_TIMEOUT);
                     }
+                    Ok(reply) => match reply.recv() {
+                        Ok(AdminReply::Complete(response)) => *response,
+                        _ => DockerControllerAdminResponse::Failed {
+                            failure: RuntimeControllerControlFailure::Unavailable,
+                        },
+                    },
+                    Err(failure) => DockerControllerAdminResponse::Failed { failure },
                 }
-                Err(_) => DockerControllerAdminResponse::Failed {
-                    failure: RuntimeControllerControlFailure::Invalid,
-                },
-            };
+            }
+            Err(_) => DockerControllerAdminResponse::Failed {
+                failure: RuntimeControllerControlFailure::Invalid,
+            },
+        };
         write_runtime_controller_frame(stream, &response)
     }
 }

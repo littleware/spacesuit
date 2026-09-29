@@ -13,19 +13,20 @@ use spacesuit_core::{
     network_control::PrivateControlIngress,
     runtime_control::{
         DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence,
-        FreshHostRegistration, FreshReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION,
-        RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
-        RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
-        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
-        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
-        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+        FreshHostRegistration, FreshReceipt, FreshTemplateCapability,
+        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
+        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
+        RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
+        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
+        RuntimeEnvironmentRecord,
     },
 };
 
 use crate::{
     AppServerProcess, AppServerRequest, DockerDesktopSshEndpoint, DockerDesktopSshReady,
-    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerResourceSet,
-    DockerTarget, provider::normalize_ed25519_public_key,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse,
+    DockerPreparedProject, DockerResourceSet, DockerTarget, provider::normalize_ed25519_public_key,
 };
 
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";
@@ -1505,6 +1506,89 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    /// Registration owns a single complete definition. Replacing it never
+    /// mutates an existing environment or its retained prepared inputs.
+    pub fn register_project(
+        &mut self,
+        project: DockerPreparedProject,
+    ) -> Result<FreshTemplateCapability, HostControlError> {
+        let runtime = self.controller.capability_snapshot()?.runtime_id;
+        project.validate(&runtime, &self.backend.state.target)?;
+        let quota = self.installation_quota();
+        if project.project_quota.max_environments > quota.max_environments
+            || project.project_quota.max_running_environments > quota.max_running_environments
+        {
+            return Err(HostControlError::invalid(
+                "project quota exceeds installation quota",
+            ));
+        }
+        let capability = project.capability()?;
+        let root = self.backend.store.root.join("projects");
+        ensure_private_directory(&root)?;
+        let path = root.join(format!("{}.json", capability.project_id));
+        if !path.exists() && self.registered_projects()?.len() >= 64 {
+            return Err(HostControlError::invalid(
+                "registered project capacity is full",
+            ));
+        }
+        crate::project::write(&path, &project)?;
+        Ok(capability)
+    }
+
+    pub fn prepared_project(
+        &self,
+        project_id: &Id,
+    ) -> Result<DockerPreparedProject, HostControlError> {
+        let root = self.backend.store.root.join("projects");
+        ensure_private_directory(&root)?;
+        let project = crate::project::read(&root.join(format!("{project_id}.json")))?;
+        project.validate(
+            &self.controller.capability_snapshot()?.runtime_id,
+            &self.backend.state.target,
+        )?;
+        if project.configuration.project_id() != project_id.as_str() {
+            return Err(HostControlError::invalid("saved project identity differs"));
+        }
+        Ok(project)
+    }
+
+    pub fn registered_projects(&self) -> Result<Vec<FreshTemplateCapability>, HostControlError> {
+        let root = self.backend.store.root.join("projects");
+        ensure_private_directory(&root)?;
+        let mut projects = Vec::new();
+        for entry in fs::read_dir(&root).map_err(|error| storage_failure(&error))? {
+            let path = entry.map_err(|error| storage_failure(&error))?.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            let project_id = Id::new(
+                path.file_stem()
+                    .and_then(|value| value.to_str())
+                    .ok_or_else(|| HostControlError::invalid("saved project name is invalid"))?,
+            )?;
+            if projects.len() >= 64 {
+                return Err(HostControlError::invalid(
+                    "registered project capacity is full",
+                ));
+            }
+            projects.push(self.prepared_project(&project_id)?.capability()?);
+        }
+        projects.sort_by(|left, right| left.project_id.cmp(&right.project_id));
+        Ok(projects)
+    }
+
+    pub fn unregister_project(&mut self, project_id: &Id) -> Result<(), HostControlError> {
+        let root = self.backend.store.root.join("projects");
+        ensure_private_directory(&root)?;
+        let path = root.join(format!("{project_id}.json"));
+        if path.exists() {
+            self.prepared_project(project_id)?;
+            fs::remove_file(&path).map_err(|error| storage_failure(&error))?;
+            sync_directory(&root)?;
+        }
+        Ok(())
+    }
+
     pub fn open_mounted_engine(
         root: impl Into<PathBuf>,
         runtime_id: Id,
@@ -2288,6 +2372,13 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    RegisterProject {
+        project: Box<DockerPreparedProject>,
+    },
+    ListProjects,
+    UnregisterProject {
+        project_id: Id,
+    },
     RegisterFreshHost {
         registration: FreshHostRegistration,
     },
@@ -2418,6 +2509,15 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    ProjectRegistered {
+        project: FreshTemplateCapability,
+    },
+    Projects {
+        projects: Vec<FreshTemplateCapability>,
+    },
+    ProjectUnregistered {
+        project_id: Id,
+    },
     Released {
         runtime_id: Id,
         project_id: Id,
@@ -2611,7 +2711,7 @@ fn read_backend_state(path: &Path) -> Result<DockerRuntimeBackendState, HostCont
         .map_err(|_| HostControlError::invalid("Docker runtime state is corrupt"))
 }
 
-fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), HostControlError> {
+pub(crate) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), HostControlError> {
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -2668,14 +2768,14 @@ fn storage_failure(error: &std::io::Error) -> HostControlError {
 }
 
 #[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), HostControlError> {
+pub(crate) fn sync_directory(path: &Path) -> Result<(), HostControlError> {
     File::open(path)
         .and_then(|directory| directory.sync_all())
         .map_err(|error| storage_failure(&error))
 }
 
 #[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), HostControlError> {
+pub(crate) fn sync_directory(_path: &Path) -> Result<(), HostControlError> {
     Ok(())
 }
 

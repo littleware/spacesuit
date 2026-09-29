@@ -229,6 +229,29 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::RegisterProject { project } => {
+            match service.register_project(*project) {
+                Ok(project) => DockerControllerAdminResponse::ProjectRegistered { project },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
+        DockerControllerAdminRequest::ListProjects => match service.registered_projects() {
+            Ok(projects) => DockerControllerAdminResponse::Projects { projects },
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
+        DockerControllerAdminRequest::UnregisterProject { project_id } => {
+            match service.unregister_project(&project_id) {
+                Ok(()) => DockerControllerAdminResponse::ProjectUnregistered { project_id },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
+
         DockerControllerAdminRequest::RegisterFreshHost { registration } => {
             let runtime_id = registration.runtime_id.clone();
             let host_id = registration.host_id.clone();
@@ -416,7 +439,9 @@ fn request_once(_configuration: RuntimeConfiguration) -> Result<(), Box<dyn Erro
 #[cfg(unix)]
 fn admin_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
     let request: DockerControllerAdminRequest =
-        read_bounded_runtime_controller_json(io::stdin().lock())?;
+        spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
+            io::stdin().lock(),
+        )?;
     let response = admin_response(&mut open_service(configuration)?, request);
     write_one_shot_response(
         &response,
@@ -499,9 +524,11 @@ fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     use std::{net::Shutdown, os::unix::net::UnixStream};
 
     let request: DockerControllerAdminRequest =
-        read_bounded_runtime_controller_json(io::stdin().lock())?;
+        spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
+            io::stdin().lock(),
+        )?;
     let mut stream = UnixStream::connect(socket)?;
-    write_runtime_controller_frame(&mut stream, &request)?;
+    spacesuit_core::runtime_control::write_runtime_controller_admin_frame(&mut stream, &request)?;
     // A waiting worker keeps the write half open so the service can observe
     // disconnects without adding a heartbeat protocol or an extra listener.
     if !matches!(

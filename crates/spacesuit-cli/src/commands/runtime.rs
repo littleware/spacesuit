@@ -1147,48 +1147,6 @@ fn ssh_remote_authority_text(remote_url: &str) -> Option<&str> {
     )
 }
 
-fn selected_workspace_ssh_material(
-    projection_files: &[spacesuit_core::projections::ProjectionFile],
-    handle: &str,
-) -> Result<(SecretBytes, SecretBytes), ProjectionError> {
-    let selected = projection_files
-        .iter()
-        .filter(|file| file.projection_id().as_str() == handle)
-        .collect::<Vec<_>>();
-    if selected.is_empty() || selected.iter().any(|file| file.permissions() != 0o400) {
-        return Err(ProjectionError::context(
-            "the selected SSH context must contain read-only files",
-        ));
-    }
-    let known_hosts = selected
-        .iter()
-        .copied()
-        .filter(|file| file.target_path().ends_with("/.ssh/known_hosts"))
-        .collect::<Vec<_>>();
-    let private_keys = selected
-        .iter()
-        .copied()
-        .filter(|file| {
-            let Some((parent, name)) = file.target_path().rsplit_once('/') else {
-                return false;
-            };
-            parent.ends_with("/.ssh")
-                && name != "known_hosts"
-                && name != "config"
-                && !name.ends_with(".pub")
-        })
-        .collect::<Vec<_>>();
-    if known_hosts.len() != 1 || private_keys.len() != 1 {
-        return Err(ProjectionError::context(
-            "the selected SSH context must contain one key and one known_hosts file",
-        ));
-    }
-    Ok((
-        private_keys[0].try_clone_content()?,
-        known_hosts[0].try_clone_content()?,
-    ))
-}
-
 fn fetch_git_context(
     declaration: &Value,
     remote_url: &str,
@@ -2614,6 +2572,127 @@ fn projection_sources_digest(
     }))?)
 }
 
+fn prepare_project_image(
+    project_root: &Path,
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+    discovery: &spacesuit_provider_docker::DockerDiscovery,
+    rebuild: bool,
+) -> Result<ContainerImage, CommandError> {
+    let platform = match discovery.runtime.host_architecture {
+        DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
+        DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
+    };
+    let image = if configuration.compose_build_enabled() {
+        let reference = compose_project_image_reference(configuration.project_id());
+        let local = if rebuild {
+            None
+        } else {
+            DockerImageResolver::new(target.clone()).resolve_local(&reference, platform)?
+        };
+        if let Some(image) = local {
+            image
+        } else {
+            DockerComposeProjectImageBuilder::new(target.clone()).build(
+                project_root,
+                &reference,
+                platform,
+            )?
+        }
+    } else {
+        let reference = compose_default_image_reference(project_root)?;
+        DockerImageResolver::new(target.clone())
+            .resolve_with_refresh(&reference, platform, false)?
+    };
+    Ok(image)
+}
+
+/// Capture selected local inputs once for private Controller registration/launch.
+pub(crate) fn prepare_registered_project(
+    project_root: &Path,
+    configuration: ConfigurationDocument,
+    runtime_id: Id,
+    project_quota: spacesuit_core::runtime_control::RuntimeControllerQuota,
+    rebuild: bool,
+) -> Result<spacesuit_provider_docker::DockerPreparedProject, CommandError> {
+    validate_activation_configuration(&configuration, rebuild)?;
+    let target = selected_target(&configuration)?;
+    let mut provider = DockerFoundationProvider::new(target.clone());
+    let PreparedRuntimeProjections {
+        plan,
+        mut projections,
+        git_context_credential_ids,
+        discovery,
+    } = prepare_runtime_projections(&mut provider, &target, &configuration, project_root)?;
+    let workspace = prepare_workspace(&configuration, &plan)?;
+    let workspace_credential = workspace
+        .remote_intent()
+        .and_then(|intent| intent.repository().credential_handle());
+    projections.forwarded_secrets.retain(|secret| {
+        !git_context_credential_ids.contains(secret.projection_id().as_str())
+            || Some(secret.projection_id().as_str()) == workspace_credential
+    });
+    let image = prepare_project_image(project_root, &configuration, &target, &discovery, rebuild)?;
+    let mut project = spacesuit_provider_docker::DockerPreparedProject {
+        runtime_id,
+        target_fingerprint: target.fingerprint().clone(),
+        configuration,
+        plan_fingerprint: plan.fingerprint().clone(),
+        image,
+        workspace,
+        projections,
+        authentication: None,
+        dev_container_attach: DevContainerAttachIdentity::for_project_root(project_root)?,
+        project_quota,
+    };
+    project.capture_authentication()?;
+    project.validate(&project.runtime_id, &target)?;
+    Ok(project)
+}
+
+pub(crate) fn register_prepared_project(
+    project_root: &Path,
+    configuration: &ConfigurationDocument,
+    rebuild: bool,
+) -> Result<spacesuit_core::runtime_control::FreshTemplateCapability, CommandError> {
+    use spacesuit_core::runtime_control::{
+        RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+    };
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    let system = super::radio::radio_system()?;
+    system.ensure_runtime_controller(None)?;
+    let RuntimeControllerControlResponse::Healthy { capability } =
+        system.controller_request(&RuntimeControllerControlRequest::Health)?
+    else {
+        return Err(HostControlError::backend_failure(true).into());
+    };
+    let project = prepare_registered_project(
+        project_root,
+        configuration.clone(),
+        capability.runtime_id,
+        capability.installation_quota,
+        rebuild,
+    )?;
+    let response = system.controller_admin(&DockerControllerAdminRequest::RegisterProject {
+        project: Box::new(project),
+    })?;
+    let DockerControllerAdminResponse::ProjectRegistered { project } = response else {
+        return Err(HostControlError::backend_rejected(
+            "project registration was rejected".to_owned(),
+        )
+        .into());
+    };
+    if let Err(error) =
+        super::radio::ensure_project_for_launch(configuration, configuration.project_id())
+    {
+        eprintln!(
+            "Project definition saved, but Hub enrollment is incomplete. Correct the reported cause and register the project again."
+        );
+        return Err(error);
+    }
+    Ok(project)
+}
+
 fn activate_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
@@ -2625,7 +2704,6 @@ fn activate_for_project_with_configuration(
     validate_activation_configuration(&configuration, rebuild)?;
     let strong_network_control = configuration.network_control_enabled();
     let codex_auto_update = configuration.codex_auto_update_enabled();
-    let compose_build = configuration.compose_build_enabled();
     let target = selected_target(&configuration)?;
     let mut runtime_security = configured_runtime_security(&configuration, &target)?;
     let private_engine_plan = configured_private_engine_plan(&configuration)?;
@@ -2681,48 +2759,12 @@ fn activate_for_project_with_configuration(
             .with_clone_depth(intent.shallow(), intent.depth())?,
         );
     }
-    if let Some(intent) = workspace.remote_intent() {
-        match intent.repository().canonical_remote().kind() {
-            GitRemoteKind::Https => {
-                if let Some(handle) = intent.repository().credential_handle() {
-                    let position = forwarded_secrets
-                        .iter()
-                        .position(|secret| secret.projection_id().as_str() == handle)
-                        .ok_or_else(|| {
-                            ProjectionError::source(
-                                "the selected workspace credential is unavailable",
-                            )
-                        })?;
-                    let (projection_id, _claim, consumer, value) =
-                        forwarded_secrets.remove(position).into_parts();
-                    provider.configure_workspace_https_credential(
-                        projection_id,
-                        consumer,
-                        value,
-                    )?;
-                }
-            }
-            GitRemoteKind::Ssh => {
-                let handle = intent.repository().credential_handle().ok_or_else(|| {
-                    ProjectionError::contract(
-                        "an SSH workspace requires an explicit selected SSH context",
-                    )
-                })?;
-                let (private_key, known_hosts) =
-                    selected_workspace_ssh_material(&projection_files, handle)?;
-                let host = ssh_remote_authority_text(intent.repository().canonical_remote().url())
-                    .ok_or_else(|| {
-                        ProjectionError::contract("an SSH workspace remote is invalid")
-                    })?;
-                provider.configure_workspace_ssh_credential(
-                    Id::new(handle)?,
-                    host.to_owned(),
-                    private_key,
-                    known_hosts,
-                )?;
-            }
-        }
-    }
+    spacesuit_provider_docker::lifecycle::configure_workspace_credentials(
+        &mut provider,
+        &workspace,
+        &projection_files,
+        &mut forwarded_secrets,
+    )?;
     for credential_id in git_context_credential_ids {
         if let Some(position) = forwarded_secrets
             .iter()
@@ -2801,31 +2843,13 @@ fn activate_for_project_with_configuration(
         workspace.workspace_id(),
         target.fingerprint(),
     )?;
-    let platform = match discovery.runtime.host_architecture {
-        DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
-        DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
-    };
-    let image = if compose_build {
-        let reference = compose_project_image_reference(configuration.project_id());
-        let local = if rebuild {
-            None
-        } else {
-            DockerImageResolver::new(target.clone()).resolve_local(&reference, platform)?
-        };
-        if let Some(image) = local {
-            image
-        } else {
-            DockerComposeProjectImageBuilder::new(target.clone()).build(
-                &local_project_root,
-                &reference,
-                platform,
-            )?
-        }
-    } else {
-        let reference = compose_default_image_reference(&local_project_root)?;
-        DockerImageResolver::new(target.clone())
-            .resolve_with_refresh(&reference, platform, false)?
-    };
+    let image = prepare_project_image(
+        &local_project_root,
+        &configuration,
+        &target,
+        &discovery,
+        rebuild,
+    )?;
     // A CLI upgrade does not recreate an unchanged retained container solely
     // to install the newly qualified default policy. Rebuilds opt into it.
     if !rebuild

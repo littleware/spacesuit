@@ -36,6 +36,63 @@ use crate::commands::{
 
 use super::{lock_unchanged_environment, selected_state};
 
+#[derive(Clone, Debug, Args)]
+pub struct ProjectCommand {
+    #[command(subcommand)]
+    action: ProjectAction,
+}
+
+#[derive(Clone, Debug, Subcommand)]
+enum ProjectAction {
+    /// Save selected inputs for later runtime launch, without creating an environment.
+    Register {
+        #[arg(long = "project", value_name = "PATH", value_parser = crate::commands::native_path::parse)]
+        root: Option<PathBuf>,
+        /// Rebuild the selected Compose image before saving the project.
+        #[arg(long)]
+        rebuild: bool,
+    },
+    /// List projects registered with the Runtime Controller.
+    List,
+    /// Forget the saved launch definition; existing environments are retained.
+    Unregister { project_id: String },
+}
+
+impl ProjectCommand {
+    pub fn run(self) -> Result<(), CommandError> {
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
+        let response = match self.action {
+            ProjectAction::Register { root, rebuild } => {
+                let root = foundation::resolve_project_root(root.as_deref())?;
+                let prepared = foundation::prepare_project(&root, &Default::default())?;
+                let project = crate::commands::runtime::register_prepared_project(
+                    &prepared.canonical_root,
+                    &prepared.configuration,
+                    rebuild,
+                )?;
+                DockerControllerAdminResponse::ProjectRegistered { project }
+            }
+            ProjectAction::List => radio::radio_system()?
+                .controller_admin(&DockerControllerAdminRequest::ListProjects)?,
+            ProjectAction::Unregister { project_id } => radio::radio_system()?.controller_admin(
+                &DockerControllerAdminRequest::UnregisterProject {
+                    project_id: Id::new(project_id)?,
+                },
+            )?,
+        };
+        if matches!(response, DockerControllerAdminResponse::Failed { .. }) {
+            return Err(HostControlError::backend_rejected(
+                "project operation was rejected".to_owned(),
+            )
+            .into());
+        }
+        print_json(&response);
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 pub(super) enum OperationFormat {
     #[default]

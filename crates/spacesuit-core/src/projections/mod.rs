@@ -8,7 +8,7 @@ mod source;
 
 pub use compile::{
     compile_projection_manifest, compile_recorded_projection_manifest,
-    configured_authentication_intent, projection_target_claims,
+    configured_authentication_intent, projection_target_claims, validate_prepared_projections,
 };
 pub use contract::{
     AuthenticationCapture, AuthenticationDelivery, AuthenticationIntent,

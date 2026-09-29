@@ -50,6 +50,8 @@ enum Command {
     Init(foundation::InitCommand),
     /// Launch or reuse the project environment, Codex app-server, and durable thread.
     Launch(foundation::LaunchCommand),
+    /// Register and manage saved projects for runtime-owned launching.
+    Project(extensions::operations::ProjectCommand),
     /// Inspect the frozen Spacesuit configuration contract.
     Config(config::ConfigCommand),
     /// Generate native command completion from this exact command registry.
@@ -108,6 +110,7 @@ impl Cli {
             Command::NetworkController(command) => command.run(),
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Launch(command) => command.run(),
+            Command::Project(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),

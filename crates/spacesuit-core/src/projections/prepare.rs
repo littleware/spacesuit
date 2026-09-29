@@ -1231,7 +1231,7 @@ fn prepare_codex_configuration(
     )
 }
 
-fn prepare_managed_codex_requirements(
+pub(super) fn prepare_managed_codex_requirements(
     intent: ManagedCodexRequirementsIntent,
 ) -> Result<PreparedManagedCodexRequirements, ProjectionError> {
     let identity = intent.into_identity();

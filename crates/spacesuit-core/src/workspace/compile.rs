@@ -19,6 +19,21 @@ pub enum PreparedWorkspace {
 }
 
 impl PreparedWorkspace {
+    /// Validate a private prepared input using the same configuration mapping.
+    pub fn validate_for(
+        &self,
+        configuration: &ConfigurationDocument,
+    ) -> Result<(), WorkspaceError> {
+        let expected = workspace_from_configuration(configuration, self.workspace_id().to_owned())?;
+        if self != &expected {
+            return Err(WorkspaceError::source(
+                "/workspace",
+                "prepared workspace differs from configuration",
+            ));
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn workspace_id(&self) -> &str {
         match self {
@@ -212,6 +227,17 @@ pub fn prepare_workspace(
             "workspace component plan uses an unsupported contract",
         ));
     }
+    workspace_from_configuration(
+        configuration,
+        derived_workspace_id(configuration.project_id(), component.plan_digest())?,
+    )
+}
+
+fn workspace_from_configuration(
+    configuration: &ConfigurationDocument,
+    workspace_id: String,
+) -> Result<PreparedWorkspace, WorkspaceError> {
+    validate_id(&workspace_id, "/workspace/workspaceId")?;
     let raw: RawWorkspace = serde_json::from_value(
         configuration
             .resolved_value()
@@ -230,7 +256,6 @@ pub fn prepare_workspace(
             "workspace definition could not be decoded into the frozen contract",
         )
     })?;
-    let workspace_id = derived_workspace_id(configuration.project_id(), component.plan_digest())?;
 
     match raw {
         RawWorkspace::LocalOnly => Ok(PreparedWorkspace::Local(WorkspacePlan::new(

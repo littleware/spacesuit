@@ -2,6 +2,7 @@ mod codex_image;
 mod contract;
 mod environment_build;
 pub mod lifecycle;
+mod project;
 mod provider;
 mod radio_system;
 mod runtime_control;
@@ -27,6 +28,7 @@ pub use contract::{
     RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolver};
+pub use project::{DockerPreparedProject, MAX_PREPARED_PROJECT_BYTES};
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,
     local_interface_inventory_digest,

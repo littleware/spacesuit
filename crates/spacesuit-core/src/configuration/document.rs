@@ -597,6 +597,47 @@ impl ConfigurationDocument {
         canonical_json_bytes(&self.authored_value)
     }
 
+    /// Private registration transports the already expanded document so dotenv
+    /// and other host inputs are not read again on the runtime host. Credential
+    /// values and Hub credentials travel through their own selected consumers.
+    pub fn serialize_prepared<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        (&self.authored_value, &self.value).serialize(serializer)
+    }
+
+    pub fn deserialize_prepared<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let (authored_value, value): (Value, Value) = Deserialize::deserialize(deserializer)?;
+        let validate = || -> Result<Self, ConfigurationError> {
+            schema::validate_configuration(&authored_value)?;
+            schema::validate_internal_configuration(&value)?;
+            semantics::validate_configuration(&value)?;
+            if authored_value.pointer("/project/name") != value.pointer("/project/id") {
+                return Err(ConfigurationError::schema(
+                    "/project",
+                    "prepared project identity differs",
+                ));
+            }
+            let configuration_digest = Digest::of_bytes(&canonical_json_bytes(&authored_value)?);
+            let mut resolved_value = value.clone();
+            apply_safe_defaults(&mut resolved_value);
+            schema::validate_internal_configuration(&resolved_value)?;
+            Ok(Self {
+                authored_value,
+                value,
+                resolved_value,
+                radio_slack_credentials: None,
+                configured_secrets: BTreeMap::new(),
+                source_bytes_digest: configuration_digest.clone(),
+                configuration_digest,
+            })
+        };
+        validate().map_err(|_| serde::de::Error::custom("prepared configuration is invalid"))
+    }
+
     pub(crate) fn value(&self) -> &Value {
         &self.value
     }

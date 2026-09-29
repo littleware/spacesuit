@@ -397,9 +397,7 @@ impl DockerRadioSystem {
         &self,
         request: &DockerControllerAdminRequest,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
-        let body =
-            serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?;
-        let body = bounded_controller_admin_body(body)?;
+        let body = encode_controller_admin(request)?;
         let outcome = run(
             self.docker_command(RUNTIME_CONTROLLER_ADMIN_ARGUMENTS)?,
             Some(body),
@@ -413,12 +411,8 @@ impl DockerRadioSystem {
         &self,
         request: &DockerControllerAdminRequest,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
-        let body =
-            serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?;
-        let outcome = run(
-            self.controller_one_shot_command("admin-once")?,
-            Some(bounded_controller_admin_body(body)?),
-        )?;
+        let body = encode_controller_admin(request)?;
+        let outcome = run(self.controller_one_shot_command("admin-once")?, Some(body))?;
         decode_controller_admin_response(outcome)
     }
 
@@ -663,7 +657,10 @@ fn decode_controller_admin_response(
     let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
         .map_err(|_| HostControlError::backend_failure(false))?;
     let response_succeeded = match &response {
-        DockerControllerAdminResponse::Released { .. }
+        DockerControllerAdminResponse::ProjectRegistered { .. }
+        | DockerControllerAdminResponse::Projects { .. }
+        | DockerControllerAdminResponse::ProjectUnregistered { .. }
+        | DockerControllerAdminResponse::Released { .. }
         | DockerControllerAdminResponse::InstallationQuota { .. }
         | DockerControllerAdminResponse::FreshHostRegistered { .. }
         | DockerControllerAdminResponse::FreshHostRevoked { .. }
@@ -712,6 +709,28 @@ fn natural_bounded_output(
     } else {
         Ok(outcome.stdout)
     }
+}
+
+fn encode_controller_admin(
+    request: &DockerControllerAdminRequest,
+) -> Result<Zeroizing<Vec<u8>>, HostControlError> {
+    let body = Zeroizing::new(
+        serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?,
+    );
+    let maximum = if matches!(
+        request,
+        DockerControllerAdminRequest::RegisterProject { .. }
+    ) {
+        crate::MAX_PREPARED_PROJECT_BYTES
+    } else {
+        MAX_RUNTIME_CONTROLLER_FRAME_BYTES
+    };
+    if body.is_empty() || body.len() > maximum {
+        return Err(HostControlError::invalid(
+            "Runtime Controller admin request exceeds its bounded transport",
+        ));
+    }
+    Ok(body)
 }
 
 fn bounded_controller_admin_body(body: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, HostControlError> {
