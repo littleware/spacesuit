@@ -163,9 +163,10 @@ table/line wrapping. No product tests, deployment or paid CI ran.
 
 On 2026-09-28, semantic review confirmed the approved ownership, live/copy auth,
 scope exclusions and six acceptance journeys without further contract changes.
-Trusted full validation passed at `c15f5360b0c4e85a38250604ec157b7f2f523cda`:
-exit `0`, elapsed `361770 ms`, anchor generation `1`, with the same base and
+Trusted full validation passed at `89940cb29680fd103a8da21d93498b4708f12b89`:
+exit `0`, elapsed `362187 ms`, anchor generation `1`, with the same base and
 unchanged enforcement root above. The exact validator command is the
-implementation-entry command with this revision as `--head-ref`; no local
-amendments were present. Generated views remain untracked. This receipt does
-not qualify the unfinished implementation or change task completion status.
+implementation-entry command with this revision as `--head-ref`. There were no
+local contract amendments; seven unfinished Rust files had local changes and
+were preserved. Generated views remain untracked. This receipt does not qualify
+the unfinished implementation or change task completion status.
