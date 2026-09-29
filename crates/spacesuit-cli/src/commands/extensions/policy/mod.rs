@@ -4,12 +4,11 @@ use clap::{Args, ValueEnum};
 use serde_json::json;
 use spacesuit_core::{
     configuration::{ConfigurationDocument, OperationalSelector},
-    host_control::HostControlError,
+    host_control::{HostControlError, Id},
+    operations::OperationsStore,
 };
 
-use crate::commands::{CommandError, runtime};
-
-use super::operations::selected_state;
+use crate::commands::{CommandError, radio, runtime};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 enum PolicyFormat {
@@ -79,10 +78,49 @@ impl PolicyCommand {
             }))?
         };
 
-        let accepted = if self.environment.is_some() {
-            let (store, state) =
-                selected_state(&self.config, &self.project, &self.environment, &None)?;
-            Some(runtime::load_docker_operation_record(&store, &state)?)
+        let accepted = if let Some(environment) = &self.environment {
+            let project_id = Id::new(project)?;
+            let environment_id = Id::new(environment)?;
+            let store = OperationsStore::for_current_user()?;
+            let native = store
+                .read_environment(&project_id, &environment_id)?
+                .filter(|state| state.image.is_some())
+                .map(|state| runtime::load_docker_operation_record(&store, &state))
+                .transpose()?
+                .filter(|record| {
+                    record.resources().network_access
+                        == spacesuit_provider_docker::DockerNetworkAccess::Isolated
+                });
+            Some(if let Some(record) = native {
+                runtime::inspect_native_policy(&configuration, &record)?
+            } else {
+                use spacesuit_provider_docker::{
+                    DockerControllerAdminRequest, DockerControllerAdminResponse,
+                };
+                let system = radio::radio_system()?;
+                let transport = radio::controller_reconciliation_transport(&system)?;
+                let DockerControllerAdminResponse::PolicyObservation { observation } =
+                    radio::controller_admin_via(
+                        &system,
+                        transport,
+                        &DockerControllerAdminRequest::InspectPolicy {
+                            project_id: project_id.clone(),
+                            environment_id: environment_id.clone(),
+                        },
+                    )?
+                else {
+                    return Err(HostControlError::backend_rejected(
+                        "Controller policy inspection is unavailable",
+                    )
+                    .into());
+                };
+                if observation.project_id != project_id
+                    || observation.environment_id != environment_id
+                {
+                    return Err(HostControlError::provider_contract_mismatch().into());
+                }
+                *observation
+            })
         } else {
             None
         };

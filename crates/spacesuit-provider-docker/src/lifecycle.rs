@@ -10,10 +10,16 @@ use crate::{
 use jiff::Timestamp;
 use serde_json::json;
 use spacesuit_core::{
+    authority::{
+        DockerDaemonMode as AuthorityDockerDaemonMode, DockerPrivateEngineFacts, GpuSelectionKind,
+        HostEngineAccess, PrivateEngineMechanism, PrivateEngineRequirement,
+        ReferenceCapabilityFact, ReferenceMechanism, ReferenceProviderSnapshot, RuntimeControl,
+    },
     backend::{ProviderRequest, ProviderResponse, ProviderStatus, invoke},
     configuration::{
-        ConfigurationDocument, Digest, GpuFunctionConfiguration, GpuSelectionConfiguration,
-        GpuVendorConfiguration, RuntimeHostNamespace, RuntimeSeccompConfiguration,
+        ConfigurationDocument, ConfigurationError, Digest, ErrorCode, GpuFunctionConfiguration,
+        GpuSelectionConfiguration, GpuVendorConfiguration, ObservationConsistency,
+        ObservationSupport, ProviderKind, RuntimeHostNamespace, RuntimeSeccompConfiguration,
         RuntimeUserNamespaceConfiguration,
     },
     environment::PreparedEnvironment,
@@ -928,6 +934,181 @@ pub fn environment_state(
         observations,
         updated_at,
     )
+}
+
+pub fn backend_observations(
+    configuration: &ConfigurationDocument,
+    discovery: &crate::DockerDiscovery,
+    observed_at: &str,
+    valid_until: &str,
+) -> Result<spacesuit_core::configuration::BackendCapabilityInput, ConfigurationError> {
+    let evidence = Digest::of_json(
+        &serde_json::to_value(discovery)
+            .expect("a typed Docker discovery result always serializes"),
+    )?;
+    let host_access = match configuration.host_engine_access() {
+        "deny" => HostEngineAccess::Deny,
+        "raw" => HostEngineAccess::Raw,
+        _ => return Err(invalid_policy_configuration()),
+    };
+    let configured_gpus =
+        configured_gpus(configuration).map_err(|_| invalid_policy_configuration())?;
+    let gpu_selection = configured_gpu_selection_kind(&configured_gpus);
+    let gpu_support = if configured_gpus.is_empty()
+        || (discovery.runtime.nvidia_gpu_support
+            && configured_gpus
+                .iter()
+                .all(|gpu| gpu.vendor == DockerGpuVendor::Nvidia))
+    {
+        ObservationSupport::Supported
+    } else {
+        ObservationSupport::Unsupported
+    };
+    let mut facts = vec![
+        ReferenceCapabilityFact::new(
+            configuration,
+            "capabilities.engines.host",
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerHostEngine(host_access),
+            evidence.clone(),
+        )?,
+        ReferenceCapabilityFact::new(
+            configuration,
+            "capabilities.engines.private",
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerPrivateEngine(private_engine_mechanism(configuration)?),
+            evidence.clone(),
+        )?,
+        ReferenceCapabilityFact::new(
+            configuration,
+            "capabilities.devices.gpus",
+            gpu_support,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerGpu(gpu_selection),
+            Digest::of_json(&json!({
+                "discovery": discovery,
+                "mechanism": "docker-gpu",
+                "selection": gpu_selection,
+            }))?,
+        )?,
+    ];
+    for capability in [
+        "capabilities.hostInputs.copied",
+        "capabilities.hostInputs.generated",
+        "capabilities.hostInputs.liveReadOnly",
+        "capabilities.hostInputs.liveReadWrite",
+        "capabilities.hostInputs.environment",
+        "capabilities.hostInputs.contexts",
+        "capabilities.credentials.secrets",
+        "capabilities.network.dns",
+        "capabilities.network.egress",
+        "capabilities.network.ingress",
+    ] {
+        facts.push(ReferenceCapabilityFact::new(
+            configuration,
+            capability,
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerNative,
+            Digest::of_json(&json!({
+                "discovery": discovery,
+                "mechanism": "docker-native-projection",
+                "capability": capability,
+            }))?,
+        )?);
+    }
+    for (capability, control) in [
+        (
+            "capabilities.privilege.runtime.privileged",
+            RuntimeControl::Privileged,
+        ),
+        (
+            "capabilities.privilege.runtime.noNewPrivileges",
+            RuntimeControl::NoNewPrivileges,
+        ),
+        (
+            "capabilities.privilege.runtime.linuxCapabilities",
+            RuntimeControl::LinuxCapabilities,
+        ),
+        (
+            "capabilities.privilege.runtime.seccomp",
+            RuntimeControl::Seccomp,
+        ),
+        (
+            "capabilities.privilege.runtime.userNamespace",
+            RuntimeControl::UserNamespace,
+        ),
+        (
+            "capabilities.privilege.runtime.hostNamespaces",
+            RuntimeControl::HostNamespaces,
+        ),
+        (
+            "capabilities.privilege.runtime.debugging.sysPtrace",
+            RuntimeControl::SysPtrace,
+        ),
+    ] {
+        facts.push(ReferenceCapabilityFact::new(
+            configuration,
+            capability,
+            ObservationSupport::Supported,
+            ObservationConsistency::Consistent,
+            ReferenceMechanism::DockerRuntime(control),
+            Digest::of_json(&json!({
+                "discovery": discovery,
+                "mechanism": "docker-runtime-security",
+                "capability": capability,
+            }))?,
+        )?);
+    }
+    ReferenceProviderSnapshot::new(ProviderKind::Docker, observed_at, valid_until, facts)?
+        .into_backend_input()
+}
+
+fn configured_gpu_selection_kind(gpus: &[DockerGpuIntent]) -> GpuSelectionKind {
+    let all = gpus
+        .iter()
+        .any(|gpu| gpu.selection == DockerGpuSelection::All);
+    let specific = gpus
+        .iter()
+        .any(|gpu| matches!(gpu.selection, DockerGpuSelection::Specific { .. }));
+    match (all, specific) {
+        (true, true) => GpuSelectionKind::Mixed,
+        (true, false) => GpuSelectionKind::All,
+        (false, true) => GpuSelectionKind::Specific,
+        (false, false) => GpuSelectionKind::None,
+    }
+}
+
+fn private_engine_mechanism(
+    configuration: &ConfigurationDocument,
+) -> Result<PrivateEngineMechanism, ConfigurationError> {
+    match configuration.private_engine_access() {
+        "deny" => Ok(PrivateEngineMechanism::Denied),
+        "allow" => Ok(PrivateEngineMechanism::Available(
+            DockerPrivateEngineFacts::new(
+                AuthorityDockerDaemonMode::Rootless,
+                PRIVATE_ENGINE_STORAGE_DRIVER,
+                Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
+                [
+                    PrivateEngineRequirement::Privileged,
+                    PrivateEngineRequirement::NoNewPrivilegesDisabled,
+                    PrivateEngineRequirement::SeccompUnconfined,
+                ],
+            )?,
+        )),
+        _ => Err(invalid_policy_configuration()),
+    }
+}
+
+fn invalid_policy_configuration() -> ConfigurationError {
+    ConfigurationError {
+        code: ErrorCode::SchemaInvalid,
+        path: "/capabilities".to_owned(),
+        message: "Docker policy configuration is invalid".to_owned(),
+        retryable: false,
+    }
 }
 
 #[cfg(test)]

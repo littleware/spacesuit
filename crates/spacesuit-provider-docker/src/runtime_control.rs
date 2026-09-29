@@ -3862,6 +3862,83 @@ impl DockerRuntimeControllerService {
         Ok(state)
     }
 
+    pub fn inspect_policy(
+        &mut self,
+        project_id: &Id,
+        environment_id: &Id,
+    ) -> Result<DockerPolicyObservation, HostControlError> {
+        let capability = self
+            .capability_snapshot()?
+            .environments
+            .into_iter()
+            .find(|entry| {
+                &entry.project_id == project_id && &entry.environment_id == environment_id
+            })
+            .ok_or_else(|| HostControlError::invalid("selected environment is not registered"))?;
+        if self
+            .unfinished_environment()
+            .is_some_and(|entry| entry.launch.environment_id.as_ref() == Some(environment_id))
+        {
+            return Err(HostControlError::invalid(
+                "selected environment launch is unfinished",
+            ));
+        }
+        let profile = self
+            .controller
+            .profile(&capability.profile_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .clone();
+        let registered = self
+            .backend
+            .state
+            .environments
+            .get(environment_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .clone();
+        let applied: crate::DockerPreparedLaunch = crate::project::read(
+            &self
+                .backend
+                .store
+                .root
+                .join("environment-inputs")
+                .join(format!("{environment_id}.json")),
+        )?;
+        applied.validate(&capability.runtime_id, &self.backend.state.target)?;
+        if &registered.resources.owner_id != project_id
+            || applied.project.configuration.project_id() != project_id.as_str()
+            || applied.environment_instance != registered.resources.environment_instance_id
+            || applied.project.plan_fingerprint != self.environment_plan(&capability.profile_id)?
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let request = observation_request(&profile, environment_id)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        self.backend
+            .inspect(&request, registered.resources)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let DockerFoundationResponse::Discovery(discovery) = self
+            .backend
+            .provider_request(&request, DockerFoundationRequest::Discover)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+        else {
+            return Err(HostControlError::provider_contract_mismatch());
+        };
+        let observed_at = jiff::Timestamp::now();
+        let backend = crate::lifecycle::backend_observations(
+            &applied.project.configuration,
+            &discovery,
+            &observed_at.to_string(),
+            &(observed_at + jiff::SignedDuration::from_mins(5)).to_string(),
+        )
+        .map_err(|error| HostControlError::invalid(error.to_string()))?;
+        Ok(DockerPolicyObservation {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+            configuration_digest: applied.project.configuration.configuration_digest().clone(),
+            backend,
+        })
+    }
+
     pub fn inventory(&self) -> Result<DockerControllerAdminResponse, HostControlError> {
         let snapshot = self.capability_snapshot()?;
         let unfinished_environment = self.unfinished_environment();
@@ -4738,6 +4815,16 @@ pub struct DockerUnfinishedEnvironment {
     pub removal: Option<RuntimeControllerRequest>,
 }
 
+/// Exact-resource inspection and safe policy facts, without provider handles or host inputs.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerPolicyObservation {
+    pub project_id: Id,
+    pub environment_id: Id,
+    pub configuration_digest: Digest,
+    pub backend: spacesuit_core::configuration::BackendCapabilityInput,
+}
+
 /// Non-secret inventory facts for local command selection and display.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -4753,6 +4840,10 @@ pub struct DockerEnvironmentSummary {
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
     Inventory,
+    InspectPolicy {
+        project_id: Id,
+        environment_id: Id,
+    },
     SyncGenerated {
         request: RuntimeControllerRequest,
         configuration_digest: Digest,
@@ -4928,6 +5019,9 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    PolicyObservation {
+        observation: Box<DockerPolicyObservation>,
+    },
     Synchronized {
         receipt: RuntimeControllerReceipt,
         synchronized: Option<usize>,

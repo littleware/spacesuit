@@ -278,6 +278,17 @@ fn admin_response(
                 failure: classify_error(&error),
             },
         },
+        DockerControllerAdminRequest::InspectPolicy {
+            project_id,
+            environment_id,
+        } => match service.inspect_policy(&project_id, &environment_id) {
+            Ok(observation) => DockerControllerAdminResponse::PolicyObservation {
+                observation: Box::new(observation),
+            },
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::Inventory => match service.inventory() {
             Ok(inventory) => inventory,
             Err(error) => DockerControllerAdminResponse::Failed {

@@ -12,16 +12,11 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use spacesuit_core::{
-    authority::{
-        DockerDaemonMode as AuthorityDockerDaemonMode, DockerPrivateEngineFacts, GpuSelectionKind,
-        HostEngineAccess, PrivateEngineMechanism, PrivateEngineRequirement,
-        ReferenceCapabilityFact, ReferenceMechanism, ReferenceProviderSnapshot, RuntimeControl,
-    },
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::{
         CapabilityPath, CapabilityRealization, CompilationInputs, ConfigurationDocument, Digest,
         ObservationConsistency, ObservationSupport, OperationalSelector, PolicyReport,
-        ProviderKind, RealizedState, ResolvedPlan, VerifiedState, compile_resolved_plan,
+        RealizedState, ResolvedPlan, VerifiedState, compile_resolved_plan,
     },
     environment::{
         EnvironmentInstanceId, Platform, derive_environment_id, prepare_environment_instance,
@@ -60,7 +55,7 @@ use spacesuit_core::{
     workspace::{GitRemoteKind, PreparedWorkspace, prepare_workspace},
 };
 use spacesuit_provider_docker::lifecycle::{
-    accept_foundation_response, configure_workspace_request, configured_gpus,
+    accept_foundation_response, backend_observations, configure_workspace_request,
     configured_private_engine_plan, configured_runtime_security, creation_nonce,
     docker_cleanup_scopes, environment_state, invoke_foundation_response, require_success,
     resource_observations,
@@ -70,20 +65,17 @@ use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
     DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
     DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerFoundationProvider,
-    DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent, DockerGpuSelection,
-    DockerGpuVendor, DockerHostArchitecture, DockerImageResolver, DockerPrivateEnginePlan,
-    DockerProduct, DockerProjectionFileRecord, DockerResourceSet, DockerRuntimeSecurityIntent,
-    DockerSeccompIntent, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    FoundationRejectionCode, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
-    local_interface_inventory_digest,
+    DockerFoundationRequest, DockerFoundationResponse, DockerHostArchitecture, DockerImageResolver,
+    DockerPrivateEnginePlan, DockerProduct, DockerProjectionFileRecord, DockerResourceSet,
+    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
+    NetworkAdmissionEvidence, RemoveWorkspaceRequest, local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
 use super::{CommandError, codex_update};
 
 const DEVCONTAINER_COMPOSE_PATH: &str = ".devcontainer/spacesuit.compose.yaml";
-const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
-const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
 
 pub(crate) struct ActiveDockerEnvironment {
     pub provider: DockerFoundationProvider,
@@ -4287,27 +4279,6 @@ fn preserve_retained_seccomp(
     }
 }
 
-fn private_engine_mechanism(
-    configuration: &ConfigurationDocument,
-) -> Result<PrivateEngineMechanism, CommandError> {
-    match configuration.private_engine_access() {
-        "deny" => Ok(PrivateEngineMechanism::Denied),
-        "allow" => Ok(PrivateEngineMechanism::Available(
-            DockerPrivateEngineFacts::new(
-                AuthorityDockerDaemonMode::Rootless,
-                PRIVATE_ENGINE_STORAGE_DRIVER,
-                Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
-                [
-                    PrivateEngineRequirement::Privileged,
-                    PrivateEngineRequirement::NoNewPrivilegesDisabled,
-                    PrivateEngineRequirement::SeccompUnconfined,
-                ],
-            )?,
-        )),
-        _ => Err(HostControlError::provider_contract_mismatch().into()),
-    }
-}
-
 fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
     selected_docker_target()
 }
@@ -4429,179 +4400,37 @@ fn discover(
     }
 }
 
-fn backend_observations(
-    configuration: &ConfigurationDocument,
-    discovery: &spacesuit_provider_docker::DockerDiscovery,
-    observed_at: &str,
-    valid_until: &str,
-) -> Result<spacesuit_core::configuration::BackendCapabilityInput, CommandError> {
-    let evidence = Digest::of_json(
-        &serde_json::to_value(discovery)
-            .expect("a typed Docker discovery result always serializes"),
-    )?;
-    let host_access = match configuration.host_engine_access() {
-        "deny" => HostEngineAccess::Deny,
-        "raw" => HostEngineAccess::Raw,
-        _ => return Err(HostControlError::provider_contract_mismatch().into()),
-    };
-    let configured_gpus = configured_gpus(configuration)?;
-    let gpu_selection = configured_gpu_selection_kind(&configured_gpus);
-    let gpu_support = if configured_gpus.is_empty()
-        || (discovery.runtime.nvidia_gpu_support
-            && configured_gpus
-                .iter()
-                .all(|gpu| gpu.vendor == DockerGpuVendor::Nvidia))
-    {
-        ObservationSupport::Supported
-    } else {
-        ObservationSupport::Unsupported
-    };
-    let mut facts = vec![
-        ReferenceCapabilityFact::new(
-            configuration,
-            "capabilities.engines.host",
-            ObservationSupport::Supported,
-            ObservationConsistency::Consistent,
-            ReferenceMechanism::DockerHostEngine(host_access),
-            evidence.clone(),
-        )?,
-        ReferenceCapabilityFact::new(
-            configuration,
-            "capabilities.engines.private",
-            ObservationSupport::Supported,
-            ObservationConsistency::Consistent,
-            ReferenceMechanism::DockerPrivateEngine(private_engine_mechanism(configuration)?),
-            evidence.clone(),
-        )?,
-        ReferenceCapabilityFact::new(
-            configuration,
-            "capabilities.devices.gpus",
-            gpu_support,
-            ObservationConsistency::Consistent,
-            ReferenceMechanism::DockerGpu(gpu_selection),
-            Digest::of_json(&json!({
-                "discovery": discovery,
-                "mechanism": "docker-gpu",
-                "selection": gpu_selection,
-            }))?,
-        )?,
-    ];
-    for capability in [
-        "capabilities.hostInputs.copied",
-        "capabilities.hostInputs.generated",
-        "capabilities.hostInputs.liveReadOnly",
-        "capabilities.hostInputs.liveReadWrite",
-        "capabilities.hostInputs.environment",
-        "capabilities.hostInputs.contexts",
-        "capabilities.credentials.secrets",
-        "capabilities.network.dns",
-        "capabilities.network.egress",
-        "capabilities.network.ingress",
-    ] {
-        facts.push(ReferenceCapabilityFact::new(
-            configuration,
-            capability,
-            ObservationSupport::Supported,
-            ObservationConsistency::Consistent,
-            ReferenceMechanism::DockerNative,
-            Digest::of_json(&json!({
-                "discovery": discovery,
-                "mechanism": "docker-native-projection",
-                "capability": capability,
-            }))?,
-        )?);
-    }
-    for (capability, control) in [
-        (
-            "capabilities.privilege.runtime.privileged",
-            RuntimeControl::Privileged,
-        ),
-        (
-            "capabilities.privilege.runtime.noNewPrivileges",
-            RuntimeControl::NoNewPrivileges,
-        ),
-        (
-            "capabilities.privilege.runtime.linuxCapabilities",
-            RuntimeControl::LinuxCapabilities,
-        ),
-        (
-            "capabilities.privilege.runtime.seccomp",
-            RuntimeControl::Seccomp,
-        ),
-        (
-            "capabilities.privilege.runtime.userNamespace",
-            RuntimeControl::UserNamespace,
-        ),
-        (
-            "capabilities.privilege.runtime.hostNamespaces",
-            RuntimeControl::HostNamespaces,
-        ),
-        (
-            "capabilities.privilege.runtime.debugging.sysPtrace",
-            RuntimeControl::SysPtrace,
-        ),
-    ] {
-        facts.push(ReferenceCapabilityFact::new(
-            configuration,
-            capability,
-            ObservationSupport::Supported,
-            ObservationConsistency::Consistent,
-            ReferenceMechanism::DockerRuntime(control),
-            Digest::of_json(&json!({
-                "discovery": discovery,
-                "mechanism": "docker-runtime-security",
-                "capability": capability,
-            }))?,
-        )?);
-    }
-    ReferenceProviderSnapshot::new(ProviderKind::Docker, observed_at, valid_until, facts)?
-        .into_backend_input()
-        .map_err(Into::into)
-}
-
-fn configured_gpu_selection_kind(gpus: &[DockerGpuIntent]) -> GpuSelectionKind {
-    let all = gpus
-        .iter()
-        .any(|gpu| gpu.selection == DockerGpuSelection::All);
-    let specific = gpus
-        .iter()
-        .any(|gpu| matches!(gpu.selection, DockerGpuSelection::Specific { .. }));
-    match (all, specific) {
-        (true, true) => GpuSelectionKind::Mixed,
-        (true, false) => GpuSelectionKind::All,
-        (false, true) => GpuSelectionKind::Specific,
-        (false, false) => GpuSelectionKind::None,
-    }
-}
-
-/// Compile a fresh redacted policy view without starting or changing an
-/// environment. When an accepted operation record is supplied, exact Docker
-/// inspection must succeed before any capability is reported as verified.
+/// Compile a redacted view using facts from the environment's lifecycle owner.
 pub(crate) fn inspect_policy(
     project_root: &Path,
     configuration: &ConfigurationDocument,
     selector: &OperationalSelector,
-    accepted: Option<&DockerOperationRecord>,
+    accepted: Option<&spacesuit_provider_docker::DockerPolicyObservation>,
 ) -> Result<PolicyReport, CommandError> {
-    let target = selected_target(configuration)?;
-    if accepted.is_some_and(|record| {
-        record.configuration_digest() != configuration.configuration_digest()
-            || record.target() != &target
+    if accepted.is_some_and(|observation| {
+        observation.configuration_digest != *configuration.configuration_digest()
+            || observation.project_id.as_str() != configuration.project_id()
     }) {
         return Err(HostControlError::invalid(
-            "the selected environment is not bound to this configuration and Docker target",
+            "the selected environment uses a different configuration",
         )
         .into());
     }
-
     let local_project_root = fs::canonicalize(project_root)
         .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
-    let mut provider = DockerFoundationProvider::new(target.clone());
-    let (discovery, observed_at) = discover(&mut provider, &target)?;
-    let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
-    let observed_at = observed_at.to_string();
-    let backend = backend_observations(configuration, &discovery, &observed_at, &valid_until)?;
-
+    let backend = if let Some(observation) = accepted {
+        observation.backend.clone()
+    } else {
+        let target = selected_target(configuration)?;
+        let mut provider = DockerFoundationProvider::new(target.clone());
+        let (discovery, observed_at) = discover(&mut provider, &target)?;
+        backend_observations(
+            configuration,
+            &discovery,
+            &observed_at.to_string(),
+            &(observed_at + SignedDuration::from_mins(5)).to_string(),
+        )?
+    };
     let mut secret_manager = NativeConfiguredSecretManager::new(configuration);
     let prepared =
         prepare_configured_git_contexts(configuration, &local_project_root, &mut secret_manager)?;
@@ -4611,6 +4440,8 @@ pub(crate) fn inspect_policy(
         .map(PreparedGitContext::resolution)
         .collect::<Vec<_>>();
     let target_claims = projection_target_claims(configuration)?;
+    let observed_at = Timestamp::now().to_string();
+    let valid_until = backend.valid_until.clone();
     let plan = compile_resolved_plan(
         configuration,
         &CompilationInputs {
@@ -4625,25 +4456,9 @@ pub(crate) fn inspect_policy(
         },
     )?;
 
-    let Some(record) = accepted else {
+    if accepted.is_none() {
         return evaluate_policy(&plan, &observed_at, &[&backend], &[]).map_err(Into::into);
-    };
-    let inspection_digest = Digest::of_json(&json!({
-        "kind": "inspect-policy",
-        "planFingerprint": plan.fingerprint(),
-        "resources": record.resources(),
-    }))?;
-    let suffix = &inspection_digest.as_str()[7..31];
-    let response = provider
-        .invoke(ProviderRequest {
-            operation_id: Id::new(format!("inspect-policy-{suffix}"))?,
-            idempotency_key: Id::new(format!("inspect-policy-{suffix}-key"))?,
-            intent_digest: inspection_digest,
-            payload: DockerFoundationRequest::Inspect(record.resources().clone()),
-        })
-        .map_err(provider_failure)?;
-    require_success(&response)?;
-    let _observed_resources = workspace_response(response)?;
+    }
 
     let realizations = backend
         .observations
@@ -4676,6 +4491,49 @@ pub(crate) fn inspect_policy(
         })
         .collect::<Result<Vec<_>, _>>()?;
     evaluate_policy(&plan, &observed_at, &[&backend], &realizations).map_err(Into::into)
+}
+
+/// Strong-network environments keep their host-owned provider inspection.
+pub(crate) fn inspect_native_policy(
+    configuration: &ConfigurationDocument,
+    record: &DockerOperationRecord,
+) -> Result<spacesuit_provider_docker::DockerPolicyObservation, CommandError> {
+    if record.configuration_digest() != configuration.configuration_digest()
+        || record.resources().network_access
+            != spacesuit_provider_docker::DockerNetworkAccess::Isolated
+    {
+        return Err(HostControlError::invalid(
+            "native policy inspection requires the selected strong-network configuration",
+        )
+        .into());
+    }
+    let mut provider = DockerFoundationProvider::new(record.target().clone());
+    let (discovery, observed_at) = discover(&mut provider, record.target())?;
+    let intent_digest =
+        Digest::of_json(&json!({ "kind": "inspect-policy", "resources": record.resources() }))?;
+    let suffix = &intent_digest.as_str()[7..31];
+    let response = provider
+        .invoke(ProviderRequest {
+            operation_id: Id::new(format!("inspect-policy-{suffix}"))?,
+            idempotency_key: Id::new(format!("inspect-policy-{suffix}-key"))?,
+            intent_digest,
+            payload: DockerFoundationRequest::Inspect(record.resources().clone()),
+        })
+        .map_err(provider_failure)?;
+    require_success(&response)?;
+    workspace_response(response)?;
+    let backend = backend_observations(
+        configuration,
+        &discovery,
+        &observed_at.to_string(),
+        &(observed_at + SignedDuration::from_mins(5)).to_string(),
+    )?;
+    Ok(spacesuit_provider_docker::DockerPolicyObservation {
+        project_id: record.resources().owner_id.clone(),
+        environment_id: record.resources().environment_id.clone(),
+        configuration_digest: record.configuration_digest().clone(),
+        backend,
+    })
 }
 
 fn networked_workspace_response(

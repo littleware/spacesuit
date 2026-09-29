@@ -121,6 +121,12 @@ Implemented, unqualified:
   existing Docker compatibility-report builder is shared, not copied; unknown
   native-client compatibility stays unverified. Source review, rustfmt and
   diff-check passed; product verification remains deferred to T004.
+- Selected environment policy reads use Controller-owned resource inspection and
+  saved configuration facts; project policy still captures local inputs. Docker
+  capability observation construction is moved into shared provider code. Native
+  strong inspection uses the same report facts, with no new persistent state.
+  Fresh report timestamps do not become environment-generation/fingerprint gates.
+  Formatting and source review only; runtime policy evidence remains unqualified.
 - Shared removal selection/execution replaces duplicated CLI handling. Historical
   state/profile tests and compatibility defaults are removed; current ownership
   and recovery assertions remain.
@@ -133,7 +139,7 @@ Remaining, in order:
    approval is pending for exposing the existing receipt there, so CLI-created
    unfinished environments are also selectable in Slack.
 2. Complete remaining maintenance and inventory callers: Codex explicit/automatic
-   update, environment policy and export.
+   update and export.
 3. Correct Controller cleanup when the Hub is stopped: its direct Hub-admin call
    currently assumes running Hub compute, while native cleanup has a one-shot
    transport. This is a remaining caller transfer, not a new service.
