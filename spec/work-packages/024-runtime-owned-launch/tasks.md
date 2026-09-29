@@ -1,0 +1,75 @@
+---
+type: feature-tasks
+feature_id: '024'
+title: Focused runtime ownership transfer
+status: review
+owners: ['@emyhrer']
+created: '2026-09-26'
+updated: '2026-09-28'
+plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
+---
+
+# Tasks
+
+This replacement starts from main, not #165's progress checklist. The owner
+approved the focused approach on 2026-09-28. None of #165's implementation or
+qualification results completes a task here. Product verification follows the
+complete ownership transfer; specification validation remains an entry check.
+
+## T001 - Establish the focused contract
+
+- Depends on: []
+- Impacts: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, ADR-025, UC-RUNTIME-LAUNCH-001, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Retain only the approved flows and six behavioral acceptance journeys.
+  2. Reconcile the directly affected current interfaces and security contract;
+     remove superseded native-only, historical-version and read-only-auth rules.
+  3. Validate the same checkout and record the implementation entry result.
+- Done when: the canonical contract is internally consistent and validation
+  passes. Owner approval is recorded; implementation success is not implied.
+- Status: in progress.
+
+## T002 - Move shared lifecycle and register prepared projects
+
+- Depends on: [T001]
+- Impacts: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+- Steps:
+  1. Extract existing lifecycle effects, removing their replaced native code.
+  2. Save validated selected inputs through one bounded private registration
+     operation in existing runtime storage; retain live mount bindings.
+  3. Wire setup/explicit registration and default-on launch refresh, including
+     existing Hub enrollment without an environment. Add auth mode selection.
+- Done when: saved registration is sufficient for default-allow launch and
+  does not depend on a running native worker or a copied host home.
+- Status: pending.
+
+## T003 - Route all clients through Controller ownership
+
+- Depends on: [T002]
+- Impacts: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, IFC-HOST-CONTROL-RUNTIME-002]
+- Steps:
+  1. Use Controller inventory and operation ownership for CLI and Slack.
+  2. Route launch/start/stop/recreate, direct maintenance and selected removal
+     to shared lifecycle; preserve client attachment and native strong policy.
+  3. Make ordinary repeat launch/removal handle failure and interrupted effects
+     using the existing journal and exact resource inspection.
+  4. Remove replaced paths and their dependent tests. Do not import old-version
+     decoders, migration/adoption/rollback, publication or duplicate checkpoints.
+- Done when: one default-allow lifecycle owner serves both clients, with no
+  authoritative CLI catalog or duplicate operation state machine.
+- Status: pending.
+
+## T004 - Verify the finished architecture and prepare review
+
+- Depends on: [T003]
+- Impacts: [TC-ACC-HOST-CONTROL-002, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]
+- Steps:
+  1. Run relevant existing tests and the six acceptance journeys, using owned
+     disposable fixtures and a small synthetic mount/auth canary.
+  2. Verify the new-project Slack journey through real useful work and existing
+     Remote continuation; report manual platform observations separately.
+  3. Record concise outcomes, clean task-owned fixtures, inspect the entire diff
+     against main, and update only directly affected user documentation.
+- Done when: required behavior is proven, remaining manual cells are explicit,
+  and the final diff contains no unexplained mechanism or duplicate lifecycle.
+- Status: pending.

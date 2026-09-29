@@ -1,0 +1,93 @@
+---
+type: feature-spec
+feature_id: '024'
+title: Runtime-owned project launch and lifecycle
+status: review
+owners: ['@emyhrer']
+created: '2026-09-26'
+updated: '2026-09-28'
+modules_touched: [host-control, configuration-policy, projections, workspace, environment, codex, radio, network-control, backend-docker]
+interfaces_touched: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
+requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+use_cases_impacted: [UC-RUNTIME-LAUNCH-001]
+requires_arb_review: true
+security_sensitive: true
+---
+
+# Runtime-owned project launch and lifecycle
+
+## Approved outcome
+
+Move default-allow environment management from the native CLI into the existing
+Runtime Controller. CLI and Slack use the same lifecycle. Once a project is
+registered, Slack can create its first environment without a native client or
+Desktop running. The runtime host, engine and selected live mount sources must
+remain available. Existing Remote pairing and task execution remain unchanged.
+
+The owner approved the focused architecture on 2026-09-28 and requested a new
+PR based on merged main. This package replaces the proposed WP-024 design and
+implementation in PR #165; that PR's progress, test matrix and mechanisms are
+not requirements or evidence for this replacement. The approved flows are in
+[UC-RUNTIME-LAUNCH-001](../../system/use-cases/UC-RUNTIME-LAUNCH-001.md).
+
+## Scope
+
+- Setup and explicit registration save current prepared project inputs and,
+  when Hub integration is enabled, enroll the project through the existing Hub
+  API. No environment or agent turn is needed to register.
+- Native launch updates the saved registration by default. With
+  `project.registration.autoUpdate: false`, it uses current local inputs for
+  that launch and preserves the saved remote definition. Explicit registration
+  always updates it. Registration changes do not reconfigure running work.
+- The Controller owns inventory, launch, start, stop, recreate, maintenance and
+  removal. CLI performs local input/image preparation, requests and attachment.
+- Preserve read-only and read-write live mounts. Selected Codex auth supports
+  `authentication.codex.mode: live|copy`, defaulting to live read-write for the
+  selected file only. Copy is the existing one-way snapshot behavior.
+- A failed launch reports its cause. After fixing it, launch again normally;
+  normal removal discards unwanted state. There is no lifetime attempt lockout
+  or separate user retry/cancel command.
+- Removal defaults to the complete selected environment. Explicit retention
+  options retain only selected components. Preserve existing confirmation and
+  ownership checks, without waiting for agent work to finish. Project
+  registration and unrelated environments survive.
+- Strong networking retains its existing native enforcement in this phase.
+  It remains explicitly host-dependent. Shared ordinary lifecycle code must
+  not weaken that enforcement or make default-allow depend on a native worker.
+
+## Exclusions
+
+No backward compatibility, old-state adoption, migration or rollback code.
+No new service, store, scheduler, dependency, public control endpoint, resumable
+upload protocol, periodic launchability probes or parallel launch progress
+machines. No Kubernetes implementation, release/signing/CVE work, mobile test,
+sustained-use campaign, cloud-provider login tests or online token-renewal tests.
+Do not modify the owner's existing running environment.
+
+## Acceptance
+
+```gherkin
+Given a registered default-allow project has no environments
+And the runtime remains available with no native client running
+When the owner creates an environment from Slack and sends a task
+Then the environment performs the requested workspace change
+And the existing Remote flow can continue the same task
+```
+
+```gherkin
+Given CLI and Slack address the same runtime
+When either creates or manages an environment
+Then both select it from the Controller's authoritative inventory
+And only the selected environment and explicitly selected components change
+```
+
+```gherkin
+Given a launch failed or its reply was lost
+When the owner fixes the cause and repeats launch
+Then the Controller inspects the same owned environment and completes the request
+And it does not create an unintended duplicate or replay an agent message
+```
+
+The six journeys in TC-ACC-HOST-CONTROL-002 are the verification scope. Finish
+the ownership transfer and remove replaced paths before product qualification.
+Specification validation checks the contract; it does not prove implementation.

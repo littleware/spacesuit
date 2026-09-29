@@ -1,0 +1,86 @@
+---
+id: SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
+aliases: []
+type: spec
+title: Shared Controller lifecycle and prepared project registration
+status: review
+module: host-control
+owners: ['@emyhrer']
+created: '2026-09-26'
+updated: '2026-09-28'
+implements: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+depends_on: [ADR-025, IFC-HOST-CONTROL-RUNTIME-002, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
+related_adrs: [ADR-025]
+---
+
+# Shared Controller lifecycle
+
+## Registration and input delivery
+
+Use the existing validated configuration, projection capture, image preparation
+and private administration transport. CLI captures only selected copied inputs;
+live mounts remain exact engine-accessible bindings. Controller validates and
+atomically installs the complete current definition and private inputs in its
+existing storage. A failed transfer leaves the previous definition intact and
+discards its temporary files. Retain only current definitions and inputs still
+owned by an environment; no permanent upload history or resumable transaction.
+
+After saving the definition, CLI enrolls the existing Hub project route when
+integration is enabled. If enrollment fails, report incomplete registration;
+ordinary registration can be repeated. No cross-service rollback is required.
+The Hub stores authorization/routing, not a duplicate project configuration.
+
+Native launch uses the same preparation. The default refresh updates the saved
+definition. With autoUpdate false, its prepared inputs belong to that launch
+while the saved remote definition is unchanged. Explicit registration ignores
+the auto-update preference. Remote launch uses the saved prepared image and
+inputs; arbitrary remote builds are outside scope.
+
+## Lifecycle and data ownership
+
+The Controller resolves environment selectors from its authoritative inventory,
+records the requested operation through the existing journal, and invokes shared
+Docker lifecycle functions. Current ownership checks precede effects. Provider
+state contains necessary Docker resource facts, not a second operation checkpoint
+machine. CLI owns no persistent lifecycle coordinator or authoritative catalog.
+
+Return operation status and existing non-secret connection facts for attachment.
+For Slack, the Hub establishes the existing authenticated environment session
+and blank task destination before reporting Ready. Creation sends no model turn.
+Ordinary messages and Remote/SSH continue through their current paths.
+
+Codex update and auth refresh are direct Controller maintenance operations. Host
+capture supplies new selected bytes only when needed; maintenance is not a
+special project-publication/creation cycle. Full removal uses the same exact
+resource ownership and selected retention rules as other clients. Registration
+outlives environment removal. Unregister is a separate explicit operation.
+
+## Failure modes and determinism
+
+- Lost replies and restarts: reuse the existing operation identity and journal,
+  inspect the selected owned resources, then settle or continue. Do not infer
+  absence from a transport error or create another environment blindly.
+- Failed launch: return the concrete failed step; allow ordinary launch after
+  correction and ordinary removal of partial owned resources. Bound individual
+  operations using existing facilities, without a lifetime retry lockout.
+- Missing inputs/image/auth: report the specific unavailable requirement at
+  registration or launch. Do not add recurring probe containers or silent fallback.
+- Concurrent requests: existing serialization and ownership prevent conflicting
+  effects. Registration replacement does not reconfigure running environments.
+- Strong mode: require existing native enforcement/admission and report host
+  dependence. Do not weaken network policy to make a runtime-only request pass.
+
+Tests use controlled operation identities, the existing clock/fault seams and
+synthetic file bytes for deterministic assertions. Cover interrupted effect and
+lost reply as user journeys, not every internal write permutation.
+
+## Security and observability
+
+Only the private admin boundary accepts prepared configuration and selected
+credential inputs. The remote Hub interface selects an authorized registered
+project/environment, never arbitrary Docker parameters. Reuse current input
+validation, private-file permissions, symlink/target protections and immutable
+resource ownership proofs. Workloads must not gain Controller state or sockets.
+Provider credentials remain in the Hub; selected auth sharing is not whole-home
+sharing. User-visible status and logs contain safe operation IDs and reason codes,
+not credential bytes or private source paths. No new metrics service is needed.

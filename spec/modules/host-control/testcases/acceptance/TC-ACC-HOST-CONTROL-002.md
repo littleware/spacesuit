@@ -1,0 +1,40 @@
+---
+id: TC-ACC-HOST-CONTROL-002
+aliases: []
+type: testcase
+level: acceptance
+title: Controller-owned launch and lifecycle journeys
+status: draft
+module: host-control
+owners: ['@emyhrer']
+created: '2026-09-26'
+updated: '2026-09-28'
+verifies: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, UC-RUNTIME-LAUNCH-001, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+use_case_refs: [UC-RUNTIME-LAUNCH-001]
+automated_by: []
+---
+
+# Acceptance journeys
+
+Run after the ownership transfer is complete. Use an available Docker runtime,
+disposable owned projects and synthetic copied/mounted inputs. Start with a
+genuinely new project absent from both Controller inventory and Hub routes.
+Never register automated fixtures in the user's Desktop or mutate their running
+environment. Existing tests may supply coverage; do not duplicate them here.
+
+| Journey | Steps and expected evidence |
+| --- | --- |
+| Register now, work later | Register with zero environments; verify the Hub lists it; exit native clients. Create from Slack, send one ordinary file task, verify the actual file/result, and continue the same task through existing Remote pairing. |
+| One inventory | Create through CLI and Slack, then list/select through the other client. Both observe the same Controller-owned environments without requiring a local environment record. |
+| Registration refresh | Edit selected inputs with autoUpdate on and off. Verify the local launch and later remote launch use the intended definition; explicit register updates remote inputs; already running work is undisturbed. |
+| Normal failure recovery | Exercise a failed launch, lost reply and Controller restart around an effect. Verify the specific error, no unintended duplicate, successful ordinary launch after correction, and ordinary cleanup of partial owned resources. |
+| Existing lifecycle | Start/stop/recreate, update Codex, refresh selected auth, and remove with default/full and explicit retention selections. Verify current storage semantics, no task-completion barrier, project registration and unrelated environments preserved. |
+| Mounts and security | Use a small synthetic file canary for host-to-container updates, RW writes back, RO denial and copy isolation. Run relevant existing authorization, foreign-resource cleanup, secret handling and strong-network checks. |
+
+Record revision, commands, concise pass/fail/unverified results and cleanup.
+Mocked sessions do not prove the real Slack/Remote journey. Physical Mac remains
+a separately identified owner-run verification; mobile and Kubernetes are not
+test cells here. No AWS/AKS login, online auth-renewal, repeated endurance quota,
+historical-version or implementation-name absence tests. Link concrete test
+functions only when they exist; this draft makes no automation/completion claim.

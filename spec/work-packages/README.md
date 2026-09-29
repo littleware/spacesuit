@@ -35,7 +35,7 @@ Dev Containers, and self-host outcomes now made explicit. G3 and G4 were
 withdrawn by that amendment and are now reaccepted from the corrected package
 results. G7 and G8 are now reaccepted from their corrected package replays.
 G1 and G1R feasibility remain accepted and are not rerun.
-WP-000 through WP-023 have canonical `spec.md`,
+WP-000 through WP-024 have canonical `spec.md`,
 `plan.md`, and dependency-ordered `tasks.md` bundles. WP-018 is inactive,
 optional, and outside the required v1 graph; WP-019 and WP-020 are required
 Radio feasibility and production packages. WP-021 is owner-activated now: it
@@ -47,6 +47,13 @@ it owns remote restart with fresh admission for default-deny environments and
 is not a dependency of G9 or v1.
 
 ## Dependency and gate semantics
+
+WP-024 is the owner-approved 2026-09-28 focused replacement of PR #165, starting
+from merged main. It reuses the existing implementation baseline without changing
+release gate verdicts. Its first task reconciles the affected contracts before
+implementation; its remaining tasks move lifecycle ownership, route clients and
+then verify six behavior journeys. The old PR's completion claims do not carry
+over. See [the package](024-runtime-owned-launch/spec.md) and its move/delete plan.
 
 The owner-directed 2026-09-09 storage and reconnect amendment reopens WP-016
 for container-local workspace/Codex-home defaults, independently retained
