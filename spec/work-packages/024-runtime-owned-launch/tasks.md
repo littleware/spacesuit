@@ -102,6 +102,10 @@ complete ownership transfer; specification validation remains an entry check.
   or unadmitted staging is discarded. Ordinary headless Codex and exec commands
   now request the same Controller launch and keep only connection facts; their
   local lifecycle wrapper is removed and they do not register Desktop connections.
+  CLI list now reads private Controller inventory, including zero-environment
+  projects, and stop submits the existing retained-stop operation. Controller
+  stop releases Hub route I/O; the Hub recognizes the exact already-fenced
+  operation it dispatched. No task-completion wait or native catalog is needed.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

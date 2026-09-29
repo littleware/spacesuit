@@ -229,6 +229,12 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::Inventory => match service.inventory() {
+            Ok(inventory) => inventory,
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::EnvironmentConnection {
             project_id,
             environment_id,

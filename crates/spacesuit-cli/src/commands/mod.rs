@@ -117,7 +117,7 @@ impl Cli {
             Command::Exec(command) => command.run(),
             Command::Policy(command) => command.run(),
             Command::Status(command) => command.run().map_err(Into::into),
-            Command::List(command) => command.run().map_err(Into::into),
+            Command::List(command) => command.run(),
             Command::Stop(command) => command.run(),
             Command::Sync(command) => command.run(),
             Command::Auth(command) => command.run(),

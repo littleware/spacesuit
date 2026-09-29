@@ -116,21 +116,9 @@ pub struct ListCommand {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ListedEnvironment {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    environment_instance: Option<EnvironmentInstanceId>,
-    environment_id: Id,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    environment_generation: Option<u64>,
-    lifecycle: LifecycleState,
-    updated_at: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct ListedProject {
     project_id: Id,
-    environments: Vec<ListedEnvironment>,
+    environments: Vec<spacesuit_provider_docker::DockerEnvironmentSummary>,
 }
 
 #[derive(Serialize)]
@@ -142,98 +130,87 @@ struct ListReport {
 }
 
 impl ListCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
-        let store = OperationsStore::for_current_user()?;
-        let (scope, project_ids) = match (self.config, self.project) {
-            (None, None) => ("global", store.project_ids()?),
-            (Some(config), None) => (
-                "project",
-                vec![Id::new(
-                    ConfigurationDocument::from_path(config)
-                        .map_err(|_| {
-                            HostControlError::invalid(
-                                "list could not read a valid selected project configuration",
-                            )
-                        })?
-                        .project_id(),
-                )?],
-            ),
-            (None, Some(project)) => {
-                let project_id = Id::new(project)?;
-                if !store.project_ids()?.contains(&project_id) {
-                    return Err(HostControlError::invalid(
-                        "the selected project has no recorded environment",
-                    ));
-                }
-                ("project", vec![project_id])
-            }
+    pub fn run(self) -> Result<(), CommandError> {
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
+
+        let selected = match (self.config, self.project) {
+            (None, None) => None,
+            (Some(config), None) => Some(Id::new(
+                ConfigurationDocument::from_path(config)?.project_id(),
+            )?),
+            (None, Some(project)) => Some(Id::new(project)?),
             (Some(_), Some(_)) => unreachable!("clap rejects conflicting project selectors"),
         };
-        let mut projects = Vec::new();
-        for project_id in project_ids {
-            let mut environments = Vec::new();
-            for environment_id in store.environment_ids(&project_id)? {
-                let state = store
-                    .read_environment(&project_id, &environment_id)?
-                    .ok_or_else(|| {
-                        HostControlError::invalid(
-                            "listed environment state disappeared during inspection",
-                        )
-                    })?;
-                let record = if state.lifecycle == LifecycleState::Absent {
-                    None
-                } else {
-                    Some(load_docker_operation_record(&store, &state)?)
-                };
-                environments.push(ListedEnvironment {
-                    environment_instance: record
-                        .as_ref()
-                        .map(|record| record.environment_instance_id().clone()),
-                    environment_id,
-                    environment_generation: record
-                        .as_ref()
-                        .map(DockerOperationRecord::environment_generation),
-                    lifecycle: state.lifecycle,
-                    updated_at: state.updated_at,
-                });
-            }
-            projects.push(ListedProject {
-                project_id,
-                environments,
-            });
+        let response =
+            radio::radio_system()?.controller_admin(&DockerControllerAdminRequest::Inventory)?;
+        let DockerControllerAdminResponse::Inventory {
+            projects,
+            environments,
+        } = response
+        else {
+            return Err(
+                HostControlError::backend_rejected("Controller inventory is unavailable").into(),
+            );
+        };
+        // Registered projects with no environments are still launchable and
+        // visible. Unregistering a project does not hide its retained work.
+        let project_ids = projects
+            .into_iter()
+            .map(|project| project.project_id)
+            .chain(
+                environments
+                    .iter()
+                    .map(|entry| entry.environment.project_id.clone()),
+            )
+            .collect::<std::collections::BTreeSet<_>>();
+        if selected
+            .as_ref()
+            .is_some_and(|id| !project_ids.contains(id))
+        {
+            return Err(HostControlError::invalid(
+                "the selected project is not in the Controller inventory",
+            )
+            .into());
         }
         let report = ListReport {
-            schema: "spacesuit.list/v1",
-            scope,
-            projects,
+            schema: "spacesuit.list/v2",
+            scope: if selected.is_some() {
+                "project"
+            } else {
+                "global"
+            },
+            projects: project_ids
+                .into_iter()
+                .filter(|id| selected.as_ref().is_none_or(|selected| selected == id))
+                .map(|project_id| ListedProject {
+                    environments: environments
+                        .iter()
+                        .filter(|entry| entry.environment.project_id == project_id)
+                        .cloned()
+                        .collect(),
+                    project_id,
+                })
+                .collect(),
         };
         match self.format {
             OperationFormat::Json => print_json(&report),
             OperationFormat::Human => {
                 if report.projects.is_empty() {
-                    println!("no recorded projects");
+                    println!("no registered projects or environments");
                 }
                 for project in report.projects {
                     println!("project {}", project.project_id);
-                    for environment in project.environments {
-                        if let (Some(instance), Some(generation)) = (
-                            environment.environment_instance,
+                    for entry in project.environments {
+                        let environment = entry.environment;
+                        println!(
+                            "  environment {} id={} generation={} running={}",
+                            entry.environment_instance,
+                            environment.environment_id,
                             environment.environment_generation,
-                        ) {
-                            println!(
-                                "  environment {instance} id={} generation={generation} lifecycle={:?} updated={}",
-                                environment.environment_id,
-                                environment.lifecycle,
-                                environment.updated_at
-                            );
-                        } else {
-                            println!(
-                                "  environment id={} lifecycle={:?} updated={}",
-                                environment.environment_id,
-                                environment.lifecycle,
-                                environment.updated_at
-                            );
-                        }
+                            environment.running,
+                        );
                     }
                 }
             }
@@ -269,28 +246,92 @@ pub struct StopCommand {
 
 impl StopCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        let (store, selected) = selected_environment(&self.selection)?;
-        let _environment_set = store.lock_environment_set()?;
-        let mut state = store
-            .read_environment(&selected.project_id, &selected.environment_id)?
+        use spacesuit_core::runtime_control::{
+            RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerControlRequest,
+            RuntimeControllerControlResponse, RuntimeControllerOperation, RuntimeControllerOutcome,
+            RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+            RuntimeControllerRequest,
+        };
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
+
+        let project_id = match &self.selection.project {
+            Some(project) => Id::new(project)?,
+            None => {
+                Id::new(ConfigurationDocument::from_path(&self.selection.config)?.project_id())?
+            }
+        };
+        let system = radio::radio_system()?;
+        let DockerControllerAdminResponse::Inventory { environments, .. } =
+            system.controller_admin(&DockerControllerAdminRequest::Inventory)?
+        else {
+            return Err(
+                HostControlError::backend_rejected("Controller inventory is unavailable").into(),
+            );
+        };
+        let selected = environments
+            .into_iter()
+            .find(|entry| {
+                entry.environment.project_id == project_id
+                    && match &self.selection.environment {
+                        Some(id) => entry.environment.environment_id.as_str() == id,
+                        None => {
+                            entry.environment_instance
+                                == self.selection.session.clone().unwrap_or_default()
+                        }
+                    }
+            })
             .ok_or_else(|| {
-                HostControlError::invalid("the selected environment no longer exists")
+                HostControlError::invalid(
+                    "the selected environment is not in the Controller inventory",
+                )
             })?;
-        let record = stop_environment(&store, &mut state)?;
+        let environment = selected.environment;
+        let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::StopEnvironment,
+            runtime_id: environment.runtime_id.clone(),
+            project_id: Some(project_id.clone()),
+            environment_id: environment.environment_id.clone(),
+            profile_generation: Some(environment.profile_generation),
+            expected_environment_generation: Some(environment.environment_generation),
+            idempotency_key: Id::new(format!("stop-{}", &invocation.as_str()[7..39]))?,
+            retain_state: Some(true),
+        };
+        let response = system.controller_request(&RuntimeControllerControlRequest::Runtime {
+            request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
+        })?;
+        let RuntimeControllerControlResponse::Runtime { receipt } = response else {
+            return Err(
+                HostControlError::backend_rejected("Controller stop request failed").into(),
+            );
+        };
+        let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        };
+        receipt.validate_for_request(&request)?;
+        if receipt.outcome != RuntimeControllerOutcome::StoppedRetained {
+            return Err(HostControlError::backend_rejected(format!(
+                "Environment stop did not complete ({:?})",
+                receipt.error_code,
+            ))
+            .into());
+        }
+        let generation = receipt
+            .environment_generation
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
         match self.format {
             OperationFormat::Human => println!(
                 "environment {} id={} generation={} stopped; durable workspace and Codex session retained",
-                record.environment_instance_id(),
-                state.environment_id,
-                record.environment_generation(),
+                selected.environment_instance, environment.environment_id, generation,
             ),
             OperationFormat::Json => print_json(&json!({
-                "schema": "spacesuit.stop/v1",
-                "projectId": state.project_id,
-                "environmentInstance": record.environment_instance_id(),
-                "environmentId": state.environment_id,
-                "environmentGeneration": record.environment_generation(),
-                "lifecycle": "stopped",
+                "schema": "spacesuit.stop/v1", "projectId": project_id,
+                "environmentInstance": selected.environment_instance,
+                "environmentId": environment.environment_id,
+                "environmentGeneration": generation, "lifecycle": "stopped",
             })),
         }
         Ok(())

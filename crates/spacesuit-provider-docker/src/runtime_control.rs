@@ -593,6 +593,13 @@ pub struct DockerLaunchedEnvironment {
 }
 
 trait DockerLifecycle: Send {
+    fn fence_hub_route(
+        &mut self,
+        project: &Id,
+        environment: &Id,
+        generation: u64,
+        request_key: &Id,
+    ) -> Result<(), HostControlError>;
     fn launch(
         &mut self,
         project: &DockerPreparedProject,
@@ -638,6 +645,15 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn fence_hub_route(
+        &mut self,
+        project: &Id,
+        environment: &Id,
+        generation: u64,
+        request_key: &Id,
+    ) -> Result<(), HostControlError> {
+        fence_hub_environment(project, environment, generation, request_key)
+    }
     fn launch(
         &mut self,
         project: &DockerPreparedProject,
@@ -1526,6 +1542,16 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
+        if environment.readiness.radio_authorized_public_key.is_some() {
+            self.provider
+                .fence_hub_route(
+                    &recorded.project_id,
+                    &recorded.environment_id,
+                    recorded.environment_generation,
+                    &request.idempotency_key,
+                )
+                .map_err(|_| unavailable_failure())?;
+        }
         let resources = self.stop(request, environment.resources)?;
         let mut next = self.state.clone();
         let updated = next
@@ -1621,6 +1647,80 @@ impl RuntimeBackend for DockerRuntimeBackend {
     }
 }
 
+fn hub_admin(
+    action: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, HostControlError> {
+    let body = zeroize::Zeroizing::new(
+        serde_json::to_vec(body).map_err(|_| HostControlError::provider_contract_mismatch())?,
+    );
+    let result = crate::radio_system::hub_admin_for_context("default", [action], body)?;
+    serde_json::from_slice(&result).map_err(|_| HostControlError::provider_contract_mismatch())
+}
+
+/// Release route I/O before stopping compute; agent completion is irrelevant.
+fn fence_hub_environment(
+    project: &Id,
+    environment: &Id,
+    generation: u64,
+    request_key: &Id,
+) -> Result<(), HostControlError> {
+    let result = hub_admin(
+        "get-environment",
+        &serde_json::json!({"environmentId": environment}),
+    )?;
+    if result["ok"] != true || result["result"]["kind"] != "environment-route" {
+        return Err(HostControlError::backend_rejected(
+            "Hub route observation failed",
+        ));
+    }
+    let route = result["result"]
+        .get("route")
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if route.is_null() {
+        return Ok(());
+    }
+    if route["projectId"].as_str() != Some(project.as_str())
+        || route["environmentId"].as_str() != Some(environment.as_str())
+        || route["environmentGeneration"].as_u64() != Some(generation)
+    {
+        return Err(HostControlError::backend_rejected(
+            "Hub route does not match the selected environment",
+        ));
+    }
+    let route_generation = route["routeGeneration"]
+        .as_u64()
+        .filter(|generation| *generation > 0)
+        .ok_or_else(HostControlError::provider_contract_mismatch)?;
+    let body = serde_json::json!({
+        "projectId": project, "environmentId": environment,
+        "expectedRouteGeneration": route_generation, "expectedEnvironmentGeneration": generation,
+        "runtimeRequestId": request_key,
+    });
+    // Same bounded route-I/O grace period as the existing native stop path.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
+    let mut delay = std::time::Duration::from_millis(25);
+    loop {
+        let result = hub_admin("mark-environment-unavailable", &body)?;
+        if result["ok"] == true
+            && result["result"]["kind"] == "accepted"
+            && result["result"]["action"] == "mark-environment-unavailable"
+        {
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if result["error"]["code"] != "HUB_BUSY" || remaining.is_zero() {
+            return Err(HostControlError::backend_rejected(
+                "Hub route I/O could not be released",
+            ));
+        }
+        std::thread::sleep(delay.min(remaining));
+        delay = delay
+            .saturating_mul(2)
+            .min(std::time::Duration::from_secs(1));
+    }
+}
+
 fn register_launch_in_hub(
     receipt: &FreshReceipt,
     set_default: bool,
@@ -1638,13 +1738,7 @@ fn register_launch_in_hub(
         ));
     }
     for (action, body) in requests {
-        let body = zeroize::Zeroizing::new(
-            serde_json::to_vec(&body)
-                .map_err(|_| HostControlError::provider_contract_mismatch())?,
-        );
-        let result = crate::radio_system::hub_admin_for_context("default", [action], body)?;
-        let result: serde_json::Value = serde_json::from_slice(&result)
-            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let result = hub_admin(action, &body)?;
         if result["ok"] != true
             || result["result"]["kind"] != "accepted"
             || result["result"]["action"] != action
@@ -2346,6 +2440,36 @@ impl DockerRuntimeControllerService {
         Ok(snapshot)
     }
 
+    /// Read the Controller inventory, adding only the provider's session name.
+    /// No host catalog or live project input is needed to list environments.
+    pub fn inventory(&self) -> Result<DockerControllerAdminResponse, HostControlError> {
+        let snapshot = self.capability_snapshot()?;
+        let environments = snapshot
+            .environments
+            .into_iter()
+            .map(|environment| {
+                let resources = &self
+                    .backend
+                    .state
+                    .environments
+                    .get(&environment.environment_id)
+                    .ok_or_else(HostControlError::provider_contract_mismatch)?
+                    .resources;
+                if resources.owner_id != environment.project_id {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+                Ok(DockerEnvironmentSummary {
+                    environment,
+                    environment_instance: resources.environment_instance_id.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, HostControlError>>()?;
+        Ok(DockerControllerAdminResponse::Inventory {
+            projects: snapshot.projects,
+            environments,
+        })
+    }
+
     pub fn native_host_available(&self, runtime: &Id, host: &Id, generation: u64) -> bool {
         self.controller
             .native_host_available(runtime, host, generation)
@@ -3016,10 +3140,19 @@ fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
     Ok(code)
 }
 
+/// Non-secret inventory facts for local command selection and display.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerEnvironmentSummary {
+    pub environment: spacesuit_core::runtime_control::RuntimeControllerEnvironmentCapability,
+    pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    Inventory,
     LaunchPrepared {
         launch: Box<crate::DockerPreparedLaunch>,
     },
@@ -3167,6 +3300,10 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    Inventory {
+        projects: Vec<RuntimeProjectCapability>,
+        environments: Vec<DockerEnvironmentSummary>,
+    },
     EnvironmentConnection {
         connection: Box<DockerLaunchedEnvironment>,
     },
@@ -3718,6 +3855,16 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn fence_hub_route(
+            &mut self,
+            _project: &Id,
+            _environment: &Id,
+            _generation: u64,
+            _request_key: &Id,
+        ) -> Result<(), HostControlError> {
+            self.state.lock().unwrap().calls.push("fence-hub");
+            Ok(())
+        }
         fn discover_app_server(
             &mut self,
             resources: &DockerResourceSet,

@@ -9939,6 +9939,10 @@ struct EnvironmentAvailabilityBody {
     environment_id: RadioId,
     expected_route_generation: u64,
     expected_environment_generation: u64,
+    // Controller effects can confirm the fence of their own admitted Hub job.
+    // Native callers without such a job retain ordinary conflict checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime_request_id: Option<RadioId>,
 }
 
 #[cfg(unix)]
@@ -10697,11 +10701,27 @@ impl HubRuntime {
                         "environment generation is stale",
                     ));
                 }
-                next.mark_environment_unavailable(
-                    &request.project_id,
-                    &request.environment_id,
-                    request.expected_route_generation,
-                )?;
+                let own_fence = environment_availability_is_fenced(&next, &request)
+                    && request.runtime_request_id.as_ref().is_some_and(|key| {
+                        next.lifecycle_jobs().any(|job| {
+                            job.project_id == request.project_id
+                                && job.environment_id == request.environment_id
+                                && job.action == HubLifecycleAction::Stop
+                                && job.result.is_none()
+                                && job.mutation_request().is_ok_and(|mutation| {
+                                    mutation.idempotency_key.as_str() == key.as_str()
+                                        && mutation.expected_environment_generation
+                                            == Some(request.expected_environment_generation)
+                                })
+                        })
+                    });
+                if !own_fence {
+                    next.mark_environment_unavailable(
+                        &request.project_id,
+                        &request.environment_id,
+                        request.expected_route_generation,
+                    )?;
+                }
             }
             AdminAction::SetDefaultEnvironment => {
                 let request: DefaultEnvironmentBody = decode_body(body)?;
@@ -12402,6 +12422,7 @@ mod tests {
         next.bind_environment(None, environment.clone()).unwrap();
         runtime.commit(next).unwrap();
         let body = serde_json::to_vec(&EnvironmentAvailabilityBody {
+            runtime_request_id: None,
             project_id: project.project_id,
             environment_id: environment.environment_id,
             expected_route_generation: environment.route_generation,
@@ -12563,6 +12584,7 @@ mod tests {
         drop(runtime);
 
         let body = serde_json::to_vec(&EnvironmentAvailabilityBody {
+            runtime_request_id: None,
             project_id: environment.project_id.clone(),
             environment_id: environment.environment_id.clone(),
             expected_route_generation: environment.route_generation,

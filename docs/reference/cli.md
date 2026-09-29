@@ -124,12 +124,17 @@ controller and never restart it or broaden its authority.
 | Command | Purpose |
 | --- | --- |
 | `spacesuit --version` | Report product/build identity and supported configuration, state, journal, machine-output, and host-control schema versions without project or backend access. |
-| `spacesuit list` | List known records at global or project scope. |
+| `spacesuit list` | List Controller-owned environments and registered projects at global or project scope. |
 | `spacesuit status [--session NAME]` | Return the selected environment's typed compatibility and lifecycle view. |
 | `spacesuit policy` | Render the redacted requested, effective, realized, verified, and residual authority view for a project or environment. |
 | `spacesuit logs` | Read a bounded number of controller and lifecycle records. |
 | `spacesuit auth status` | Report configured authentication-source and projection availability without values. |
 | `spacesuit doctor inspect` | Inspect local operations stores and selected recorded compatibility without mutation. |
+
+`list` reads the existing Controller inventory, including registered projects
+with no environments. `--format json` returns `spacesuit.list/v2`; each project
+contains environment entries with `environmentInstance` and the Controller's
+`environment` facts. The Controller must be reachable for this query.
 
 Read-only operations do not start a runtime to improve the result. Missing
 required facts remain null or unverified; stale receipts are never presented
