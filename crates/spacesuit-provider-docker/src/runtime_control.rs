@@ -3862,6 +3862,58 @@ impl DockerRuntimeControllerService {
         Ok(state)
     }
 
+    /// Resolve the read-only source for a host-local archive. The destination
+    /// and its file-operation journal remain with the requesting host adapter.
+    pub fn export_source(
+        &mut self,
+        project_id: &Id,
+        environment_id: &Id,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        if self
+            .unfinished_environment()
+            .is_some_and(|entry| entry.launch.environment_id.as_ref() == Some(environment_id))
+        {
+            return Err(HostControlError::invalid(
+                "selected environment launch is unfinished",
+            ));
+        }
+        let capability = self
+            .capability_snapshot()?
+            .environments
+            .into_iter()
+            .find(|entry| {
+                &entry.project_id == project_id && &entry.environment_id == environment_id
+            })
+            .ok_or_else(|| HostControlError::invalid("selected environment is not registered"))?;
+        let profile = self
+            .controller
+            .profile(&capability.profile_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .clone();
+        let resources = self
+            .backend
+            .state
+            .environments
+            .get(environment_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .resources
+            .clone();
+        if &resources.owner_id != project_id {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let request = observation_request(&profile, environment_id)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let resources = self
+            .backend
+            .inspect(&request, resources)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        Ok(DockerControllerAdminResponse::ExportSource {
+            target: self.backend.state.target.clone(),
+            resources: Box::new(resources),
+            plan_fingerprint: self.environment_plan(&capability.profile_id)?,
+        })
+    }
+
     pub fn inspect_policy(
         &mut self,
         project_id: &Id,
@@ -4840,6 +4892,10 @@ pub struct DockerEnvironmentSummary {
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
     Inventory,
+    ExportSource {
+        project_id: Id,
+        environment_id: Id,
+    },
     InspectPolicy {
         project_id: Id,
         environment_id: Id,
@@ -5019,6 +5075,11 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    ExportSource {
+        target: DockerTarget,
+        resources: Box<DockerResourceSet>,
+        plan_fingerprint: Digest,
+    },
     PolicyObservation {
         observation: Box<DockerPolicyObservation>,
     },

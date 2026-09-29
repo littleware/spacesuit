@@ -762,25 +762,7 @@ fn decode_controller_admin_response(
     }
     let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
         .map_err(|_| HostControlError::backend_failure(false))?;
-    let response_succeeded = match &response {
-        DockerControllerAdminResponse::EnvironmentConnection { .. }
-        | DockerControllerAdminResponse::Launch { .. }
-        | DockerControllerAdminResponse::ProjectRegistered { .. }
-        | DockerControllerAdminResponse::Projects { .. }
-        | DockerControllerAdminResponse::ProjectUnregistered { .. }
-        | DockerControllerAdminResponse::Released { .. }
-        | DockerControllerAdminResponse::InstallationQuota { .. }
-        | DockerControllerAdminResponse::FreshHostRegistered { .. }
-        | DockerControllerAdminResponse::FreshHostRevoked { .. }
-        | DockerControllerAdminResponse::FreshClaim { .. }
-        | DockerControllerAdminResponse::DeleteClaim { .. }
-        | DockerControllerAdminResponse::DeleteCompleted { .. }
-        | DockerControllerAdminResponse::FreshEmpty
-        | DockerControllerAdminResponse::FreshCompleted { .. }
-        | DockerControllerAdminResponse::Registered { .. }
-        | DockerControllerAdminResponse::Unregistered { .. } => true,
-        DockerControllerAdminResponse::Failed { .. } => false,
-    };
+    let response_succeeded = !matches!(response, DockerControllerAdminResponse::Failed { .. });
     if response_succeeded == success(&outcome) {
         Ok(response)
     } else {

@@ -136,6 +136,13 @@ Implemented, unqualified:
   explicitly. The Hub's existing exclusive state lease protects concurrent starts.
   No additional service, dependency or storage is introduced. Runtime behavior
   remains unqualified.
+- Export selects and inspects its source through the Controller, without a
+  native default-allow environment record. The existing host archive adapter
+  writes the chosen local destination and journals that file operation only;
+  it does not own environment lifecycle. It rechecks ownership before copying
+  and binds the archive source to the inspected immutable compute ID. Native
+  strong export retains its host lifecycle lock. No archive transfer protocol,
+  Controller-side archive staging or new store is added. This is unqualified.
 - Shared removal selection/execution replaces duplicated CLI handling. Historical
   state/profile tests and compatibility defaults are removed; current ownership
   and recovery assertions remain.
@@ -147,8 +154,7 @@ Remaining, in order:
    The public capability snapshot currently omits unfinished launches; owner
    approval is pending for exposing the existing receipt there, so CLI-created
    unfinished environments are also selectable in Slack.
-2. Complete remaining maintenance and inventory callers: Codex explicit/automatic
-   update and export.
+2. Route explicit/automatic Codex update through Controller maintenance.
 3. Delete replaced native default-allow ownership/orchestration and convert the
    affected current consumers and fixtures.
 4. Proceed to T004 only after the architecture above is complete.

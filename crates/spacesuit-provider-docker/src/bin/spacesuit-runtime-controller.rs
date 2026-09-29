@@ -257,6 +257,15 @@ fn admin_response(
                 failure: classify_error(&error),
             },
         },
+        DockerControllerAdminRequest::ExportSource {
+            project_id,
+            environment_id,
+        } => match service.export_source(&project_id, &environment_id) {
+            Ok(source) => source,
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::InspectEnvironment {
             project_id,
             environment_id,

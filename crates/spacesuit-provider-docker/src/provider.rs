@@ -1136,6 +1136,9 @@ impl DockerWorkspaceExporter {
     }
 
     fn archive(&self) -> Result<Digest, HostControlError> {
+        let compute = self.resources.compute_instance_id.as_ref().ok_or_else(|| {
+            HostControlError::invalid("workspace export requires observed compute")
+        })?;
         let file_name = self
             .destination
             .file_name()
@@ -1153,7 +1156,7 @@ impl DockerWorkspaceExporter {
             self.provider.target.context().to_owned(),
             "container".to_owned(),
             "cp".to_owned(),
-            format!("{}:/workspace/.", self.resources.container_name),
+            format!("{compute}:/workspace/."),
             "-".to_owned(),
         ];
         let mut child = match native_docker_command(&arguments)
@@ -1316,6 +1319,9 @@ impl ExportExecutor for DockerWorkspaceExporter {
             .observe_recorded(&self.resources)
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
         require_exact_ownership(&preview.workspace_ownership, observed.workspace_ownership())?;
+        // Copy the object just inspected, even if another client replaces its
+        // former name while the host is writing the archive.
+        self.resources = observed;
         let head_ref = self
             .git_output(&["symbolic-ref", "--quiet", "--short", "HEAD"])
             .unwrap_or_else(|| "HEAD".to_owned());

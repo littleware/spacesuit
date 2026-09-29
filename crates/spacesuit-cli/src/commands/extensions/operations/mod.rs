@@ -383,68 +383,114 @@ pub struct ExportCommand {
 
 impl ExportCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        let (store, mut state) = selected_state(
+        use spacesuit_provider_docker::{
+            DockerControllerAdminRequest, DockerControllerAdminResponse,
+        };
+        let (project_id, environment_id) = selected_identity(
             &self.selection.config,
             &self.selection.project,
             &self.selection.environment,
             &self.selection.session,
         )?;
-        let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
-        state = current;
-        if !matches!(
-            state.lifecycle,
-            LifecycleState::Ready | LifecycleState::Stopped
-        ) {
-            return Err(HostControlError::invalid(
-                "export requires a ready or stopped environment",
-            )
-            .into());
-        }
-        let mut record = runtime::load_docker_operation_record(&store, &state)?;
-        let mut provider = DockerFoundationProvider::new(record.target().clone());
-        let mut inspection_journal =
-            store.open_or_create_journal(&state.project_id, &state.environment_id)?;
-        let inspection = runtime::workspace_response(runtime::invoke_foundation(
-            &mut provider,
-            &mut inspection_journal,
-            "inspect-workspace-export",
-            spacesuit_core::configuration::Digest::of_text("inspect-workspace-export"),
-            DockerFoundationRequest::Inspect(record.resources().clone()),
-        )?)?;
-        let lifecycle = if inspection.running {
-            LifecycleState::Ready
+        let store = OperationsStore::for_current_user()?;
+        let native = store
+            .read_environment(&project_id, &environment_id)?
+            .filter(|state| state.image.is_some())
+            .map(|state| {
+                runtime::load_docker_operation_record(&store, &state).map(|record| (state, record))
+            })
+            .transpose()?
+            .filter(|(_, record)| {
+                record.resources().network_access
+                    == spacesuit_provider_docker::DockerNetworkAccess::Isolated
+            });
+        // Only the native strong-network environment has a host lifecycle owner.
+        // Default-allow export never reads or writes an authoritative host record.
+        let mut native_guard = None;
+        let (target, resources, plan) = if let Some((state, mut record)) = native {
+            let (guard, mut state) = lock_unchanged_environment(&store, &state)?;
+            native_guard = Some(guard);
+            if !matches!(
+                state.lifecycle,
+                LifecycleState::Ready | LifecycleState::Stopped
+            ) {
+                return Err(HostControlError::invalid(
+                    "export requires a ready or stopped environment",
+                )
+                .into());
+            }
+            let mut provider = DockerFoundationProvider::new(record.target().clone());
+            let mut inspection_journal =
+                store.open_or_create_journal(&project_id, &environment_id)?;
+            let inspection = runtime::workspace_response(runtime::invoke_foundation(
+                &mut provider,
+                &mut inspection_journal,
+                "inspect-workspace-export",
+                Digest::of_text("inspect-workspace-export"),
+                DockerFoundationRequest::Inspect(record.resources().clone()),
+            )?)?;
+            let lifecycle = if inspection.running {
+                LifecycleState::Ready
+            } else {
+                LifecycleState::Stopped
+            };
+            record.replace_resources(inspection)?;
+            runtime::persist_docker_operation_state(&store, &mut state, &record, lifecycle)?;
+            let plan = state.plan_fingerprint.clone().ok_or_else(|| {
+                HostControlError::invalid(
+                    "export requires the selected environment's accepted plan",
+                )
+            })?;
+            (record.target().clone(), record.resources().clone(), plan)
         } else {
-            LifecycleState::Stopped
+            let system = radio::radio_system()?;
+            let transport = radio::controller_reconciliation_transport(&system)?;
+            let DockerControllerAdminResponse::ExportSource {
+                target,
+                resources,
+                plan_fingerprint,
+            } = radio::controller_admin_via(
+                &system,
+                transport,
+                &DockerControllerAdminRequest::ExportSource {
+                    project_id: project_id.clone(),
+                    environment_id: environment_id.clone(),
+                },
+            )?
+            else {
+                return Err(HostControlError::backend_rejected(
+                    "Controller export source is unavailable",
+                )
+                .into());
+            };
+            if resources.owner_id != project_id || resources.environment_id != environment_id {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            (target, *resources, plan_fingerprint)
         };
-        record.replace_resources(inspection)?;
-        runtime::persist_docker_operation_state(&store, &mut state, &record, lifecycle)?;
-        let plan = state.plan_fingerprint.clone().ok_or_else(|| {
-            HostControlError::invalid("export requires the selected environment's accepted plan")
-        })?;
         let destination = absolute_path(self.destination)?;
         let destination_handle = Id::new(format!(
             "destination-{}",
-            &spacesuit_core::configuration::Digest::of_text(&destination.to_string_lossy())
-                .as_str()[7..39]
+            &Digest::of_text(&destination.to_string_lossy()).as_str()[7..39]
         ))?;
+        let observations = spacesuit_provider_docker::lifecycle::resource_observations(&resources)?;
         let preview = ExportPreview::create(
             OperationScope::Environment {
-                project_id: state.project_id.clone(),
-                environment_id: state.environment_id.clone(),
+                project_id: project_id.clone(),
+                environment_id: environment_id.clone(),
             },
             plan,
             destination_handle,
-            &state.resources,
+            &observations,
         )?;
-        let mut exporter = DockerWorkspaceExporter::new(
-            record.target().clone(),
-            record.resources().clone(),
-            destination,
-        )?;
-        let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+        let mut exporter = DockerWorkspaceExporter::new(target, resources, destination)?;
+        // This journal records only the host file export. No lifecycle state or
+        // Controller operation is reconstructed locally.
+        let mut journal = store.open_or_create_journal(&project_id, &environment_id)?;
         let receipt = preview
-            .execution(&state.resources, &mut journal)
+            .execution(&observations, &mut journal)
             .apply(&mut exporter)?;
+        drop(native_guard);
         print_json!(receipt);
         Ok(())
     }
