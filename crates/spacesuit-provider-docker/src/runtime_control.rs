@@ -6198,13 +6198,13 @@ mod tests {
     }
 
     #[test]
-    fn delete_compute_observation_requires_fresh_owned_absence_and_preserves_old_contracts() {
+    fn delete_compute_observation_requires_fresh_owned_absence() {
         use spacesuit_core::runtime_control::RuntimeControllerOutcome;
         let mut fixture = FreshFixture::new();
         let import = fixture.imported_resources();
         let profile = import.profile.clone();
         fixture.finish(import).unwrap();
-        let mut request = observation_request(&profile, &fixture.claim.environment_id).unwrap();
+        let request = observation_request(&profile, &fixture.claim.environment_id).unwrap();
         {
             let mut fake = fixture.fake.lock().unwrap();
             fake.calls.clear();
@@ -6229,14 +6229,6 @@ mod tests {
         assert_eq!(observed.retained_workspace, None);
         assert_eq!(observed.retained_codex_home, None);
         assert!(observed.validate_for_request(&request).is_ok());
-        for version in ["1.0.0", "2.0.0"] {
-            request.contract_version = version.to_owned();
-            assert_eq!(
-                fixture.service.handle(request.clone()).unwrap().outcome,
-                RuntimeControllerOutcome::Failed
-            );
-        }
-        request.contract_version = RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned();
         fixture.fake.lock().unwrap().fresh_absence_error = true;
         assert_eq!(
             fixture.service.handle(request).unwrap().outcome,
@@ -6365,56 +6357,6 @@ mod tests {
                 .calls
                 .iter()
                 .any(|call| ["stop", "start"].contains(call))
-        );
-    }
-
-    #[test]
-    fn exact_same_generation_import_preserves_a_stored_v1_profile() {
-        let fixture = FreshFixture::new();
-        let import = fixture.imported_resources();
-        // Use a separate ordinary controller with the same fake provider and resources.
-        let ordinary = fixture.root.join("ordinary");
-        let mut service = DockerRuntimeControllerService {
-            controller: RuntimeController::open(
-                ordinary.join("controller"),
-                Id::new("runtime-1").unwrap(),
-                import.profile.project_quota,
-            )
-            .unwrap(),
-            backend: DockerRuntimeBackend::open_with_provider(
-                ordinary.join("docker"),
-                target(),
-                Box::new(FakeDockerLifecycle {
-                    state: Arc::clone(&fixture.fake),
-                }),
-            )
-            .unwrap(),
-        };
-        let mut legacy = import.profile.clone();
-        legacy.contract_version = "1.0.0".to_owned();
-        service
-            .import_environment(
-                legacy.clone(),
-                import.realization.clone(),
-                1,
-                import.readiness.clone(),
-                *import.resources.clone(),
-            )
-            .unwrap();
-        let before =
-            serde_json::to_vec(service.controller.profile(&legacy.profile_id).unwrap()).unwrap();
-        service
-            .import_environment(
-                import.profile,
-                import.realization,
-                1,
-                import.readiness,
-                *import.resources,
-            )
-            .unwrap();
-        assert_eq!(
-            serde_json::to_vec(service.controller.profile(&legacy.profile_id).unwrap()).unwrap(),
-            before
         );
     }
 
@@ -6954,10 +6896,10 @@ mod tests {
     fn remote_only_readiness_preserves_exact_key_and_network_boundaries() {
         let mut resources = fake_resources(&target(), false);
         let original = readiness(&resources, 3);
-        let legacy = serde_json::to_value(&original).unwrap();
-        assert!(legacy["radioAuthorizedPublicKey"].is_string());
+        let encoded = serde_json::to_value(&original).unwrap();
+        assert!(encoded["radioAuthorizedPublicKey"].is_string());
         assert_eq!(
-            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(legacy).unwrap(),
+            serde_json::from_value::<DockerEnvironmentReadinessRegistration>(encoded).unwrap(),
             original
         );
         let mut remote_only = original.clone();

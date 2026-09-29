@@ -171,7 +171,6 @@ pub(crate) struct DurableControllerState {
     pub runtime_id: Id,
     pub installation_quota: RuntimeControllerQuota,
     pub profiles: BTreeMap<Id, RegisteredEnvironmentProfile>,
-    #[serde(default)]
     pub retired_profile_generation: u64,
     pub environments: BTreeMap<Id, RuntimeEnvironmentRecord>,
     pub receipts: BTreeMap<Id, StoredReceipt>,

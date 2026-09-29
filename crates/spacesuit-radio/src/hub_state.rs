@@ -606,7 +606,6 @@ struct EventReceipt {
 pub struct HubState {
     version: String,
     mode: HubRadioMode,
-    #[serde(default)]
     notification_control_revision: u64,
     providers: BTreeMap<RadioId, HubProviderRegistration>,
     projects: BTreeMap<RadioId, HubProjectRoute>,
@@ -4926,37 +4925,6 @@ mod tests {
         assert!(state.project(&id("p1")).is_none());
     }
 
-    #[test]
-    fn notification_policy_revision_defaults_only_when_legacy_state_omits_the_field() {
-        let mut original = populated();
-        let mut legacy = serde_json::to_value(&original).unwrap();
-        assert!(
-            legacy
-                .as_object_mut()
-                .unwrap()
-                .remove("notificationControlRevision")
-                .is_some()
-        );
-        let mut restored = HubState::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert_eq!(restored.notification_control_revision(), 0);
-        original.notification_control_revision = 0;
-        assert_eq!(restored, original);
-        assert_eq!(restored.version, HUB_STATE_VERSION);
-        restored
-            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
-            .unwrap();
-        assert_eq!(restored.notification_control_revision(), 1);
-        assert_eq!(
-            HubState::restore(&restored.bytes().unwrap()).unwrap(),
-            restored
-        );
-
-        legacy["notificationControlRevision"] = serde_json::json!(null);
-        assert!(HubState::restore(&serde_json::to_vec(&legacy).unwrap()).is_err());
-        legacy["notificationControlRevision"] = serde_json::json!(-1);
-        assert!(HubState::restore(&serde_json::to_vec(&legacy).unwrap()).is_err());
-    }
-
     fn id(value: impl Into<String>) -> RadioId {
         RadioId::new(value).unwrap()
     }
@@ -5285,54 +5253,6 @@ mod tests {
         }
     }
 
-    // TC-ACC-RADIO-003 / FR-RADIO-009-CONCURRENT-AGENTS.
-    #[test]
-    fn retained_controller_jobs_preserve_original_request_and_receipt_versions() {
-        let mut state = lifecycle_state();
-        let mut job = lifecycle_job(HubLifecycleAction::Stop);
-        job.controller_contract_version = "1.0.0".to_owned();
-        state.accept_lifecycle_job(job.clone()).unwrap();
-        state.fence_lifecycle_environment(&job.job_id).unwrap();
-        state
-            .record_lifecycle_controller_cycle(&job.job_id)
-            .unwrap();
-        let original_request = job.mutation_request().unwrap();
-        let original_digest = original_request.digest().unwrap();
-        let without_version = |state: &HubState| {
-            let mut value = serde_json::to_value(state).unwrap();
-            value["lifecycleJobs"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("controllerContractVersion");
-            serde_json::to_vec(&value).unwrap()
-        };
-        let mut restored = HubState::restore(&without_version(&state)).unwrap();
-        let restored_job = restored.lifecycle_job(&job.job_id).unwrap();
-        assert_eq!(restored_job.mutation_request().unwrap(), original_request);
-        assert_eq!(
-            restored_job.mutation_request().unwrap().digest().unwrap(),
-            original_digest
-        );
-        assert_eq!(restored_job.controller_cycles, 1);
-        let receipt = controller_receipt(&job, RuntimeControllerOutcome::StoppedRetained, 1, 1);
-        restored
-            .apply_lifecycle_receipt(&job.job_id, receipt.clone())
-            .unwrap();
-        let settled = HubState::restore(&without_version(&restored)).unwrap();
-        assert!(matches!(
-            &settled.lifecycle_job(&job.job_id).unwrap().result,
-            Some(HubLifecycleResult::Controller { receipt: stored, .. }) if **stored == receipt
-        ));
-        assert_eq!(
-            settled
-                .lifecycle_job(&job.job_id)
-                .unwrap()
-                .mutation_request()
-                .unwrap(),
-            original_request
-        );
-    }
-
     fn reservation(name: &str, project: &str, environment: &str) -> HubProviderAttachment {
         HubProviderAttachment {
             input_after: None,
@@ -5436,7 +5356,7 @@ mod tests {
     }
 
     #[test]
-    fn inventory_migration_preserves_original_work_and_rejects_corrupt_legacy_facts() {
+    fn lifecycle_work_survives_restart_and_rejects_corrupt_authority() {
         for phase in ["queued", "dispatched", "uncertain", "terminal", "delete"] {
             let mut state = lifecycle_state();
             let job = lifecycle_job(if phase == "delete" {
@@ -5482,16 +5402,8 @@ mod tests {
                 .unwrap()
                 .mutation_request()
                 .unwrap();
-            let mut historical = serde_json::to_value(&state).unwrap();
-            historical["version"] = serde_json::json!("3.0.0");
-            historical["lifecycleProfiles"] = serde_json::json!({"environment-p1": {
-                "projectId": "p1", "runtimeId": "local-runtime", "profileId": "profile-p1-environment-p1",
-                "profileGeneration": 27, "environmentId": "environment-p1",
-                "planFingerprint": Digest::of_text("plan"),
-                "resourceSetFingerprint": Digest::of_text("retained-resources"),
-                "environmentCredentialRef": "credential-environment-p1"
-            }});
-            let restored = HubState::restore(&serde_json::to_vec(&historical).unwrap()).unwrap();
+            let saved = serde_json::to_value(&state).unwrap();
+            let restored = HubState::restore(&serde_json::to_vec(&saved).unwrap()).unwrap();
             assert_eq!(restored, state, "{phase}");
             assert_eq!(
                 restored
@@ -5517,26 +5429,26 @@ mod tests {
                 "duplicate-credential",
                 "map-key",
             ] {
-                let mut corrupt = historical.clone();
+                let mut corrupt = saved.clone();
                 match corruption {
                     "generation" => {
-                        corrupt["lifecycleProfiles"]["environment-p1"]["profileGeneration"] =
+                        corrupt["environments"]["environment-p1"]["routeGeneration"] =
                             serde_json::json!(0)
                     }
                     "project" => {
-                        corrupt["lifecycleProfiles"]["environment-p1"]["projectId"] =
+                        corrupt["environments"]["environment-p1"]["projectId"] =
                             serde_json::json!("missing-project")
                     }
                     "unknown" => {
-                        corrupt["lifecycleProfiles"]["environment-p1"]["unexpected"] =
+                        corrupt["environments"]["environment-p1"]["unexpected"] =
                             serde_json::json!(true)
                     }
                     "duplicate-credential" | "map-key" => {
-                        let mut other = corrupt["lifecycleProfiles"]["environment-p1"].clone();
+                        let mut other = corrupt["environments"]["environment-p1"].clone();
                         if corruption == "duplicate-credential" {
                             other["environmentId"] = serde_json::json!("other");
                         }
-                        corrupt["lifecycleProfiles"]["other"] = other;
+                        corrupt["environments"]["other"] = other;
                     }
                     _ => unreachable!(),
                 }

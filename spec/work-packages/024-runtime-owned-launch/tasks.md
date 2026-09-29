@@ -166,6 +166,8 @@ complete ownership transfer; specification validation remains an entry check.
   without rereading mutable inputs. Rebuild releases the old Hub route before
   replacing compute. These paths remain unqualified; remove-all and
   incomplete-creation cleanup still need integration.
+  Obsolete historical-profile/state tests and missing-counter compatibility
+  defaults are removed; current recovery and ownership assertions are retained.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

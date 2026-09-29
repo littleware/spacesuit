@@ -3450,19 +3450,12 @@ mod tests {
     }
 
     #[test]
-    fn inventory_revision_allocation_reads_legacy_state_and_fails_closed_on_exhaustion() {
+    fn inventory_revision_allocation_is_durable_and_rejects_exhaustion() {
         let directory = TestDirectory::new();
         let original = controller(&directory);
         let root = directory.path().join("controller");
         drop(original);
         let path = root.join("controller-state.json");
-        let mut legacy: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        legacy
-            .as_object_mut()
-            .unwrap()
-            .remove("retiredProfileGeneration");
-        std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
         let mut restored = RuntimeController::open(root.clone(), id("runtime-1"), quota()).unwrap();
         assert_eq!(restored.next_profile_generation().unwrap(), 2);
         restored.state.retired_profile_generation = u64::MAX;
