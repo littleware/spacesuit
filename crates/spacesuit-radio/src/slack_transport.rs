@@ -7671,35 +7671,6 @@ fn ready_publication_unconfirmed() -> RadioError {
 }
 
 #[cfg(any(unix, test))]
-fn confirmed_creation_ready_root(
-    value: &Value,
-    conversation: &RadioId,
-    root: &RadioId,
-    identity: &SlackAuthIdentity,
-    application_id: &RadioId,
-    marker: &str,
-) -> Result<(), RadioError> {
-    let message = value
-        .get("messages")
-        .and_then(Value::as_array)
-        .filter(|messages| messages.len() == 1)
-        .and_then(|messages| messages.first())
-        .ok_or_else(ready_publication_unconfirmed)?;
-    validate_creation_ready_message(message, conversation, identity, application_id, marker)?;
-    if message.get("ts").and_then(Value::as_str) != Some(root.as_str())
-        || message
-            .get("thread_ts")
-            .and_then(Value::as_str)
-            .is_some_and(|thread| thread != root.as_str())
-        || message.pointer("/edited/user").and_then(Value::as_str)
-            != Some(identity.bot_user_id.as_str())
-    {
-        return Err(ready_publication_unconfirmed());
-    }
-    Ok(())
-}
-
-#[cfg(any(unix, test))]
 fn confirmed_creation_ready_reply(
     value: &Value,
     conversation: &RadioId,
@@ -9006,53 +8977,6 @@ mod tests {
         let message = value["messages"][0].clone();
         assert!(read(&json!({"messages": [message.clone(), message.clone()]})).is_err());
         assert!(read(&json!({"messages": vec![message.clone(); 101]})).is_err());
-
-        // A retained root marker confirms the old edit only. Its rounded edit
-        // timestamp cannot replace the precise boundary from the new reply.
-        let mut old_root = message.clone();
-        old_root["ts"] = json!(root);
-        old_root["edited"] = json!({"user":"U-BOT", "ts":"1700000000.000000"});
-        let legacy = json!({"messages":[old_root.clone()]});
-        assert!(
-            super::confirmed_creation_ready_root(
-                &legacy,
-                &id("C123"),
-                &root,
-                &identity,
-                &id("A123"),
-                marker,
-            )
-            .is_ok()
-        );
-        assert!(read(&legacy).is_err());
-        assert_eq!(
-            read(&json!({"messages":[old_root.clone(), message]})).unwrap(),
-            read(&value).unwrap()
-        );
-        for path in [
-            "/user",
-            "/edited/user",
-            "/bot_id",
-            "/app_id",
-            "/ts",
-            "/thread_ts",
-            "/blocks/0/block_id",
-        ] {
-            let mut crossed = old_root.clone();
-            *crossed.pointer_mut(path).unwrap() = json!("crossed");
-            assert!(
-                super::confirmed_creation_ready_root(
-                    &json!({"messages":[crossed]}),
-                    &id("C123"),
-                    &root,
-                    &identity,
-                    &id("A123"),
-                    marker,
-                )
-                .is_err(),
-                "{path}"
-            );
-        }
     }
 
     #[test]
@@ -10306,62 +10230,11 @@ mod tests {
     }
 
     #[test]
-    fn new_task_progress_controls_bind_to_the_app_authored_root_and_native_action_event() {
-        use crate::mission_control::ProviderCreationProgress;
-        let mut frame = json!({"type": "interactive", "envelope_id": "progress-1", "payload": {
-            "type": "block_actions", "api_app_id": "A123", "team": {"id": "T123"}, "user": {"id": "U123"},
-            "container": {"type": "message", "channel_id": "C123", "message_ts": "1700000000.000001", "is_ephemeral": false},
-            "channel": {"id": "C123"}, "message": {"type": "message", "ts": "1700000000.000001", "bot_id": "BOT123", "user": "B123", "app_id": "A123"},
-            "actions": [{"type": "button", "action_id": "spacesuit_radio_creation_retry", "action_ts": "1700000001.000001", "value": new_task_token(6)}]
-        }});
-        let request = parse_new_task_frame(&frame).unwrap();
-        let super::SlackNewTaskAction::Progress {
-            request_id,
-            action,
-            provider_thread_id,
-            ..
-        } = request.action
-        else {
-            panic!("expected progress control")
-        };
-        assert_eq!(action, ProviderCreationProgress::Retry);
-        assert_eq!(provider_thread_id, id("1700000000.000001"));
-        frame["envelope_id"] = json!("progress-redelivery");
-        frame["payload"]["actions"][0]["action_id"] = json!("spacesuit_radio_creation_cancel");
-        frame["payload"]["actions"][0]["value"] = json!(new_task_token(7));
-        assert!(
-            matches!(parse_new_task_frame(&frame).unwrap().action, super::SlackNewTaskAction::Progress { request_id: same_event, .. } if same_event == request_id)
-        );
-        for (path, value) in [
-            ("/payload/message/bot_id", json!("BOTOTHER")),
-            ("/payload/message/ts", json!("1700000000.000002")),
-            ("/payload/channel/id", json!("COTHER")),
-            ("/payload/message/app_id", json!("AOTHER")),
-            ("/payload/container/is_ephemeral", json!(true)),
-            ("/payload/actions/0/type", json!("static_select")),
-        ] {
-            let mut forged = frame.clone();
-            *forged.pointer_mut(path).unwrap() = value;
-            assert!(
-                parse_new_task_frame(&forged).is_err(),
-                "accepted forged control {path}"
-            );
-        }
-        let rendered = super::render_slack_creation_progress(
-            "Setup failed. Retry or cancel startup.",
-            Some(&new_task_token(6)),
-            Some(&new_task_token(7)),
-        )
-        .unwrap();
-        assert_eq!(
-            rendered["blocks"][1]["elements"].as_array().unwrap().len(),
-            2
-        );
-        assert!(super::render_slack_creation_progress(&"a".repeat(1_501), None, None).is_err());
-        assert!(
-            super::render_slack_creation_progress("Starting", None, Some(&id("not-a-token")))
-                .is_err()
-        );
+    fn creation_progress_renders_status_within_slack_text_limit() {
+        let text = "Starting the environment.";
+        let rendered = super::render_slack_creation_progress(text).unwrap();
+        assert_eq!(rendered["text"], text);
+        assert!(super::render_slack_creation_progress(&"a".repeat(1_501)).is_err());
     }
 
     #[test]

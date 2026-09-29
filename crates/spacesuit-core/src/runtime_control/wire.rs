@@ -165,13 +165,19 @@ mod tests {
     }
 
     #[test]
-    fn retained_frames_preserve_v1_and_v2_request_versions_and_digests() {
-        for version in ["1.0.0", "2.0.0"] {
-            let value = serde_json::json!({"kind":"runtime", "request": {
-                "contractVersion":version, "operation":"stop-environment", "runtimeId":"runtime-1",
-                "projectId":"project-1", "environmentId":"environment-1", "registrationGeneration":1,
-                "expectedEnvironmentGeneration":1, "idempotencyKey":"stop-1", "retainState":true
-            }});
+    fn runtime_requests_round_trip_with_their_exact_digest() {
+        let version = crate::runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION;
+        let create = serde_json::json!({"contractVersion":version,
+            "operation":"create-fresh-environment", "runtimeId":"runtime-1",
+            "projectId":"project-1", "templateId":"template-1",
+            "templateRevision":crate::configuration::Digest::of_text("template"),
+            "idempotencyKey":"create-1", "sourceRef":{"kind":"branch", "value":"main"}});
+        let stop = serde_json::json!({"contractVersion":version,
+            "operation":"stop-environment", "runtimeId":"runtime-1",
+            "projectId":"project-1", "environmentId":"environment-1", "registrationGeneration":1,
+            "expectedEnvironmentGeneration":1, "idempotencyKey":"stop-1", "retainState":true});
+        for request in [create.clone(), stop] {
+            let value = serde_json::json!({"kind":"runtime", "request": request});
             let mut frame = Vec::new();
             write_runtime_controller_frame(&mut frame, &value).unwrap();
             let decoded: RuntimeControllerControlRequest =
@@ -185,27 +191,6 @@ mod tests {
                 request.digest().unwrap(),
                 crate::configuration::Digest::of_json(&value["request"]).unwrap()
             );
-        }
-    }
-
-    #[test]
-    fn fresh_frames_round_trip_the_closed_union_without_new_envelopes() {
-        let create = serde_json::json!({"contractVersion":"2.0.0", "operation":"create-fresh-environment", "runtimeId":"runtime-1", "hostId":"host-1", "hostGeneration":1, "projectId":"project-1", "templateId":"template-1", "templateRevision":crate::configuration::Digest::of_text("template"), "idempotencyKey":"create-1", "sourceRef":{"kind":"branch", "value":"main"}});
-        let retry = serde_json::json!({"contractVersion":"2.0.0", "operation":"retry-fresh-environment", "runtimeId":"runtime-1", "creationIdempotencyKey":"create-1", "idempotencyKey":"retry-1"});
-        let mut cancel = retry.clone();
-        cancel["operation"] = serde_json::json!("cancel-fresh-environment");
-        cancel["idempotencyKey"] = serde_json::json!("cancel-1");
-        for request in [create.clone(), retry, cancel] {
-            let value = serde_json::json!({"kind":"runtime", "request":request});
-            let mut frame = Vec::new();
-            write_runtime_controller_frame(&mut frame, &value).unwrap();
-            let decoded: RuntimeControllerControlRequest =
-                read_runtime_controller_frame(Cursor::new(frame)).unwrap();
-            let RuntimeControllerControlRequest::Runtime { request } = &decoded else {
-                panic!("expected runtime request");
-            };
-            request.validate().unwrap();
-            assert_eq!(serde_json::to_value(&decoded).unwrap(), value);
         }
         for field in [
             "prompt",
@@ -229,14 +214,5 @@ mod tests {
                 "{field}"
             );
         }
-        let mut request = create;
-        request["contractVersion"] = serde_json::json!("1.0.0");
-        let decoded: RuntimeControllerControlRequest =
-            serde_json::from_value(serde_json::json!({"kind":"runtime", "request":request}))
-                .unwrap();
-        let RuntimeControllerControlRequest::Runtime { request } = decoded else {
-            panic!("expected runtime request");
-        };
-        assert!(request.validate().is_err());
     }
 }

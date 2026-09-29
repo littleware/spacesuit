@@ -71,10 +71,17 @@ impl PendingMutation {
         prepared_input_digest: Option<&Digest>,
     ) -> Result<Digest, HostControlError> {
         let digest = request.digest()?;
+        // The Controller selects the release; its private input digest fixes the
+        // package for recovery. Callers retry the original public request.
+        if request.operation == super::RuntimeControllerOperation::UpdateCodex && removal.is_none()
+        {
+            return Ok(digest);
+        }
         if let Some(inputs) = prepared_input_digest {
             if !matches!(
                 request.operation,
                 super::RuntimeControllerOperation::RefreshAuthentication
+                    | super::RuntimeControllerOperation::UpdateCodex
                     | super::RuntimeControllerOperation::SyncGenerated
             ) || removal.is_some()
             {
@@ -83,9 +90,13 @@ impl PendingMutation {
             return Digest::of_json(&serde_json::json!({"request": digest, "inputs": inputs}))
                 .map_err(|_| HostControlError::provider_contract_mismatch());
         }
-        if request.operation == super::RuntimeControllerOperation::SyncGenerated {
+        if matches!(
+            request.operation,
+            super::RuntimeControllerOperation::SyncGenerated
+                | super::RuntimeControllerOperation::UpdateCodex
+        ) {
             return Err(HostControlError::invalid(
-                "generated sync requires captured input",
+                "maintenance requires captured input",
             ));
         }
         let Some(removal) = removal else {

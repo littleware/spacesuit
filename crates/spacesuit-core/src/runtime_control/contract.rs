@@ -593,8 +593,8 @@ pub enum RuntimeControllerControlResponse {
 }
 
 /// The exact locally registered lifecycle authority advertised by a healthy
-/// Runtime Controller. The snapshot contains no provider realization or
-/// creation fields and therefore cannot broaden the closed lifecycle API.
+/// Runtime Controller. Unfinished creation exposes only its existing receipt;
+/// provider realization and host inputs remain private.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeControllerCapabilitySnapshot {
@@ -603,11 +603,28 @@ pub struct RuntimeControllerCapabilitySnapshot {
     pub installation_quota: RuntimeControllerQuota,
     pub environments: Vec<RuntimeControllerEnvironmentCapability>,
     pub projects: Vec<RuntimeProjectCapability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished_launch: Option<FreshReceipt>,
 }
 
 impl RuntimeControllerCapabilitySnapshot {
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.installation_quota.validate()?;
+        if let Some(launch) = &self.unfinished_launch {
+            launch.validate()?;
+            if launch.runtime_id != self.runtime_id
+                || launch.environment_id.is_none()
+                || launch.outcome == FreshOutcome::Created
+                || self.environments.iter().any(|environment| {
+                    Some(&environment.environment_id) == launch.environment_id.as_ref()
+                })
+            {
+                return Err(HostControlError::invalid(
+                    "unfinished launch capability is crossed",
+                ));
+            }
+        }
+
         let mut project_ids = BTreeSet::new();
         for project in &self.projects {
             project.validate()?;
@@ -719,6 +736,7 @@ pub enum RuntimeControllerOperation {
     RestartEnvironment,
     RecreateEnvironment,
     RefreshAuthentication,
+    UpdateCodex,
     /// Captured generated files are accepted only through private administration.
     SyncGenerated,
     DeleteEnvironment,
@@ -779,6 +797,7 @@ impl RuntimeControllerRequest {
             | RuntimeControllerOperation::RestartEnvironment
             | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::UpdateCodex
             | RuntimeControllerOperation::SyncGenerated => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
@@ -944,7 +963,6 @@ impl RuntimeControllerReceipt {
                 current_version(&self.contract_version)
                     && no_error
                     && self.project_id.is_some()
-                    && (deleted || self.environment_generation.is_some())
                     && self.app_server_process_generation.is_none()
                     && self.ownership_fingerprint.is_none()
                     && self.running == deleted.then_some(false)
@@ -1054,6 +1072,7 @@ impl RuntimeControllerReceipt {
                     && !matches!(
                         request.operation,
                         RuntimeControllerOperation::RefreshAuthentication
+                            | RuntimeControllerOperation::UpdateCodex
                             | RuntimeControllerOperation::SyncGenerated
                     ))
                     || self.environment_generation == request.expected_environment_generation
@@ -1072,6 +1091,7 @@ impl RuntimeControllerReceipt {
                 RuntimeControllerOutcome::Observed
             ) | (
                 RuntimeControllerOperation::RefreshAuthentication
+                    | RuntimeControllerOperation::UpdateCodex
                     | RuntimeControllerOperation::SyncGenerated,
                 RuntimeControllerOutcome::Observed
             ) | (
@@ -1400,6 +1420,7 @@ mod tests {
 
     fn capability_snapshot() -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
+            unfinished_launch: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: id("runtime-1"),
             installation_quota: RuntimeControllerQuota {
@@ -1407,7 +1428,7 @@ mod tests {
                 max_running_environments: 2,
             },
             environments: vec![capability("environment-1", "profile-1")],
-            fresh_host: None,
+            projects: Vec::new(),
         }
     }
 

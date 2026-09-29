@@ -229,11 +229,7 @@ impl PendingAttachmentRecord {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, RadioError> {
-        let stored = crate::storage_compat::metadata(
-            bytes,
-            crate::storage_compat::MetadataKind::PendingAttachment,
-        )?;
-        let value: Self = serde_json::from_value(stored)
+        let value: Self = spacesuit_agent_session::decode_strict_json(bytes)
             .map_err(|_| attachment_error("pending attachment record is not typed JSON"))?;
         value.validate()?;
         Ok(value)

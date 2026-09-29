@@ -30,9 +30,18 @@ pub enum CodexUpdateDisposition {
 }
 
 /// Preparation does not replace files or stop a running process.
-enum PreparedCodexUpdate {
-    Retained(CodexUpdateResult),
-    Package(Box<CodexUpdateRequest>),
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub(crate) enum PreparedCodexUpdate {
+    Retained {
+        current: CodexRuntimeIdentity,
+        result: CodexUpdateResult,
+    },
+    Package {
+        current: CodexRuntimeIdentity,
+        release: OfficialCodexRelease,
+        explicit: bool,
+    },
 }
 
 impl CodexUpdateResult {
@@ -51,14 +60,16 @@ impl CodexUpdateResult {
 }
 
 /// Shared official-release selection for runtime and native strong-mode launch.
-fn prepare(
+pub(crate) fn prepare(
     provider: &mut DockerFoundationProvider,
     resources: &DockerResourceSet,
     current: &CodexRuntimeIdentity,
     explicit: bool,
 ) -> Result<PreparedCodexUpdate, HostControlError> {
-    let retained =
-        |reason| PreparedCodexUpdate::Retained(CodexUpdateResult::retained(current, reason));
+    let retained = |reason| PreparedCodexUpdate::Retained {
+        current: current.clone(),
+        result: CodexUpdateResult::retained(current, reason),
+    };
     let latest = match latest(current.architecture) {
         Ok(latest) => latest,
         Err(error) if !explicit => return Ok(retained(Some(error.message().to_owned()))),
@@ -84,20 +95,11 @@ fn prepare(
             "the environment has active Codex work".to_owned(),
         )));
     }
-    let archive = match download(&latest) {
-        Ok(archive) => archive,
-        Err(error) if !explicit => return Ok(retained(Some(error.message().to_owned()))),
-        Err(error) => return Err(error.into_host_control()),
-    };
-    Ok(PreparedCodexUpdate::Package(Box::new(
-        CodexUpdateRequest::new(
-            resources.clone(),
-            latest.release,
-            latest.architecture,
-            latest.package_digest,
-            archive,
-        )?,
-    )))
+    Ok(PreparedCodexUpdate::Package {
+        current: current.clone(),
+        release: latest,
+        explicit,
+    })
 }
 
 /// Apply the existing updater through the lifecycle owner's invocation boundary.
@@ -108,6 +110,23 @@ pub fn update_with(
     resources: &DockerResourceSet,
     current: CodexRuntimeIdentity,
     explicit: bool,
+    invoke: impl FnMut(
+        &mut DockerFoundationProvider,
+        &str,
+        Digest,
+        DockerFoundationRequest,
+    ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
+) -> Result<(CodexRuntimeIdentity, CodexUpdateResult), HostControlError> {
+    let prepared = prepare(provider, resources, &current, explicit)?;
+    apply_with(provider, resources, prepared, invoke)
+}
+
+/// Runtime maintenance saves this small prepared intent in its existing private
+/// input record before mutation. Retries keep the exact selected package.
+pub(crate) fn apply_with(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    prepared: PreparedCodexUpdate,
     mut invoke: impl FnMut(
         &mut DockerFoundationProvider,
         &str,
@@ -115,10 +134,48 @@ pub fn update_with(
         DockerFoundationRequest,
     ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
 ) -> Result<(CodexRuntimeIdentity, CodexUpdateResult), HostControlError> {
-    let request = match prepare(provider, resources, &current, explicit)? {
-        PreparedCodexUpdate::Retained(result) => return Ok((current, result)),
-        PreparedCodexUpdate::Package(request) => request,
+    let (current, release, explicit) = match prepared {
+        PreparedCodexUpdate::Retained { current, result } => return Ok((current, result)),
+        PreparedCodexUpdate::Package {
+            current,
+            release,
+            explicit,
+        } => (current, release, explicit),
     };
+    let requested = CodexRuntimeIdentity {
+        release: release.release.clone(),
+        runtime_digest: release.package_digest.clone(),
+        architecture: release.architecture,
+        ..current.clone()
+    };
+    if provider
+        .confirm_codex_runtime(resources, &requested)
+        .map_err(crate::lifecycle::effect_failure)?
+    {
+        let result = CodexUpdateResult {
+            disposition: CodexUpdateDisposition::Updated,
+            previous_release: current.release,
+            release: requested.release.clone(),
+            reason: None,
+        };
+        return Ok((requested, result));
+    }
+    let archive = match download(&release) {
+        Ok(archive) => archive,
+        Err(error) if !explicit => {
+            let result = CodexUpdateResult::retained(&current, Some(error.message().to_owned()));
+            return Ok((current, result));
+        }
+        Err(error) => return Err(error.into_host_control()),
+    };
+    let request = Box::new(CodexUpdateRequest::new(
+        resources.clone(),
+        current.clone(),
+        release.release,
+        release.architecture,
+        release.package_digest,
+        archive,
+    )?);
     let intent = Digest::of_json(&serde_json::json!({
         "kind": "update-codex-runtime",
         "environment": resources.environment_id,
@@ -190,7 +247,8 @@ const RELEASE_API: &str = "https://api.github.com/repos/openai/codex/releases/la
 const MAXIMUM_RELEASE_BYTES: u64 = 1024 * 1024;
 const MAXIMUM_PACKAGE_BYTES: usize = 256 * 1024 * 1024;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OfficialCodexRelease {
     pub release: String,
     pub architecture: DockerHostArchitecture,

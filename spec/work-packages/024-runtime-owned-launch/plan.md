@@ -223,3 +223,37 @@ Use that revision as `--head-ref` in the recorded command. Seven synthetic
 Delete selection cases and two successful receipt shapes passed, as did focused
 schema/trace validation. T001 is complete; implementation and runtime qualification
 of partial cleanup remain unfinished. No product build or runtime tests ran.
+
+The four completion amendments passed trusted full validation at
+`64020d982f085021a323c98a2bc024bff18472f8`: exit `0`, elapsed `375805 ms`,
+same base, anchor generation and enforcement root above, without local amendments.
+No product build or runtime tests ran; this is contract validation only.
+
+### Completion changes and initial integrated checks
+
+The four approved changes are implemented. Source changes cover existing CLI,
+Controller, Docker provider and Radio modules, the system Compose networking,
+and the packaged configuration schema. No service, process or store is added.
+T003 is source-complete; T004 remains open for the six acceptance journeys.
+
+Commands: `cargo test --workspace --locked -j 2 --no-fail-fast -- --quiet` on
+Windows, followed by `cargo test -p spacesuit-provider-docker --lib --locked
+-j 2 -- --quiet` after correcting its fixtures. All Windows unit suites passed;
+19 explicitly manual/integration cases remain ignored. `cargo fmt --all --
+--check` and `git -c core.safecrlf=false diff --check` passed.
+
+A disposable offline container ran the actual updater shell with a synthetic
+package: held lock (75/no publication), different prior identity (76/no
+publication), active work (75/no publication), successful publication, then exact
+published-package replay while work was active (0/no replacement). All passed.
+It used `spacesuit-base:wp024-qualification`, no host credentials or engine socket,
+and auto-removal. The task-local canary files under ignored `target/update-canary`
+are disposable, not evidence fixtures or production code.
+
+`docker compose -f images/system/spacesuit-system.compose.yaml --profile
+remote-lifecycle config --format json` confirmed bridge networking, zero published
+Controller ports and a read-only filesystem. A separate read-only, capability-
+dropped disposable bridge container fetched official Codex release metadata with
+`curl --fail --max-time 30` and received HTTP 200. This proves outbound reachability,
+not the full Controller update journey. Both canary containers were auto-removed.
+Linux unit checks and real Slack/Remote acceptance remain unqualified here.

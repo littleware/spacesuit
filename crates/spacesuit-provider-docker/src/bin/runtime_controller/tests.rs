@@ -50,6 +50,8 @@ fn fixture(directory: &Directory) -> (Owner, Connections, Receiver<Work>) {
     let published = Arc::new(RwLock::new(Published {
         capability: Ok(service.capability_snapshot().unwrap()),
         lease: Weak::new(),
+        native_environments: service.native_environment_ids(),
+        launch: service.pending_launch_receipt(),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
     let connections = Connections {
@@ -147,7 +149,7 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
     // Hold execution until all independent requests have completed. There is
     // no sleep or timing-dependent recovery race in this reproduction.
     for _ in 0..8 {
-        assert!(health(&connections).fresh_host.is_none());
+        assert!(health(&connections).projects.is_empty());
         let mut quota = connection(&connections, true, &active);
         write_runtime_controller_frame(
             &mut quota,
@@ -172,7 +174,7 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
             ..
         }
     ));
-    assert_eq!(health(&connections).fresh_host.unwrap().host_generation, 1);
+    assert_eq!(health(&connections).runtime_id, id("runtime-1"));
     drop(slow);
 
     // Repetition returns the same committed identity; a stale update is still
@@ -189,7 +191,7 @@ fn stalled_execution_and_partial_frames_do_not_block_connections_or_reject_regis
             failure: RuntimeControllerControlFailure::Invalid
         }
     ));
-    assert_eq!(health(&connections).fresh_host.unwrap().host_generation, 1);
+    assert_eq!(health(&connections).runtime_id, id("runtime-1"));
 }
 
 #[test]
@@ -228,7 +230,7 @@ fn queue_exhaustion_and_owner_loss_are_explicit_without_effects() {
         connections.submit(|reply| Work::Admin(Box::new(registration(1)), reply)),
         Err(RuntimeControllerControlFailure::Unavailable)
     ));
-    assert!(health(&connections).fresh_host.is_none());
+    assert!(health(&connections).projects.is_empty());
     drop(requests.recv().unwrap());
     connections
         .submit(|reply| Work::Admin(Box::new(registration(1)), reply))
@@ -249,6 +251,45 @@ fn queue_exhaustion_and_owner_loss_are_explicit_without_effects() {
     ));
 }
 
+fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTemplateCapability {
+    let target = DockerTarget::new_for_host_endpoint(
+        DockerProduct::DockerDesktop,
+        "default",
+        DockerEndpointKind::UnixSocket,
+    )
+    .unwrap();
+    let template = owner.service.register_project(
+        spacesuit_provider_docker::DockerPreparedProject {
+            runtime_id: id("runtime-1"),
+            target_fingerprint: target.fingerprint().clone(),
+            configuration: spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
+            ).unwrap(),
+            plan_fingerprint: Digest::of_text("prepared-plan"),
+            image: spacesuit_provider_docker::ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            workspace: serde_json::from_value(serde_json::json!({
+                "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
+                "creation":{"mode":"local-only","initialBranch":"main"},
+                "durability":"durable", "pushPolicy":"disabled-until-user-configures"}
+            })).unwrap(),
+            projections: spacesuit_core::projections::PreparedProjectionSet {
+                mounts: vec![], environment: vec![], files: vec![], context_injection: vec![],
+                forwarded_secrets: vec![], authentication: None, managed_codex_requirements: None,
+            },
+            authentication: None,
+            dev_container_attach: spacesuit_provider_docker::DevContainerAttachIdentity::for_project_root(&directory.0).unwrap(),
+            project_quota: owner.service.installation_quota(),
+        }
+    ).unwrap();
+    let DockerControllerAdminRequest::RegisterFreshHost { mut registration } = registration(1)
+    else {
+        unreachable!()
+    };
+    registration.templates = vec![template.clone()];
+    owner.service.register_fresh_host(registration).unwrap();
+    template
+}
+
 fn admitted_wait(owner: &mut Owner) -> Receiver<AdminReply> {
     let (reply, result) = mpsc::sync_channel(1);
     owner
@@ -262,7 +303,7 @@ fn disconnect_and_deadline_remove_fresh_and_delete_availability_without_owner_pr
     for disconnect in [false, true] {
         let directory = Directory::new();
         let (mut owner, connections, _requests) = fixture(&directory);
-        register(&mut owner);
+        register_project_host(&mut owner, &directory);
         let admission = admitted_wait(&mut owner);
         // Exercise both capability bits from a validated published view. No
         // engine or state owner is consulted when the connection goes away.
@@ -285,15 +326,7 @@ fn disconnect_and_deadline_remove_fresh_and_delete_availability_without_owner_pr
                 });
             capability.validate().unwrap();
         }
-        assert!(
-            owner
-                .service
-                .capability_snapshot()
-                .unwrap()
-                .fresh_host
-                .unwrap()
-                .available
-        );
+        assert!(owner.service.capability_snapshot().unwrap().projects[0].available);
         let (client, mut stream) = UnixStream::pair().unwrap();
         let (finished, result) = mpsc::sync_channel(1);
         let deadline = Instant::now()
@@ -312,17 +345,9 @@ fn disconnect_and_deadline_remove_fresh_and_delete_availability_without_owner_pr
         let _ = result.recv_timeout(Duration::from_secs(2)).unwrap();
         worker.join().unwrap();
         let capability = health(&connections);
-        assert!(!capability.fresh_host.unwrap().available);
+        assert!(!capability.projects[0].available);
         assert!(!capability.environments[0].delete_supported);
-        assert!(
-            !owner
-                .service
-                .capability_snapshot()
-                .unwrap()
-                .fresh_host
-                .unwrap()
-                .available
-        );
+        assert!(!owner.service.capability_snapshot().unwrap().projects[0].available);
     }
 }
 
@@ -330,18 +355,18 @@ fn disconnect_and_deadline_remove_fresh_and_delete_availability_without_owner_pr
 fn abandoned_admission_does_not_hold_authority_or_prevent_a_new_waiter() {
     let directory = Directory::new();
     let (mut owner, connections, _requests) = fixture(&directory);
-    register(&mut owner);
+    register_project_host(&mut owner, &directory);
     let (reply, result) = mpsc::sync_channel(1);
     drop(result); // Client disconnected while this admission was queued.
     owner
         .handle(Work::Admin(Box::new(wait_request()), reply))
         .unwrap();
     assert!(owner.waiting.is_none());
-    assert!(!health(&connections).fresh_host.unwrap().available);
+    assert!(!health(&connections).projects[0].available);
     let admission = admitted_wait(&mut owner);
-    assert!(health(&connections).fresh_host.unwrap().available);
+    assert!(health(&connections).projects[0].available);
     drop(admission);
-    assert!(!health(&connections).fresh_host.unwrap().available);
+    assert!(!health(&connections).projects[0].available);
 }
 
 #[test]
@@ -350,41 +375,7 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
     let (mut owner, connections, _requests) = fixture(&directory);
     // Strong-mode launch still requires the native worker, but admission uses
     // the same saved project registration as other launch clients.
-    let target = DockerTarget::new_for_host_endpoint(
-        DockerProduct::DockerDesktop,
-        "default",
-        DockerEndpointKind::UnixSocket,
-    )
-    .unwrap();
-    let template = owner.service.register_project(
-        spacesuit_provider_docker::DockerPreparedProject {
-            runtime_id: id("runtime-1"),
-            target_fingerprint: target.fingerprint().clone(),
-            configuration: spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
-                b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
-            ).unwrap(),
-            plan_fingerprint: Digest::of_text("prepared-plan"),
-            image: spacesuit_provider_docker::ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
-            workspace: serde_json::from_value(serde_json::json!({
-                "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
-                "creation":{"kind":"local-only","initialBranch":"main"},
-                "durability":"durable", "pushPolicy":"disabled-until-user-configures"}
-            })).unwrap(),
-            projections: spacesuit_core::projections::PreparedProjectionSet {
-                mounts: vec![], environment: vec![], files: vec![], context_injection: vec![],
-                forwarded_secrets: vec![], authentication: None, managed_codex_requirements: None,
-            },
-            authentication: None,
-            dev_container_attach: spacesuit_provider_docker::DevContainerAttachIdentity::for_project_root(&directory.0).unwrap(),
-            project_quota: owner.service.installation_quota(),
-        }
-    ).unwrap();
-    let DockerControllerAdminRequest::RegisterFreshHost { mut registration } = registration(1)
-    else {
-        unreachable!()
-    };
-    registration.templates = vec![template.clone()];
-    owner.service.register_fresh_host(registration).unwrap();
+    let template = register_project_host(&mut owner, &directory);
     let first = admitted_wait(&mut owner);
     let second = admitted_wait(&mut owner);
     assert!(matches!(
@@ -422,5 +413,5 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
     assert_eq!(claim.host_id, id("host-1"));
     assert_eq!(claim.host_generation, 1);
     drop(lease);
-    assert!(!health(&connections).fresh_host.unwrap().available);
+    assert!(!health(&connections).projects[0].available);
 }

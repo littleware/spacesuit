@@ -438,10 +438,11 @@ pub struct HubLifecycleJob {
     pub action: HubLifecycleAction,
     pub runtime_id: RadioId,
     pub environment_id: RadioId,
-    pub profile_id: RadioId,
-    pub profile_generation: u64,
-    pub expected_environment_generation: u64,
-    pub expected_app_server_process_generation: u64,
+    pub profile_id: Option<RadioId>,
+    pub profile_generation: Option<u64>,
+    pub expected_environment_generation: Option<u64>,
+    pub expected_app_server_process_generation: Option<u64>,
+    pub creation_idempotency_key: Option<RadioId>,
     pub controller_capability_running: bool,
     pub controller_capability_revision: Digest,
     pub controller_cycles: u8,
@@ -516,9 +517,13 @@ impl HubLifecycleJob {
             runtime_id: host_id(&self.runtime_id)?,
             project_id: Some(host_id(&self.project_id)?),
             environment_id: host_id(&self.environment_id)?,
-            profile_generation: Some(self.profile_generation),
-            expected_environment_generation: Some(self.expected_environment_generation),
-            creation_idempotency_key: None,
+            profile_generation: self.profile_generation,
+            expected_environment_generation: self.expected_environment_generation,
+            creation_idempotency_key: self
+                .creation_idempotency_key
+                .as_ref()
+                .map(host_id)
+                .transpose()?,
             idempotency_key: host_id(&self.derived_id("mutate")?)?,
             retain_state,
         };
@@ -557,19 +562,72 @@ fn host_id(value: &RadioId) -> Result<HostControlId, RadioError> {
 }
 
 fn lifecycle_capability_revision(job: &HubLifecycleJob) -> Result<Digest, RadioError> {
+    if let Some(key) = &job.creation_idempotency_key {
+        if job.action != HubLifecycleAction::Delete
+            || job.profile_id.is_some()
+            || job.profile_generation.is_some()
+            || job.expected_environment_generation.is_some()
+            || job.expected_app_server_process_generation.is_some()
+            || job.controller_capability_running
+        {
+            return Err(error(
+                RadioErrorCode::Integrity,
+                "unfinished deletion has ready-session authority",
+            ));
+        }
+        return unfinished_launch_revision(
+            &job.runtime_id,
+            &job.project_id,
+            &job.environment_id,
+            key,
+        );
+    }
+    let missing = || {
+        error(
+            RadioErrorCode::Integrity,
+            "lifecycle capability is incomplete",
+        )
+    };
     let capability = RuntimeControllerEnvironmentCapability {
         runtime_id: host_id(&job.runtime_id)?,
         project_id: host_id(&job.project_id)?,
         environment_id: host_id(&job.environment_id)?,
-        profile_id: host_id(&job.profile_id)?,
-        profile_generation: job.profile_generation,
-        environment_generation: job.expected_environment_generation,
-        app_server_process_generation: job.expected_app_server_process_generation,
+        profile_id: host_id(job.profile_id.as_ref().ok_or_else(missing)?)?,
+        profile_generation: job
+            .profile_generation
+            .filter(|value| *value > 0)
+            .ok_or_else(missing)?,
+        environment_generation: job
+            .expected_environment_generation
+            .filter(|value| *value > 0)
+            .ok_or_else(missing)?,
+        app_server_process_generation: job
+            .expected_app_server_process_generation
+            .filter(|value| *value > 0)
+            .ok_or_else(missing)?,
         running: job.controller_capability_running,
         restart_supported: false,
         delete_supported: job.action == HubLifecycleAction::Delete,
     };
     runtime_controller_capability_revision(&capability)
+}
+
+pub(crate) fn unfinished_launch_revision(
+    runtime: &RadioId,
+    project: &RadioId,
+    environment: &RadioId,
+    creation: &RadioId,
+) -> Result<Digest, RadioError> {
+    Digest::of_json(&serde_json::json!({
+        "runtimeId": runtime, "projectId": project, "environmentId": environment,
+        "creationIdempotencyKey": creation,
+    }))
+    .map_err(|_| {
+        error(
+            RadioErrorCode::Integrity,
+            "unfinished launch identity cannot be canonicalized",
+        )
+    })
 }
 
 pub(crate) fn runtime_controller_capability_revision(
@@ -2163,8 +2221,8 @@ impl HubState {
                 .get(&job.environment_id)
                 .is_none_or(|route| {
                     route.project_id != job.project_id
-                        || route.environment_generation != job.expected_environment_generation
-                        || route.app_server_process_generation
+                        || Some(route.environment_generation) != job.expected_environment_generation
+                        || Some(route.app_server_process_generation)
                             != job.expected_app_server_process_generation
                 })
         {
@@ -2208,8 +2266,8 @@ impl HubState {
                 .get(&job.environment_id)
                 .is_none_or(|route| {
                     route.project_id != job.project_id
-                        || route.environment_generation != job.expected_environment_generation
-                        || route.app_server_process_generation
+                        || Some(route.environment_generation) != job.expected_environment_generation
+                        || Some(route.app_server_process_generation)
                             != job.expected_app_server_process_generation
                 })
         {
@@ -2329,8 +2387,9 @@ impl HubState {
         if job.controller_cycles == 0
             || !job.controller_outcome_unknown
             || !self.unavailable_environments.contains(&job.environment_id)
-            || route.environment_generation != job.expected_environment_generation
-            || route.app_server_process_generation != job.expected_app_server_process_generation
+            || Some(route.environment_generation) != job.expected_environment_generation
+            || Some(route.app_server_process_generation)
+                != job.expected_app_server_process_generation
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -2390,9 +2449,9 @@ impl HubState {
                 )?;
             }
             RuntimeControllerOutcome::StoppedRetained => {
-                if receipt.environment_generation != Some(job.expected_environment_generation)
+                if receipt.environment_generation != job.expected_environment_generation
                     || receipt.app_server_process_generation
-                        != Some(job.expected_app_server_process_generation)
+                        != job.expected_app_server_process_generation
                 {
                     return Err(error(
                         RadioErrorCode::Conflict,
@@ -2821,16 +2880,20 @@ impl HubState {
                             == job.expected_app_server_process_generation
                         && failed
                 });
-        if route.is_none_or(|route| {
-            route.project_id != job.project_id
-                || route.environment_generation != job.expected_environment_generation
-                || route.app_server_process_generation != job.expected_app_server_process_generation
-        }) || job.profile_generation == 0
+        let target_matches = if job.creation_idempotency_key.is_some() {
+            route.is_none()
+        } else {
+            route.is_some_and(|route| {
+                route.project_id == job.project_id
+                    && Some(route.environment_generation) == job.expected_environment_generation
+                    && Some(route.app_server_process_generation)
+                        == job.expected_app_server_process_generation
+            })
+        };
+        if !target_matches
             || self
                 .cleanup_pending_environments
                 .contains(&job.environment_id)
-            || job.expected_environment_generation == 0
-            || job.expected_app_server_process_generation == 0
             || (self.environment_ready(&job.environment_id) != job.controller_capability_running
                 && !retries_failed_stop)
             || !lifecycle_capability_revision(job)
@@ -2949,9 +3012,7 @@ impl HubState {
     }
 
     fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
-        let value =
-            crate::storage_compat::metadata(bytes, crate::storage_compat::MetadataKind::Hub)?;
-        let state: Self = serde_json::from_value(value)
+        let state: Self = spacesuit_agent_session::decode_strict_json(bytes)
             .map_err(|_| error(RadioErrorCode::Integrity, "Hub state JSON is not strict"))?;
         state.validate()?;
         Ok(state)
@@ -3805,6 +3866,7 @@ fn same_lifecycle_ingress(left: &HubLifecycleJob, right: &HubLifecycleJob) -> bo
         && left.action == right.action
         && left.runtime_id == right.runtime_id
         && left.environment_id == right.environment_id
+        && left.creation_idempotency_key == right.creation_idempotency_key
         && left.profile_id == right.profile_id
         && left.profile_generation == right.profile_generation
         && left.expected_environment_generation == right.expected_environment_generation
@@ -3836,8 +3898,11 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
     }
     let environment_exists = state.environments.contains_key(&job.environment_id);
     let unavailable = state.unavailable_environments.contains(&job.environment_id);
-    let expected_availability =
-        environment_exists && unavailable != job.controller_capability_running;
+    let expected_availability = if job.creation_idempotency_key.is_some() {
+        !environment_exists
+    } else {
+        environment_exists && unavailable != job.controller_capability_running
+    };
     match &job.result {
         None if !job.controller_outcome_unknown => {
             expected_availability || lifecycle_waits_for_quiescence(state, job)
@@ -3876,9 +3941,6 @@ fn lifecycle_waits_for_quiescence(state: &HubState, job: &HubLifecycleJob) -> bo
 
 fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
     if !state.projects.contains_key(&job.project_id)
-        || job.profile_generation == 0
-        || job.expected_environment_generation == 0
-        || job.expected_app_server_process_generation == 0
         || job.controller_cycles > MAX_HUB_LIFECYCLE_CYCLES
         || job.mutation_request().is_err()
         || !lifecycle_capability_revision(job)
@@ -3936,7 +3998,8 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
         .get(&job.environment_id)
         .filter(|route| route.project_id == job.project_id)
     else {
-        return job.action == HubLifecycleAction::Delete && job.controller_cycles > 0;
+        return job.action == HubLifecycleAction::Delete
+            && (job.creation_idempotency_key.is_some() || job.controller_cycles > 0);
     };
     match &job.result {
         Some(HubLifecycleResult::Controller { receipt, .. })
@@ -3950,8 +4013,9 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
                     == Some(route.app_server_process_generation)
         }
         _ => {
-            route.environment_generation == job.expected_environment_generation
-                && route.app_server_process_generation == job.expected_app_server_process_generation
+            Some(route.environment_generation) == job.expected_environment_generation
+                && Some(route.app_server_process_generation)
+                    == job.expected_app_server_process_generation
         }
     }
 }
@@ -3970,8 +4034,8 @@ fn completed_lifecycle_is_locally_revalidated(state: &HubState, job: &HubLifecyc
             .get(&job.environment_id)
             .filter(|route| route.project_id == job.project_id)
             .is_some_and(|route| {
-                route.environment_generation >= job.expected_environment_generation
-                    && route.app_server_process_generation
+                Some(route.environment_generation) >= job.expected_environment_generation
+                    && Some(route.app_server_process_generation)
                         >= job.expected_app_server_process_generation
             })
 }
@@ -3988,11 +4052,11 @@ fn terminal_unknown_lifecycle_is_superseded(state: &HubState, job: &HubLifecycle
             .get(&job.environment_id)
             .filter(|route| route.project_id == job.project_id)
             .is_some_and(|route| {
-                route.environment_generation >= job.expected_environment_generation
-                    && route.app_server_process_generation
+                Some(route.environment_generation) >= job.expected_environment_generation
+                    && Some(route.app_server_process_generation)
                         >= job.expected_app_server_process_generation
-                    && (route.environment_generation > job.expected_environment_generation
-                        || route.app_server_process_generation
+                    && (Some(route.environment_generation) > job.expected_environment_generation
+                        || Some(route.app_server_process_generation)
                             > job.expected_app_server_process_generation)
             })
 }
@@ -4024,16 +4088,18 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                 && match receipt.outcome {
                     RuntimeControllerOutcome::StoppedRetained => {
                         receipt.app_server_process_generation
-                            == Some(job.expected_app_server_process_generation)
+                            == job.expected_app_server_process_generation
                     }
                     RuntimeControllerOutcome::Started => receipt
                         .app_server_process_generation
                         .is_some_and(|generation| {
-                            generation >= job.expected_app_server_process_generation
+                            Some(generation) >= job.expected_app_server_process_generation
                         }),
                     RuntimeControllerOutcome::Restarted => {
                         receipt.app_server_process_generation
-                            == job.expected_app_server_process_generation.checked_add(1)
+                            == job
+                                .expected_app_server_process_generation
+                                .and_then(|value| value.checked_add(1))
                     }
                     RuntimeControllerOutcome::Failed
                     | RuntimeControllerOutcome::Uncertain
@@ -4278,7 +4344,7 @@ fn sync_directory(path: &Path) {
 mod tests {
     use super::*;
     use spacesuit_core::runtime_control::{
-        CreateFreshOperation, FreshCancelReceipt, FreshReceipt, FreshReceiptOperation,
+        CreateFreshOperation, FreshReceipt, FreshReceiptOperation,
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerErrorCode,
     };
 
@@ -4393,21 +4459,6 @@ mod tests {
         fresh.enable_for_launch().unwrap();
         fresh.local_panic();
         assert!(fresh.enable_for_launch().is_err());
-    }
-
-    #[test]
-    fn project_setup_upgrade_reads_actual_v2_state_without_rewriting_work() {
-        let original: serde_json::Value =
-            serde_json::from_str(include_str!("fixtures/hub-v2.json")).unwrap();
-        let state = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
-        let current: serde_json::Value = serde_json::from_slice(&state.bytes().unwrap()).unwrap();
-        let mut expected = original;
-        expected["version"] = serde_json::json!(HUB_STATE_VERSION);
-        expected
-            .as_object_mut()
-            .unwrap()
-            .remove("lifecycleProfiles");
-        assert_eq!(current, expected);
     }
 
     fn fresh_creation(name: &str) -> HubCreationJob {
@@ -4638,10 +4689,8 @@ mod tests {
             state.provider_attachment(&attachment.provider_attachment_id),
             Some(&attachment)
         );
-        assert!(state.creation_job(&job.job_id).unwrap().can_cancel());
         assert!(state.settle_creation(&job.job_id).is_err());
         state.mark_creation_ready(&job.job_id).unwrap();
-        assert!(state.creation_job(&job.job_id).unwrap().can_cancel());
         assert!(state.thread_routes().next().is_none());
         assert!(state.settle_creation(&job.job_id).is_err());
         state.begin_creation_ready_delivery(&job.job_id).unwrap();
@@ -4994,10 +5043,11 @@ mod tests {
             action,
             runtime_id: id("local-runtime"),
             environment_id: id("environment-p1"),
-            profile_id: id("profile-p1-environment-p1"),
-            profile_generation: 1,
-            expected_environment_generation: 1,
-            expected_app_server_process_generation: 1,
+            profile_id: Some(id("profile-p1-environment-p1")),
+            profile_generation: Some(1),
+            expected_environment_generation: Some(1),
+            expected_app_server_process_generation: Some(1),
+            creation_idempotency_key: None,
             controller_capability_running: true,
             controller_capability_revision: Digest::of_text("pending-capability"),
             controller_cycles: 0,
@@ -5572,7 +5622,7 @@ mod tests {
 
         let mut crossed_profile = job.clone();
         crossed_profile.job_id = id("crossed-profile-job");
-        crossed_profile.profile_id = id("other-profile");
+        crossed_profile.profile_id = Some(id("other-profile"));
         assert_eq!(
             state
                 .accept_lifecycle_job(crossed_profile)
@@ -5937,8 +5987,8 @@ mod tests {
             state.accept_lifecycle_job(second.clone()).unwrap_err().code,
             RadioErrorCode::Authority
         );
-        second.expected_environment_generation = 2;
-        second.expected_app_server_process_generation = 2;
+        second.expected_environment_generation = Some(2);
+        second.expected_app_server_process_generation = Some(2);
         second.controller_capability_revision = lifecycle_capability_revision(&second).unwrap();
         assert!(state.accept_lifecycle_job(second).unwrap());
     }
@@ -6500,6 +6550,8 @@ mod tests {
                 }
                 RuntimeControllerOutcome::Observed
                 | RuntimeControllerOutcome::Pending
+                | RuntimeControllerOutcome::Started
+                | RuntimeControllerOutcome::Recreated
                 | RuntimeControllerOutcome::Deleted => {
                     unreachable!("this case covers retained lifecycle")
                 }
@@ -6611,7 +6663,7 @@ mod tests {
         p2_job.provider_thread_id = id("provider-thread-a2");
         p2_job.content_digest = Digest::of_text("stop-p2");
         p2_job.environment_id = id("environment-p2");
-        p2_job.profile_id = id("profile-p2-environment-p2");
+        p2_job.profile_id = Some(id("profile-p2-environment-p2"));
         p2_job.controller_capability_revision = lifecycle_capability_revision(&p2_job).unwrap();
         state.accept_lifecycle_job(p2_job.clone()).unwrap();
 

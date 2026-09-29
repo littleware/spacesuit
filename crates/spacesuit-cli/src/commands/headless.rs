@@ -26,7 +26,7 @@ use crate::commands::{
     foundation::{
         ProjectOverrideArguments, SessionArguments, ensure_network_controller, prepare_project,
     },
-    radio, runtime,
+    runtime,
 };
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
@@ -412,31 +412,18 @@ fn activate_project(
     })
 }
 
-// Explicit maintenance still uses the existing updater until its Controller
-// operation is moved. Ordinary headless/exec activation does not use this path.
 fn update_codex(
     project_root: &std::path::Path,
     overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
     environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
 ) -> Result<runtime::CodexUpdateResult, crate::commands::CommandError> {
     let prepared = prepare_project(project_root, overrides)?;
-    if prepared.configuration.network_control_enabled() {
-        return Err(HostControlError::invalid(
-            "stop the strong-network environment before updating its Codex runtime",
-        )
-        .into());
-    }
-    let private_control_ingress =
-        radio::private_control_ingress_for_activation(prepared.configuration.radio_enabled())?;
-    let mut active = runtime::activate_persistent_for_project_instance_with_configuration(
-        &prepared.canonical_root,
-        prepared.configuration,
+    let project_id = Id::new(prepared.configuration.project_id())?;
+    let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
+        project_id.as_str(),
         environment_instance,
-        false,
-        private_control_ingress,
-    )?;
-    let _environment_set = active.lock_unchanged_environment()?;
-    active.update_codex_runtime_explicit()
+    )?)?;
+    runtime::update_codex_through_runtime(&project_id, &environment_id)
 }
 
 #[cfg(test)]

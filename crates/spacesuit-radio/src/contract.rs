@@ -7,7 +7,6 @@ use crate::{RadioError, RadioErrorCode};
 
 pub const CONTRACT_VERSION: &str = "5.0.0";
 pub(crate) const INTERNAL_LIFECYCLE_VERSION: &str = "spacesuit.radio-internal-lifecycle/v1";
-pub(crate) const RETAINED_INGRESS_VERSION: &str = "spacesuit.radio-retained-ingress/v1";
 pub const MAX_TEXT_CHARACTERS: usize = 65_536;
 pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
@@ -1172,7 +1171,6 @@ impl ProviderInboundEnvelope {
         let version = match unchecked.contract_version.as_str() {
             CONTRACT_VERSION => CONTRACT_VERSION,
             INTERNAL_LIFECYCLE_VERSION => INTERNAL_LIFECYCLE_VERSION,
-            RETAINED_INGRESS_VERSION => RETAINED_INGRESS_VERSION,
             _ => return Err(malformed("stored ingress version is unsupported")),
         };
         let envelope = Self {
@@ -1200,27 +1198,9 @@ impl ProviderInboundEnvelope {
         Ok(envelope)
     }
 
-    pub(crate) fn is_retained_hub_action(&self) -> bool {
-        self.contract_version == RETAINED_INGRESS_VERSION
-            && self.action_source == ActionSource::HubAuthoredInteraction
-            && self.action.interaction_correlation_ref().is_none()
-            && matches!(
-                self.action,
-                InboundAction::Status
-                    | InboundAction::ForkThread
-                    | InboundAction::ArchiveThread
-                    | InboundAction::ListModels
-                    | InboundAction::SetModel { .. }
-                    | InboundAction::SetEffort { .. }
-                    | InboundAction::Steer { .. }
-                    | InboundAction::Interrupt { .. }
-            )
-    }
-
     pub(crate) fn validate(&self) -> Result<(), RadioError> {
-        if (self.contract_version == INTERNAL_LIFECYCLE_VERSION
-            && self.action_source != ActionSource::AuthorizedLifecycle)
-            || (self.contract_version == RETAINED_INGRESS_VERSION && !self.is_retained_hub_action())
+        if self.contract_version == INTERNAL_LIFECYCLE_VERSION
+            && self.action_source != ActionSource::AuthorizedLifecycle
         {
             return Err(malformed(
                 "stored action source does not match its admission record",
@@ -1246,8 +1226,7 @@ impl ProviderInboundEnvelope {
                 !matches!(self.action, InboundAction::Message { .. }) && !correlated
             }
             ActionSource::HubAuthoredInteraction => {
-                !matches!(self.action, InboundAction::Message { .. })
-                    && (correlated || self.is_retained_hub_action())
+                !matches!(self.action, InboundAction::Message { .. }) && correlated
             }
             ActionSource::AuthorizedLifecycle => {
                 self.contract_version == INTERNAL_LIFECYCLE_VERSION

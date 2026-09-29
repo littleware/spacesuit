@@ -379,6 +379,39 @@ $processes
 PROCESSES
 exit 0
 "#;
+// Both publication and interrupted-update confirmation use this inspection
+// while holding the same package lock. No unprivileged process can rewrite it.
+const CODEX_PACKAGE_INSPECTION_SCRIPT: &str = r#"
+inspect_active_codex() {
+    inspect_release=$1
+    inspect_arch=$2
+    inspect_digest=$3
+    inspect_target=$4
+    active=/opt/spacesuit/codex-package
+    inspect_link=$(readlink "$active") || return 1
+    case "$inspect_link" in
+        codex-package-image) ;;
+        codex-package-runtime-*)
+            test "$inspect_link" = "codex-package-runtime-$(printf '%s' "$inspect_digest" | cut -c8-31)" || return 1 ;;
+        *) return 1 ;;
+    esac
+    jq -e --arg release "$inspect_release" --arg architecture "$inspect_arch" --arg digest "$inspect_digest" \
+        '.kind == "spacesuit-codex-runtime" and .contractVersion == 1 and .release == $release and .architecture == $architecture and .packageDigest == $digest' \
+        "$active/.spacesuit-runtime.json" >/dev/null || return 1
+    jq -e --arg release "$inspect_release" --arg target "$inspect_target" \
+        '.layoutVersion == 1 and .version == $release and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
+        "$active/codex-package.json" >/dev/null || return 1
+    for path in "$active" "$active/bin" "$active/codex-path" "$active/codex-resources" \
+        "$active/bin/codex" "$active/bin/codex-code-mode-host" "$active/codex-path/rg" \
+        "$active/codex-resources/bwrap" "$active/codex-resources/zsh/bin/zsh"; do
+        test "$(stat -Lc '%u:%a' "$path")" = 0:555 || return 1
+    done
+    for path in "$active/.spacesuit-runtime.json" "$active/codex-package.json"; do
+        test "$(stat -Lc '%u:%a' "$path")" = 0:444 || return 1
+    done
+    test "$("$active/bin/codex" --version)" = "codex-cli $inspect_release"
+}
+"#;
 const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
 release=$1
 target_triple=$2
@@ -387,6 +420,8 @@ expected_digest=$4
 target_name=$5
 suffix=$6
 quiescence=$7
+previous_release=$8
+previous_digest=$9
 root=/opt/spacesuit
 active=$root/codex-package
 target=$root/$target_name
@@ -394,7 +429,17 @@ stage=$root/.codex-update-$suffix
 archive=/tmp/spacesuit-codex-update-$suffix.tar.gz
 link=$root/.codex-link-$suffix
 
-/bin/sh -c "$quiescence"
+umask 077
+test ! -L "$root/.codex-update.lock"
+exec 9>"$root/.codex-update.lock"
+if ! flock -n 9; then cat >/dev/null; exit 75; fi
+# A retry of an already published exact package is an observation, not a write.
+if inspect_active_codex "$release" "$architecture" "sha256:$expected_digest" "$target_triple"; then
+    cat >/dev/null
+    exit 0
+fi
+if ! inspect_active_codex "$previous_release" "$architecture" "$previous_digest" "$target_triple"; then cat >/dev/null; exit 76; fi
+if ! /bin/sh -c "$quiescence"; then cat >/dev/null; exit 75; fi
 
 publication_started=false
 cleanup() {
@@ -6041,17 +6086,18 @@ done
                 "the official Codex update package does not match its accepted metadata",
             ));
         }
-        if current.release == request.release {
-            return if current.runtime_digest == request.package_digest {
-                Handled::success(DockerFoundationResponse::CodexRuntime(current))
-            } else {
-                Ok(Handled::rejected(
-                    FoundationRejectionCode::DkrArtifactIntegrity,
-                    "the same Codex release was presented with a different package identity",
-                ))
-            };
+        if current != request.previous
+            && (current.release != request.release
+                || current.runtime_digest != request.package_digest)
+        {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the active Codex package differs from both the recorded prior and requested package",
+            ));
         }
-        if !self.codex_runtime_is_quiescent_owned(&resources)? {
+        if current.release != request.release
+            && !self.codex_runtime_is_quiescent_owned(&resources)?
+        {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrProcessConflict,
                 "Codex update was deferred because the environment is active",
@@ -6069,6 +6115,7 @@ done
             DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
         };
         let suffix = random_suffix()?;
+        let script = [CODEX_PACKAGE_INSPECTION_SCRIPT, CODEX_UPDATE_SCRIPT].concat();
         let arguments = strings([
             "container",
             "exec",
@@ -6078,7 +6125,7 @@ done
             resources.container_name.as_str(),
             "/bin/sh",
             "-c",
-            CODEX_UPDATE_SCRIPT,
+            script.as_str(),
             "spacesuit-codex-updater",
             request.release.as_str(),
             target_triple,
@@ -6087,6 +6134,8 @@ done
             target_name.as_str(),
             suffix.as_str(),
             CODEX_QUIESCENCE_SCRIPT,
+            request.previous.release.as_str(),
+            request.previous.runtime_digest.as_str(),
         ]);
         let mut exact = vec![
             "--context".to_owned(),
@@ -6131,6 +6180,56 @@ done
             return Err(uncertain());
         }
         Handled::success(DockerFoundationResponse::CodexRuntime(updated))
+    }
+
+    pub fn confirm_codex_runtime(
+        &mut self,
+        resources: &DockerResourceSet,
+        expected: &CodexRuntimeIdentity,
+    ) -> Result<bool, ProviderFailure> {
+        let resources =
+            match self.owned_running_resources(resources, "Codex update confirmation")? {
+                Ok(resources) => resources,
+                Err(_) => return Ok(false),
+            };
+        if resources.container_ownership.resource_id != expected.primary_container_id {
+            return Ok(false);
+        }
+        let (target, architecture) = match expected.architecture {
+            DockerHostArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
+            DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
+        };
+        let script = [
+            CODEX_PACKAGE_INSPECTION_SCRIPT,
+            r#"
+set -eu
+umask 077
+test ! -L /opt/spacesuit/.codex-update.lock
+exec 9>/opt/spacesuit/.codex-update.lock
+flock -n 9 || exit 75
+inspect_active_codex "$1" "$2" "$3" "$4"
+"#,
+        ]
+        .concat();
+        let mut result = self.container_exec_slice(
+            &resources,
+            "root",
+            &[
+                "/bin/sh",
+                "-c",
+                &script,
+                "spacesuit-codex-confirm",
+                &expected.release,
+                architecture,
+                expected.runtime_digest.as_str(),
+                target,
+            ],
+            false,
+        )?;
+        let confirmed = result.exit_code == Some(0);
+        result.stdout.zeroize();
+        result.stderr.zeroize();
+        Ok(confirmed)
     }
 
     pub fn codex_runtime_is_quiescent(

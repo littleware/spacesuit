@@ -1549,6 +1549,17 @@ impl RuntimeController {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: self.state.runtime_id.clone(),
             installation_quota: self.state.installation_quota,
+            unfinished_launch: self
+                .unfinished_runtime_launch()
+                .map(|(receipt, _)| receipt)
+                .filter(|receipt| {
+                    receipt.outcome != FreshOutcome::Created
+                        && receipt.environment_id.as_ref().is_some_and(|id| {
+                            !environments
+                                .iter()
+                                .any(|environment| &environment.environment_id == id)
+                        })
+                }),
             environments,
             projects: Vec::new(),
         };
@@ -1582,6 +1593,22 @@ impl RuntimeController {
             .as_ref()
             .filter(|pending| pending.prepared_input_digest.is_some())
             .map(|pending| &pending.request.idempotency_key)
+    }
+
+    pub fn completed_codex_update(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if request.operation != RuntimeControllerOperation::UpdateCodex {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let Some(stored) = self.state.receipts.get(&request.idempotency_key) else {
+            return Ok(None);
+        };
+        if stored.request_digest != request.digest()? {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        Ok(Some(stored.receipt.clone()))
     }
 
     /// Bind privately captured maintenance input to the ordinary mutation journal.
@@ -1637,6 +1664,15 @@ impl RuntimeController {
                     RuntimeControllerError::new(RuntimeControllerErrorCode::Conflict, false),
                 )
             };
+        }
+
+        if request.operation == RuntimeControllerOperation::UpdateCodex
+            && prepared_input_digest.is_none()
+        {
+            return validated_failure(
+                &request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false),
+            );
         }
 
         if self
@@ -1826,6 +1862,7 @@ impl RuntimeController {
                 &request,
             ),
             RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::UpdateCodex
             | RuntimeControllerOperation::SyncGenerated => backend.maintain(
                 &profile,
                 recorded
@@ -2099,6 +2136,7 @@ impl RuntimeController {
             | RuntimeControllerOperation::RestartEnvironment
             | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::UpdateCodex
             | RuntimeControllerOperation::SyncGenerated
             | RuntimeControllerOperation::DeleteEnvironment => {
                 let environment = recorded.as_ref().ok_or_else(|| {
@@ -2128,6 +2166,7 @@ impl RuntimeController {
                 if matches!(
                     request.operation,
                     RuntimeControllerOperation::RefreshAuthentication
+                        | RuntimeControllerOperation::UpdateCodex
                         | RuntimeControllerOperation::SyncGenerated
                 ) && (!environment.running || !environment.restart_supported)
                 {
@@ -2314,6 +2353,7 @@ impl RuntimeController {
         if matches!(
             pending.request.operation,
             RuntimeControllerOperation::RefreshAuthentication
+                | RuntimeControllerOperation::UpdateCodex
                 | RuntimeControllerOperation::SyncGenerated
         ) {
             let result = backend.maintain(
@@ -2600,6 +2640,7 @@ fn evaluate_mutation(
     match request.operation {
         RuntimeControllerOperation::StartEnvironment
         | RuntimeControllerOperation::RefreshAuthentication
+        | RuntimeControllerOperation::UpdateCodex
         | RuntimeControllerOperation::SyncGenerated
             if recorded.is_none_or(|recorded| {
                 environment_generation != recorded.environment_generation
@@ -2641,6 +2682,7 @@ fn evaluate_mutation(
     }
     let outcome = match request.operation {
         RuntimeControllerOperation::RefreshAuthentication
+        | RuntimeControllerOperation::UpdateCodex
         | RuntimeControllerOperation::SyncGenerated
             if running && retained_workspace && retained_codex_home =>
         {
@@ -3591,14 +3633,7 @@ mod tests {
         let mut controller =
             RuntimeController::open(directory.path().join("fresh"), id("runtime-1"), quota())
                 .unwrap();
-        assert!(
-            !controller
-                .capability_snapshot()
-                .unwrap()
-                .fresh_host
-                .unwrap()
-                .available
-        );
+        assert!(!controller.project_native_host_available(&id("project-1")));
         assert_eq!(fresh_claim(&mut controller), claim);
         let created = controller
             .finish_fresh_created(
@@ -3632,13 +3667,7 @@ mod tests {
         controller
             .revoke_fresh_host(&id("runtime-1"), &id("host-1"), 1)
             .unwrap();
-        assert!(
-            controller
-                .capability_snapshot()
-                .unwrap()
-                .fresh_host
-                .is_none()
-        );
+        assert!(!controller.project_native_host_available(&id("project-1")));
         assert_eq!(
             run_fresh(&mut controller, fresh_create("create-2")).error_code,
             Some(RuntimeControllerErrorCode::Registration)
@@ -3676,25 +3705,11 @@ mod tests {
             .begin_fresh_wait(&id("runtime-1"), &id("host-1"), 2)
             .unwrap();
         drop(first);
-        assert!(
-            controller
-                .capability_snapshot()
-                .unwrap()
-                .fresh_host
-                .unwrap()
-                .available
-        );
+        assert!(controller.project_native_host_available(&id("project-1")));
         let owner = std::sync::Mutex::new(controller);
         let held = owner.lock().unwrap();
         drop(second);
-        assert!(
-            !held
-                .capability_snapshot()
-                .unwrap()
-                .fresh_host
-                .unwrap()
-                .available
-        );
+        assert!(!held.project_native_host_available(&id("project-1")));
     }
 
     #[test]

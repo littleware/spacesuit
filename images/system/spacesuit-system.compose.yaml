@@ -42,7 +42,7 @@ services:
     image: ${SPACESUIT_RUNTIME_CONTROLLER_IMAGE:-ghcr.io/littleware/spacesuit-runtime-controller:latest}
     restart: unless-stopped
     read_only: true
-    network_mode: none
+    network_mode: bridge
     user: "0:0"
     cap_drop:
       - ALL

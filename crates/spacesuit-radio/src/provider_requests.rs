@@ -492,15 +492,6 @@ mod tests {
                 operation,
             });
         }
-        for operation in [
-            ProviderCreationProgress::Retry,
-            ProviderCreationProgress::Cancel,
-        ] {
-            intents.push(ProviderInteractionIntent::CreationProgress {
-                interaction_correlation_ref: token.clone(),
-                operation,
-            });
-        }
         let provider = crate::ProviderIdentity::new(
             RadioId::new("synthetic-provider").unwrap(),
             RadioId::new("installation").unwrap(),

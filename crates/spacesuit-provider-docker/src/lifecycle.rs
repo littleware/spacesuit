@@ -775,7 +775,11 @@ pub fn register_remote_project(
     label: &str,
 ) -> Result<(), HostControlError> {
     ensure_project(&resources.environment_id, label, |method, params| {
-        crate::app_server_requests(provider, resources, process, &[(method, params)])?
+        crate::app_server_requests(provider, resources, process, &[(method, params)])
+            .map_err(|error| HostControlError {
+                message: error.message().to_owned(),
+                ..HostControlError::backend_failure(error.retryable)
+            })?
             .pop()
             .ok_or_else(HostControlError::provider_contract_mismatch)
     })
@@ -904,7 +908,8 @@ pub fn environment_state(
         Digest::of_json(
             &serde_json::to_value(discovery)
                 .expect("a typed Docker discovery result always serializes"),
-        )?,
+        )
+        .map_err(|_| HostControlError::provider_contract_mismatch())?,
     )?;
     let runtime_name = match discovery.runtime.product {
         DockerProduct::DockerDesktop => "docker-desktop",

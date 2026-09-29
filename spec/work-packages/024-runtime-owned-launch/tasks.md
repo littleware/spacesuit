@@ -60,7 +60,7 @@ complete ownership transfer; specification validation remains an entry check.
   registration by default from the same captured inputs and image; autoUpdate
   false preserves the saved definition. Saved inputs construct the shared
   workspace request. Live/copy auth and Hub-only SSH readiness are represented.
-  These changes are formatted and diff-reviewed, not compiled or runtime-tested.
+  These changes are implemented; integrated build and test work is underway in T004.
 
 ### T003 - Route all clients through Controller ownership
 
@@ -80,9 +80,7 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - one default-allow lifecycle owner serves both clients, with no
   authoritative CLI catalog or duplicate operation state machine.
-- Status: in progress. Implementation is formatted and source-reviewed only;
-  compilation and product verification wait until the ownership transfer and
-  replaced-path removal are complete.
+- Status: implementation complete; integrated verification is underway in T004.
 
 Implemented, unqualified:
 
@@ -151,9 +149,10 @@ Implemented, unqualified:
   publication remains an error. The existing HTTP dependency moves with the code;
   no third-party package is added. The latest launch update outcome is retained
   in the existing environment record and returned in CLI launch output, including
-  deferral reasons. Explicit update routing is still unfinished,
-  and Controller outbound networking is owner-approved but not yet implemented. This
-  is source-reviewed only, not proof that runtime downloading works.
+  deferral reasons. Explicit update now uses Controller maintenance and its existing
+  private input/journal. Controller outbound networking is enabled with no published
+  listener. Publication/replay use the exclusive installed-package lock and exact
+  prior/requested identity. Qualification is recorded in T004.
 - Local SSH/setup registration cleanup reads the existing client registration,
   retaining only its Docker target, immutable compute ID and name. It proves both
   the original ID and name absent before removing an owned alias/declaration;
@@ -172,20 +171,14 @@ Implemented, unqualified:
   requests, including connection facts on successful completion. Removed the
   native retry-successor branch/callback and its obsolete test sequence; native
   strong registration still checks the exact claim and resource state. Current
-  recovery, source-selection and authority scenarios remain. Rustfmt and diff
-  checks passed; compilation and execution remain deferred.
+  recovery, source-selection and authority scenarios remain. Radio now reads only
+  current formats; historical converters and their dedicated fixtures are removed.
 
-Remaining, in order:
-
-1. Expose the existing unfinished-launch receipt in capability inventory and
-   finish authorized Slack selection/removal by creation key.
-2. Route explicit Codex update through Controller maintenance, enable its outbound
-   downloads, and replace the stop-receipt proof with exclusive updater locking
-   and exact package inspection. All three changes are owner-approved.
-3. Delete replaced native default-allow ownership/orchestration and convert the
-   remaining current consumers/fixtures. Remove inherited Radio historical
-   codecs/tests under the owner's approved current-format-only contract.
-4. Proceed to T004 only after the architecture above is complete.
+The four owner-approved completion changes are implemented: unfinished launch
+inventory and authorized Slack Delete, Controller outbound downloads, serialized
+package update/recovery, and current-format-only Radio storage. Replaced native
+default-allow orchestration is removed. Compilation and behavioral evidence follow
+in T004; source completion is not a qualified release claim.
 
 ### T004 - Verify the finished architecture and prepare review
 
@@ -203,4 +196,7 @@ Remaining, in order:
 - Definition of done:
   - required behavior is proven, remaining manual cells are explicit,
   and the final diff contains no unexplained mechanism or duplicate lifecycle.
-- Status: pending.
+- Status: in progress. Windows unit suites pass; Linux verification is running. A disposable
+  offline container using the production updater scripts passed lock contention,
+  prior-package mismatch, active-work deferral, publication and exact-package replay.
+  The six full acceptance journeys and real Slack/Remote work remain unproven.

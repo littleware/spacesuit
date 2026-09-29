@@ -180,7 +180,7 @@ fn read_client_registration(bytes: &[u8]) -> Result<ClientRegistration, CommandE
         .map_err(|_| ssh_io("client registration is invalid"))?
         .unwrap_or_default();
     if records.next().is_some() {
-        return Err(ssh_io("client registration is duplicated"));
+        return Err(ssh_io("client registration is duplicated").into());
     }
     Ok(state)
 }

@@ -1297,7 +1297,8 @@ mod tests {
         assert!(!hub.contains("ports:"));
         assert!(controller.contains("remote-lifecycle"));
         assert!(controller.contains("docker.sock"));
-        assert!(controller.contains("network_mode: none"));
+        assert!(controller.contains("network_mode: bridge"));
+        assert!(!controller.contains("ports:"));
         assert!(controller.contains(RUNTIME_CONTROLLER_IMAGE_ENV));
         assert!(!controller.contains("radio-hub-secrets"));
         assert!(!controller.to_ascii_lowercase().contains("slack"));

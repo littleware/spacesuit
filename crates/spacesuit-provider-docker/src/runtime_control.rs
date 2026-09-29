@@ -415,6 +415,7 @@ impl DockerRuntimeBackendState {
                 RuntimeControllerOperation::ObserveEnvironment
                 | RuntimeControllerOperation::StopEnvironment
                 | RuntimeControllerOperation::RefreshAuthentication
+                | RuntimeControllerOperation::UpdateCodex
                 | RuntimeControllerOperation::SyncGenerated
                 | RuntimeControllerOperation::RecreateEnvironment
                 | RuntimeControllerOperation::DeleteEnvironment => false,
@@ -636,6 +637,23 @@ pub struct DockerLaunchedEnvironment {
 }
 
 trait DockerLifecycle: Send {
+    fn prepare_codex_update(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<crate::codex_update::PreparedCodexUpdate, HostControlError>;
+    fn apply_codex_update(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &RuntimeControllerRequest,
+        prepared: crate::codex_update::PreparedCodexUpdate,
+    ) -> Result<
+        (
+            crate::CodexRuntimeIdentity,
+            crate::codex_update::CodexUpdateResult,
+        ),
+        HostControlError,
+    >;
+
     fn authentication_matches(
         &mut self,
         resources: &DockerResourceSet,
@@ -735,6 +753,61 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn prepare_codex_update(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<crate::codex_update::PreparedCodexUpdate, HostControlError> {
+        let digest = Digest::of_json(&serde_json::json!(resources))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let response = Provider::invoke(
+            self,
+            ProviderRequest {
+                operation_id: Id::new(format!("codex-inspect-{}", &digest.as_str()[7..31]))?,
+                idempotency_key: Id::new(format!("codex-inspect-key-{}", &digest.as_str()[7..31]))?,
+                intent_digest: digest,
+                payload: DockerFoundationRequest::InspectCodex(resources.clone()),
+            },
+        )
+        .map_err(crate::lifecycle::effect_failure)?;
+        let current = match crate::lifecycle::accept_foundation_response(response)?.payload {
+            DockerFoundationResponse::CodexRuntime(current) => current,
+            _ => return Err(HostControlError::provider_contract_mismatch()),
+        };
+        crate::codex_update::prepare(self, resources, &current, true)
+    }
+    fn apply_codex_update(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &RuntimeControllerRequest,
+        prepared: crate::codex_update::PreparedCodexUpdate,
+    ) -> Result<
+        (
+            crate::CodexRuntimeIdentity,
+            crate::codex_update::CodexUpdateResult,
+        ),
+        HostControlError,
+    > {
+        crate::codex_update::apply_with(
+            self,
+            resources,
+            prepared,
+            |provider, kind, intent_digest, payload| {
+                let (operation_id, idempotency_key) =
+                    crate::lifecycle::effect_identity(&request.idempotency_key, kind)?;
+                Provider::invoke(
+                    provider,
+                    ProviderRequest {
+                        operation_id,
+                        idempotency_key,
+                        intent_digest,
+                        payload,
+                    },
+                )
+                .map_err(crate::lifecycle::effect_failure)
+            },
+        )
+    }
+
     fn authentication_matches(
         &mut self,
         resources: &DockerResourceSet,
@@ -1518,6 +1591,7 @@ impl DockerRuntimeBackend {
             RuntimeControllerOperation::ObserveEnvironment
             | RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::UpdateCodex
             | RuntimeControllerOperation::SyncGenerated
             | RuntimeControllerOperation::RecreateEnvironment
             | RuntimeControllerOperation::DeleteEnvironment => return Err(definitive_failure()),
@@ -2400,6 +2474,59 @@ impl RuntimeBackend for DockerRuntimeBackend {
         } else {
             DockerMaintenanceInput::Authentication(applied.project.authentication.clone())
         };
+        if let DockerMaintenanceInput::CodexUpdate(prepared) = &input {
+            if request.operation != RuntimeControllerOperation::UpdateCodex {
+                return Err(definitive_failure());
+            }
+            let resources = self.inspect(request, environment.resources.clone())?;
+            if !resources.running || !realization.accepts_resources(&resources) {
+                return Err(definitive_failure());
+            }
+            let (runtime, result) = self
+                .provider
+                .apply_codex_update(&resources, request, prepared.clone())
+                .map_err(|error| RuntimeBackendFailure {
+                    retryable: error.retryable,
+                    may_have_mutated: error.code
+                        == spacesuit_core::host_control::HostControlErrorCode::PartialState,
+                })?;
+            if runtime.runtime_digest != environment.readiness.app_server_runtime_digest {
+                environment.readiness.app_server_runtime_digest = runtime.runtime_digest;
+                let generation = recorded
+                    .app_server_process_generation
+                    .checked_add(1)
+                    .ok_or_else(definitive_failure)?;
+                environment.readiness = self
+                    .restore_registered_readiness(
+                        request,
+                        &resources,
+                        &environment.readiness,
+                        recorded.environment_generation,
+                        generation,
+                    )
+                    .map_err(|_| uncertain_failure())?;
+                if environment.readiness.radio_authorized_public_key.is_some() {
+                    self.provider
+                        .refresh_hub_route(
+                            &resources,
+                            recorded.environment_generation,
+                            &environment.readiness,
+                        )
+                        .map_err(|_| uncertain_failure())?;
+                }
+            }
+            environment.last_launch_codex_update = Some(result);
+            let observation = observation(
+                &environment,
+                environment.readiness.app_server_process_generation,
+            );
+            let mut next = self.state.clone();
+            next.environments
+                .insert(recorded.environment_id.clone(), environment);
+            self.store.save(&next).map_err(|_| uncertain_failure())?;
+            self.state = next;
+            return Ok(observation);
+        }
         if let DockerMaintenanceInput::Generated {
             configuration_digest,
             files,
@@ -2603,6 +2730,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
     deny_unknown_fields
 )]
 enum DockerMaintenanceInput {
+    CodexUpdate(crate::codex_update::PreparedCodexUpdate),
     Authentication(Option<AuthenticationSnapshot>),
     Generated {
         configuration_digest: Digest,
@@ -3868,7 +3996,8 @@ impl DockerRuntimeControllerService {
             Digest::of_json(
                 &serde_json::to_value(&resources)
                     .map_err(|_| HostControlError::provider_contract_mismatch())?,
-            )?,
+            )
+            .map_err(|_| HostControlError::provider_contract_mismatch())?,
         )?;
         let mut state = crate::lifecycle::environment_state(
             &discovery,
@@ -4080,6 +4209,12 @@ impl DockerRuntimeControllerService {
         &mut self,
         request: RuntimeControllerRequest,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if request.operation == RuntimeControllerOperation::UpdateCodex {
+            return match self.update_codex(request)? {
+                DockerControllerAdminResponse::CodexUpdate { receipt, .. } => Ok(receipt),
+                _ => Err(HostControlError::provider_contract_mismatch()),
+            };
+        }
         reject_service_recovery_key(&request.idempotency_key)?;
         let had_input = self.controller.pending_maintenance_input().is_some();
         let result = self.controller.handle(request, &mut self.backend);
@@ -4087,6 +4222,67 @@ impl DockerRuntimeControllerService {
             self.cleanup_maintenance_inputs()?;
         }
         result
+    }
+
+    pub fn update_codex(
+        &mut self,
+        request: RuntimeControllerRequest,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        if request.operation != RuntimeControllerOperation::UpdateCodex {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        reject_service_recovery_key(&request.idempotency_key)?;
+        request
+            .validate()
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        if let Some(receipt) = self.controller.completed_codex_update(&request)? {
+            return Ok(DockerControllerAdminResponse::CodexUpdate {
+                receipt,
+                result: None,
+            });
+        }
+        let path = maintenance_input_path(&self.backend.store.root, &request.idempotency_key);
+        let input = if path.exists() {
+            crate::project::read(&path)?
+        } else {
+            let capability = self.capability_snapshot()?;
+            let selected = capability
+                .environments
+                .iter()
+                .find(|environment| {
+                    environment.environment_id == request.environment_id
+                        && environment.runtime_id == request.runtime_id
+                        && Some(&environment.project_id) == request.project_id.as_ref()
+                        && Some(environment.profile_generation) == request.profile_generation
+                        && Some(environment.environment_generation)
+                            == request.expected_environment_generation
+                        && environment.running
+                        && environment.restart_supported
+                })
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            let environment = self
+                .backend
+                .state
+                .environments
+                .get(&selected.environment_id)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
+            let resources = environment.resources.clone();
+            DockerMaintenanceInput::CodexUpdate(
+                self.backend.provider.prepare_codex_update(&resources)?,
+            )
+        };
+        let environment_id = request.environment_id.clone();
+        let receipt = self.maintain_with_input(request, input)?;
+        let result = if receipt.outcome == RuntimeControllerOutcome::Observed {
+            self.backend
+                .state
+                .environments
+                .get(&environment_id)
+                .and_then(|entry| entry.last_launch_codex_update.clone())
+        } else {
+            None
+        };
+        Ok(DockerControllerAdminResponse::CodexUpdate { receipt, result })
     }
 
     pub fn refresh_authentication(
@@ -4234,6 +4430,13 @@ impl DockerRuntimeControllerService {
         {
             return self
                 .recreate_remote(request.clone())
+                .map(RuntimeControllerRemoteReceipt::Retained);
+        }
+        if let RuntimeControllerRemoteRequest::Retained(request) = &request
+            && request.operation == RuntimeControllerOperation::UpdateCodex
+        {
+            return self
+                .handle(request.clone())
                 .map(RuntimeControllerRemoteReceipt::Retained);
         }
         let had_input = self.controller.pending_maintenance_input().is_some();
@@ -4918,6 +5121,9 @@ pub struct DockerEnvironmentSummary {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    UpdateCodex {
+        request: RuntimeControllerRequest,
+    },
     Inventory,
     ExportSource {
         project_id: Id,
@@ -5102,6 +5308,10 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    CodexUpdate {
+        receipt: RuntimeControllerReceipt,
+        result: Option<crate::codex_update::CodexUpdateResult>,
+    },
     ExportSource {
         target: DockerTarget,
         resources: Box<DockerResourceSet>,
@@ -5431,9 +5641,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability, DockerGpuFunction,
-        DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerNetworkAccess,
-        DockerPrivateEnginePlan, DockerPrivateEngineResources, DockerProduct,
+        ContainerImage, DockerEngineAuthorityRequest, DockerGpuFunction, DockerGpuIntent,
+        DockerGpuSelection, DockerGpuVendor, DockerNetworkAccess, DockerProduct,
         DockerProjectionMountRecord, DockerRuntimeSecurityIntent,
     };
 
@@ -5661,7 +5870,8 @@ mod tests {
         let controller = &services["runtime-controller"];
 
         assert_eq!(controller["profiles"][0].as_str(), Some("remote-lifecycle"));
-        assert_eq!(controller["network_mode"].as_str(), Some("none"));
+        assert_eq!(controller["network_mode"].as_str(), Some("bridge"));
+        assert!(controller["ports"].is_null());
         let controller_volumes = serde_json::to_string(&controller["volumes"]).unwrap();
         let hub_volumes = serde_json::to_string(&hub["volumes"]).unwrap();
         assert!(controller_volumes.contains("SPACESUIT_ENGINE_SOCKET"));
@@ -5689,6 +5899,27 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn prepare_codex_update(
+            &mut self,
+            _: &DockerResourceSet,
+        ) -> Result<crate::codex_update::PreparedCodexUpdate, HostControlError> {
+            panic!("this fixture does not perform Codex package maintenance")
+        }
+        fn apply_codex_update(
+            &mut self,
+            _: &DockerResourceSet,
+            _: &RuntimeControllerRequest,
+            _: crate::codex_update::PreparedCodexUpdate,
+        ) -> Result<
+            (
+                crate::CodexRuntimeIdentity,
+                crate::codex_update::CodexUpdateResult,
+            ),
+            HostControlError,
+        > {
+            panic!("this fixture does not perform Codex package maintenance")
+        }
+
         fn authentication_matches(
             &mut self,
             _: &DockerResourceSet,
@@ -5993,7 +6224,7 @@ mod tests {
             image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
             workspace: serde_json::from_value(serde_json::json!({
                 "kind": "local", "workspace": {"workspaceId":"workspace-1", "runtimePath":"/workspace",
-                "creation":{"kind":"local-only","initialBranch":"main"},
+                "creation":{"mode":"local-only","initialBranch":"main"},
                 "durability":"durable", "pushPolicy":"disabled-until-user-configures"}
             })).unwrap(),
             projections: spacesuit_core::projections::PreparedProjectionSet {
@@ -6241,7 +6472,7 @@ mod tests {
                 .unwrap()
                 .calls
                 .iter()
-                .all(|call| matches!(*call, "inspect" | "inspect-app"))
+                .all(|call| matches!(*call, "inspect" | "inspect-app" | "cleanup-observe"))
         );
         let mut stop = request(
             RuntimeControllerOperation::StopEnvironment,
@@ -6399,7 +6630,7 @@ mod tests {
                     .unwrap()
                     .calls
                     .iter()
-                    .all(|call| { matches!(*call, "inspect" | "inspect-app") })
+                    .all(|call| { matches!(*call, "inspect" | "inspect-app" | "cleanup-observe") })
             );
             assert_eq!(
                 service
@@ -7369,7 +7600,7 @@ mod tests {
                     .unwrap()
                     .calls
                     .iter()
-                    .all(|call| { matches!(*call, "inspect" | "inspect-app") })
+                    .all(|call| { matches!(*call, "inspect" | "inspect-app" | "cleanup-observe") })
             );
             drop(service);
             service = open_recovery_service(&root, &fake);
@@ -7551,14 +7782,19 @@ mod tests {
                     _ => unreachable!(),
                 }
             }
-            assert!(service.recover_next_environment(&mut None).is_err());
+            let recovered = service.recover_next_environment(&mut None);
+            if case == "missing" {
+                assert!(recovered.unwrap().is_none());
+            } else {
+                assert!(recovered.is_err(), "{case}");
+            }
             assert!(service.backend.state.pending.is_none());
             assert!(
                 fake.lock()
                     .unwrap()
                     .calls
                     .iter()
-                    .all(|call| *call == "inspect")
+                    .all(|call| matches!(*call, "inspect" | "cleanup-observe"))
             );
             drop(service);
             fs::remove_dir_all(root).unwrap();

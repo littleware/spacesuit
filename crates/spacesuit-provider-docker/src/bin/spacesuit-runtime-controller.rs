@@ -229,6 +229,14 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::UpdateCodex { request } => {
+            match service.update_codex(request) {
+                Ok(response) => response,
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
         DockerControllerAdminRequest::RefreshAuthentication {
             request,
             authentication,

@@ -327,9 +327,10 @@ mod tests {
 
     fn capability() -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
+            unfinished_launch: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: id("runtime-1"),
-            fresh_host: None,
+            projects: Vec::new(),
             installation_quota: RuntimeControllerQuota {
                 max_environments: 2,
                 max_running_environments: 1,

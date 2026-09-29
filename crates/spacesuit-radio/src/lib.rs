@@ -36,7 +36,6 @@ mod slack_render;
 mod slack_transport;
 mod spool;
 mod state;
-mod storage_compat;
 mod store;
 
 pub use attachment::{

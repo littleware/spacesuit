@@ -2276,42 +2276,6 @@ fn selected_doctor_state(
         .transpose()
 }
 
-pub(super) fn states_matching_configuration(
-    config: &PathBuf,
-    project: &Option<String>,
-) -> Result<(OperationsStore, Vec<EnvironmentStateRecord>), HostControlError> {
-    let configuration = ConfigurationDocument::from_path(config).map_err(|_| {
-        HostControlError::invalid("operation could not read a valid selected project configuration")
-    })?;
-    let project_id = Id::new(configuration.project_id())?;
-    if let Some(selected) = project
-        && Id::new(selected)? != project_id
-    {
-        return Err(HostControlError::invalid(
-            "selected project does not match its configuration",
-        ));
-    }
-    let store = OperationsStore::for_current_user()?;
-    let mut matches = Vec::new();
-    for environment_id in store.environment_ids(&project_id)? {
-        let Some(state) = store.read_environment(&project_id, &environment_id)? else {
-            continue;
-        };
-        if state
-            .image
-            .as_ref()
-            .is_none_or(|image| image.evidence.record_type.as_str() != "docker-operation-record")
-        {
-            continue;
-        }
-        let record = runtime::load_docker_operation_record(&store, &state)?;
-        if record.configuration_digest() == configuration.configuration_digest() {
-            matches.push(state);
-        }
-    }
-    Ok((store, matches))
-}
-
 fn diagnostic_snapshot(selection: &OptionalSelection) -> Result<DiagnosticSnapshot, CommandError> {
     let version = VersionReport::current()?;
     let mut snapshot = DiagnosticSnapshot::new();
