@@ -13,10 +13,11 @@ use spacesuit_core::{
     },
     operations::{EnvironmentStateRecord, LifecycleState, OperationsStore},
     projections::{
-        AuthenticationCapture, AuthenticationMaterialization, AuthenticationSnapshot,
-        AuthenticationWarning, ProjectionFile, SourceVersion, capture_authentication,
-        compile_recorded_projection_manifest, configured_authentication_intent,
-        inspect_authentication_source, prepare_generated_projection_files,
+        AuthenticationCapture, AuthenticationDelivery, AuthenticationMaterialization,
+        AuthenticationSnapshot, AuthenticationWarning, ProjectionFile, SourceVersion,
+        capture_authentication, compile_recorded_projection_manifest,
+        configured_authentication_intent, inspect_authentication_source,
+        prepare_generated_projection_files,
     },
     runtime_control::DeleteClaim,
 };
@@ -590,15 +591,30 @@ impl AuthStatusCommand {
                 .into());
             }
             let (scope, environment_id, plan_fingerprint) = if self.environment.is_some() {
-                let (_store, state) =
-                    selected_state(&self.config, &self.project, &self.environment, &None)?;
-                (
-                    "environment",
-                    Some(state.environment_id),
-                    state
-                        .plan_fingerprint
-                        .unwrap_or_else(|| Digest::of_text("authentication-status-without-plan")),
-                )
+                if configuration.network_control_enabled() {
+                    let (_store, state) =
+                        selected_state(&self.config, &self.project, &self.environment, &None)?;
+                    (
+                        "environment",
+                        Some(state.environment_id),
+                        state.plan_fingerprint.unwrap_or_else(|| {
+                            Digest::of_text("authentication-status-without-plan")
+                        }),
+                    )
+                } else {
+                    let selected = EnvironmentSelection {
+                        config: self.config.clone(),
+                        project: self.project.clone(),
+                        environment: self.environment.clone(),
+                        session: None,
+                    }
+                    .runtime_environment(&radio::radio_system()?)?;
+                    (
+                        "environment",
+                        Some(selected.environment.environment_id),
+                        selected.plan_fingerprint,
+                    )
+                }
             } else {
                 (
                     "project",
@@ -664,21 +680,12 @@ impl AuthRefreshCommand {
             record.plan_fingerprint().clone(),
             record.authentication_source_version()?,
         )? {
-            AuthenticationCapture::Unavailable(decision) => {
-                match self.format {
-                    OperationFormat::Json => print_json(&json!({
-                        "schema": "spacesuit.auth-refresh/v1",
-                        "projectId": state.project_id,
-                        "environmentId": state.environment_id,
-                        "decision": decision,
-                    })),
-                    OperationFormat::Human => println!(
-                        "authentication source unavailable; no target or running Codex process was changed"
-                    ),
-                }
+            Some(AuthenticationCapture::Unavailable(decision)) => {
+                self.report_unavailable(&state.project_id, &state.environment_id, decision);
                 return Ok(());
             }
-            AuthenticationCapture::Available(snapshot) => snapshot,
+            Some(AuthenticationCapture::Available(snapshot)) => Some(snapshot),
+            None => None,
         };
         let report = {
             let config_path = self.selection.config.canonicalize().map_err(|_| {
@@ -697,13 +704,20 @@ impl AuthRefreshCommand {
                 record.environment_instance_id(),
             )?;
             let mut provider = controller.provider()?;
-            if let Some(report) =
-                unchanged_authentication_report(&mut provider, controller.resources(), &snapshot)?
-            {
+            let unchanged = snapshot
+                .as_ref()
+                .map(|snapshot| {
+                    unchanged_authentication_report(&mut provider, controller.resources(), snapshot)
+                })
+                .transpose()?
+                .flatten();
+            if let Some(report) = unchanged {
                 report
             } else {
                 let state_digest = Digest::of_json(&json!(state))?;
-                let source_version = snapshot.source_version().as_str().to_owned();
+                let source_version = snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.source_version().clone());
                 drop(snapshot);
                 drop(environment_set);
                 controller.refresh_authentication(state_digest, source_version)?
@@ -725,13 +739,27 @@ impl AuthRefreshCommand {
 }
 
 impl AuthRefreshCommand {
+    fn report_unavailable(
+        &self,
+        project: &Id,
+        environment: &Id,
+        decision: spacesuit_core::projections::RefreshDecision,
+    ) {
+        match self.format {
+            OperationFormat::Json => print_json(&json!({
+                "schema": "spacesuit.auth-refresh/v1", "projectId": project,
+                "environmentId": environment, "decision": decision,
+            })),
+            OperationFormat::Human => println!(
+                "authentication source unavailable; no target or running Codex process was changed"
+            ),
+        }
+    }
+
     fn run_runtime(self, configuration: ConfigurationDocument) -> Result<(), CommandError> {
-        use spacesuit_core::{
-            projections::AuthenticationDelivery,
-            runtime_control::{
-                RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
-                RuntimeControllerOutcome, RuntimeControllerRequest,
-            },
+        use spacesuit_core::runtime_control::{
+            RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
+            RuntimeControllerOutcome, RuntimeControllerRequest,
         };
         use spacesuit_provider_docker::{
             DockerControllerAdminRequest, DockerControllerAdminResponse,
@@ -745,27 +773,20 @@ impl AuthRefreshCommand {
             )
             .into());
         }
-        let intent = configured_authentication_intent(&configuration, selected.plan_fingerprint)?
-            .ok_or_else(|| {
-            HostControlError::invalid("the accepted configuration has no authentication projection")
-        })?;
-        let authentication = if intent.delivery() == AuthenticationDelivery::Live {
-            None
-        } else {
-            match capture_authentication(intent, selected.authentication_source_version) {
-                AuthenticationCapture::Available(snapshot) => Some(snapshot),
-                AuthenticationCapture::Unavailable(decision) => {
-                    match self.format {
-                        OperationFormat::Json => print_json(&json!({
-                            "schema": "spacesuit.auth-refresh/v1", "projectId": environment.project_id,
-                            "environmentId": environment.environment_id, "decision": decision,
-                        })),
-                        OperationFormat::Human => println!(
-                            "authentication source unavailable; no target or running Codex process was changed"
-                        ),
-                    }
-                    return Ok(());
-                }
+        let authentication = match capture_refresh_authentication(
+            &configuration,
+            selected.plan_fingerprint,
+            selected.authentication_source_version,
+        )? {
+            None => None,
+            Some(AuthenticationCapture::Available(snapshot)) => Some(snapshot),
+            Some(AuthenticationCapture::Unavailable(decision)) => {
+                self.report_unavailable(
+                    &environment.project_id,
+                    &environment.environment_id,
+                    decision,
+                );
+                return Ok(());
             }
         };
         let invocation = Digest::of_text(&format!("{}:{}", std::process::id(), Timestamp::now()));
@@ -841,11 +862,12 @@ pub(crate) fn capture_refresh_authentication(
     configuration: &ConfigurationDocument,
     plan: Digest,
     prior: Option<SourceVersion>,
-) -> Result<AuthenticationCapture, CommandError> {
+) -> Result<Option<AuthenticationCapture>, CommandError> {
     let intent = configured_authentication_intent(configuration, plan)?.ok_or_else(|| {
         HostControlError::invalid("the accepted configuration has no authentication projection")
     })?;
-    Ok(capture_authentication(intent, prior))
+    Ok((intent.delivery() == AuthenticationDelivery::Copy)
+        .then(|| capture_authentication(intent, prior)))
 }
 
 // Implements TC-ACC-HOST-CONTROL-001: never publish while the old process can
@@ -865,8 +887,14 @@ fn replace_cached_authentication<C, M, R>(
 pub(crate) fn refresh_active_authentication(
     active: &mut crate::commands::runtime::ActiveDockerEnvironment,
     configuration: &ConfigurationDocument,
-    snapshot: AuthenticationSnapshot,
-) -> Result<(AuthenticationMaterialization, CodexClientConnections), CommandError> {
+    snapshot: Option<AuthenticationSnapshot>,
+) -> Result<
+    (
+        Option<AuthenticationMaterialization>,
+        CodexClientConnections,
+    ),
+    CommandError,
+> {
     let runtime = active.inspect_codex_runtime()?;
     let radio_configuration = configuration.radio_enabled().then_some(configuration);
     replace_cached_authentication(
@@ -882,7 +910,11 @@ pub(crate) fn refresh_active_authentication(
             };
             active.stop_app_server_for_authentication(runtime.runtime_digest.clone(), reconciled)
         },
-        |active| active.publish_refreshed_authentication(snapshot),
+        |active| {
+            snapshot
+                .map(|snapshot| active.publish_refreshed_authentication(snapshot))
+                .transpose()
+        },
         |active| {
             let clients =
                 foundation::activate_clients(active, radio_configuration, &runtime, None)?;
@@ -894,19 +926,22 @@ pub(crate) fn refresh_active_authentication(
 
 pub(crate) fn authentication_refresh_report(
     active: &crate::commands::runtime::ActiveDockerEnvironment,
-    materialization: AuthenticationMaterialization,
+    materialization: Option<AuthenticationMaterialization>,
     clients: &CodexClientConnections,
 ) -> serde_json::Value {
-    json!({
+    let mut report = json!({
         "schema": "spacesuit.auth-refresh/v1",
         "projectId": active.resources.owner_id,
         "environmentId": active.resources.environment_id,
-        "materialization": materialization,
         "codexRestarted": true,
         "appServerGeneration": clients.process.process_generation,
         "radio": clients.radio,
         "remoteLifecycle": clients.remote_lifecycle,
-    })
+    });
+    if let Some(materialization) = materialization {
+        report["materialization"] = json!(materialization);
+    }
+    report
 }
 
 fn selected_environment(

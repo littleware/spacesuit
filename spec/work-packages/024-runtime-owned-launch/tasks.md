@@ -148,10 +148,13 @@ complete ownership transfer; specification validation remains an entry check.
   and updates the existing Hub route. Exact-request continuation uses observed
   process facts, without another progress record. Temporary refresh inputs are
   discarded after completion or unadmitted startup recovery. The native command
-  retains only the strong-mode implementation. These paths remain unqualified. Remove-all and
+  retains only the strong-mode implementation. Both placements now capture only
+  copy-mode input; native strong live refresh reuses the selected binding and
+  restarts services without publication. Default-allow auth status also uses
+  Controller inventory. These paths remain unqualified. Remove-all and
   incomplete-creation cleanup still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
-  native strong live-auth refresh without copy publication, Codex auto-update, partial-environment recovery/removal, native-path deletion
+  Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or
   product verification has run.
 
