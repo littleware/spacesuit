@@ -7,7 +7,7 @@ status: draft
 module: projections
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-09-29'
 implements:
 - FR-PROJECTIONS-001-INPUTS
 - FR-PROJECTIONS-002-CONTEXT
@@ -229,8 +229,10 @@ secrets are owner-consented host operations, never project execution.
   context drift, command authorization/execution, and authentication failures.
 - Source failure never widens the source scope or falls back to an ambient home,
   environment, credential store, or cluster context.
-- `PRJ_AUTH_UNAVAILABLE` is a visible synchronization warning: it never deletes
-  a prior complete auth snapshot and never creates an empty replacement.
+- In copy mode, `PRJ_AUTH_UNAVAILABLE` warns visibly, retaining a prior complete
+  auth snapshot or none without creating an empty replacement. In live mode,
+  it fails launch or refresh visibly until the selected binding is available;
+  it never substitutes a copy or broadens the host source.
 - `PRJ_CONTEXT_UNSAFE` blocks a cross-host Git credential, wildcard
   safe-directory, non-opt-in or writable SSH projection, disabled SSH host-key
   verification, mixed GitHub CLI auth modes, or mismatched AKS auth path.

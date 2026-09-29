@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-09-29'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
@@ -171,7 +171,11 @@ And removing the environment preserves the host source
 
 ## Error handling
 
-- `PRJ_SECRET_EXPOSURE` is non-retryable until the channel changes. `PRJ_AUTH_UNAVAILABLE` is a visible retryable synchronization warning that retains a prior complete snapshot or continues with none.
+- `PRJ_SECRET_EXPOSURE` is non-retryable until the channel changes.
+- In copy mode, `PRJ_AUTH_UNAVAILABLE` warns visibly and retains a prior complete
+  snapshot or continues with none. In live mode, it fails launch or refresh
+  visibly until the exact selected binding is available; it never falls back
+  to copying or exposes an adjacent host path.
 - Authentication integrity, ownership, permission, target-publication, and
   secret-exposure failures block launch or refresh; they are not source-
   unavailability warnings and cannot retain a newly unverified replacement.
