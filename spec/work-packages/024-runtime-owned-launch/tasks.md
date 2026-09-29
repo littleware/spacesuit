@@ -32,9 +32,11 @@ complete ownership transfer; specification validation remains an entry check.
 - Definition of done:
   - the canonical contract is internally consistent and validation
   passes. Owner approval is recorded; implementation success is not implied.
-- Status: complete. Reconciled contract and trusted full validation passed at
-  `e830634f666770fba9b79c5c52ad3d0381739a4f` after the follow-up semantic
-  reconciliation; T002 is implementation-eligible.
+- Status: reopened for the partial-creation Delete contract conflict recorded
+  in plan.md. Trusted full validation passed at `3ddcd4d`, but semantic review
+  found that Delete requires generations unavailable after an early creation
+  failure. The bounded request amendment awaits owner approval. Existing
+  implementation progress below is preserved and remains unqualified.
 
 ### T002 - Move shared lifecycle and register prepared projects
 

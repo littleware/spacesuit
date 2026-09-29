@@ -185,14 +185,26 @@ anchor generation `1`, same base and enforcement root above, no local amendments
 The exact command above uses this revision as `--head-ref`. All 14 schema bundles
 also passed Draft 2020-12 checks. No product code, tests or deployment changed.
 
-The latest contract confirmation passed on 2026-09-29 at
-`d48d326ef428bdd16c38e4ef4eee411330ea1bab`: trusted full validation exit `0`,
-elapsed `383165 ms`, same base, anchor generation and enforcement root above.
-Use that revision as `--head-ref` in the recorded command. Semantic review
-confirmed the reconciled ownership, live/copy auth, exclusions and six acceptance
-journeys; no further contract amendment was needed. All 14 interface/public-project
-schema bundles passed Draft 2020-12 validation and 1,745 local references resolved.
-The checkout retained five unfinished Rust files; all were preserved. No local
-contract amendments were pending. No product build, runtime test, deployment or
-paid CI ran. This receipt records contract validity, not implementation correctness
-or completion.
+### Current review: partial-creation deletion remains unresolved
+
+Trusted full validation passed on 2026-09-29 at
+`3ddcd4d368e09d689d471c89c8cc93a04fb81d2a`: exit `0`, elapsed `382796 ms`,
+same base, anchor generation and enforcement root above. Use this revision as
+`--head-ref` in the recorded command. There were no local amendments during
+the run. All 14 interface/public-project schema bundles also passed Draft
+2020-12 checks. No product build, runtime test, deployment or paid CI ran.
+
+Semantic review found a conflict that the structural validator does not detect.
+SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH and IFC-HOST-CONTROL-RUNTIME-002 require
+ordinary removal of partial owned environments. In `runtime-controller.schema.json`,
+a valid uncertain Fresh receipt can omit registration/environment generations,
+but `deleteRequest` requires both `registrationGeneration` and
+`expectedEnvironmentGeneration`. An in-memory synthetic receipt validated;
+the corresponding Delete request failed on exactly these two required fields.
+
+T001 is reopened for this bounded correction. The proposed amendment lets the
+existing Delete request bind an unfinished creation by its existing
+`creationIdempotencyKey`; completed environments retain generation checks.
+Exact authorization and resource ownership remain required. Owner approval of
+that interface amendment is pending; no request shape or implementation has
+been changed. Mechanical validation does not establish semantic readiness.
