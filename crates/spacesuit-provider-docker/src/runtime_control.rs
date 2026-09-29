@@ -1741,12 +1741,15 @@ impl RuntimeBackend for DockerRuntimeBackend {
             == crate::DockerNetworkAccess::Isolated)
     }
 
-    fn delete(
+    fn remove(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
-    ) -> Result<(), RuntimeBackendFailure> {
+        selection: Option<&spacesuit_core::operations::DestructivePreview>,
+    ) -> Result<Option<RuntimeEnvironmentRecord>, RuntimeBackendFailure> {
+        use spacesuit_core::operations::DurabilityScope;
+
         let environment = self
             .state
             .environments
@@ -1759,6 +1762,48 @@ impl RuntimeBackend for DockerRuntimeBackend {
             {
                 return Err(definitive_failure());
             }
+            let components = selection
+                .map(|preview| preview.selected_scopes.clone())
+                .unwrap_or_else(|| {
+                    vec![
+                        DurabilityScope::Compute,
+                        DurabilityScope::Workspace,
+                        DurabilityScope::CodexSession,
+                        DurabilityScope::Engine,
+                    ]
+                });
+            let realization = self.realization(profile)?;
+            let preview = crate::lifecycle::removal_preview(
+                &environment.resources,
+                &realization.plan_fingerprint,
+                components.clone(),
+            )
+            .map_err(|_| definitive_failure())?;
+            if selection.is_some_and(|selected| selected != &preview) {
+                return Err(definitive_failure());
+            }
+            let scopes = components
+                .into_iter()
+                .filter_map(|scope| match scope {
+                    DurabilityScope::Compute => Some(crate::DockerCleanupScope::Compute),
+                    DurabilityScope::Workspace => Some(crate::DockerCleanupScope::Workspace),
+                    DurabilityScope::CodexSession => Some(crate::DockerCleanupScope::CodexSession),
+                    DurabilityScope::Engine if environment.resources.private_engine.is_some() => {
+                        Some(crate::DockerCleanupScope::Engine)
+                    }
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            if scopes.is_empty() {
+                return Ok(Some(recorded.clone()));
+            }
+            // Refuse physically coupled selections before stopping anything.
+            crate::RemoveWorkspaceRequest::new(
+                environment.resources.clone(),
+                request.idempotency_key.clone(),
+                scopes.clone(),
+            )
+            .map_err(|_| definitive_failure())?;
             if environment.readiness.radio_authorized_public_key.is_some() {
                 self.provider
                     .fence_hub_route(
@@ -1783,14 +1828,6 @@ impl RuntimeBackend for DockerRuntimeBackend {
                     .stop(request, resources)
                     .map_err(|_| uncertain_failure())?;
             }
-            let mut scopes = std::collections::BTreeSet::from([
-                crate::DockerCleanupScope::Compute,
-                crate::DockerCleanupScope::Workspace,
-                crate::DockerCleanupScope::CodexSession,
-            ]);
-            if resources.private_engine.is_some() {
-                scopes.insert(crate::DockerCleanupScope::Engine);
-            }
             let cleanup = crate::RemoveWorkspaceRequest::new(
                 resources,
                 request.idempotency_key.clone(),
@@ -1808,10 +1845,39 @@ impl RuntimeBackend for DockerRuntimeBackend {
                 || receipt.target_fingerprint != *self.state.target.fingerprint()
                 || receipt.owner_id != recorded.project_id
                 || receipt.environment_id != recorded.environment_id
-                || !self
-                    .provider
-                    .fresh_resources_absent(&recorded.project_id, &recorded.environment_id)
-                    .map_err(|_| uncertain_failure())?
+                || receipt.removed_resources.len() != preview.selected_candidates().count()
+                || preview.selected_candidates().any(|candidate| {
+                    !receipt.removed_resources.iter().any(|removed| {
+                        require_exact_ownership(&candidate.ownership, removed).is_ok()
+                    })
+                })
+            {
+                return Err(uncertain_failure());
+            }
+            if selection.is_some() {
+                let mut next = self.state.clone();
+                let retained = next
+                    .environments
+                    .get_mut(&recorded.environment_id)
+                    .ok_or_else(uncertain_failure)?;
+                retained.resources.running = false;
+                if let Some(engine) = retained.resources.private_engine.as_mut() {
+                    engine.running = false;
+                }
+                self.store.save(&next).map_err(|_| uncertain_failure())?;
+                self.state = next;
+                let mut retained = recorded.clone();
+                retained.running = false;
+                retained.retained_workspace &=
+                    !scopes.contains(&crate::DockerCleanupScope::Workspace);
+                retained.retained_codex_home &=
+                    !scopes.contains(&crate::DockerCleanupScope::CodexSession);
+                return Ok(Some(retained));
+            }
+            if !self
+                .provider
+                .fresh_resources_absent(&recorded.project_id, &recorded.environment_id)
+                .map_err(|_| uncertain_failure())?
             {
                 return Err(uncertain_failure());
             }
@@ -1841,11 +1907,12 @@ impl RuntimeBackend for DockerRuntimeBackend {
                 recorded.environment_generation,
             )
             .map_err(|_| uncertain_failure())?;
-        } else if self
-            .state
-            .realizations
-            .values()
-            .any(|realization| realization.profile_id == profile.profile_id)
+        } else if selection.is_some()
+            || self
+                .state
+                .realizations
+                .values()
+                .any(|realization| realization.profile_id == profile.profile_id)
             || !self
                 .provider
                 .fresh_resources_absent(&recorded.project_id, &recorded.environment_id)
@@ -1855,7 +1922,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
         }
         // Absence of the provider record is written only after Docker, Hub and
         // selected private inputs are gone. The core journal can now settle.
-        Ok(())
+        Ok(None)
     }
 
     fn stop_retained(
@@ -2839,23 +2906,6 @@ impl DockerRuntimeControllerService {
         environment_id: &Id,
         components: Vec<spacesuit_core::operations::DurabilityScope>,
     ) -> Result<DockerControllerAdminResponse, HostControlError> {
-        use spacesuit_core::operations::{
-            DestructiveOperation, DestructivePreview, DurabilityScope, OperationScope,
-            ResourceActivity,
-        };
-        if components.is_empty()
-            || components.iter().any(|scope| {
-                !matches!(
-                    scope,
-                    DurabilityScope::Compute
-                        | DurabilityScope::Workspace
-                        | DurabilityScope::CodexSession
-                        | DurabilityScope::Engine
-                )
-            })
-        {
-            return Err(HostControlError::destructive_refused());
-        }
         let environment = self
             .capability_snapshot()?
             .environments
@@ -2879,19 +2929,10 @@ impl DockerRuntimeControllerService {
             .realizations
             .get(&registered.realization_digest)
             .ok_or_else(HostControlError::provider_contract_mismatch)?;
-        let mut observations = crate::lifecycle::resource_observations(&registered.resources)?;
-        for resource in &mut observations {
-            resource.activity = ResourceActivity::Inactive;
-        }
-        let preview = DestructivePreview::new(
-            DestructiveOperation::Remove,
-            OperationScope::Environment {
-                project_id: project_id.clone(),
-                environment_id: environment_id.clone(),
-            },
-            Some(realization.plan_fingerprint.clone()),
+        let preview = crate::lifecycle::removal_preview(
+            &registered.resources,
+            &realization.plan_fingerprint,
             components,
-            &observations,
         )?;
         Ok(DockerControllerAdminResponse::RemovalPreview {
             environment: DockerEnvironmentSummary {
@@ -2955,6 +2996,16 @@ impl DockerRuntimeControllerService {
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         reject_service_recovery_key(&request.idempotency_key)?;
         self.controller.handle(request, &mut self.backend)
+    }
+
+    pub fn remove_components(
+        &mut self,
+        request: RuntimeControllerRequest,
+        preview: spacesuit_core::operations::DestructivePreview,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        reject_service_recovery_key(&request.idempotency_key)?;
+        self.controller
+            .remove_components(request, preview, &mut self.backend)
     }
 
     pub fn handle_remote(
@@ -3221,13 +3272,20 @@ impl DockerRuntimeControllerService {
         self.backend
             .realization(&profile)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        // Removed components remain in the ownership ledger for idempotent
+        // cleanup. Service recovery acts only on freshly observed running compute.
         let resources = self
             .backend
-            .inspect(&observed_request, environment.resources.clone())
+            .provider
+            .observe_cleanup_resources(&environment.resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         if !resources.running || resources.network_access == crate::DockerNetworkAccess::Isolated {
             return Ok(None);
         }
+        let resources = self
+            .backend
+            .inspect(&observed_request, resources)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         if !capability.running {
             let observed = self
                 .controller
@@ -3535,6 +3593,10 @@ pub enum DockerControllerAdminRequest {
         environment_id: Id,
         components: Vec<spacesuit_core::operations::DurabilityScope>,
     },
+    RemoveComponents {
+        request: RuntimeControllerRequest,
+        preview: spacesuit_core::operations::DestructivePreview,
+    },
     LaunchPrepared {
         launch: Box<crate::DockerPreparedLaunch>,
     },
@@ -3682,6 +3744,9 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    ComponentRemoval {
+        receipt: RuntimeControllerReceipt,
+    },
     RemovalPreview {
         environment: DockerEnvironmentSummary,
         preview: spacesuit_core::operations::DestructivePreview,

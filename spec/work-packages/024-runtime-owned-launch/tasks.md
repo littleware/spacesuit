@@ -131,7 +131,12 @@ complete ownership transfer; specification validation remains an entry check.
   preview calculation is shared with the native strong path. Host-owned SSH and
   Desktop declarations use existing cleanup and ownership metadata in the SSH
   file; Desktop's imported-connection limitation is unchanged. Explicit component
-  retention, remove-all and incomplete-creation cleanup still need integration.
+  selection now shares Controller admission/journaling and Docker cleanup, retaining
+  environment registration and inputs. Physical storage coupling is checked before
+  stopping compute; stopped records can represent removed storage. Service recovery
+  first checks for running owned compute so retained removal records do not trigger
+  repairs. These paths remain unqualified. Remove-all, accurate partial-resource
+  reporting and incomplete-creation cleanup still need integration.
   Remaining lifecycle/maintenance routing (including explicit Codex update),
   Codex auto-update, partial-environment recovery/removal, native-path deletion
   and consumer/test-fixture conversion remain unfinished. No compilation or

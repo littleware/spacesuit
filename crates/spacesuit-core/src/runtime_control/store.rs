@@ -58,8 +58,30 @@ pub(crate) struct PendingMutation {
     pub operation_id: Id,
     pub request_digest: Digest,
     pub request: RuntimeControllerRequest,
+    pub removal: Option<crate::operations::DestructivePreview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete: Option<PendingDelete>,
+}
+
+impl PendingMutation {
+    pub fn digest_for(
+        request: &RuntimeControllerRequest,
+        removal: Option<&crate::operations::DestructivePreview>,
+    ) -> Result<Digest, HostControlError> {
+        let digest = request.digest()?;
+        let Some(removal) = removal else {
+            return Ok(digest);
+        };
+        if request.operation != super::RuntimeControllerOperation::DeleteEnvironment
+            || removal.operation != crate::operations::DestructiveOperation::Remove
+            || !matches!(&removal.scope, crate::operations::OperationScope::Environment { project_id, environment_id }
+                if Some(project_id) == request.project_id.as_ref() && environment_id == &request.environment_id)
+        {
+            return Err(HostControlError::destructive_refused());
+        }
+        Digest::of_json(&serde_json::json!({"request": digest, "removal": removal}))
+            .map_err(|_| HostControlError::destructive_refused())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -386,10 +408,6 @@ impl DurableControllerState {
                         "Delete receipt fence is inconsistent",
                     ));
                 }
-            } else if stored.receipt.outcome == RuntimeControllerOutcome::Deleted {
-                return Err(HostControlError::invalid(
-                    "Delete receipt omitted its original fence",
-                ));
             }
             if idempotency_key != &stored.receipt.idempotency_key
                 || stored.receipt.runtime_id != self.runtime_id
@@ -419,7 +437,8 @@ impl DurableControllerState {
                             && Some(&environment.project_id) == pending.request.project_id.as_ref()
                     })
                 };
-                if delete.claim.request != pending.request
+                if pending.removal.is_some()
+                    || delete.claim.request != pending.request
                     || delete.claim.operation_id != pending.operation_id
                     || delete.claim.request_digest != pending.request_digest
                     || !registration_matches
@@ -459,7 +478,8 @@ impl DurableControllerState {
             }
             if !pending.request.is_mutation()
                 || pending.request.runtime_id != self.runtime_id
-                || pending.request.digest()? != pending.request_digest
+                || PendingMutation::digest_for(&pending.request, pending.removal.as_ref())?
+                    != pending.request_digest
             {
                 return Err(HostControlError::invalid(
                     "runtime-controller pending intent is inconsistent",
@@ -900,7 +920,8 @@ fn terminal_disposition(
 ) -> Result<TerminalDisposition, HostControlError> {
     match (receipt.outcome, provider_disposition) {
         (
-            RuntimeControllerOutcome::Started
+            RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Started
             | RuntimeControllerOutcome::StoppedRetained
             | RuntimeControllerOutcome::Restarted
             | RuntimeControllerOutcome::Deleted,

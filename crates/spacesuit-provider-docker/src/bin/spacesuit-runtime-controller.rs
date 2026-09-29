@@ -229,6 +229,14 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::RemoveComponents { request, preview } => {
+            match service.remove_components(request, preview) {
+                Ok(receipt) => DockerControllerAdminResponse::ComponentRemoval { receipt },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
         DockerControllerAdminRequest::PreviewRemoval {
             project_id,
             environment_id,

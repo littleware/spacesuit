@@ -925,6 +925,26 @@ impl RuntimeControllerReceipt {
         &self,
         request: &RuntimeControllerRequest,
     ) -> Result<(), HostControlError> {
+        self.validate_removal_or_request(request, false)
+    }
+
+    /// The private component-removal operation returns the retained inventory,
+    /// while the public Delete operation requires complete removal.
+    pub fn validate_for_component_removal(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<(), HostControlError> {
+        if request.operation != RuntimeControllerOperation::DeleteEnvironment {
+            return Err(HostControlError::destructive_refused());
+        }
+        self.validate_removal_or_request(request, true)
+    }
+
+    fn validate_removal_or_request(
+        &self,
+        request: &RuntimeControllerRequest,
+        component_removal: bool,
+    ) -> Result<(), HostControlError> {
         request.validate().map_err(|_| {
             HostControlError::invalid("runtime-controller request is outside its closed contract")
         })?;
@@ -956,7 +976,10 @@ impl RuntimeControllerReceipt {
             RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {
                 self.environment_generation == request.expected_environment_generation
             }
-            RuntimeControllerOutcome::Observed => true,
+            RuntimeControllerOutcome::Observed => {
+                !component_removal
+                    || self.environment_generation == request.expected_environment_generation
+            }
         };
         let identity_matches = self.contract_version == request.contract_version
             && self.idempotency_key == request.idempotency_key
@@ -986,6 +1009,11 @@ impl RuntimeControllerReceipt {
                 RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain
             )
         );
+        let outcome_matches = if component_removal {
+            self.outcome == RuntimeControllerOutcome::Observed || is_failure
+        } else {
+            outcome_matches
+        };
         if identity_matches && outcome_matches {
             Ok(())
         } else {
@@ -1094,8 +1122,7 @@ impl RuntimeEnvironmentRecord {
         if self.profile_generation == 0
             || self.environment_generation == 0
             || self.app_server_process_generation == 0
-            || !self.retained_workspace
-            || !self.retained_codex_home
+            || self.running && (!self.retained_workspace || !self.retained_codex_home)
             || self.ownership.owner_id != self.project_id
         {
             Err(HostControlError::invalid(
@@ -1165,14 +1192,15 @@ pub trait RuntimeBackend {
         recorded: &RuntimeEnvironmentRecord,
     ) -> Result<bool, RuntimeBackendFailure>;
 
-    /// Idempotent full cleanup of the selected owned resources and backend/Hub
-    /// registrations. Keep the resource facts until their cleanup is complete.
-    fn delete(
+    /// Idempotent selected cleanup; None selects complete removal. Resource
+    /// facts remain until cleanup finishes. Some returns the retained inventory.
+    fn remove(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
-    ) -> Result<(), RuntimeBackendFailure>;
+        selection: Option<&crate::operations::DestructivePreview>,
+    ) -> Result<Option<RuntimeEnvironmentRecord>, RuntimeBackendFailure>;
 
     fn stop_retained(
         &mut self,

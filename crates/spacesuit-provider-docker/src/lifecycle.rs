@@ -410,6 +410,43 @@ pub(crate) fn effect_failure(
     }
 }
 
+/// Bind the existing component selection to exact recorded resources. Cleanup
+/// observes ownership again after stopping; activity alone is not part of consent.
+pub(crate) fn removal_preview(
+    resources: &DockerResourceSet,
+    plan: &Digest,
+    components: Vec<DurabilityScope>,
+) -> Result<spacesuit_core::operations::DestructivePreview, HostControlError> {
+    use spacesuit_core::operations::{DestructiveOperation, DestructivePreview, OperationScope};
+    if components.is_empty()
+        || components.iter().any(|scope| {
+            !matches!(
+                scope,
+                DurabilityScope::Compute
+                    | DurabilityScope::Workspace
+                    | DurabilityScope::CodexSession
+                    | DurabilityScope::Engine
+            )
+        })
+    {
+        return Err(HostControlError::destructive_refused());
+    }
+    let mut observations = resource_observations(resources)?;
+    for resource in &mut observations {
+        resource.activity = ResourceActivity::Inactive;
+    }
+    DestructivePreview::new(
+        DestructiveOperation::Remove,
+        OperationScope::Environment {
+            project_id: resources.owner_id.clone(),
+            environment_id: resources.environment_id.clone(),
+        },
+        Some(plan.clone()),
+        components,
+        &observations,
+    )
+}
+
 /// Describe exact recorded resources for lifecycle previews and state reporting.
 pub fn resource_observations(
     resources: &DockerResourceSet,

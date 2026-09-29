@@ -1469,6 +1469,27 @@ impl RuntimeController {
         request: RuntimeControllerRequest,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        self.handle_request(request, None, backend)
+    }
+
+    /// Private administration carries a confirmed, exact component selection.
+    /// It shares mutation admission, resource checks and the existing journal.
+    pub fn remove_components<B: RuntimeBackend>(
+        &mut self,
+        request: RuntimeControllerRequest,
+        selection: crate::operations::DestructivePreview,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        PendingMutation::digest_for(&request, Some(&selection))?;
+        self.handle_request(request, Some(selection), backend)
+    }
+
+    fn handle_request<B: RuntimeBackend>(
+        &mut self,
+        request: RuntimeControllerRequest,
+        removal: Option<crate::operations::DestructivePreview>,
+        backend: &mut B,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
         if let Err(error) = request.validate() {
             return validated_failure(&request, error);
         }
@@ -1485,7 +1506,7 @@ impl RuntimeController {
             return self.observe(&request, backend);
         }
 
-        let request_digest = request.digest()?;
+        let request_digest = PendingMutation::digest_for(&request, removal.as_ref())?;
         if let Some(stored) = self.state.receipts.get(&request.idempotency_key) {
             return if stored.request_digest == request_digest {
                 Ok(stored.receipt.clone())
@@ -1569,6 +1590,12 @@ impl RuntimeController {
                     );
                 }
             };
+        if native_delete && removal.is_some() {
+            return validated_failure(
+                &request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false),
+            );
+        }
         let delete = if native_delete {
             let Some(host) = self.delete_host_for(&profile.project_id) else {
                 return validated_failure(
@@ -1610,6 +1637,7 @@ impl RuntimeController {
             operation_id: operation_id.clone(),
             request_digest: request_digest.clone(),
             request: request.clone(),
+            removal,
             delete,
         };
         let mut intended = self.state.clone();
@@ -1941,8 +1969,48 @@ impl RuntimeController {
         request: &RuntimeControllerRequest,
         backend: &mut B,
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
-        match backend.delete(profile, recorded, request) {
-            Ok(()) => {
+        let selection = self
+            .state
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.removal.clone());
+        match backend.remove(profile, recorded, request, selection.as_ref()) {
+            Ok(Some(environment)) if selection.is_some() => {
+                let mut expected = recorded.clone();
+                expected.running = environment.running;
+                expected.retained_workspace = environment.retained_workspace;
+                expected.retained_codex_home = environment.retained_codex_home;
+                if expected != environment
+                    || environment.retained_workspace && !recorded.retained_workspace
+                    || environment.retained_codex_home && !recorded.retained_codex_home
+                {
+                    return Err(HostControlError::provider_contract_mismatch());
+                }
+                let receipt = RuntimeControllerReceipt {
+                    contract_version: request.contract_version.clone(),
+                    idempotency_key: request.idempotency_key.clone(),
+                    outcome: RuntimeControllerOutcome::Observed,
+                    runtime_id: request.runtime_id.clone(),
+                    project_id: request.project_id.clone(),
+                    environment_id: request.environment_id.clone(),
+                    environment_generation: Some(environment.environment_generation),
+                    app_server_process_generation: Some(environment.app_server_process_generation),
+                    running: Some(environment.running),
+                    retained_workspace: Some(environment.retained_workspace),
+                    retained_codex_home: Some(environment.retained_codex_home),
+                    ownership_fingerprint: Some(environment.ownership_fingerprint()?),
+                    error_code: None,
+                    retryable: None,
+                };
+                receipt.validate_for_component_removal(request)?;
+                self.finalize(
+                    receipt,
+                    Some(environment),
+                    ProviderDisposition::Succeeded,
+                    TerminalDisposition::Succeeded,
+                )
+            }
+            Ok(None) if selection.is_none() => {
                 let mut receipt = RuntimeControllerReceipt::failed(
                     request,
                     RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
@@ -1960,6 +2028,7 @@ impl RuntimeController {
                     TerminalDisposition::Succeeded,
                 )
             }
+            Ok(_) => Err(HostControlError::provider_contract_mismatch()),
             Err(failure) if failure.may_have_mutated => validated_failure(
                 request,
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Uncertain, true),
@@ -3513,6 +3582,7 @@ mod tests {
             operation_id: id("pending-unregister-operation"),
             request_digest: request.digest().unwrap(),
             request,
+            removal: None,
             delete: None,
         });
         assert!(
