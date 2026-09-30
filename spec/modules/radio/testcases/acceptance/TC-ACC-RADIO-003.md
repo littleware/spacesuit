@@ -472,7 +472,8 @@ commands and concise counted outcomes, not user content or resource dumps.
 
 From the actual configured project, run ordinary `spacesuit launch` with supplied
 Slack app/bot credentials, channel-management grants and `owner_user_id`.
-Require automatic Hub readiness, one private project channel, owner membership,
+Require automatic Hub readiness, one private project channel named exactly after
+the configured project, owner membership,
 provider/project/environment registration and working ordinary Slack conversation,
 with no further authorization, selection, registration code, setup command or SSH
 operation. Repeat with existing registration aliases, interrupted create/invite

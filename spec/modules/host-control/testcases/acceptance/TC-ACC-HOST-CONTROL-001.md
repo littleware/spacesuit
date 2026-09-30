@@ -82,9 +82,10 @@ automated_by: []
    three select one plan, environment identity, primary container, runtime
    user, `/workspace`, app-server, and thread, while only `launch -c` attaches a native client.
    Repeat with omitted `--session` and two named sessions; verify omission and
-   `--session default` select the same literal `default` environment, readable project/session container names with a six-character
-   stable digest suffix, shortest-prefix extension across occupied candidate
-   names, independent state, and selection through every environment-scoped
+   `--session default` select the same literal `default` environment and exact
+   `spacesuit-<project>-<session>` container name. Require explicit collision or
+   unsupported-name failure without suffixes or truncation; preserve foreign
+   resources. Verify independent state and selection through every environment-scoped
    operation. Repeat filesystem project selection with `codex` and `exec`;
    verify omission discovers the nearest initialized ancestor while an
    explicit `--project` selects only that exact initialized root.

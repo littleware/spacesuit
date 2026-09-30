@@ -786,3 +786,46 @@ useful file task, continue it through Remote, and verify VS Code UI entry/re-ent
 and Hub recreation with work preserved. Those full journeys and physical Mac
 observations remain unverified; the protocol round trip and Dev Containers CLI
 checks do not replace them. The PR remains draft.
+
+### Owner-approved naming amendment (2026-09-30)
+
+Use the configured `project.name` as the entire Slack channel name; no
+product-specific project value is hardcoded. Primary Docker containers use
+`spacesuit-<project>-<session>`, including `default`.
+Remove hash suffix allocation and truncation. Keep immutable ownership checks;
+unsupported provider names and occupied foreign names fail visibly. A Slack
+archive the bot cannot restore requires owner action, not another channel name.
+
+Expected implementation footprint: the existing provider container-name builder
+and selector, Slack channel setup/name builder, their colocated tests and one
+existing Hub setup fixture, the two
+direct user guides, and directly affected requirements/design/test intent here.
+No interface, storage, service or dependency is added. The test channel's saved
+association was detached after proving zero registered projects/environments;
+the owner may archive or delete it in Slack. No Slack history was deleted.
+
+Pre-implementation validation used checkout
+`6d10ab3b1bb7819a1a515eadc10f21af2d6ef37c` with these naming amendments retained.
+The trusted `python -X utf8 -I -B bin/spec-tools validate --profile agent` invocation
+used the same base commit and enforcement-root digest recorded above. Of 336
+framework tests, six interface fixtures initially failed because the parent
+`GITHUB_BASE_REF=main` overrode their fixture branches. With that variable unset,
+`python -X utf8 -I -B -m unittest discover -s spec-tools/specs/tools/tests -p test_check_interfaces.py`
+passed all 23 interface tests. All other framework tests passed initially.
+Every validator target then passed individually with UTF-8, bytecode disabled,
+and `GITHUB_BASE_REF=main` for the actual checkout; front-door and workflow-policy
+used the same trusted base/digest and this checkout revision. Front-door first
+caught two missing naming impact IDs, which were added before its passing rerun.
+`bin/spec-tools traces generate` completed. No enforcement source was changed.
+
+Naming implementation: removed display digest/slug allocation; exact names retain
+the existing immutable ownership and current-format checks. Tests cover separate
+configured project values, default/named sessions, foreign collisions, provider
+name bounds, lost Slack create replies, unavailable channels and owner-restored
+archives. `cargo test --workspace --locked -j 2 -- --quiet` passed 1,006 Windows
+tests with 20 explicitly ignored cases. Initial naming-test fixture errors were
+corrected before this passing run. Formatting, diff checks and focused canonical
+checks pass. `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`
+remains blocked by unchanged `large_enum_variant` in `runtime_control/contract.rs`
+and `collapsible_if` in `runtime_control/store.rs`; those files are unchanged by
+this amendment. Linux completion and installed naming qualification follow.

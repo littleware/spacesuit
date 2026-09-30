@@ -130,8 +130,11 @@ And immutable environment identity and ownership proof rather than the display n
     workspace, app-server, and thread; only `launch -c` attaches a native client.
 11. omitted `--session`, explicit `--session default`, two valid named sessions, invalid names, and selection
     of each named session through launch, stop, status, exec, and removal;
-    verify a six-character display suffix without a collision and the shortest
-    longer suffix when one or more candidate names are already occupied.
+    verify the exact primary container name `spacesuit-<project>-<session>`,
+    including the literal `default` session. Use the configured project name;
+    do not truncate it or append an identity suffix. Reuse requires the current
+    immutable ownership checks. An occupied foreign name or a name outside the
+    provider's supported limits fails visibly without selecting another name.
 
 ## Observability evidence
 

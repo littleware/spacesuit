@@ -12405,7 +12405,7 @@ mod tests {
         let setup = runtime.state.project_setup(&project).unwrap().clone();
         assert!(!setup.ready);
         assert!(slack_connection_required(&runtime.state));
-        let channel = json!({"id": "CSETUP", "name": "spacesuit-project-1-37ffb4873bc5b08719d368a2",
+        let channel = json!({"id": "CSETUP", "name": "project-1",
             "creator": "UBOT", "is_private": true, "is_ext_shared": false, "is_shared": false,
             "is_archived": false, "is_member": true, "shared_team_ids": ["T123"]});
         let (mut connection, server) = crate::slack_transport::project_setup_test_connection(vec![

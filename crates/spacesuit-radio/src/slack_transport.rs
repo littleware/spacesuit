@@ -2173,6 +2173,7 @@ impl SlackConnection {
         project: &RadioId,
         retained: Option<&RadioId>,
     ) -> Result<RadioId, RadioError> {
+        let name = managed_project_channel_name(project)?;
         if let Some(channel) = retained {
             let response = self.project_channel_call(
                 "conversations.info",
@@ -2181,103 +2182,110 @@ impl SlackConnection {
             )?;
             if let Some(value) = response.get("channel") {
                 self.validate_project_channel(value, Some(channel))?;
-                if value.get("is_member").and_then(Value::as_bool) != Some(false)
-                    && self.restore_project_channel(channel, value)?
-                {
-                    return Ok(channel.clone());
+                if value.get("name").and_then(Value::as_str) != Some(name) {
+                    return Err(provider_error(
+                        RadioErrorCode::Conflict,
+                        false,
+                        "the retained Slack channel name differs from project.name; rename it or detach the association",
+                    ));
+                }
+                if value.get("is_member").and_then(Value::as_bool) != Some(false) {
+                    if self.restore_project_channel(channel, value)? {
+                        return Ok(channel.clone());
+                    }
+                    return Err(provider_error(
+                        RadioErrorCode::Conflict,
+                        false,
+                        "restore the archived project channel in Slack before reconnecting",
+                    ));
                 }
             }
         }
-        let provider = self.observed_provider_identity()?;
-        for collision in 0..8 {
-            let name = managed_project_channel_name(
-                &provider.installation_id,
-                project,
-                retained,
-                collision,
-            );
-            let mut cursor = String::new();
-            let mut found = None;
-            let mut complete = false;
-            for _ in 0..100 {
-                let response = self.project_channel_call("conversations.list", &json!({"types": "private_channel", "exclude_archived": false, "limit": 200, "cursor": cursor}), &[])?;
-                let channels = response
-                    .get("channels")
-                    .and_then(Value::as_array)
-                    .filter(|channels| channels.len() <= 200)
-                    .ok_or_else(|| malformed_provider("Slack channel list is invalid"))?;
-                found = channels
-                    .iter()
-                    .find(|channel| channel.get("name").and_then(Value::as_str) == Some(&name))
-                    .cloned();
-                cursor = response
-                    .pointer("/response_metadata/next_cursor")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                if cursor.len() > 2048 {
-                    return Err(malformed_provider("Slack channel cursor exceeds its bound"));
-                }
-                if found.is_some() || cursor.is_empty() {
-                    complete = true;
-                    break;
-                }
+        self.observed_provider_identity()?;
+        let mut cursor = String::new();
+        let mut found = None;
+        let mut complete = false;
+        for _ in 0..100 {
+            let response = self.project_channel_call("conversations.list", &json!({"types": "private_channel", "exclude_archived": false, "limit": 200, "cursor": cursor}), &[])?;
+            let channels = response
+                .get("channels")
+                .and_then(Value::as_array)
+                .filter(|channels| channels.len() <= 200)
+                .ok_or_else(|| malformed_provider("Slack channel list is invalid"))?;
+            found = channels
+                .iter()
+                .find(|channel| channel.get("name").and_then(Value::as_str) == Some(name))
+                .cloned();
+            cursor = response
+                .pointer("/response_metadata/next_cursor")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if cursor.len() > 2048 {
+                return Err(malformed_provider("Slack channel cursor exceeds its bound"));
             }
-            if !complete {
-                return Err(provider_error(
-                    RadioErrorCode::QueueFull,
-                    false,
-                    "Slack channel discovery exceeds its bound",
-                ));
+            if found.is_some() || cursor.is_empty() {
+                complete = true;
+                break;
             }
-            if let Some(value) = found {
-                if value.get("creator").and_then(Value::as_str)
-                    != Some(self.identity.bot_user_id.as_str())
-                    || self.validate_project_channel(&value, None).is_err()
-                {
-                    continue;
-                }
-                let id = json_id(&value, "/id")?;
-                if self.restore_project_channel(&id, &value)? {
-                    return Ok(id);
-                }
-                continue;
-            }
-            let response = self.project_channel_call(
-                "conversations.create",
-                &json!({"name": name, "is_private": true}),
-                &["name_taken"],
-            )?;
-            if response.get("error").and_then(Value::as_str) == Some("name_taken") {
-                // The previous create may have succeeded before its reply was
-                // lost. Retry discovery of this identity, never create another.
-                return Err(provider_error(
-                    RadioErrorCode::ProviderUnavailable,
-                    true,
-                    "Slack project channel creation is awaiting reconciliation",
-                ));
-            }
-            let value = response
-                .get("channel")
-                .ok_or_else(|| malformed_provider("Slack created channel is missing"))?;
-            self.validate_project_channel(value, None)?;
-            if value.get("name").and_then(Value::as_str) != Some(&name)
-                || value.get("creator").and_then(Value::as_str)
-                    != Some(self.identity.bot_user_id.as_str())
+        }
+        if !complete {
+            return Err(provider_error(
+                RadioErrorCode::QueueFull,
+                false,
+                "Slack channel discovery exceeds its bound",
+            ));
+        }
+        if let Some(value) = found {
+            if value.get("creator").and_then(Value::as_str)
+                != Some(self.identity.bot_user_id.as_str())
+                || self.validate_project_channel(&value, None).is_err()
             {
                 return Err(provider_error(
-                    RadioErrorCode::Identity,
+                    RadioErrorCode::Conflict,
                     false,
-                    "Slack created a different project channel",
+                    "project.name is occupied by a Slack channel outside this application's authority",
                 ));
             }
-            return json_id(value, "/id");
+            let id = json_id(&value, "/id")?;
+            if self.restore_project_channel(&id, &value)? {
+                return Ok(id);
+            }
+            return Err(provider_error(
+                RadioErrorCode::Conflict,
+                false,
+                "restore the archived project channel in Slack before reconnecting",
+            ));
         }
-        Err(provider_error(
-            RadioErrorCode::Conflict,
-            false,
-            "Slack project channel names are occupied",
-        ))
+        let response = self.project_channel_call(
+            "conversations.create",
+            &json!({"name": name, "is_private": true}),
+            &["name_taken"],
+        )?;
+        if response.get("error").and_then(Value::as_str) == Some("name_taken") {
+            // The previous create may have succeeded before its reply was
+            // lost. Retry discovery of this identity, never create another.
+            return Err(provider_error(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                "Slack project channel creation is awaiting reconciliation",
+            ));
+        }
+        let value = response
+            .get("channel")
+            .ok_or_else(|| malformed_provider("Slack created channel is missing"))?;
+        self.validate_project_channel(value, None)?;
+        if value.get("name").and_then(Value::as_str) != Some(name)
+            || value.get("creator").and_then(Value::as_str)
+                != Some(self.identity.bot_user_id.as_str())
+        {
+            return Err(provider_error(
+                RadioErrorCode::Identity,
+                false,
+                "Slack created a different project channel",
+            ));
+        }
+        json_id(value, "/id")
     }
 
     #[cfg(unix)]
@@ -2330,9 +2338,8 @@ impl SlackConnection {
         value: &Value,
     ) -> Result<bool, RadioError> {
         if value.get("is_archived").and_then(Value::as_bool) == Some(true) {
-            // Slack currently rejects bot-token unarchive despite listing its
-            // scopes. An unavailable archive uses deterministic replacement;
-            // it must never require another token or an owner's intervention.
+            // Slack can reject bot-token unarchive. The caller then reports
+            // owner action for this exact channel instead of changing its name.
             let response = self.project_channel_call(
                 "conversations.unarchive",
                 &json!({"channel": channel}),
@@ -7802,34 +7809,21 @@ fn stable_slack_id(namespace: &str, components: &[&str]) -> Result<RadioId, Radi
 }
 
 #[cfg(unix)]
-fn managed_project_channel_name(
-    installation: &RadioId,
-    project: &RadioId,
-    unavailable: Option<&RadioId>,
-    collision: u8,
-) -> String {
-    let slug: String = project
-        .as_str()
-        .chars()
-        .take(40)
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let digest = Digest::of_bytes(
-        format!(
-            "spacesuit.project-channel/v1\0{}\0{}\0{}\0{collision}",
-            installation.as_str(),
-            project.as_str(),
-            unavailable.map_or("", RadioId::as_str)
-        )
-        .as_bytes(),
-    );
-    format!("spacesuit-{slug}-{}", &digest.as_str()[7..31])
+fn managed_project_channel_name(project: &RadioId) -> Result<&str, RadioError> {
+    let name = project.as_str();
+    if name.is_empty()
+        || name.len() > 80
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte))
+    {
+        return Err(provider_error(
+            RadioErrorCode::Unsupported,
+            false,
+            "project.name must satisfy Slack channel naming rules: 1 to 80 lowercase letters, digits, hyphens or underscores",
+        ));
+    }
+    Ok(name)
 }
 
 #[cfg(all(test, unix))]
@@ -8653,7 +8647,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn project_setup_recovers_lost_create_and_verifies_owner_without_another_channel() {
-        let name = "spacesuit-project-1-37ffb4873bc5b08719d368a2";
+        let name = "project-1";
         let channel = setup_channel(name);
         let (connection, server) = super::project_setup_test_connection(vec![
             ("conversations.list", json!({"ok": true, "channels": []})),
@@ -8709,7 +8703,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn project_setup_recovers_archive_and_rejects_shared_or_foreign_channel_adoption() {
-        let mut archived = setup_channel("retained-project-channel");
+        let mut archived = setup_channel("project-1");
         archived["is_archived"] = json!(true);
         let (connection, server) = super::project_setup_test_connection(vec![
             (
@@ -8726,30 +8720,21 @@ mod tests {
         );
         assert_eq!(server.join().unwrap()[1]["channel"], "CSETUP");
 
-        let first_name = "spacesuit-project-1-37ffb4873bc5b08719d368a2";
-        let second_name = super::managed_project_channel_name(
-            &binding().provider.installation_id,
-            &id("project-1"),
-            None,
-            1,
-        );
+        let first_name = "project-1";
         let mut foreign = setup_channel(first_name);
         foreign["creator"] = json!("UOTHER");
-        let (connection, server) = super::project_setup_test_connection(vec![
-            (
-                "conversations.list",
-                json!({"ok": true, "channels": [foreign]}),
-            ),
-            ("conversations.list", json!({"ok": true, "channels": []})),
-            (
-                "conversations.create",
-                json!({"ok": true, "channel": setup_channel(&second_name)}),
-            ),
-        ]);
-        connection
-            .ensure_project_channel(&id("project-1"), None)
-            .unwrap();
-        assert_eq!(server.join().unwrap()[2]["name"], second_name);
+        let (connection, server) = super::project_setup_test_connection(vec![(
+            "conversations.list",
+            json!({"ok": true, "channels": [foreign]}),
+        )]);
+        assert_eq!(
+            connection
+                .ensure_project_channel(&id("project-1"), None)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
 
         let mut shared = setup_channel(first_name);
         shared["is_ext_shared"] = json!(true);
@@ -8769,18 +8754,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn project_setup_replaces_archives_when_slack_rejects_bot_unarchive() {
+    fn project_setup_requires_owner_restore_when_slack_rejects_bot_unarchive() {
         for retained in [None, Some(id("CSETUP"))] {
-            let mut archived = setup_channel("spacesuit-project-1-37ffb4873bc5b08719d368a2");
+            let mut archived = setup_channel("project-1");
             archived["is_archived"] = json!(true);
-            let replacement_name = super::managed_project_channel_name(
-                &binding().provider.installation_id,
-                &id("project-1"),
-                retained.as_ref(),
-                u8::from(retained.is_none()),
-            );
-            let mut replacement = setup_channel(&replacement_name);
-            replacement["id"] = json!("CREPLACEMENT");
             let initial = if retained.is_some() {
                 (
                     "conversations.info",
@@ -8798,36 +8775,24 @@ mod tests {
                     "conversations.unarchive",
                     json!({"ok": false, "error": "not_allowed_token_type"}),
                 ),
-                ("conversations.list", json!({"ok": true, "channels": []})),
-                (
-                    "conversations.create",
-                    json!({"ok": true, "channel": replacement}),
-                ),
             ]);
             assert_eq!(
                 connection
                     .ensure_project_channel(&id("project-1"), retained.as_ref())
-                    .unwrap(),
-                id("CREPLACEMENT")
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Conflict
             );
             let requests = server.join().unwrap();
+            assert_eq!(requests.len(), 2);
             assert_eq!(requests[1]["channel"], "CSETUP");
-            assert_eq!(
-                requests[3],
-                json!({"name": replacement_name, "is_private": true})
-            );
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn project_setup_recovers_an_unavailable_channel_and_retains_retry_after() {
-        let replacement_name = super::managed_project_channel_name(
-            &binding().provider.installation_id,
-            &id("project-1"),
-            Some(&id("COLD")),
-            0,
-        );
+        let replacement_name = "project-1";
         let (connection, server) = super::project_setup_test_connection(vec![
             (
                 "conversations.info",
@@ -8836,7 +8801,7 @@ mod tests {
             ("conversations.list", json!({"ok": true, "channels": []})),
             (
                 "conversations.create",
-                json!({"ok": true, "channel": setup_channel(&replacement_name)}),
+                json!({"ok": true, "channel": setup_channel(replacement_name)}),
             ),
             (
                 "conversations.invite",
@@ -8852,11 +8817,46 @@ mod tests {
             .unwrap_err();
         assert!(error.retryable);
         assert_eq!(error.retry_after_seconds(), Some(7));
-        assert_ne!(
-            replacement_name,
-            "spacesuit-project-1-37ffb4873bc5b08719d368a2"
-        );
         server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_uses_each_exact_configured_name_and_rejects_unsupported_names() {
+        for name in ["project-one", "another_project", "spacesuit"] {
+            let (connection, server) = super::project_setup_test_connection(vec![
+                ("conversations.list", json!({"ok": true, "channels": []})),
+                (
+                    "conversations.create",
+                    json!({"ok": true, "channel": setup_channel(name)}),
+                ),
+            ]);
+            connection.ensure_project_channel(&id(name), None).unwrap();
+            assert_eq!(server.join().unwrap()[1]["name"], name);
+        }
+        for name in ["MixedCase", "project.name", "project:name"] {
+            let (connection, server) = super::project_setup_test_connection(vec![]);
+            assert_eq!(
+                connection
+                    .ensure_project_channel(&id(name), None)
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Unsupported
+            );
+            assert!(server.join().unwrap().is_empty());
+        }
+        let (connection, server) = super::project_setup_test_connection(vec![(
+            "conversations.info",
+            json!({"ok": true, "channel": setup_channel("other-project")}),
+        )]);
+        assert_eq!(
+            connection
+                .ensure_project_channel(&id("project-one"), Some(&id("CSETUP")))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
     }
 
     #[cfg(unix)]

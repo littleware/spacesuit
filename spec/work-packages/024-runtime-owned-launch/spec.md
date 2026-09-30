@@ -100,8 +100,14 @@ contracts with conflicting ownership or authentication rules:
   SPEC-CODEX-001-SESSION, TC-CON-CODEX-001,
   IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE, TC-CON-RADIO-001 and
   TC-ACC-HOST-CONTROL-002.
+- Naming amendments also update FR-RADIO-001-BINDING and TC-SEC-RADIO-004.
 
 ## REMOVED
+
+The owner-approved 2026-09-30 naming amendment removes generated display suffixes:
+managed Slack channels use the configured project name only, and primary
+containers use `spacesuit-<project>-<session>`, including `default`. Exact ownership
+validation remains; collisions and unsupported names fail without an alternate.
 
 The following scope from the superseded proposal is not carried forward:
 

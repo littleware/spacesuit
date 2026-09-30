@@ -55,6 +55,12 @@ the explicit exception. Both clients use the same provider lifecycle effects.
 
 ## Detailed behavior
 
+Primary Docker names are exactly `spacesuit-<project>-<session>`, with the
+configured project name and literal `default` when the session is omitted.
+Names are presentation and discovery values; immutable IDs and ownership labels
+remain authoritative. Refuse a foreign collision or unsupported provider name
+without truncating, hashing, extending, or adopting a different identity.
+
 The owner-approved deletion/reconnect amendment in `ADR-024` adds explicit
 `storage.workspace` and `storage.codex_home` choices. Each managed connection
 loads the current project document and eligible sources. Native-client model,

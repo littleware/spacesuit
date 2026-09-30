@@ -127,7 +127,6 @@ const LABEL_PROJECTION_ENVIRONMENT: &str = "dev.spacesuit.projection-environment
 const DEVCONTAINER_LOCAL_FOLDER_LABEL: &str = "devcontainer.local_folder";
 const DEVCONTAINER_CONFIG_FILE_LABEL: &str = "devcontainer.config_file";
 const DEVCONTAINER_COMPOSE_FILE: &str = "spacesuit.compose.yaml";
-const ENVIRONMENT_CONTAINER_SUFFIX_MIN: usize = 6;
 const DOCKER_DNS_LABEL_MAX: usize = 63;
 const HOST_GATEWAY_NAME: &str = "host.docker.internal";
 const HOST_ENGINE_SOURCE: &str = "/var/run/docker.sock";
@@ -4803,6 +4802,15 @@ done
         networked: Option<&EnsureNetworkedWorkspaceRequest>,
         prepared: Option<WorkspacePreparation>,
     ) -> Result<Handled, ProviderFailure> {
+        if !environment_container_name_is_supported(&environment_container_name(
+            &request.owner_id,
+            &request.environment_instance_id,
+        )) {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "the exact spacesuit-project-session container name must be at most 63 ASCII letters, digits, dots, underscores or hyphens",
+            ));
+        }
         if request.engine_authority.validate_for(&self.target).is_err() {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
@@ -4935,7 +4943,7 @@ done
         else {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
-                "no collision-free Docker container name is available for this environment",
+                "the exact Docker container name does not match this environment ownership",
             ));
         };
         if let Some(recorded) = networked.and_then(|request| request.retained_resources.as_ref()) {
@@ -7043,32 +7051,19 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             return self.container_exists(&expected.container_name).map(Some);
         }
 
-        let mut exists = false;
-        let selected = shortest_environment_container_name(
-            &expected.owner_id,
-            &expected.environment_instance_id,
-            |candidate| {
-                let observed = self
-                    .observe_container(candidate)
-                    .map_err(observation_failure)?;
-                exists = observed.is_some();
-                // Configuration drift in this environment is not a name
-                // collision. Select it for the full ownership/contract checks
-                // below rather than allocating a duplicate after a failed launch.
-                Ok(observed.is_some_and(|observed| {
-                    ![LABEL_OWNER, LABEL_ENVIRONMENT, LABEL_TARGET]
-                        .iter()
-                        .all(|key| {
-                            observed.config.labels.get(*key) == expected.container_labels.get(*key)
-                        })
-                }))
-            },
-        )?;
-        let Some(selected) = selected else {
+        let observed = self
+            .observe_container(&expected.container_name)
+            .map_err(observation_failure)?;
+        // Configuration drift is checked below against the complete contract.
+        // A foreign identity at the exact name must never allocate another name.
+        if observed.as_ref().is_some_and(|observed| {
+            ![LABEL_OWNER, LABEL_ENVIRONMENT, LABEL_TARGET]
+                .iter()
+                .all(|key| observed.config.labels.get(*key) == expected.container_labels.get(*key))
+        }) {
             return Ok(None);
-        };
-        expected.container_name = selected;
-        Ok(Some(exists))
+        }
+        Ok(Some(observed.is_some()))
     }
 
     fn network_exists(&mut self, name: &str) -> Result<bool, ProviderFailure> {
@@ -13507,91 +13502,14 @@ fn resource_name(kind: &str, owner: &Id, environment: &Id, workspace: &Id) -> St
 }
 
 fn environment_container_name(owner: &Id, environment_instance: &EnvironmentInstanceId) -> String {
-    environment_container_name_with_suffix_length(
-        owner,
-        environment_instance,
-        ENVIRONMENT_CONTAINER_SUFFIX_MIN,
-    )
-    .expect("bounded typed environment identity has a readable container name")
+    format!("spacesuit-{owner}-{environment_instance}")
 }
 
-fn environment_container_name_with_suffix_length(
-    owner: &Id,
-    environment_instance: &EnvironmentInstanceId,
-    suffix_length: usize,
-) -> Option<String> {
-    // The complete name is also the container's Docker DNS name. Keep both
-    // readable identity segments bounded so a named environment remains one
-    // valid DNS label. Six digest characters are normally sufficient; the
-    // caller extends the same digest only when an existing name collides.
-    const SLUG_LIMIT: usize = 13;
-
-    let owner_slug = readable_resource_slug(owner.as_str(), SLUG_LIMIT);
-    let prefix = if environment_instance.is_default() {
-        format!("spacesuit-{owner_slug}")
-    } else {
-        let instance_slug = readable_resource_slug(environment_instance.as_str(), SLUG_LIMIT);
-        format!("spacesuit-{owner_slug}-{instance_slug}")
-    };
-    let suffix = Digest::of_json(&json!({
-        "owner": owner,
-        "environmentInstance": environment_instance,
-    }))
-    .expect("typed environment identity is canonical JSON");
-    let suffix = &suffix.as_str()[7..];
-    if suffix_length < ENVIRONMENT_CONTAINER_SUFFIX_MIN
-        || suffix_length > suffix.len()
-        || prefix.len() + 1 + suffix_length > DOCKER_DNS_LABEL_MAX
-    {
-        return None;
-    }
-    Some(format!("{prefix}-{}", &suffix[..suffix_length]))
-}
-
-fn shortest_environment_container_name<E>(
-    owner: &Id,
-    environment_instance: &EnvironmentInstanceId,
-    mut collides: impl FnMut(&str) -> Result<bool, E>,
-) -> Result<Option<String>, E> {
-    for suffix_length in ENVIRONMENT_CONTAINER_SUFFIX_MIN.. {
-        let Some(candidate) = environment_container_name_with_suffix_length(
-            owner,
-            environment_instance,
-            suffix_length,
-        ) else {
-            break;
-        };
-        if !collides(&candidate)? {
-            return Ok(Some(candidate));
-        }
-    }
-    Ok(None)
-}
-
-fn readable_resource_slug(value: &str, limit: usize) -> String {
-    let mut slug = String::with_capacity(value.len().min(limit));
-    let mut separator_pending = false;
-    for byte in value.bytes() {
-        if slug.len() >= limit {
-            break;
-        }
-        if byte.is_ascii_alphanumeric() {
-            if separator_pending && !slug.is_empty() && slug.len() < limit {
-                slug.push('-');
-            }
-            if slug.len() < limit {
-                slug.push(byte.to_ascii_lowercase() as char);
-            }
-            separator_pending = false;
-        } else {
-            separator_pending = !slug.is_empty();
-        }
-    }
-    while slug.ends_with('-') {
-        slug.pop();
-    }
-    debug_assert!(!slug.is_empty());
-    slug
+fn environment_container_name_is_supported(name: &str) -> bool {
+    name.len() <= DOCKER_DNS_LABEL_MAX
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
 fn recorded_environment_container_name_matches(resources: &DockerResourceSet) -> bool {
@@ -13607,12 +13525,7 @@ fn environment_container_name_matches(
     environment_instance: &EnvironmentInstanceId,
     candidate: &str,
 ) -> bool {
-    candidate
-        .rsplit_once('-')
-        .and_then(|(_, suffix)| {
-            environment_container_name_with_suffix_length(owner, environment_instance, suffix.len())
-        })
-        .is_some_and(|expected| candidate == expected)
+    candidate == environment_container_name(owner, environment_instance)
 }
 
 fn resource_identity_suffix(owner: &Id, environment: &Id, workspace: &Id) -> String {
@@ -15835,12 +15748,12 @@ mod tests {
         NetworkIpamConfigObservation, NetworkIpamObservation, NetworkObservation,
         ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
         dev_container_attach_matches, docker_host_path_argument, environment_container_name,
-        environment_container_name_matches, environment_container_name_with_suffix_length,
+        environment_container_name_is_supported, environment_container_name_matches,
         owned_network_subnet, parse_app_servers, parse_context_assignments,
         parse_default_remote_resolution, parse_explicit_remote_resolution, parse_result_file_stat,
         parse_result_names, parse_snapshotter, radio_result_child_path, radio_result_path,
         recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
-        same_engine_platform, shortest_environment_container_name, target_product_matches,
+        same_engine_platform, target_product_matches,
     };
 
     // TC-CON-CODEX-001: active Codex vetoes updates without cross-UID exe reads.
@@ -16593,12 +16506,8 @@ mod tests {
         assert_eq!(first.owner_id, second.owner_id);
         assert_eq!(first.workspace_id, second.workspace_id);
         assert_ne!(first.environment_id, second.environment_id);
-        assert!(first.container_name.starts_with("spacesuit-owner-1-"));
-        assert!(
-            second
-                .container_name
-                .starts_with("spacesuit-owner-1-review-")
-        );
+        assert_eq!(first.container_name, "spacesuit-owner-1-default");
+        assert_eq!(second.container_name, "spacesuit-owner-1-review");
         assert_ne!(first.container_name, second.container_name);
         assert_ne!(first.volume_name, second.volume_name);
         assert_ne!(
@@ -16617,77 +16526,41 @@ mod tests {
     }
 
     #[test]
-    fn readable_container_names_are_collision_resistant_and_compose_safe() {
-        let default_owner = Id::new("foo-bar").unwrap();
-        let named_owner = Id::new("foo").unwrap();
-        let default_instance = EnvironmentInstanceId::default();
-        let named = EnvironmentInstanceId::new("bar").unwrap();
-        let default_name = environment_container_name(&default_owner, &default_instance);
-        let named_name = environment_container_name(&named_owner, &named);
-
-        assert!(default_name.starts_with("spacesuit-foo-bar-"));
-        assert!(named_name.starts_with("spacesuit-foo-bar-"));
-        assert_ne!(default_name, named_name);
-
-        let mixed_owner = Id::new("Acme.Tools_One").unwrap();
-        let review = EnvironmentInstanceId::new("review.one").unwrap();
-        let mixed_name = environment_container_name(&mixed_owner, &review);
-        assert!(mixed_name.starts_with("spacesuit-acme-tools-on-review-one-"));
-        assert!(mixed_name.len() <= 63);
-        assert!(
-            mixed_name
-                .bytes()
-                .all(|byte| { byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' })
+    fn primary_container_names_use_exact_project_and_session() {
+        for (project, session, expected) in [
+            ("project-one", "default", "spacesuit-project-one-default"),
+            ("project-two", "review", "spacesuit-project-two-review"),
+            (
+                "Acme.Tools_One",
+                "review.one",
+                "spacesuit-Acme.Tools_One-review.one",
+            ),
+        ] {
+            let name = environment_container_name(
+                &Id::new(project).unwrap(),
+                &EnvironmentInstanceId::new(session).unwrap(),
+            );
+            assert_eq!(name, expected);
+            assert!(environment_container_name_is_supported(&name));
+        }
+        let at_limit = environment_container_name(
+            &Id::new("a".repeat(45)).unwrap(),
+            &EnvironmentInstanceId::default(),
         );
-        assert!(
-            mixed_name
-                .rsplit_once('-')
-                .is_some_and(|(_, suffix)| suffix.len() == 6
-                    && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        assert_eq!(at_limit.len(), 63);
+        assert!(environment_container_name_is_supported(&at_limit));
+        let too_long = environment_container_name(
+            &Id::new("a".repeat(46)).unwrap(),
+            &EnvironmentInstanceId::default(),
         );
-
-        let long_name = environment_container_name(
-            &Id::new("spacesuit-wp021-project-b").unwrap(),
-            &EnvironmentInstanceId::new("wp021-qualification").unwrap(),
-        );
-        assert!(long_name.len() <= 63, "{long_name} ({})", long_name.len());
+        assert!(!environment_container_name_is_supported(&too_long));
+        assert!(!environment_container_name_is_supported(
+            "spacesuit-project:one-default"
+        ));
     }
 
     #[test]
-    fn readable_container_name_extends_only_to_clear_collisions() {
-        let owner = Id::new("spacesuit").unwrap();
-        let session = EnvironmentInstanceId::default();
-        let shortest = environment_container_name(&owner, &session);
-        let seven = environment_container_name_with_suffix_length(&owner, &session, 7).unwrap();
-        let eight = environment_container_name_with_suffix_length(&owner, &session, 8).unwrap();
-
-        assert_eq!(shortest.rsplit_once('-').unwrap().1.len(), 6);
-        assert_eq!(seven.rsplit_once('-').unwrap().1.len(), 7);
-        assert_eq!(eight.rsplit_once('-').unwrap().1.len(), 8);
-        assert!(seven.starts_with(&shortest));
-        assert!(eight.starts_with(&seven));
-        assert!(environment_container_name_matches(
-            &owner, &session, &shortest
-        ));
-        assert!(environment_container_name_matches(&owner, &session, &seven));
-        assert!(environment_container_name_matches(&owner, &session, &eight));
-        assert!(!environment_container_name_matches(
-            &owner,
-            &session,
-            "spacesuit-spacesuit-ffffff"
-        ));
-        let occupied = BTreeSet::from([shortest, seven]);
-        assert_eq!(
-            shortest_environment_container_name(&owner, &session, |candidate| {
-                Ok::<_, ()>(occupied.contains(candidate))
-            })
-            .unwrap(),
-            Some(eight)
-        );
-    }
-
-    #[test]
-    fn owned_short_name_is_reused_across_creation_operations() {
+    fn exact_name_is_reused_only_for_the_owned_environment() {
         let plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -16713,28 +16586,34 @@ mod tests {
         let expected_name = expected.container_name.clone();
         let (_, volume_output, codex_session_volume_output, container_output, network_output) =
             recorded_resources();
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let mut provider = DockerFoundationProvider::with_runner(
-            target(),
-            Box::new(CleanupRunner {
-                calls,
-                volume_output,
-                codex_session_volume_output,
-                container_output,
-                network_output,
-                volume_present: true,
-                container_present: true,
-                network_present: true,
-            }),
-        );
-
-        assert_eq!(
-            provider
-                .select_environment_container_name(&mut expected, None)
-                .unwrap(),
-            Some(true)
-        );
-        assert_eq!(expected.container_name, expected_name);
+        for foreign in [false, true] {
+            let mut container: serde_json::Value =
+                serde_json::from_slice(&container_output).unwrap();
+            if foreign {
+                container["Config"]["Labels"][super::LABEL_OWNER] = json!("another-project");
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(CleanupRunner {
+                    calls: calls.clone(),
+                    volume_output: volume_output.clone(),
+                    codex_session_volume_output: codex_session_volume_output.clone(),
+                    container_output: serde_json::to_vec(&container).unwrap(),
+                    network_output: network_output.clone(),
+                    volume_present: true,
+                    container_present: true,
+                    network_present: true,
+                }),
+            );
+            assert_eq!(
+                provider
+                    .select_environment_container_name(&mut expected, None)
+                    .unwrap(),
+                if foreign { None } else { Some(true) }
+            );
+            assert_eq!(expected.container_name, expected_name);
+        }
     }
 
     #[test]
@@ -16742,17 +16621,11 @@ mod tests {
         let owner = Id::new("project-one").unwrap();
         let session = EnvironmentInstanceId::new("review").unwrap();
         let exact = environment_container_name(&owner, &session);
-        let extended = environment_container_name_with_suffix_length(&owner, &session, 24).unwrap();
         assert!(environment_container_name_matches(&owner, &session, &exact));
-        assert!(environment_container_name_matches(
-            &owner, &session, &extended
-        ));
-        let mut wrong = extended;
-        let replacement = if wrong.ends_with('0') { '1' } else { '0' };
-        wrong.pop();
-        wrong.push(replacement);
         assert!(!environment_container_name_matches(
-            &owner, &session, &wrong
+            &Id::new("other-project").unwrap(),
+            &session,
+            &exact
         ));
         assert!(!environment_container_name_matches(
             &owner,

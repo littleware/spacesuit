@@ -381,10 +381,18 @@ provider content or credential and grants no new route or work authority.
 
 ## Automatic project setup (2026-09-10)
 
-Implement WP-021 T011's bounded setup intent and historical channel ownership
-inside Hub metadata `3.0.0`, with strict reads of versions `1.0.0` and `2.0.0`.
+Implement the bounded setup intent and historical channel ownership inside the
+current Hub metadata format defined above; no historical-format decoder remains.
 The live worker authenticates configured installation identity, reconciles one
 provider/project at a time, and commits the channel and owner membership before
 Ready. Admin requests remain responsive. Preserve IDs and work; historical
 channels cannot become new-ingress authority or another project's destination.
 Compatible existing registrations converge instead of requiring manual cleanup.
+
+Use the exact configured project name for the managed Slack channel. Validate
+Slack's lowercase letter, digit, hyphen and underscore rules and 80-character
+limit before provider I/O. Discover or create only that name. A foreign name
+collision, mismatched retained name, or archived channel that the bot cannot
+restore is a visible conflict requiring owner action. Never append an alternate
+suffix. Keep immutable provider/channel/project ownership checks, bounded
+discovery, and lost-create reconciliation.

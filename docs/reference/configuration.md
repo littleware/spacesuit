@@ -44,9 +44,14 @@ new checkout.
 
 `--session NAME` selects a named independent environment for the project;
 omitting it selects the default. Session selection changes runtime and
-workspace identity, not the project image. Container names include a readable
-project/session prefix plus a short derived identity suffix so different valid
-project/session pairs cannot produce the same name.
+workspace identity, not the project image. Primary container names are exactly
+`spacesuit-<project name>-<session name>`, including `default`. Foreign name
+collisions or names outside the provider's supported limits fail explicitly.
+The complete Docker name must fit 63 ASCII letters, digits, dots, underscores
+or hyphens.
+The managed Slack channel is `#<project name>` from `project.name`; Slack naming
+rules apply: lowercase letters, digits, underscores or hyphens, at most 80
+characters. Names never replace immutable ownership and authorization checks.
 
 ## Storage
 

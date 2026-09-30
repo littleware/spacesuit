@@ -27,6 +27,14 @@ root conversation SHALL start one Codex thread in the selected running
 environment and SHALL atomically create one provider attachment to that exact
 thread; replies SHALL continue only that stored opaque Codex thread reference.
 
+The managed Slack channel name SHALL equal `project.name` from the configured
+project, with no product prefix, session component, truncation or identity
+suffix. A name outside Slack's naming rules SHALL fail visibly. An existing
+channel may be reconnected only after the current ownership and authority
+checks; an occupied foreign name SHALL report a conflict without allocating
+another name. An archived channel that cannot be restored SHALL report the
+required owner action instead of creating a differently named channel.
+
 Every route SHALL bind immutable provider installation, channel, conversation,
 thread, and owner identifiers to one registered project, environment,
 environment generation, app-server identity, accepted plan fingerprint, agent
