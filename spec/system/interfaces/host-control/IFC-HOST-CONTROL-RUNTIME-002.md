@@ -137,6 +137,14 @@ project and displays it in the same environment selection as ready environments,
 including CLI-started creations. Removal uses its existing creation key; no ready
 profile or generation is invented. Ordinary launch remains the retry action.
 
+Failed or uncertain launch receipts may carry `diagnostic`: 1-512 printable
+ASCII characters identifying the failed step and a non-secret explanation.
+Controller execution failures provide it; pending and successful receipts omit
+it. Use provider-authored error context, never command output, credentials,
+user content or private paths. The existing journal retains it for exact replay;
+CLI and Slack display the same diagnostic. It grants no authority and does not
+change uncertainty, retry or cleanup semantics.
+
 ### Native strong-mode boundary
 
 Strong/default-deny launch continues to require the existing native authority,

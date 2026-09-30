@@ -436,6 +436,7 @@ pub(crate) fn invoke_effect(
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError> {
     accept_foundation_response(invoke_effect_response(provider, operation, kind, payload)?)
+        .map_err(|error| at_step(kind, error))
 }
 
 pub(crate) fn invoke_effect_response(
@@ -453,7 +454,13 @@ pub(crate) fn invoke_effect_response(
             intent_digest: operation.intent_digest.clone(),
             payload,
         })
-        .map_err(effect_failure)
+        .map_err(|failure| at_step(kind, effect_failure(failure)))
+}
+
+/// Context comes from Spacesuit's operation names, never command output.
+pub(crate) fn at_step(step: &str, mut error: HostControlError) -> HostControlError {
+    error.message = format!("{step}: {}", error.message);
+    error
 }
 
 pub fn effect_failure(failure: spacesuit_core::backend::ProviderFailure) -> HostControlError {
@@ -658,7 +665,7 @@ pub(crate) fn prepare_runtime_workspace(
         projections.context_injection,
         projections.managed_codex_requirements,
     )
-    .map_err(effect_failure)?;
+    .map_err(|failure| at_step("materialize-project-inputs", effect_failure(failure)))?;
     Ok(resources)
 }
 

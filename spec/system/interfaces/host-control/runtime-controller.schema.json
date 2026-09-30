@@ -860,6 +860,12 @@
         },
         "connection": {
           "$ref": "#/$defs/connectionFacts"
+        },
+        "diagnostic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {"pattern": "[^\\x20-\\x7E]"}
         }
       },
       "allOf": [
@@ -987,6 +993,11 @@
                 {
                   "required": [
                     "retryable"
+                  ]
+                },
+                {
+                  "required": [
+                    "diagnostic"
                   ]
                 }
               ]

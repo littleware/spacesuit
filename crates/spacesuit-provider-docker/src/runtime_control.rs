@@ -864,7 +864,7 @@ impl DockerLifecycle for DockerFoundationProvider {
         applied_inputs: Option<&DockerPreparedProject>,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
     ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
-        use crate::lifecycle::{effect_failure, invoke_effect, prepare_runtime_workspace};
+        use crate::lifecycle::{at_step, effect_failure, invoke_effect, prepare_runtime_workspace};
         // Workspace credentials and source resolution belong to this launch,
         // never to the next project handled by the long-lived Controller.
         let mut provider = DockerFoundationProvider::new_for_mounted_engine(self.target().clone());
@@ -873,7 +873,8 @@ impl DockerLifecycle for DockerFoundationProvider {
                 "default",
                 ["status"],
                 zeroize::Zeroizing::new(Vec::new()),
-            )?;
+            )
+            .map_err(|error| at_step("check-hub-readiness", error))?;
             let status: serde_json::Value = serde_json::from_slice(&status)
                 .map_err(|_| HostControlError::provider_contract_mismatch())?;
             if status["ok"] != true
@@ -923,7 +924,8 @@ impl DockerLifecycle for DockerFoundationProvider {
                 "default",
                 ["ensure-environment-credential"],
                 body,
-            )?;
+            )
+            .map_err(|error| at_step("prepare-hub-session-identity", error))?;
             let response: serde_json::Value = serde_json::from_slice(&response)
                 .map_err(|_| HostControlError::provider_contract_mismatch())?;
             let result = &response["result"];
@@ -963,14 +965,15 @@ impl DockerLifecycle for DockerFoundationProvider {
                 |provider, kind, _intent, payload| {
                     crate::lifecycle::invoke_effect_response(provider, operation, kind, payload)
                 },
-            )?;
+            )
+            .map_err(|error| at_step("update-codex", error))?;
             runtime = updated_runtime;
             last_launch_codex_update = Some(result);
         }
         let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
         let mut existing_process = provider
             .discover_app_server(&resources, &instance, &runtime.runtime_digest)
-            .map_err(effect_failure)?;
+            .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
         let next_process_generation = existing_process
             .as_ref()
             .map(|process| process.process_generation)
@@ -987,10 +990,14 @@ impl DockerLifecycle for DockerFoundationProvider {
                     &snapshot,
                     prior.and_then(|entry| entry.authentication_source_version.as_ref()),
                 )
-                .map_err(effect_failure)?
+                .map_err(|failure| {
+                    at_step("inspect-authentication-source", effect_failure(failure))
+                })?
             && !provider
                 .codex_authentication_matches(&resources, &snapshot)
-                .map_err(effect_failure)?
+                .map_err(|failure| {
+                    at_step("inspect-container-authentication", effect_failure(failure))
+                })?
         {
             // Stop the old process before publication so its cached credentials
             // cannot overwrite the new file. Unchanged sources preserve it.
@@ -1024,7 +1031,7 @@ impl DockerLifecycle for DockerFoundationProvider {
             }
             provider
                 .publish_codex_authentication(&resources, snapshot)
-                .map_err(effect_failure)?;
+                .map_err(|failure| at_step("publish-authentication", effect_failure(failure)))?;
         }
         let process = match existing_process {
             Some(process) => process,
@@ -1055,7 +1062,8 @@ impl DockerLifecycle for DockerFoundationProvider {
                 resources.owner_id, resources.environment_instance_id
             )
         };
-        crate::lifecycle::register_remote_project(&mut provider, &resources, &process, &label)?;
+        crate::lifecycle::register_remote_project(&mut provider, &resources, &process, &label)
+            .map_err(|error| at_step("register-remote-project", error))?;
         let ssh = provider
             .start_environment_ssh(
                 &resources,
@@ -1064,7 +1072,7 @@ impl DockerLifecycle for DockerFoundationProvider {
                 key.as_deref()
                     .map(|key| (key.as_bytes(), environment_generation)),
             )
-            .map_err(effect_failure)?;
+            .map_err(|failure| at_step("start-ssh", effect_failure(failure)))?;
         Ok((
             DockerLaunchedEnvironment {
                 environment_generation,
@@ -4526,6 +4534,19 @@ impl DockerRuntimeControllerService {
                     &request.idempotency_key,
                     RuntimeControllerErrorCode::Runtime,
                     !absent,
+                    Some(
+                        format!("{error}")
+                            .chars()
+                            .map(|character| {
+                                if character.is_ascii_graphic() || character == ' ' {
+                                    character
+                                } else {
+                                    ' '
+                                }
+                            })
+                            .take(512)
+                            .collect(),
+                    ),
                 )
             }
         }?;
@@ -4706,7 +4727,8 @@ impl DockerRuntimeControllerService {
                 &environment,
                 connection.clone(),
             )?;
-            register_launch_in_hub(&receipt, instance.is_default())?;
+            register_launch_in_hub(&receipt, instance.is_default())
+                .map_err(|error| crate::lifecycle::at_step("register-hub-environment", error))?;
         }
         self.controller.finish_runtime_launch(
             &request.idempotency_key,

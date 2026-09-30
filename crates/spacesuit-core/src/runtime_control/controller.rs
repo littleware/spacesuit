@@ -1050,6 +1050,7 @@ impl RuntimeController {
         code: RuntimeControllerErrorCode,
     ) -> RuntimeControllerRemoteReceipt {
         RuntimeControllerRemoteReceipt::Fresh(FreshReceipt {
+            diagnostic: None,
             contract_version: request.contract_version.clone(),
             operation: FreshReceiptOperation::Create,
             idempotency_key: request.idempotency_key.clone(),
@@ -1433,6 +1434,7 @@ impl RuntimeController {
         key: &Id,
         code: RuntimeControllerErrorCode,
         uncertain: bool,
+        diagnostic: Option<String>,
     ) -> Result<FreshReceipt, HostControlError> {
         if let Some(receipt) = self.prepare_launch_completion(key)? {
             return Ok(receipt);
@@ -1455,6 +1457,7 @@ impl RuntimeController {
             code
         });
         receipt.retryable = Some(true);
+        receipt.diagnostic = diagnostic;
         if uncertain {
             self.store_fresh_reply(
                 self.state.clone(),
@@ -1475,7 +1478,7 @@ impl RuntimeController {
         let key = self
             .fresh_claim_for_completion(fence)?
             .creation_idempotency_key;
-        self.finish_runtime_launch_failure(&key, code, false)
+        self.finish_runtime_launch_failure(&key, code, false, None)
     }
 
     pub fn finish_fresh_uncertain(
@@ -1485,7 +1488,7 @@ impl RuntimeController {
         let key = self
             .fresh_claim_for_completion(fence)?
             .creation_idempotency_key;
-        self.finish_runtime_launch_failure(&key, RuntimeControllerErrorCode::Uncertain, true)
+        self.finish_runtime_launch_failure(&key, RuntimeControllerErrorCode::Uncertain, true, None)
     }
 
     fn settle_fresh(
@@ -2773,6 +2776,7 @@ fn restart_successor_ownership_matches(
 
 fn fresh_snapshot(creation: &FreshCreation) -> Result<FreshReceipt, HostControlError> {
     Ok(FreshReceipt {
+        diagnostic: None,
         contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
         operation: FreshReceiptOperation::Create,
         idempotency_key: creation.request.idempotency_key.clone(),
@@ -3604,6 +3608,51 @@ mod tests {
             }
             run_fresh(&mut controller, next);
             assert_eq!(fresh_claim(&mut controller).source_ref, explicit);
+        }
+    }
+
+    #[test]
+    fn launch_failure_diagnostic_is_bounded_and_survives_restart_and_replay() {
+        for uncertain in [false, true] {
+            let directory = TestDirectory::new();
+            let (mut controller, _lease) = fresh_controller(&directory);
+            let request = fresh_create("failed-launch");
+            let pending = run_fresh(&mut controller, request.clone());
+            let diagnostic = "ensure-workspace: selected image is unavailable";
+            let failed = controller
+                .finish_runtime_launch_failure(
+                    request.idempotency_key(),
+                    RuntimeControllerErrorCode::Runtime,
+                    uncertain,
+                    Some(diagnostic.to_owned()),
+                )
+                .unwrap();
+            assert_eq!(failed.diagnostic.as_deref(), Some(diagnostic));
+            for invalid in [
+                String::new(),
+                "x".repeat(513),
+                "line\nbreak".to_owned(),
+                "\u{7f}".to_owned(),
+            ] {
+                let mut receipt = failed.clone();
+                receipt.diagnostic = Some(invalid);
+                assert!(receipt.validate().is_err());
+            }
+            let mut wrong_outcome = pending;
+            wrong_outcome.diagnostic = failed.diagnostic.clone();
+            assert!(wrong_outcome.validate().is_err());
+            let mut boundary = failed.clone();
+            boundary.diagnostic = Some("x".repeat(512));
+            boundary.validate().unwrap();
+            drop(controller);
+            let mut controller =
+                RuntimeController::open(directory.path().join("fresh"), id("runtime-1"), quota())
+                    .unwrap();
+            assert_eq!(
+                controller.fresh_receipt(request.idempotency_key()).unwrap(),
+                &failed
+            );
+            assert_eq!(run_fresh(&mut controller, request), failed);
         }
     }
 

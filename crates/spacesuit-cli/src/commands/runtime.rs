@@ -2646,8 +2646,9 @@ pub(crate) fn await_runtime_launch(
             FreshOutcome::Pending => std::thread::sleep(Duration::from_secs(1)),
             FreshOutcome::Failed | FreshOutcome::Uncertain => {
                 return Err(HostControlError::backend_rejected(format!(
-                    "Environment launch did not complete ({:?}). Correct the cause and launch again, or remove the selected environment.",
+                    "Environment launch did not complete ({:?}): {}. Correct the cause and launch again, or remove the selected environment.",
                     receipt.error_code,
+                    receipt.diagnostic.as_deref().unwrap_or("no further diagnostic was provided"),
                 )).into());
             }
         }
@@ -4363,6 +4364,48 @@ mod tests {
         DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
         FoundationRejection, FoundationRejectionCode,
     };
+
+    #[test]
+    fn failed_launch_displays_the_controller_diagnostic() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-launch-diagnostic-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let target = DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap();
+        let system = spacesuit_provider_docker::DockerRadioSystem::open(target, &root).unwrap();
+        for outcome in ["failed", "uncertain"] {
+            let receipt = serde_json::from_value(json!({
+                "contractVersion":RUNTIME_CONTROLLER_CONTRACT_VERSION,
+                "operation":"create-fresh-environment", "idempotencyKey":"launch-1",
+                "runtimeId":"runtime-1", "projectId":"project-1", "outcome":outcome,
+                "creationIdempotencyKey":"launch-1", "operationId":"operation-1",
+                "environmentId":"environment-1", "retryable":true,
+                "errorCode":if outcome == "failed" { "RTC_RUNTIME" } else { "RTC_UNCERTAIN" },
+                "diagnostic":"ensure-workspace: selected image is unavailable"
+            }))
+            .unwrap();
+            let result = super::await_runtime_launch(
+                &system,
+                Id::new("launch-1").unwrap(),
+                Id::new("environment-1").unwrap(),
+                spacesuit_provider_docker::DockerControllerAdminResponse::Launch {
+                    receipt,
+                    connection: None,
+                },
+            );
+            let error = result
+                .err()
+                .expect("failed launch must be reported")
+                .to_string();
+            assert!(error.contains("ensure-workspace: selected image is unavailable"));
+            assert!(error.contains("launch again"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     // TC-ACC-HOST-CONTROL-002: real private Controller lifecycle and mount canary.
     // The fixture owns its state and never registers Desktop or uses the live Hub.

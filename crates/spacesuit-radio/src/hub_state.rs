@@ -4535,6 +4535,7 @@ mod tests {
             panic!("expected a Fresh launch");
         };
         FreshReceipt {
+            diagnostic: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             operation: FreshReceiptOperation::Create,
             idempotency_key: request.idempotency_key().clone(),

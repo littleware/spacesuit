@@ -93,8 +93,12 @@ contracts with conflicting ownership or authentication rules:
   This package supersedes WP-016's earlier Compose service-hash/group-deletion
   mechanism; WP-016 remains its historical execution plan. Actual Dev Containers
   reuse remains required.
+- Owner approved one bounded non-secret launch diagnostic in the existing v5
+  receipt, retained by the existing journal and displayed in CLI and Slack.
+  No new store, service or raw command-output transport is authorized.
 - Direct amendments: SPEC-CODEX-001-SESSION, TC-CON-CODEX-001,
-  IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE and TC-CON-RADIO-001.
+  IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE, TC-CON-RADIO-001 and
+  TC-ACC-HOST-CONTROL-002.
 
 ## REMOVED
 

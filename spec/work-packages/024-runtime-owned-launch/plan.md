@@ -318,10 +318,8 @@ Review remains open:
   FR-ENVIRONMENT-001-IMAGES and the direct runtime design now agree; WP-024
   explicitly supersedes WP-016's historical service-hash/group-deletion mechanism.
   Actual Dev Containers entry/reconnect remains required, beyond label discovery.
-- Failure reporting is incomplete: `execute_pending_runtime_launch` discards the
-  concrete error after logging only its code; `await_runtime_launch` consequently
-  displays only the generic runtime/uncertain receipt. This does not yet meet
-  SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH's concrete failed-step requirement.
+- Launch failure reporting was incomplete at this checkpoint. The approved
+  diagnostic correction and its verification are recorded below.
 - Real Slack creation, useful model work and Remote continuation remain unproven.
   Registration refresh and the remaining lifecycle acceptance cells still need
   their complete evidence; this canary does not close all six journeys.
@@ -343,11 +341,13 @@ CLI/provider corrections and user documentation were preserved. The focused
 front-door and workflow-policy checks also passed without changing enforcement.
 
 The installed official Dev Containers CLI `0.89.0` ran against one synthetic
-project created by the isolated Controller. Commands were:
+project created by the isolated Controller. In these PowerShell commands,
+`$DevContainersCli` denotes the installed official CLI script and `$Fixture` the
+owned synthetic project directory (private absolute paths are omitted):
 
 ```text
-node <installed-devContainersSpecCLI.js> up --workspace-folder <fixture> --expect-existing-container --default-user-env-probe none --user-data-folder <fixture>/editor-data
-node <installed-devContainersSpecCLI.js> exec --workspace-folder <fixture> --default-user-env-probe none sh -c 'test "$(id -un)" = developer && printf "devcontainers-canary\n" > /workspace/editor-canary && cat /workspace/editor-canary'
+node $DevContainersCli up --workspace-folder $Fixture --expect-existing-container --default-user-env-probe none --user-data-folder $Fixture/editor-data
+node $DevContainersCli exec --workspace-folder $Fixture --default-user-env-probe none sh -c 'test "$(id -un)" = developer && printf "devcontainers-canary\n" > /workspace/editor-canary && cat /workspace/editor-canary'
 ```
 
 Two initial entries returned the exact Controller-owned container ID,
@@ -385,4 +385,49 @@ Caller review confirms default-allow `launch`, `codex` and `exec` converge on
 register/list/unregister use Controller administration. Healthy SSH preparation
 can verify its saved endpoint without querying the Controller. No additional
 production code or runtime resource was needed for these checks. The full PR
-review, diagnostic approval and live acceptance remain open.
+review and live acceptance remain open. The diagnostic amendment is recorded below.
+
+
+### Approved launch diagnostic amendment
+
+The owner approved an optional 1-512 printable-ASCII-character `diagnostic` on
+the existing failed/uncertain Fresh receipt. Retain it through the existing
+journal and show it in CLI and Slack. Preserve non-secret provider-authored
+error context and the failed step; do not transport command output, private
+paths, credentials or user content. No new service, store or retry mechanism.
+
+Pre-implementation validation found a missing explicit testcase impact entry
+and flagged the redacted Dev Containers command notation as a placeholder.
+Both documentation defects are corrected without changing enforcement.
+
+
+The diagnostic is implemented in the existing core receipt/journal, Docker
+launch effects, CLI failure display and Slack creation progress. No raw Docker
+output is retained. Validation at checkout `82b7fada050c5a6e5484bb527e1728e0edc39412`
+with these local amendments preserved:
+
+- `cargo test -p spacesuit-core -p spacesuit-provider-docker -p spacesuit-cli
+  --locked -j 2 -- --quiet`: 610 Windows tests passed, 19 explicit cases ignored.
+- `cargo test -p spacesuit-radio --lib --locked -j 2 -- --quiet` in the bounded
+  Linux compiler container: 446 passed, one ignored. The existing Hub recovery
+  test verifies the displayed diagnostic after reopening durable Hub state.
+- Core checks cover failed/uncertain receipt restart and exact replay, 512-byte
+  boundary, empty/overlong/control-character rejection and pending-outcome
+  rejection. CLI checks both terminal outcomes. Seven direct JSON-schema cases
+  also pass, including trailing newline and non-ASCII rejection.
+- A disposable Controller ran the rebuilt Linux binary and attempted an image
+  known absent locally. Docker had already created owned volumes/network, so
+  the result was correctly uncertain. Its bounded diagnostic identified
+  `ensure-workspace` and partial state. Restart and exact request replay returned
+  the same receipt. Ordinary Controller deletion returned `deleted`; independent
+  Docker queries confirmed no fixture resources remained. The project registration,
+  task Controller and labeled state volume were removed. No new host scratch files,
+  owner-container mutations or Desktop registrations were required.
+- Trusted full specification validation passed: exit 0, elapsed 391769 ms,
+  anchor generation 1, unchanged base/enforcement root recorded above. The two
+  preceding failed runs identified the documentation defects noted above.
+  Formatting and diff checks pass.
+
+Full native Dev Containers initializeCommand entry, real Slack task execution
+and Remote continuation, remaining acceptance cells and whole-PR review remain
+open. Unit-level Slack display checks do not prove the live Slack journey.

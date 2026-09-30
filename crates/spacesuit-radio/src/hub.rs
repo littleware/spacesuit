@@ -5154,7 +5154,7 @@ impl HubLiveSlack {
             let posted = self.router.shared.borrow().connection.post_creation_root(
                 &job.conversation_id,
                 &job.job_id,
-                creation_progress_text(&job),
+                &creation_progress_text(&job),
             );
             match posted {
                 Ok(root) => {
@@ -5368,14 +5368,14 @@ impl HubLiveSlack {
             return Ok(());
         }
         let text = if connection_unavailable {
-            "The environment session is unavailable. No task message was sent. Restore the environment connection and wait for Ready before sending your first message."
+            "The environment session is unavailable. No task message was sent. Restore the environment connection and wait for Ready before sending your first message.".to_owned()
         } else {
             creation_progress_text(job)
         };
         let result = self.router.shared.borrow().connection.update_creation_root(
             &job.conversation_id,
             root,
-            text,
+            &text,
         );
         match result {
             Ok(()) => {
@@ -7642,18 +7642,19 @@ fn creation_ready_marker(job: &HubCreationJob) -> Result<String, RadioError> {
 }
 
 #[cfg(unix)]
-fn creation_progress_text(job: &HubCreationJob) -> &'static str {
+fn creation_progress_text(job: &HubCreationJob) -> String {
     if job.ready_publication_pending() {
-        return "Ready publication is unconfirmed. Input is pending while the Slack update is checked.";
+        return "Ready publication is unconfirmed. Input is pending while the Slack update is checked.".to_owned();
     }
     if matches!(
         job.ready_delivery,
         Some(HubCreationReadyDelivery::Rejected { .. })
     ) && job.progress == HubCreationProgress::Ready
     {
-        return "Slack could not publish Ready. Task input is closed. Check the Slack connection.";
+        return "Slack could not publish Ready. Task input is closed. Check the Slack connection."
+            .to_owned();
     }
-    match job.progress {
+    let progress = match job.progress {
         HubCreationProgress::Queued => {
             "Starting - waiting to prepare the selected environment. Wait for Ready before sending your first message."
         }
@@ -7670,7 +7671,16 @@ fn creation_progress_text(job: &HubCreationJob) -> &'static str {
         HubCreationProgress::Uncertain => {
             "The creation outcome is uncertain. No task message was sent. Check the selected environment before launching again or removing it."
         }
+    }.to_owned();
+    if matches!(
+        job.progress,
+        HubCreationProgress::Failed | HubCreationProgress::Uncertain
+    ) && let Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) = job.receipt.as_deref()
+        && let Some(diagnostic) = &receipt.diagnostic
+    {
+        return format!("{progress} {diagnostic}");
     }
+    progress
 }
 
 #[cfg(unix)]
@@ -9752,7 +9762,7 @@ fn mission_control_blank_tasks(
                     _ => MissionControlBlankTaskState::Starting,
                 }
             },
-            detail: creation_progress_text(job).to_owned(),
+            detail: creation_progress_text(job),
             updated_at: Some(job.admitted_at.clone()),
         })
         .collect::<Vec<_>>();
@@ -20204,6 +20214,9 @@ mod tests {
             .unwrap();
         state.mark_creation_dispatched(&job.job_id).unwrap();
         let mut receipt = FreshReceipt {
+            diagnostic: Some(
+                "start-ssh: the selected environment provider operation failed".to_owned(),
+            ),
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             operation: FreshReceiptOperation::Create,
             idempotency_key: HostControlId::new("original-creation").unwrap(),
@@ -20243,6 +20256,10 @@ mod tests {
         runtime.commit(state).unwrap();
         drop(runtime);
         let mut runtime = HubRuntime::open(&config).unwrap();
+        assert!(
+            creation_progress_text(runtime.state.creation_job(&job.job_id).unwrap())
+                .contains(receipt.diagnostic.as_deref().unwrap())
+        );
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let client = std::net::TcpStream::connect(socket.local_addr().unwrap()).unwrap();
         let (_server, _) = socket.accept().unwrap();
@@ -20305,6 +20322,7 @@ mod tests {
             codex_digest: Digest::of_text("codex"),
         });
         receipt.error_code = None;
+        receipt.diagnostic = None;
         receipt.retryable = None;
         receipt.profile_id = Some(HostControlId::new("original-profile").unwrap());
         receipt.profile_generation = Some(1);

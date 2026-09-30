@@ -219,6 +219,8 @@ pub enum FreshOutcome {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FreshReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<String>,
     pub contract_version: String,
     pub operation: FreshReceiptOperation,
     pub idempotency_key: Id,
@@ -423,6 +425,14 @@ impl FreshReceipt {
 
     pub fn validate(&self) -> Result<(), HostControlError> {
         fresh_bound(self, 8192)?;
+        if let Some(diagnostic) = &self.diagnostic
+            && (!matches!(self.outcome, FreshOutcome::Failed | FreshOutcome::Uncertain)
+                || diagnostic.is_empty()
+                || diagnostic.len() > 512
+                || !diagnostic.bytes().all(|byte| (b' '..=b'~').contains(&byte)))
+        {
+            return Err(HostControlError::invalid("launch diagnostic is invalid"));
+        }
         let admitted = self.operation_id.is_some() && self.environment_id.is_some();
         if let Some(connection) = &self.connection {
             connection.validate()?;

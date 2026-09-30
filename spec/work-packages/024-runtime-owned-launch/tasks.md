@@ -189,7 +189,9 @@ in T004; source completion is not a qualified release claim.
 - Steps:
   1. Run relevant existing tests and the six acceptance journeys, using owned
      disposable fixtures and a small synthetic mount/auth canary.
-  2. Verify the new-project Slack journey through real useful work and existing
+  2. Preserve the approved bounded launch diagnostic through the existing receipt
+     and journal; verify CLI/Slack display, replay and diagnostic input bounds.
+     Verify the new-project Slack journey through real useful work and existing
      Remote continuation; report manual platform observations separately.
   3. Record concise outcomes, clean task-owned fixtures, inspect the entire diff
      against main, and update only directly affected user documentation.
@@ -206,6 +208,8 @@ in T004; source completion is not a qualified release claim.
   storage, copy/live auth and isolated Controller lifecycle checks passed with
   local corrections, as recorded in plan.md. The owner-approved Compose contract
   correction passes full validation. Official Dev Containers CLI entry, workspace
-  execution and re-entry after Controller stop/start pass; full native
-  initializeCommand entry and specific launch-failure reporting remain incomplete. The six full acceptance journeys, real Slack/Remote work and final
+  execution and re-entry after Controller stop/start pass. Bounded launch-failure
+  reporting now passes receipt persistence, CLI/Slack display and real partial
+  launch/restart/replay/cleanup checks. Full native initializeCommand entry,
+  the six full acceptance journeys, real Slack/Remote work and final
   whole-diff review remain open before merge.
