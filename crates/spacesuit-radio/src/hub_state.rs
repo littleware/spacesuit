@@ -279,6 +279,15 @@ pub(crate) struct HubCreationJob {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl HubCreationJob {
+    pub(crate) fn failed_attempt(&self) -> bool {
+        self.provider_attachment_id.is_none()
+            && (self.progress == HubCreationProgress::Failed
+                || (self.progress == HubCreationProgress::Uncertain
+                    && self.client_failure.is_none()
+                    && matches!(self.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt))
+                        if receipt.outcome == FreshOutcome::Uncertain)))
+    }
+
     pub(crate) fn ready_publication_pending(&self) -> bool {
         matches!(
             self.ready_delivery,
@@ -2221,9 +2230,11 @@ impl HubState {
                 .get(&job.environment_id)
                 .is_none_or(|route| {
                     route.project_id != job.project_id
-                        || Some(route.environment_generation) != job.expected_environment_generation
-                        || Some(route.app_server_process_generation)
-                            != job.expected_app_server_process_generation
+                        || (job.creation_idempotency_key.is_none()
+                            && (Some(route.environment_generation)
+                                != job.expected_environment_generation
+                                || Some(route.app_server_process_generation)
+                                    != job.expected_app_server_process_generation))
                 })
         {
             return Err(error(
@@ -2881,7 +2892,7 @@ impl HubState {
                         && failed
                 });
         let target_matches = if job.creation_idempotency_key.is_some() {
-            route.is_none()
+            route.is_none_or(|route| route.project_id == job.project_id)
         } else {
             route.is_some_and(|route| {
                 route.project_id == job.project_id
@@ -2894,7 +2905,8 @@ impl HubState {
             || self
                 .cleanup_pending_environments
                 .contains(&job.environment_id)
-            || (self.environment_ready(&job.environment_id) != job.controller_capability_running
+            || (job.creation_idempotency_key.is_none()
+                && self.environment_ready(&job.environment_id) != job.controller_capability_running
                 && !retries_failed_stop)
             || !lifecycle_capability_revision(job)
                 .is_ok_and(|revision| revision == job.controller_capability_revision)
@@ -3703,14 +3715,15 @@ impl HubState {
             .creation_job(job_id)
             .cloned()
             .ok_or_else(|| error(RadioErrorCode::Binding, "creation is unavailable"))?;
-        if job.progress != HubCreationProgress::Ready
+        let complete = job.failed_attempt()
+            || (job.progress == HubCreationProgress::Ready
+                && job.ready_delivery == Some(HubCreationReadyDelivery::Confirmed)
+                && self
+                    .unused_creation_attachment(&job)?
+                    .is_some_and(|attachment| attachment.input_after.is_some()));
+        if !complete
             || job.presented_revision.as_ref() != Some(&job.presentation_revision()?)
             || job.ready_publication_pending()
-            || (job.progress == HubCreationProgress::Ready
-                && (job.ready_delivery != Some(HubCreationReadyDelivery::Confirmed)
-                    || self
-                        .unused_creation_attachment(&job)?
-                        .is_none_or(|attachment| attachment.input_after.is_none())))
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -3899,7 +3912,7 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
     let environment_exists = state.environments.contains_key(&job.environment_id);
     let unavailable = state.unavailable_environments.contains(&job.environment_id);
     let expected_availability = if job.creation_idempotency_key.is_some() {
-        !environment_exists
+        !environment_exists || unavailable
     } else {
         environment_exists && unavailable != job.controller_capability_running
     };
@@ -3984,6 +3997,13 @@ fn lifecycle_controller_outcome_matches(job: &HubLifecycleJob) -> bool {
 }
 
 fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> bool {
+    if job.creation_idempotency_key.is_some() {
+        return job.action == HubLifecycleAction::Delete
+            && state
+                .environments
+                .get(&job.environment_id)
+                .is_none_or(|route| route.project_id == job.project_id);
+    }
     if !latest_lifecycle_job_is(state, job) {
         return true;
     }
@@ -3998,8 +4018,7 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
         .get(&job.environment_id)
         .filter(|route| route.project_id == job.project_id)
     else {
-        return job.action == HubLifecycleAction::Delete
-            && (job.creation_idempotency_key.is_some() || job.controller_cycles > 0);
+        return job.action == HubLifecycleAction::Delete && job.controller_cycles > 0;
     };
     match &job.result {
         Some(HubLifecycleResult::Controller { receipt, .. })
@@ -4746,6 +4765,72 @@ mod tests {
                 )
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn reported_launch_failure_releases_setup_without_forgetting_delivery() {
+        for outcome in [
+            Ok(FreshOutcome::Failed),
+            Ok(FreshOutcome::Uncertain),
+            Err(RuntimeControllerClientErrorCode::Configuration),
+            Err(RuntimeControllerClientErrorCode::Unavailable),
+            Err(RuntimeControllerClientErrorCode::Rejected),
+            Err(RuntimeControllerClientErrorCode::OutcomeUnknown),
+            Err(RuntimeControllerClientErrorCode::Protocol),
+        ] {
+            let mut state = creation_state();
+            let job = fresh_creation("failed-creation");
+            state.admit_creation(job.clone()).unwrap();
+            state
+                .record_creation_root(&job.job_id, id("failed-root"))
+                .unwrap();
+            state.mark_creation_dispatched(&job.job_id).unwrap();
+            let request = job.controller_request().unwrap();
+            match outcome {
+                Ok(outcome) => state
+                    .record_creation_result(
+                        &job.job_id,
+                        &request,
+                        RuntimeControllerRemoteReceipt::Fresh(fresh_result(&request, outcome)),
+                    )
+                    .unwrap(),
+                Err(failure) => state
+                    .record_creation_client_failure(&job.job_id, failure)
+                    .unwrap(),
+            }
+            assert!(state.settle_creation(&job.job_id).is_err());
+            let revision = state
+                .creation_job(&job.job_id)
+                .unwrap()
+                .presentation_revision()
+                .unwrap();
+            state
+                .record_creation_presentation(&job.job_id, revision)
+                .unwrap();
+            let mut state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            if matches!(
+                outcome,
+                Err(RuntimeControllerClientErrorCode::OutcomeUnknown
+                    | RuntimeControllerClientErrorCode::Protocol)
+            ) {
+                assert!(state.settle_creation(&job.job_id).is_err());
+                continue;
+            }
+            state.settle_creation(&job.job_id).unwrap();
+            assert!(state.creation_job(&job.job_id).is_none());
+            assert!(
+                state
+                    .creation_seen(
+                        &job.provider_registration_id,
+                        &job.job_id,
+                        &job.content_digest
+                    )
+                    .unwrap()
+            );
+            assert!(!state.admit_creation(job).unwrap());
+            assert!(state.admit_creation(fresh_creation("next-launch")).unwrap());
+            HubState::restore(&state.bytes().unwrap()).unwrap();
+        }
     }
 
     #[test]

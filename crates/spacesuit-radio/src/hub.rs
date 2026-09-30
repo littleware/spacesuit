@@ -5381,6 +5381,9 @@ impl HubLiveSlack {
             Ok(()) => {
                 let mut next = runtime.state.clone();
                 next.record_creation_presentation(&job.job_id, revision)?;
+                if job.failed_attempt() {
+                    next.settle_creation(&job.job_id)?;
+                }
                 runtime.commit(next)?;
             }
             Err(error) => {
@@ -7087,7 +7090,9 @@ fn pending_lifecycle_controller_work_is_authorized(
     if job.creation_idempotency_key.is_some() {
         return job.action == HubLifecycleAction::Delete
             && state.project(&job.project_id).is_some()
-            && state.environment(&job.environment_id).is_none();
+            && state
+                .environment(&job.environment_id)
+                .is_none_or(|route| route.project_id == job.project_id);
     }
     let Some(environment) = state.environment(&job.environment_id) else {
         return false;
@@ -8947,7 +8952,9 @@ fn authorize_mission_control_environment_target(
             && let Some(id) = &receipt.environment_id
         {
             let environment_id = RadioId::new(id.as_str())?;
-            if state.environment(&environment_id).is_none()
+            if state
+                .environment(&environment_id)
+                .is_none_or(|route| route.project_id == project.project_id)
                 && !state
                     .lifecycle_jobs()
                     .any(|job| job.environment_id == environment_id && !job.presentation_terminal())
@@ -9470,6 +9477,7 @@ fn mission_control_snapshot(
                 .into_iter()
                 .map(
                     |environment_id| -> Result<MissionControlEnvironment, RadioError> {
+                        let unfinished = unfinished.filter(|receipt| receipt.environment_id.as_ref().is_some_and(|id| id.as_str() == environment_id.as_str()));
                         let deleting = state.lifecycle_jobs().find(|job| job.environment_id == environment_id
                             && job.action == HubLifecycleAction::Delete && !job.presentation_terminal());
                         let stop_pending = state.lifecycle_jobs().any(|job| {
@@ -9502,7 +9510,7 @@ fn mission_control_snapshot(
                             MissionControlEnvironmentState::StopPending
                         } else if stopped && !state.environment_ready(&environment_id) {
                             MissionControlEnvironmentState::Stopped
-                        } else if state.environment(&environment_id).is_none()
+                        } else if unfinished.is_some() || state.environment(&environment_id).is_none()
                             || !state.environment_ready(&environment_id)
                         {
                             MissionControlEnvironmentState::Unavailable
@@ -9513,7 +9521,7 @@ fn mission_control_snapshot(
                         let lifecycle_capability = current_environment.and_then(|environment|
                             runtime_controller_capability.and_then(|snapshot|
                                 controller_capability_for_environment(snapshot, environment)));
-                        let lifecycle_registered = lifecycle_capability.is_some() || unfinished.is_some_and(|receipt| receipt.environment_id.as_ref().is_some_and(|id| id.as_str() == environment_id.as_str()));
+                        let lifecycle_registered = lifecycle_capability.is_some() || unfinished.is_some();
                         let (stop_correlation, restart_correlation, delete_correlation) =
                             match (current_environment, lifecycle_capability) {
                                     (Some(environment), Some(capability))
@@ -9552,8 +9560,8 @@ fn mission_control_snapshot(
                                             key, &lifecycle_claims, HubLifecycleAction::Delete, observed_at)).transpose()?;
                                         (stop, restart, delete)
                                     }
-                                    (None, _) if !lifecycle_busy => {
-                                        let delete = unfinished.filter(|receipt| receipt.environment_id.as_ref().is_some_and(|id| id.as_str() == environment_id.as_str()))
+                                    (_, None) if !lifecycle_busy => {
+                                        let delete = unfinished
                                             .map(|receipt| {
                                                 let claims = unfinished_lifecycle_claims(state, registration, project, receipt, owner_user_id)?;
                                                 environment_lifecycle_correlation(key, &claims, HubLifecycleAction::Delete, observed_at)
@@ -14784,6 +14792,12 @@ mod tests {
 
     #[test]
     fn unfinished_environment_can_be_deleted_by_its_authorized_owner() {
+        for retained_route in [None, Some(false), Some(true)] {
+            check_unfinished_environment_deletion(retained_route);
+        }
+    }
+
+    fn check_unfinished_environment_deletion(retained_route: Option<bool>) {
         let mut state = HubState::new();
         state.local_enable();
         let provider = provider();
@@ -14795,6 +14809,19 @@ mod tests {
         let now = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
         let mut capability =
             controller_capability_snapshot(&environment(), &lifecycle_capability(1), false);
+        if let Some(ready) = retained_route {
+            let route = environment();
+            state.bind_environment(None, route.clone()).unwrap();
+            if !ready {
+                state
+                    .mark_environment_unavailable(
+                        &route.project_id,
+                        &route.environment_id,
+                        route.route_generation,
+                    )
+                    .unwrap();
+            }
+        }
         capability.environments.clear();
         capability.unfinished_launch = Some(
             serde_json::from_value(json!({
@@ -14819,6 +14846,9 @@ mod tests {
         .unwrap();
         let partial = &snapshot.projects[0].environments[0];
         assert_eq!(partial.state, MissionControlEnvironmentState::Unavailable);
+        assert!(partial.chooser_correlation.is_none());
+        assert!(partial.stop_correlation.is_none());
+        assert!(partial.restart_correlation.is_none());
         let control = ProviderLifecycleControl {
             delivery_id: RadioId::new("partial-delete-delivery").unwrap(),
             job_id: RadioId::new("partial-delete-job").unwrap(),
@@ -14852,6 +14882,9 @@ mod tests {
         };
         let job = new_hub_lifecycle_job(&project, &selected_capability, &delivery).unwrap();
         state.accept_lifecycle_job(job.clone()).unwrap();
+        if retained_route.is_some() {
+            state.fence_lifecycle_environment(&job.job_id).unwrap();
+        }
         let directory = root("unfinished-environment-delete");
         let store = HubStateStore::open(&directory).unwrap();
         store.write(&state).unwrap();
@@ -14898,6 +14931,43 @@ mod tests {
             .unwrap()
             .creation_idempotency_key = HostControlId::new("another-creation").unwrap();
         assert!(controller_capability_for_lifecycle_job(&capability, &job).is_none());
+        state
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        if retained_route.is_some() {
+            let route = environment();
+            state
+                .mark_environment_unavailable(
+                    &route.project_id,
+                    &route.environment_id,
+                    route.route_generation,
+                )
+                .unwrap();
+            state
+                .begin_environment_cleanup(
+                    &route.project_id,
+                    &route.environment_id,
+                    route.route_generation,
+                    &route.session.credential_ref,
+                )
+                .unwrap();
+            state
+                .unregister_environment(
+                    &route.project_id,
+                    &route.environment_id,
+                    Some(route.route_generation),
+                    &route.session.credential_ref,
+                )
+                .unwrap();
+        }
+        store.write(&state).unwrap();
+        state = store.read().unwrap().unwrap();
+        assert!(state.environment(&job.environment_id).is_none());
+        assert!(state.project(&job.project_id).is_some());
+        assert!(pending_lifecycle_controller_work_is_authorized(
+            &state,
+            state.lifecycle_job(&job.job_id).unwrap()
+        ));
         fs::remove_dir_all(directory).unwrap();
     }
 

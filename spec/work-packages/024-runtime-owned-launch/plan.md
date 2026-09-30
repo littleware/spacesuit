@@ -577,3 +577,38 @@ Trusted full specification validation passed at
 `72afdb7306fb3faba5b8c5f783a827a2c6221244` with local source amendments: exit 0,
 389380 ms, anchor generation 1, unchanged enforcement root recorded above.
 Whole-diff review and the owner-deferred live acceptance cells remain open.
+
+
+### Unfinished launch and Hub cleanup review
+
+At `5e3b112`, review covered Hub/Slack lifecycle selection, creation presentation,
+current-format Radio boundaries, Controller dispatch/state/wire handling and local
+SSH declaration ownership. An unfinished launch with an earlier environment
+registration was hidden by Controller capability publication; a retained Hub route
+also prevented its Delete control. Capability publication now exposes the existing
+unfinished receipt, and the existing authorized Delete fences and cleans the
+same-project route. The Controller still validates the exact creation identity.
+
+A second reproduced failure retained Hub setup jobs after their failure was
+reported, blocking cleanup and consuming pending-job capacity. The existing
+settlement path now retires reported failures and preserves delivery deduplication.
+Lost or invalid replies still require reconciliation. These corrections change
+three existing source files (+58/-31 non-test lines), without a new interface,
+service, store or dependency.
+
+`cargo test -p spacesuit-core -p spacesuit-radio --lib --locked -j 2 -- --quiet`
+passed on Windows (258 core, 356 Radio; one Radio integration test ignored) and
+Linux (259 core, 447 Radio; one Radio integration test ignored). After extending
+the failed-presentation cases to transport failures and unknown replies,
+`cargo test -p spacesuit-radio --lib --locked -j 2 reported_launch_failure -- --nocapture`
+passed on both platforms. The retained-route test covers absent, unavailable and
+ready routes through authorized deletion, persistence and route cleanup, preserving
+the project. The Controller test reopens failed-launch state with prior registration.
+The Linux suite initially failed because fixture writes were on a read-only mount;
+a disposable tmpfs at the core crate's `target` directory corrected that driver
+setup. Test containers and tmpfs are removed; owner services were not used.
+
+Trusted full validation passed at `5e3b1124d39e0cf327595bd0208d0726c5815138`
+with local amendments: exit 0, 391147 ms, anchor generation 1 and unchanged
+enforcement root. Formatting and diff checks pass. Whole-diff review and the
+owner-deferred native startup, Slack/Remote and editor acceptance remain open.

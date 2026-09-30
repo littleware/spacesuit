@@ -1515,8 +1515,18 @@ impl RuntimeController {
         &self,
     ) -> Result<RuntimeControllerCapabilitySnapshot, HostControlError> {
         self.state.validate()?;
+        let unfinished_launch = self
+            .unfinished_runtime_launch()
+            .map(|(receipt, _)| receipt)
+            .filter(|receipt| receipt.outcome != FreshOutcome::Created);
         let mut environments = Vec::with_capacity(self.state.environments.len());
         for environment in self.state.environments.values() {
+            // The unfinished launch owns cleanup even when an earlier registration remains.
+            if unfinished_launch.as_ref().is_some_and(|receipt| {
+                receipt.environment_id.as_ref() == Some(&environment.environment_id)
+            }) {
+                continue;
+            }
             let profile = self
                 .state
                 .profiles
@@ -1552,17 +1562,7 @@ impl RuntimeController {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: self.state.runtime_id.clone(),
             installation_quota: self.state.installation_quota,
-            unfinished_launch: self
-                .unfinished_runtime_launch()
-                .map(|(receipt, _)| receipt)
-                .filter(|receipt| {
-                    receipt.outcome != FreshOutcome::Created
-                        && receipt.environment_id.as_ref().is_some_and(|id| {
-                            !environments
-                                .iter()
-                                .any(|environment| &environment.environment_id == id)
-                        })
-                }),
+            unfinished_launch,
             environments,
             projects: Vec::new(),
         };
@@ -3705,6 +3705,63 @@ mod tests {
             Some(created)
         );
         assert_one_complete_mutation_journal(&directory.path().join("fresh"));
+    }
+
+    #[test]
+    fn unfinished_launch_owns_capability_when_an_environment_registration_remains() {
+        let directory = TestDirectory::new();
+        let (mut controller, _lease) = fresh_controller(&directory);
+        run_fresh(&mut controller, fresh_create("initial-launch"));
+        let claim = fresh_claim(&mut controller);
+        let (profile, environment) = fresh_import(&claim);
+        controller
+            .finish_fresh_created(&claim.fence(), profile, environment.clone(), connection())
+            .unwrap();
+        assert_eq!(
+            controller.capability_snapshot().unwrap().environments.len(),
+            1
+        );
+        let RuntimeControllerRemoteRequest::CreateFresh(request) = fresh_create("next-launch")
+        else {
+            unreachable!()
+        };
+        let template = &controller.state.fresh_host.as_ref().unwrap().templates[0];
+        let project = super::super::RuntimeProjectCapability {
+            project_id: template.project_id.clone(),
+            template_id: template.template_id.clone(),
+            template_revision: template.template_revision.clone(),
+            project_quota: template.project_quota,
+            configured_ref: template.configured_ref.clone(),
+            launch_mode: RuntimeProjectLaunchMode::Runtime,
+            available: true,
+        };
+        controller
+            .handle_prepared_launch(
+                request.clone(),
+                claim.environment_instance_id,
+                Digest::of_text("prepared-inputs"),
+                None,
+                project,
+                &mut FakeBackend::default(),
+            )
+            .unwrap();
+        controller
+            .finish_runtime_launch_failure(
+                &request.idempotency_key,
+                RuntimeControllerErrorCode::Runtime,
+                true,
+                Some("workspace preparation failed".to_owned()),
+            )
+            .unwrap();
+        drop(controller);
+        let controller =
+            RuntimeController::open(directory.path().join("fresh"), id("runtime-1"), quota())
+                .unwrap();
+        let capability = controller.capability_snapshot().unwrap();
+        assert!(capability.environments.is_empty());
+        let unfinished = capability.unfinished_launch.unwrap();
+        assert_eq!(unfinished.environment_id, Some(environment.environment_id));
+        assert_eq!(unfinished.creation_idempotency_key, request.idempotency_key);
     }
 
     #[test]
