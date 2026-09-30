@@ -1,10 +1,10 @@
 # Command-line reference
 
-This page documents the Spacesuit host-control contract `1.0.0`. `spacesuit`
-is a native host controller: it resolves and verifies an environment, then
-uses the official Codex client and environment-side app-server. It does not
-replace the Codex terminal interface or provide a generic host-side agent
-runner.
+`spacesuit` prepares selected local inputs and asks the Runtime Controller to
+launch and manage default-allow environments. CLI and Slack share that Controller
+inventory and lifecycle. The CLI can then attach the official Codex client to the
+environment-side app-server. Strong/default-deny networking retains its required
+native host enforcement.
 
 Commands are parsed as argument arrays without shell interpolation. Typed
 `launch` overrides are owner-authored authority for that
@@ -55,10 +55,19 @@ Docker, create an environment, read credentials, or start Codex.
 
 | Command | Purpose |
 | --- | --- |
+| `spacesuit project register [--project PATH] [--rebuild]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. |
+| `spacesuit project list` | List saved Controller project definitions. |
+| `spacesuit project unregister PROJECT_ID` | Forget a saved launch definition while retaining existing environments. |
 | `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect] [--format human\|json]` | Create or reuse the selected environment and start its image-owned Codex app-server. Human output is the default; select JSON explicitly for automation. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
 | `spacesuit codex [--project PATH] [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
 | `spacesuit exec [--project PATH] [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
 | `spacesuit stop [--session NAME]` | Stop selected compute while retaining state according to its declared disposition. |
+
+Launch refreshes the saved project definition by default. Set
+`project.registration.autoUpdate: false` to use current local inputs for that
+launch while preserving the saved definition for later Slack launches. Explicit
+`project register` always updates the saved definition; it does not change
+already running environments.
 
 Omitting `--session` is exactly shorthand for `--session default`. A named
 session is an independent environment for the same project. Readable container
@@ -162,6 +171,10 @@ authority and voids verified policy containment.
 | `spacesuit recreate [--session NAME]` | Recreate selected replaceable scopes after exact preview and authorization. |
 | `spacesuit gc preview [--session NAME]` | Inventory ownership-proven cleanup candidates without mutation. |
 | `spacesuit gc apply [--session NAME]` | Remove only the authorized candidates that still pass ownership and liveness checks. |
+
+For a failed default-allow launch, correct the reported cause and run `launch`
+again. Use ordinary `remove` to discard an unwanted partial environment. The
+`recover` commands apply to native strong-network operations.
 
 `sync` refreshes the generated project projection. A configured workspace has
 one optional ref, resolved to an exact commit when the workspace is acquired.

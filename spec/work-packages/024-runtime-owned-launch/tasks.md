@@ -205,6 +205,7 @@ in T004; source completion is not a qualified release claim.
   files and containers from those initial checks are removed. Subsequent real
   storage, copy/live auth and isolated Controller lifecycle checks passed with
   local corrections, as recorded in plan.md. The owner-approved Compose contract
-  correction is recorded; actual Dev Containers entry and specific launch-failure
-  reporting remain incomplete. The six full acceptance journeys, real Slack/Remote work and final
+  correction passes full validation. Official Dev Containers CLI entry, workspace
+  execution and re-entry after Controller stop/start pass; full native
+  initializeCommand entry and specific launch-failure reporting remain incomplete. The six full acceptance journeys, real Slack/Remote work and final
   whole-diff review remain open before merge.

@@ -275,7 +275,8 @@ succeeds or fails. A failed runtime operation stays visible and can be retried
 with a fresh current control.
 
 Project details also offer **Delete** for an environment when the Runtime
-Controller and the current native worker support it. Its confirmation names
+Controller supports it. Strong-network environments also require their native
+worker. Its confirmation names
 the exact environment and explains that its workspace files, Codex history,
 and every contained task will be permanently removed. **Cancel** has no
 effects. The project registration and its other environments remain available.
@@ -288,13 +289,50 @@ that environment until it settles. Spacesuit reports **Deleted** only after
 the owned runtime, workspace, history, and native, Controller and Hub
 registrations are absent.
 
-## Enable Fresh task creation on this host
+## Register now and launch later
 
-Fresh prepares an independent environment from a locally registered project
-configuration. The project must use a remote repository, enable Radio and
-disable the environment-private Docker engine. Enable the optional Runtime
-Controller, then register the project's canonical directory and a local
-template name:
+For a default-allow project, save its current launch inputs without creating an
+environment:
+
+```console
+spacesuit project register --project <project-directory>
+spacesuit project list
+```
+
+Enable Radio in the project configuration to enroll it in the Hub. The Runtime
+Controller can then launch its first environment from Slack while no native CLI
+or Desktop client is running. The runtime host, Docker engine, Hub and Controller
+must remain available, as must any selected live mount sources.
+
+Ordinary `spacesuit launch` also refreshes the saved definition by default. To
+keep the saved definition while using current local inputs for a local launch:
+
+```yaml
+project:
+  name: my-project
+  registration:
+    autoUpdate: false
+```
+
+Explicit `project register` always saves the selected current inputs. Updating
+registration leaves already running environments unchanged. Remote launches use
+the saved definition, rather than rereading the host's project configuration.
+
+In Slack, **New task** defaults to **Fresh**. Choose the registered project and
+source, or explicitly choose **Reuse** and one ready environment. Reuse shares
+that environment's writable files. Creation takes no prompt and starts no model
+turn. Wait for **Ready**, then send the first message in the new conversation.
+Messages sent before Ready are excluded from delivery and history recovery. If
+Slack publication is pending, input stays closed until publication is confirmed.
+
+A failed launch reports its cause. Correct it and launch again normally; use
+**Delete** to remove an unwanted partial environment. Project registration and
+other environments remain available after deletion.
+
+### Strong/default-deny networking
+
+Strong networking still needs native host enforcement. For that mode, retain the
+existing native Fresh registration and foreground worker:
 
 ```console
 spacesuit radio remote-lifecycle enable
@@ -303,45 +341,18 @@ spacesuit radio fresh status
 spacesuit radio fresh enable
 ```
 
-`fresh enable` runs one foreground native worker. Keep that command running
-while Fresh and environment Delete should be available; it has no automatic
-reboot startup. The host uses the same configuration, credentials and launch path as ordinary local
-launch. `fresh status` reports the local registration generation and template
-count; it does not prove that the worker or Controller is currently available.
-Use matching current native, Hub and Controller artifacts for Delete. An older
-worker that accepts only Fresh claims does not enable Delete.
+The native Fresh path requires a remote repository, enabled Radio and no
+private Docker engine. Keep the worker running while creating or deleting these
+environments from Slack. Registration defaults to eight environments and four
+running environments per project; `--max-environments` and
+`--max-running-environments` select smaller limits. Installation limits also
+apply. Register again after changing the directory, template or quota, then
+restart the worker. Native launches read current project configuration; running
+environments keep their applied settings.
 
-Registration defaults to at most eight environments and four running
-environments per project. Select smaller limits with `--max-environments` and
-`--max-running-environments`; the Controller's installation limits also apply.
-Each actual launch or relaunch reads the current `spacesuit.yaml`, including
-a Retry that launches again. A running environment keeps its applied settings
-during Refresh, reconnect and registration recovery. Register again after
-changing the project location, template or quota, then restart the foreground
-worker to use that registration generation.
-
-In Slack, **New task** defaults to **Fresh**. Choose the registered project and
-source, or explicitly choose **Reuse** and one ready environment. Reuse shares
-that environment's writable files. Creation takes no prompt and starts no
-model turn. Wait for **Ready**, then send the first message in the new
-conversation. One Ready reply establishes the exact message-time boundary;
-earlier messages are excluded from live delivery and history recovery.
-If Slack's publication cannot be confirmed,
-Home shows the pending publication and input stays closed. A retry keeps the
-same environment identity. Registration recovery preserves the running
-environment; an actual new launch uses current YAML or the explicit source
-selected in the creation form. Cancellation retains any environment already created; it
-does not purge partial resources.
-
-To disable new Fresh and Delete admission from another terminal, run:
-
-```console
-spacesuit radio fresh disable
-```
-
-Disabling the worker leaves existing environments running. A claimed creation
-or deletion may still need exact reconciliation; its pending or uncertain
-state is not proof that its host effects stopped.
+`spacesuit radio fresh disable` disables new native Fresh and Delete admission.
+It leaves existing environments running. An already claimed operation may still
+need reconciliation.
 
 ## Control grammar
 

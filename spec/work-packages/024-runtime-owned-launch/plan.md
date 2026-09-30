@@ -332,3 +332,37 @@ The first full validation of the Compose correction at `e77a78b` failed
 WP-016's completed plan counted as a second work package. Its historical plan
 is now unchanged, and WP-024 explicitly owns the superseding creation policy.
 No validator or enforcement policy was changed.
+
+
+### Approved creation correction: validation and editor entry
+
+Trusted full specification validation passed at
+`267638b98e5a32ea98dbbb764710fa2413df95c3`: exit `0`, elapsed `383552 ms`,
+anchor generation `1`, same base and enforcement root recorded above. Local
+CLI/provider corrections and user documentation were preserved. The focused
+front-door and workflow-policy checks also passed without changing enforcement.
+
+The installed official Dev Containers CLI `0.89.0` ran against one synthetic
+project created by the isolated Controller. Commands were:
+
+```text
+node <installed-devContainersSpecCLI.js> up --workspace-folder <fixture> --expect-existing-container --default-user-env-probe none --user-data-folder <fixture>/editor-data
+node <installed-devContainersSpecCLI.js> exec --workspace-folder <fixture> --default-user-env-probe none sh -c 'test "$(id -un)" = developer && printf "devcontainers-canary\n" > /workspace/editor-canary && cat /workspace/editor-canary'
+```
+
+Two initial entries returned the exact Controller-owned container ID,
+`developer` and `/workspace`. The exec wrote its canary; an independent Docker
+read confirmed the contents. Controller stop/start followed by a third entry
+reused the same ID, and Dev Containers exec read the retained canary. No second
+container was created. This verifies actual official CLI entry and workspace
+execution, not the VS Code UI or native `initializeCommand`: that command was
+omitted from the isolated descriptor to avoid the installed, live system stack.
+Full native entry and real Slack/Remote work remain open.
+
+`cargo test -p spacesuit-provider-docker --lib --locked -j 2 -- --quiet` in the
+existing bounded Linux build container passed 193 tests, one ignored. Windows
+results above cover the same unchanged source. `cargo fmt --all -- --check` and
+`git -c core.safecrlf=false diff --check` passed. The Controller removed its
+fixture environment and registration; independent checks proved compute/network
+absence. The task Controller and its labeled state volume were then removed.
+Synthetic files remain only in the ignored scratch directory noted above.

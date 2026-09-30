@@ -19,6 +19,10 @@ source or a second container definition. Its `initializeCommand` invokes
 `spacesuit launch --project ${localWorkspaceFolder}`, its standard
 discovery labels identify the existing managed
 primary container, and its shutdown behavior does not delete Spacesuit state.
+The CLI prepares the image and selected local inputs; the Runtime Controller
+creates and manages the default-allow environment through the Docker provider.
+Compose remains the image/build definition. Use Spacesuit or Slack for lifecycle
+operations rather than managing these containers with Compose group commands.
 
 ## Open the project
 
@@ -106,9 +110,10 @@ the workspace, Codex session, and other scopes declared durable. Reopening the
 project revalidates the current plan and realized environment before attaching.
 
 If VS Code observes an unhealthy or partially created environment, use
-`spacesuit status --format json`, `spacesuit logs`, and `spacesuit recover
-inspect`. Do not bypass a failed Spacesuit launch with an editor-side container
-creation path.
+`spacesuit status --format json` and `spacesuit logs`. Correct the reported
+cause and launch again, or remove the unwanted partial environment. Native
+strong-network operations retain `spacesuit recover inspect`. Do not bypass a
+failed Spacesuit launch with an editor-side container creation path.
 
 See [your first project](../getting-started/first-project.md), [custom
 environments](custom-environment.md), [capabilities and
