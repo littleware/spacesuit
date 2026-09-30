@@ -275,3 +275,52 @@ The base-extracted bootstrap used the installed physical `Git/bin/git.exe`;
 its hardlinked `cmd`/`mingw64/bin` siblings were rejected before validation.
 No trust policy was changed. The temporary bootstrap directory was removed.
 This follow-up documentation records results only; T004 remains open.
+
+
+### Real-container qualification and remaining review findings
+
+Qualification used `d1ab1bb16bdf8f9aef83b8d5f810303f51fe407f` plus the
+uncommitted CLI/provider corrections in this checkout. Those corrections are
+not yet an approved final candidate: the older Compose-creation mandate below
+needs owner resolution before they can be finalized.
+
+- `cargo test -p spacesuit-provider-docker --test docker_foundation_smoke --locked
+  -j 2 native_storage_scopes_preserve_reconfiguration_and_control_deletion --
+  --ignored --nocapture`: passed all four workspace/Codex storage combinations.
+- The same integration target with
+  `native_docker_publishes_codex_authentication_one_way_and_atomically`: passed
+  copy publication, host/container isolation and explicit refresh.
+- `cargo test -p spacesuit-cli --bin spacesuit --locked -j 2
+  runtime_controller_owns_launch_stop_start_and_full_removal -- --ignored
+  --nocapture`: passed registration with zero environments, launch after its
+  submission client exits, exact replay without duplicate compute, Dev Containers
+  project/service label discovery, two-way synthetic live auth, read-only denial,
+  workspace writes, Controller restart, stop/start preservation and full deletion
+  retaining project registration. This is not an actual editor or model task.
+- Final targeted CLI units: 149 passed, five ignored. Docker provider library:
+  191 passed, one ignored. Formatting and diff checks passed. Earlier whole-suite
+  results above predate these corrections and do not qualify the changed code.
+
+Real failures identified the host Compose-file dependency, truncated resource IDs
+used as names during partial cleanup, and Windows extended-path prefixes passed
+unchanged by the Linux Controller. The candidate uses existing direct Docker
+creation, exact resource names and host-syntax normalization. Partial cleanup was
+also observed to resume after Controller restart and return the completed result
+on exact replay. No owner runtime, credentials or Desktop registration changed.
+The disposable Controller, state volume and environment resources were removed.
+Ignored synthetic scratch remains under `target/runtime-qualification` because
+recursive filesystem cleanup was blocked by tool policy.
+
+Review remains open:
+
+- FR-ENVIRONMENT-001-IMAGES requires ordinary Compose creation and WP-016's plan
+  requires a Compose-derived service hash for group deletion. The candidate's
+  shared direct creation removes both dependencies. Owner approval of that
+  focused correction is pending; no contradictory contract was silently changed.
+- Failure reporting is incomplete: `execute_pending_runtime_launch` discards the
+  concrete error after logging only its code; `await_runtime_launch` consequently
+  displays only the generic runtime/uncertain receipt. This does not yet meet
+  SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH's concrete failed-step requirement.
+- Real Slack creation, useful model work and Remote continuation remain unproven.
+  Registration refresh and the remaining lifecycle acceptance cells still need
+  their complete evidence; this canary does not close all six journeys.

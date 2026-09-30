@@ -202,5 +202,9 @@ in T004; source completion is not a qualified release claim.
   The production updater canary passed lock contention, prior-identity rejection,
   active-work deferral, publication and exact-package replay. Controller bridge
   outbound reachability and zero published ports were checked. Task-owned canary
-  files and containers are removed. The six full acceptance journeys, real
-  Slack/Remote work and final whole-diff review remain open before merge.
+  files and containers from those initial checks are removed. Subsequent real
+  storage, copy/live auth and isolated Controller lifecycle checks passed with
+  local corrections, as recorded in plan.md. The Compose-creation contract
+  conflict awaits owner direction; specific launch-failure reporting remains
+  incomplete. The six full acceptance journeys, real Slack/Remote work and final
+  whole-diff review remain open before merge.
