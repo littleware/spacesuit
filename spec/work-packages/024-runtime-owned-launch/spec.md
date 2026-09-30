@@ -89,8 +89,10 @@ contracts with conflicting ownership or authentication rules:
   downloads without a listener; serialize managed updates with the installed
   package lock; remove inherited Radio historical-format conversion.
 - Owner confirmed client-side image preparation and Controller-owned creation;
-  FR-ENVIRONMENT-001-IMAGES and WP-016's plan no longer mandate Compose creation
-  or service-hash metadata. Actual Dev Containers reuse remains required.
+  FR-ENVIRONMENT-001-IMAGES now assigns creation to the shared Docker provider.
+  This package supersedes WP-016's earlier Compose service-hash/group-deletion
+  mechanism; WP-016 remains its historical execution plan. Actual Dev Containers
+  reuse remains required.
 - Direct amendments: SPEC-CODEX-001-SESSION, TC-CON-CODEX-001,
   IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE and TC-CON-RADIO-001.
 

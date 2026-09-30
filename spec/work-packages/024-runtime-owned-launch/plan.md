@@ -315,7 +315,8 @@ Review remains open:
 
 - The owner approved the focused Compose correction: client-side image
   preparation and shared Docker creation under Controller lifecycle ownership.
-  FR-ENVIRONMENT-001-IMAGES, the direct runtime design and WP-016's plan now agree.
+  FR-ENVIRONMENT-001-IMAGES and the direct runtime design now agree; WP-024
+  explicitly supersedes WP-016's historical service-hash/group-deletion mechanism.
   Actual Dev Containers entry/reconnect remains required, beyond label discovery.
 - Failure reporting is incomplete: `execute_pending_runtime_launch` discards the
   concrete error after logging only its code; `await_runtime_launch` consequently
@@ -324,3 +325,10 @@ Review remains open:
 - Real Slack creation, useful model work and Remote continuation remain unproven.
   Registration refresh and the remaining lifecycle acceptance cells still need
   their complete evidence; this canary does not close all six journeys.
+
+
+The first full validation of the Compose correction at `e77a78b` failed
+(exit 2, 341078 ms). Focused diagnosis identified the front-door rule: editing
+WP-016's completed plan counted as a second work package. Its historical plan
+is now unchanged, and WP-024 explicitly owns the superseding creation policy.
+No validator or enforcement policy was changed.
