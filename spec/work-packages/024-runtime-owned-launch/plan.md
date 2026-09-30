@@ -467,3 +467,30 @@ of that unfinished environment. Native selected launch retry passed; it does not
 prove this Slack path. A proposed optional existing creation identity on ordinary
 launch, with matching Slack selection, is awaiting owner approval as an interface
 amendment. No implicit reuse or new retry command has been implemented.
+
+### Delete then launch qualification
+
+At `5876dd3`, rebuilt the Linux Controller with `cargo build -p
+spacesuit-provider-docker --bin spacesuit-runtime-controller --locked -j 2`.
+One disposable Controller used synthetic, Radio-disabled project inputs and
+its existing private `admin`/`request` commands (`register-project`,
+`launch-prepared`, `query-launch`, `inventory`, `delete-environment` and
+`unregister-project`). No installed executable or owner service was changed.
+
+An absent-image launch produced an uncertain receipt and owned partial resources.
+Delete by its creation identity removed them and preserved project registration.
+The next launch succeeded. After writing a workspace canary, full Delete removed
+all environment resources; launching the same project/session with a new request
+produced a different immutable container ID and a fresh writable workspace with
+no previous canary. Final Delete, unregistration and removal of the task Controller
+and labeled state volume succeeded. Independent Docker owner/test-label queries
+returned no fixture containers, volumes or networks. An initial test-driver lookup
+used the request's field name instead of inventory's `profileGeneration`; correcting
+that lookup allowed the same retained fixture to finish. No product change was needed.
+
+This proves the Controller delete-and-create behavior discussed with the owner,
+not live Slack interaction. The additional unfinished-environment relaunch selector
+remains unimplemented and unapproved; deletion followed by new creation needs no
+such interface extension. Caller review also checked native launch/headless/Remote
+routing, Controller dispatch, bounded private transport and creation cleanup.
+Whole-diff review remains incomplete; this is not a final review verdict.
