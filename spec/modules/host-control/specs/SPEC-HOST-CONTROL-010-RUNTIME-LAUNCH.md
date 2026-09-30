@@ -34,7 +34,11 @@ Native launch uses the same preparation. The default refresh updates the saved
 definition. With autoUpdate false, its prepared inputs belong to that launch
 while the saved remote definition is unchanged. Explicit registration ignores
 the auto-update preference. Remote launch uses the saved prepared image and
-inputs; arbitrary remote builds are outside scope.
+inputs; arbitrary remote builds are outside scope. Compose selects/builds the
+image on the client. The shared Docker provider creates the primary from that
+immutable image without reading host Compose files. The CLI publishes local
+Dev Containers environment selection; existing project/service labels let the
+editor reuse the Controller-managed primary after `initializeCommand` succeeds.
 
 ## Lifecycle and data ownership
 

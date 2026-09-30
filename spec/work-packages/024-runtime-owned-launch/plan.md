@@ -281,8 +281,8 @@ This follow-up documentation records results only; T004 remains open.
 
 Qualification used `d1ab1bb16bdf8f9aef83b8d5f810303f51fe407f` plus the
 uncommitted CLI/provider corrections in this checkout. Those corrections are
-not yet an approved final candidate: the older Compose-creation mandate below
-needs owner resolution before they can be finalized.
+not yet a qualified final candidate. The owner subsequently approved the
+Compose correction below; complete acceptance still remains.
 
 - `cargo test -p spacesuit-provider-docker --test docker_foundation_smoke --locked
   -j 2 native_storage_scopes_preserve_reconfiguration_and_control_deletion --
@@ -313,10 +313,10 @@ recursive filesystem cleanup was blocked by tool policy.
 
 Review remains open:
 
-- FR-ENVIRONMENT-001-IMAGES requires ordinary Compose creation and WP-016's plan
-  requires a Compose-derived service hash for group deletion. The candidate's
-  shared direct creation removes both dependencies. Owner approval of that
-  focused correction is pending; no contradictory contract was silently changed.
+- The owner approved the focused Compose correction: client-side image
+  preparation and shared Docker creation under Controller lifecycle ownership.
+  FR-ENVIRONMENT-001-IMAGES, the direct runtime design and WP-016's plan now agree.
+  Actual Dev Containers entry/reconnect remains required, beyond label discovery.
 - Failure reporting is incomplete: `execute_pending_runtime_launch` discards the
   concrete error after logging only its code; `await_runtime_launch` consequently
   displays only the generic runtime/uncertain receipt. This does not yet meet

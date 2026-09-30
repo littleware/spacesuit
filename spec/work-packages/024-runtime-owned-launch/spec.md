@@ -45,7 +45,7 @@ contracts with conflicting ownership or authentication rules:
 
 - Ownership and flows: ADR-006, ADR-008, ADR-009, ADR-011, ADR-012, ADR-022, ARC-SYS-0001,
   UC-MISSION-CONTROL-001.
-- Requirements: HLR-PLATFORM-008, FR-HOST-CONTROL-008-RADIO,
+- Requirements: FR-ENVIRONMENT-001-IMAGES, HLR-PLATFORM-008, FR-HOST-CONTROL-008-RADIO,
   FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-PROJECTIONS-004-SECRETS,
   FR-RADIO-003-AUTHORITY, FR-RADIO-009-CONCURRENT-AGENTS,
   NFR-PLATFORM-PRIV-001, NFR-PLATFORM-SEC-003.
@@ -88,6 +88,9 @@ contracts with conflicting ownership or authentication rules:
   receipt to authorized Slack inventory; allow Controller outbound official
   downloads without a listener; serialize managed updates with the installed
   package lock; remove inherited Radio historical-format conversion.
+- Owner confirmed client-side image preparation and Controller-owned creation;
+  FR-ENVIRONMENT-001-IMAGES and WP-016's plan no longer mandate Compose creation
+  or service-hash metadata. Actual Dev Containers reuse remains required.
 - Direct amendments: SPEC-CODEX-001-SESSION, TC-CON-CODEX-001,
   IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE and TC-CON-RADIO-001.
 

@@ -348,12 +348,10 @@ validation remains. Publish the existing Compose environment selection and
 truthful project/service discovery labels so Dev Containers finds the running
 primary without creating another container. Compose still resolves and builds
 the project image; provider-owned runtime and security settings remain exact.
-Obtain a direct-created primary's service hash from Compose's own
-`config --hash spacesuit` over the exact existing project file and provider
-overlay. Publish that returned hash as standard Compose discovery metadata so
-group deletion includes the primary. Never fabricate a hash or duplicate its
-algorithm; do not introduce an Engine API adapter. Legacy primaries missing
-this metadata are replaced through the same data-preserving transfer path.
+WP-024 supersedes the Compose service-hash/group-deletion mechanism: the shared
+Docker provider creates the primary and Controller-owned removal proves and
+removes its resources. Keep the editor discovery labels and local environment
+selection; do not fabricate a Compose hash or add a Compose runtime dependency.
 
 Before signaling the exact app-server, close its verified official client
 proxies. Recheck their executable, UID, lifetime, argv, and exact socket peer
