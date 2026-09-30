@@ -669,6 +669,10 @@ trait DockerLifecycle: Send {
         resources: &DockerResourceSet,
         snapshot: AuthenticationSnapshot,
     ) -> Result<(), ProviderFailure>;
+    fn restore_hub_attachment(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<(), ProviderFailure>;
     fn refresh_hub_route(
         &mut self,
         resources: &DockerResourceSet,
@@ -829,6 +833,12 @@ impl DockerLifecycle for DockerFoundationProvider {
     ) -> Result<(), ProviderFailure> {
         self.publish_codex_authentication(resources, snapshot)
             .map(|_| ())
+    }
+    fn restore_hub_attachment(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<(), ProviderFailure> {
+        self.restore_radio_hub_attachment(resources).map(|_| ())
     }
     fn refresh_hub_route(
         &mut self,
@@ -4787,6 +4797,17 @@ impl DockerRuntimeControllerService {
             .ok_or_else(|| HostControlError::backend_failure(false))?;
         let observed_request = observation_request(&profile, &capability.environment_id)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        // Recreated Hubs lose network endpoints for both stopped and running
+        // environments. The existing provider operation proves ownership and
+        // restores only that attachment; it never starts or creates compute.
+        if environment.resources.network_access != crate::DockerNetworkAccess::Isolated
+            && environment.resources.private_control_ingress.is_some()
+        {
+            self.backend
+                .provider
+                .restore_hub_attachment(&environment.resources)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        }
         // Complete a backend commit whose Controller receipt did not survive.
         if environment.environment_generation != capability.environment_generation
             || environment.readiness.app_server_process_generation
@@ -5903,6 +5924,7 @@ mod tests {
 
     #[derive(Default)]
     struct FakeDockerState {
+        hub_attachment_missing: bool,
         calls: Vec<&'static str>,
         environments: BTreeMap<Id, DockerResourceSet>,
         app_servers: BTreeMap<Id, AppServerProcess>,
@@ -5962,6 +5984,30 @@ mod tests {
             _: AuthenticationSnapshot,
         ) -> Result<(), ProviderFailure> {
             panic!("unexpected authentication publication")
+        }
+        fn restore_hub_attachment(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<(), ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            match state.environments.get(&resources.environment_id) {
+                None => return Ok(()),
+                Some(observed)
+                    if {
+                        let mut expected = resources.clone();
+                        expected.running = observed.running;
+                        &expected == observed
+                    } => {}
+                Some(_) => {
+                    return Err(ProviderFailure {
+                        retryable: false,
+                        may_have_mutated: false,
+                    });
+                }
+            }
+            state.calls.push("restore-hub");
+            state.hub_attachment_missing = false;
+            Ok(())
         }
         fn refresh_hub_route(
             &mut self,
@@ -6105,6 +6151,12 @@ mod tests {
             let payload = match payload {
                 DockerFoundationRequest::Inspect(recorded) => {
                     state.calls.push("inspect");
+                    if state.hub_attachment_missing && recorded.private_control_ingress.is_some() {
+                        return Err(ProviderFailure {
+                            retryable: true,
+                            may_have_mutated: false,
+                        });
+                    }
                     let observed = state
                         .environments
                         .get(&recorded.environment_id)
@@ -7714,7 +7766,7 @@ mod tests {
                     .unwrap()
                     .calls
                     .iter()
-                    .all(|call| { matches!(*call, "inspect" | "inspect-app" | "cleanup-observe") })
+                    .all(|call| !matches!(*call, "start" | "stop" | "start-app" | "stop-app"))
             );
             drop(service);
             service = open_recovery_service(&root, &fake);
@@ -7733,12 +7785,14 @@ mod tests {
         for radio in [true, false] {
             let (root, mut service, fake) = recovery_fixture(radio);
             let mut cursor = None;
+            fake.lock().unwrap().hub_attachment_missing = radio;
             assert!(
                 service
                     .recover_next_environment(&mut cursor)
                     .unwrap()
                     .is_none()
             );
+            assert!(!fake.lock().unwrap().hub_attachment_missing);
             let retained = {
                 let mut state = fake.lock().unwrap();
                 let resources = state.environments.values_mut().next().unwrap();
@@ -7752,12 +7806,19 @@ mod tests {
             assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
             assert_eq!(receipt.environment_generation, Some(2));
             assert_eq!(receipt.app_server_process_generation, Some(4));
+            // A recreated Hub has lost its endpoints while compute and Codex
+            // remain healthy. Reattachment must not restart either of them.
+            if radio {
+                fake.lock().unwrap().hub_attachment_missing = true;
+            }
+
             assert!(
                 service
                     .recover_next_environment(&mut cursor)
                     .unwrap()
                     .is_none()
             );
+            assert!(!fake.lock().unwrap().hub_attachment_missing);
             let capability = service.capability_snapshot().unwrap();
             drop(service);
             let mut service = open_recovery_service(&root, &fake);
@@ -7876,7 +7937,7 @@ mod tests {
     #[test]
     fn service_recovery_rejects_missing_foreign_and_restricted_compute_before_effects() {
         for case in ["missing", "foreign", "restricted"] {
-            let (root, mut service, fake) = recovery_fixture(false);
+            let (root, mut service, fake) = recovery_fixture(true);
             {
                 let mut state = fake.lock().unwrap();
                 match case {

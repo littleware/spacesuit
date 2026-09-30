@@ -431,3 +431,39 @@ with these local amendments preserved:
 Full native Dev Containers initializeCommand entry, real Slack task execution
 and Remote continuation, remaining acceptance cells and whole-PR review remain
 open. Unit-level Slack display checks do not prove the live Slack journey.
+
+### Qualification follow-up: relaunch and Hub attachment ownership
+
+At `fe17ece`, a real isolated launch with an absent image failed after creating
+owned storage/network. After Controller restart, ordinary launch with a new
+request identity and the locally available image succeeded; a container command
+wrote/read a workspace canary. Controller full deletion and project unregistration
+succeeded. Independent Docker queries showed no fixture resources, and the task
+Controller and labeled state volume were removed.
+
+Caller review found Hub recreation still restores network attachments from the
+native catalog, which no longer contains Controller-created environments. Reuse
+the provider's existing ownership-checked attachment restoration in the existing
+Controller recovery loop for retained default-allow environments, including
+stopped compute without starting it. Keep native strong-mode recovery. This is a remaining ownership-transfer correction under
+T004, with no new interface, storage, process or recovery mechanism. Expected
+source footprint: one existing provider/controller file plus its focused test.
+
+Validation at `fe17ece` with this local correction: `cargo test -p
+spacesuit-provider-docker --lib --locked -j 2 -- --quiet` passed on Windows
+(192 passed, one ignored) and Linux (194 passed, one ignored). The existing
+service-recovery tests cover lost Hub attachments for stopped and running compute,
+unchanged healthy processes and rejection of foreign resources. Actual Hub
+recreation with Slack remains unverified; these are provider unit results.
+
+Trusted full specification validation also passed with this correction at
+`fe17ece1b36bbcf34d13edc07993b44391dc2a79`: exit 0, 387747 ms, anchor generation 1
+and the unchanged enforcement root recorded above. Formatting and diff checks pass.
+
+Further caller review leaves a remote relaunch gap open: a new Fresh request
+intentionally allocates another environment, while an uncertain creation retains
+its reservation. The current remote request has no selector for ordinary launch
+of that unfinished environment. Native selected launch retry passed; it does not
+prove this Slack path. A proposed optional existing creation identity on ordinary
+launch, with matching Slack selection, is awaiting owner approval as an interface
+amendment. No implicit reuse or new retry command has been implemented.
