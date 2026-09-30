@@ -198,9 +198,10 @@ in T004; source completion is not a qualified release claim.
 - Definition of done:
   - required behavior is proven, remaining manual cells are explicit,
   and the final diff contains no unexplained mechanism or duplicate lifecycle.
-- Status: in progress. Earlier whole-workspace baseline runs passed 991 Windows
-  and 1,088 Linux tests; 19 explicit integration/manual cases per platform remain
-  ignored. Formatting, diff checks and trusted full specification validation pass.
+- Status: awaiting owner-run acceptance. Final whole-workspace runs at `211c7ef`
+  passed 998 Windows and 1,096 Linux tests, with zero failures and 20 explicitly
+  ignored integration/manual tests per platform. Source/diff review is complete.
+  Formatting, diff checks and trusted full specification validation pass.
   The production updater canary passed lock contention, prior-identity rejection,
   active-work deferral, publication and exact-package replay. Controller bridge
   outbound reachability and zero published ports were checked. Task-owned canary
@@ -210,7 +211,9 @@ in T004; source completion is not a qualified release claim.
   correction passes full validation. Official Dev Containers CLI entry, workspace
   execution and re-entry after Controller stop/start pass. Bounded launch-failure
   reporting now passes receipt persistence, CLI/Slack display and real partial
-  launch/restart/replay/cleanup checks. Full native initializeCommand entry,
-  the six full acceptance journeys, real Slack/Remote work and final
-  whole-diff review remain open before merge. The owner will run full native
-  startup and live Slack/Remote acceptance later; those cells remain unverified.
+  launch/restart/replay/cleanup checks. The remaining full-journey evidence requires
+  owner-run native startup, real Slack work and Remote continuation, unchanged
+  Dev Containers initializeCommand/VS Code entry and Hub recreation. The owner
+  explicitly deferred these checks; they remain unverified before merge. The
+  concrete handoff is in plan.md. No further implementation finding remains open
+  from the completed source review.

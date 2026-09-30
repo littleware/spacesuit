@@ -612,3 +612,30 @@ Trusted full validation passed at `5e3b1124d39e0cf327595bd0208d0726c5815138`
 with local amendments: exit 0, 391147 ms, anchor generation 1 and unchanged
 enforcement root. Formatting and diff checks pass. Whole-diff review and the
 owner-deferred native startup, Slack/Remote and editor acceptance remain open.
+
+### Final source review
+
+Reviewed candidate `211c7ef` against the fixed main base across the changed
+production paths, current behavioral tests, directly affected contract and user
+documentation. The final pass covered shared provider effects, maintenance and
+client routing, Dev Containers creation/discovery, private dispatch, configuration
+and mount validation. No additional code change resulted. Default-allow lifecycle
+has one Controller owner and one shared Docker creation implementation; retained
+native orchestration is restricted to strong networking. Host export and client
+attachment retain their local responsibilities. No migration or compatibility
+mechanism, new service, store or dependency was introduced.
+
+The final Rust diff is 57 files, +14,093/-9,381 lines (net +4,712), including inline
+tests and moved code. This is not a claim that the total change is net negative.
+Source review is complete; user-visible qualification is not. The owner-deferred
+checks listed above still prevent a fully verified or merge-ready claim.
+
+`cargo test --workspace --locked -j 2 -- --quiet` passed at `211c7ef`: Windows
+998 passed, Linux 1,096 passed, zero failures and 20 explicitly ignored
+integration/manual tests on each platform. Linux used the existing disposable
+Rust 1.94.1 container with a read-only source mount, reused compiler caches and
+a tmpfs for core fixtures; the container and tmpfs were removed on exit.
+`cargo fmt --all -- --check` and `git diff --check` passed. The prior trusted full
+specification validation covers the unchanged implementation/contract; only this
+evidence and T004 status are amended afterward, with focused readiness validation.
+No owner container, Desktop registration or installed executable was changed.
