@@ -55,9 +55,9 @@ Docker, create an environment, read credentials, or start Codex.
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit project register [--project PATH] [--rebuild]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. |
-| `spacesuit project list` | List saved Controller project definitions. |
-| `spacesuit project unregister PROJECT_ID` | Forget a saved launch definition while retaining existing environments. |
+| `spacesuit project register [--project PATH] [--rebuild] [--format human\|json]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. Human output is the default. |
+| `spacesuit project list [--format human\|json]` | List saved Controller project definitions. Human output is the default. |
+| `spacesuit project unregister PROJECT_ID [--format human\|json]` | Forget a saved launch definition while retaining existing environments. Human output is the default. |
 | `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect] [--format human\|json]` | Create or reuse the selected environment and start its image-owned Codex app-server. Human output is the default; select JSON explicitly for automation. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
 | `spacesuit codex [--project PATH] [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
 | `spacesuit exec [--project PATH] [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |

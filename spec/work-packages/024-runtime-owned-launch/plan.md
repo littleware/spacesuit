@@ -639,3 +639,25 @@ a tmpfs for core fixtures; the container and tmpfs were removed on exit.
 specification validation covers the unchanged implementation/contract; only this
 evidence and T004 status are amended afterward, with focused readiness validation.
 No owner container, Desktop registration or installed executable was changed.
+
+### Owner acceptance correction: project command output
+
+On 2026-09-30, owner testing at `cecd06a` found that successful `project register`
+printed the Controller JSON response unconditionally. The project command family
+now uses human output by default and accepts explicit `--format human|json` for
+register, list and unregister. The existing typed response and explicit JSON
+content are preserved; registration and lifecycle effects do not change. This
+restores FR-HOST-CONTROL-001-COMMAND's rendering behavior without changing an
+interface or adding runtime components. The directly affected CLI reference is
+updated.
+
+At `cecd06a` with this local correction, `cargo test -p spacesuit-cli --locked
+-j 2 -- --quiet` passed 152 CLI and eight setup tests, with five explicitly
+ignored integration/manual tests. Regression coverage checks default/explicit
+format selection, registration confirmation, empty and available/unavailable
+project lists, unregistration confirmation and JSON preservation. The first
+focused run exposed an incorrect launch-mode value in the new test fixture;
+correcting it preceded the passing complete CLI run. `cargo fmt --all -- --check`
+and `git diff --check` pass. The existing fully validated canonical contract is
+unchanged; focused work-package and task validation pass. The remaining owner
+live journeys stay unverified.

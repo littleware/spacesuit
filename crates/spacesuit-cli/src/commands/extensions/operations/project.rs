@@ -39,6 +39,10 @@ use super::{lock_unchanged_environment, selected_state};
 
 #[derive(Clone, Debug, Args)]
 pub struct ProjectCommand {
+    /// Select readable output or the complete JSON response.
+    #[arg(long, global = true, value_enum, default_value_t = OperationFormat::Human)]
+    format: OperationFormat,
+
     #[command(subcommand)]
     action: ProjectAction,
 }
@@ -89,9 +93,50 @@ impl ProjectCommand {
             )
             .into());
         }
-        print_json(&response);
+        println!("{}", render_project_response(&response, self.format)?);
         Ok(())
     }
+}
+
+fn render_project_response(
+    response: &spacesuit_provider_docker::DockerControllerAdminResponse,
+    format: OperationFormat,
+) -> Result<String, CommandError> {
+    use spacesuit_provider_docker::DockerControllerAdminResponse;
+
+    let human = match response {
+        DockerControllerAdminResponse::ProjectRegistered { project } => format!(
+            "Registered project {}.\nSaved inputs for later launch; no environment was created.",
+            project.project_id
+        ),
+        DockerControllerAdminResponse::Projects { projects } if projects.is_empty() => {
+            "No registered projects.".to_owned()
+        }
+        DockerControllerAdminResponse::Projects { projects } => projects
+            .iter()
+            .map(|project| {
+                format!(
+                    "Project {} ({})",
+                    project.project_id,
+                    if project.available {
+                        "available"
+                    } else {
+                        "unavailable"
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        DockerControllerAdminResponse::ProjectUnregistered { project_id } => {
+            format!("Unregistered project {project_id}.\nExisting environments were retained.")
+        }
+        _ => return Err(HostControlError::invalid("unexpected project operation response").into()),
+    };
+    Ok(match format {
+        OperationFormat::Human => human,
+        OperationFormat::Json => serde_json::to_string(response)
+            .expect("validated project operation output always serializes"),
+    })
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
@@ -1213,6 +1258,93 @@ mod tests {
     use clap::Parser;
 
     use crate::commands::Cli;
+
+    // TC-CON-HOST-CONTROL-001: native human and machine renderings share typed outcomes.
+    #[test]
+    fn project_commands_default_to_human_and_accept_explicit_json() {
+        for action in [
+            vec!["register"],
+            vec!["list"],
+            vec!["unregister", "example"],
+        ] {
+            for format in [None, Some("human"), Some("json")] {
+                let mut arguments = vec!["spacesuit", "project"];
+                arguments.extend(action.iter().copied());
+                if let Some(format) = format {
+                    arguments.extend(["--format", format]);
+                }
+                let cli = Cli::try_parse_from(arguments).unwrap();
+                let Some(crate::commands::Command::Project(command)) = cli.command else {
+                    panic!("expected project command");
+                };
+                assert_eq!(
+                    command.format,
+                    if format == Some("json") {
+                        super::OperationFormat::Json
+                    } else {
+                        super::OperationFormat::Human
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn project_output_renders_registration_inventory_and_removal() {
+        use super::{OperationFormat, render_project_response};
+        use serde_json::json;
+        use spacesuit_provider_docker::DockerControllerAdminResponse;
+
+        let project = json!({
+            "projectId": "example", "templateId": "example",
+            "templateRevision": format!("sha256:{}", "1".repeat(64)),
+            "projectQuota": {"maxEnvironments": 2, "maxRunningEnvironments": 1},
+            "configuredRef": {"kind": "branch", "value": "main"}
+        });
+        let registered: DockerControllerAdminResponse = serde_json::from_value(json!({
+            "kind": "project-registered", "project": project
+        }))
+        .unwrap();
+        assert_eq!(
+            render_project_response(&registered, OperationFormat::Human).unwrap(),
+            "Registered project example.\nSaved inputs for later launch; no environment was created."
+        );
+
+        let empty = DockerControllerAdminResponse::Projects { projects: vec![] };
+        assert_eq!(
+            render_project_response(&empty, OperationFormat::Human).unwrap(),
+            "No registered projects."
+        );
+        let mut available = project.clone();
+        available["launchMode"] = json!("runtime");
+        available["available"] = json!(true);
+        let mut unavailable = available.clone();
+        unavailable["projectId"] = json!("other");
+        unavailable["available"] = json!(false);
+        let listed: DockerControllerAdminResponse = serde_json::from_value(json!({
+            "kind": "projects", "projects": [available, unavailable]
+        }))
+        .unwrap();
+        assert_eq!(
+            render_project_response(&listed, OperationFormat::Human).unwrap(),
+            "Project example (available)\nProject other (unavailable)"
+        );
+
+        let removed = DockerControllerAdminResponse::ProjectUnregistered {
+            project_id: super::Id::new("example").unwrap(),
+        };
+        assert_eq!(
+            render_project_response(&removed, OperationFormat::Human).unwrap(),
+            "Unregistered project example.\nExisting environments were retained."
+        );
+        for response in [registered, empty, listed, removed] {
+            let json: serde_json::Value = serde_json::from_str(
+                &render_project_response(&response, OperationFormat::Json).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(json, serde_json::to_value(response).unwrap());
+        }
+    }
 
     // TC-ACC-HOST-CONTROL-001: a cached login changes only after stop,
     // publication and successful client reconnection; every failure stops work.
