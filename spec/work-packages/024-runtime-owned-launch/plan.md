@@ -789,7 +789,7 @@ checks do not replace them. The PR remains draft.
 
 ### Owner-approved naming amendment (2026-09-30)
 
-The later owner correction supersedes the initial naming policy below: reject
+The accepted naming policy is to reject
 same-name registration from a different canonical root, use project.name plus
 `-channel` for Slack without renaming the bot, and use a random six-character hex
 container suffix only for proven foreign collisions. Reuse existing owned
@@ -823,21 +823,13 @@ uncertain discovery, multiple candidates and ordinary owned reuse.
 `cargo test --workspace --locked -j 2 -- --quiet` passed 1,008 Windows tests with
 20 explicit ignores. The first Linux invocation lacked the core tests' writable
 scratch mount and failed eleven unchanged fixtures with read-only filesystem
-errors; the corrected full run uses the existing disposable scratch mount.
+errors; the corrected full run used the existing disposable scratch mount and
+passed all 1,105 Linux tests with 20 explicit ignores. Formatting, diff checks,
+code linkage and trace generation passed. The implementation is `8db70aa`.
 
-Use the configured `project.name` as the entire Slack channel name; no
-product-specific project value is hardcoded. Primary Docker containers use
-`spacesuit-<project>-<session>`, including `default`.
-Remove hash suffix allocation and truncation. Keep immutable ownership checks;
-unsupported provider names and occupied foreign names fail visibly. A Slack
-archive the bot cannot restore requires owner action, not another channel name.
-
-Expected implementation footprint: the existing provider container-name builder
-and selector, Slack channel setup/name builder, their colocated tests and one
-existing Hub setup fixture, the two
-direct user guides, and directly affected requirements/design/test intent here.
-No interface, storage, service or dependency is added. The test channel's saved
-association was detached after proving zero registered projects/environments;
+The initial exact-name iteration's evidence follows. It explains the observed
+Slack naming collision; its naming policy is superseded above. The old test
+channel's saved association was detached after proving zero projects/environments;
 the owner may archive or delete it in Slack. No Slack history was deleted.
 
 Pre-implementation validation used checkout
@@ -881,8 +873,9 @@ file. These checks do not qualify Slack-enabled launch. The normal configured
 registration fails channel setup. Slack's channel-name form reports that
 `spacesuit` is already taken by a channel, username or group; `auth.test` reports
 the app bot username `spacesuit`. The user-visible channel directory has no
-exact matching channel. Resolving the bot-name conflict awaits owner direction;
-no bot rename, channel creation or history deletion was performed manually.
+exact matching channel. The owner resolved this by choosing the `-channel`
+suffix and explicitly retaining the bot name. No bot rename or history deletion
+was performed.
 
 Immediate retirement reproduced a Windows sharing violation lasting beyond the
 existing 250 ms allowance. A temporary diagnostic confirmed code 32 on the owned
@@ -893,3 +886,34 @@ eight focused desktop-SSH tests passed with one explicitly manual test ignored,
 including persistent-lock preservation. A fresh launch and removal through the
 corrected debug CLI succeeded, including SSH/setup cleanup. This adds only two
 lines to the already owning cleanup file and test; no new cleanup mechanism.
+
+Final installed qualification at `8db70aa`: release-built CLI, Hub and Controller
+were installed, with the CLI payload hash verified and both services healthy.
+`spacesuit project register` created a private, unarchived `<project>-channel`
+Slack channel with zero environments. Slack `conversations.info` verified the
+actual name; `auth.test` confirmed the bot username is still `spacesuit`.
+A disposable root configured with the same project name was rejected by ordinary
+`spacesuit project register --project` with OPS_CONFLICT and an instruction to
+choose another project.name. `spacesuit launch --project` with
+`--set project.registration.autoUpdate=false` produced the same conflict.
+
+Normal configured `spacesuit launch` reached Ready with Slack and remote lifecycle
+enabled and primary `spacesuit-spacesuit-default`. Official Dev Containers `exec`
+entered `/workspace` as `developer`, wrote/read/deleted a synthetic canary, and
+repeat launch reused the exact immutable container. Full removal succeeded and
+the owned default SSH configuration was absent. A single stopped, task-labelled
+collision fixture occupied `spacesuit-spacesuit-review`; normal named launch
+reached Ready as `spacesuit-spacesuit-review-1cfe31`. Repeat launch reused the same
+immutable container. Ordinary named removal deleted only its owned resources and
+SSH configuration; the foreign fixture's immutable ID, name and Created state were
+unchanged. That task-owned fixture was then removed by its exact ID.
+
+Unregister/register reconnected the same ready Slack channel, then final unregister
+left both Controller inventories empty. Independent label-filtered inspection found
+no project compute, networks or volumes. The unrelated running environment retained
+its original immutable ID, start time and zero restarts. The tiny disposable project
+directory was moved recoverably into ignored build scratch; no credentials or raw
+evidence were retained. Channel history and the bot name were preserved.
+Useful Slack task execution, Remote continuation, VS Code UI entry/re-entry and Hub
+recreation remain owner-run acceptance, as do physical Mac observations. Naming and
+installed lifecycle checks do not complete those journeys; PR #166 remains draft.
