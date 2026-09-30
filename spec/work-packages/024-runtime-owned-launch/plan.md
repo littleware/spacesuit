@@ -538,3 +538,42 @@ encoder/decoder round trips for both operations, without credentials or fixtures
 with this amendment: Windows 193 passed/one ignored, Linux 195 passed/one ignored.
 The Linux build used the existing disposable compiler container, which exited and
 was removed. This is transport/provider evidence, not live Slack/Remote acceptance.
+
+### Recreation and cleanup review
+
+At `72afdb7`, reviewed Controller creation admission, mutation/replay and deletion,
+provider removal selections and CLI cleanup routing. A real isolated recreation
+exposed two ownership-transfer omissions: the Controller never completed the
+existing storage-transfer cleanup, and explicit compute cleanup still required
+the replaced network's exact old receipt. Both corrections are confined to
+`runtime_control.rs`; they reuse existing provider operations and persisted state.
+Retired-source cleanup does not change the successor's identity. Network replacement
+requires selected compute cleanup and the same resource, owner, provider and nonce.
+
+`cargo test -p spacesuit-provider-docker --lib --locked -j 2 -- --quiet` passed on
+Windows (195 passed/one ignored). Linux `cargo test -p spacesuit-provider-docker
+--locked -j 2 -- --quiet` passed 197 library and nine Controller tests, with one
+library and 13 Docker integration tests explicitly ignored. Focused tests cover
+restart-completed cleanup without starting stopped compute and authorized network
+replacement with foreign-ownership rejection.
+
+Using the current Linux Controller binary, synthetic Radio-disabled inputs and
+private `register-project`, `launch-prepared`, `query-launch`, `inventory` and
+control `recreate-environment`, ordinary recreation preserved workspace and
+Codex-home canaries, replaced compute and retired its predecessor. Exact replay
+and Controller restart preserved the successor. With both corrections, a separate
+private `preview-removal` plus `recreate-environment` check with all scopes produced
+a different container and fresh writable data; exact replay preserved it. Final
+full Delete preserved project registration. Unregistration and independent owner
+queries confirmed no fixture environments, volumes or networks; the labeled test
+Controller and state volume were removed.
+The first failed fixture needed exact owner/environment-verified Docker cleanup;
+a subsequent failed all-scope recreation was removed through ordinary Controller
+Delete by creation identity. Initial probe errors (context, normalized SSH key, expected
+data retention and receipt outcome) were corrected in the driver, not the product.
+No owner service, credential or Desktop registration was used.
+
+Trusted full specification validation passed at
+`72afdb7306fb3faba5b8c5f783a827a2c6221244` with local source amendments: exit 0,
+389380 ms, anchor generation 1, unchanged enforcement root recorded above.
+Whole-diff review and the owner-deferred live acceptance cells remain open.

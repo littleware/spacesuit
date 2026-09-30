@@ -104,8 +104,8 @@ impl DockerRuntimeRealization {
         Ok(())
     }
 
-    /// Fingerprint every provisioned Docker identity and policy field while
-    /// ignoring only observations that legitimately change across start/stop.
+    /// Fingerprint provisioned Docker identity and policy, excluding mutable
+    /// observations and the retired storage source's cleanup bookkeeping.
     pub fn fingerprint_imported_resources(
         resources: &DockerResourceSet,
     ) -> Result<Digest, HostControlError> {
@@ -117,6 +117,8 @@ impl DockerRuntimeRealization {
         })?;
         object.remove("running");
         object.remove("computeInstanceId");
+        // The retired transfer source is cleanup bookkeeping, not the successor's identity.
+        object.remove("pendingStoragePredecessor");
         if let Some(engine) = object
             .get_mut("privateEngine")
             .and_then(serde_json::Value::as_object_mut)
@@ -546,6 +548,10 @@ fn resource_lineage_matches(
         && (replaced(DurabilityScope::CodexSession)
             || current.codex_session_volume_ownership == next.codex_session_volume_ownership)
         && match (&current.network_ownership, &next.network_ownership) {
+            (Some(current), Some(next)) if replaced(DurabilityScope::Compute) => {
+                current.resource_id == next.resource_id
+                    && require_same_ownership_lineage(current, next).is_ok()
+            }
             (Some(current), Some(next)) => require_exact_ownership(current, next).is_ok(),
             (None, None) => true,
             _ => false,
@@ -637,6 +643,10 @@ pub struct DockerLaunchedEnvironment {
 }
 
 trait DockerLifecycle: Send {
+    fn complete_storage_transfer(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure>;
     fn prepare_codex_update(
         &mut self,
         resources: &DockerResourceSet,
@@ -757,6 +767,12 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn complete_storage_transfer(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        DockerFoundationProvider::complete_storage_transfer(self, resources)
+    }
     fn prepare_codex_update(
         &mut self,
         resources: &DockerResourceSet,
@@ -1423,6 +1439,7 @@ impl DockerRuntimeBackend {
         }
         self.store.save(&next)?;
         self.state = next;
+        self.complete_storage_transfer(&environment.resources.environment_id)?;
         let restart_supported =
             environment.resources.network_access != crate::DockerNetworkAccess::Isolated;
         Ok(RuntimeEnvironmentRecord {
@@ -1439,6 +1456,29 @@ impl DockerRuntimeBackend {
             retained_codex_home: true,
             ownership: environment.resources.container_ownership,
         })
+    }
+
+    /// The successor was persisted by import before its retired source may be removed.
+    /// The existing provider operation also finishes an interrupted cleanup safely.
+    fn complete_storage_transfer(&mut self, environment_id: &Id) -> Result<(), HostControlError> {
+        let Some(environment) = self.state.environments.get(environment_id) else {
+            return Ok(());
+        };
+        if environment.resources.pending_storage_predecessor.is_none() {
+            return Ok(());
+        }
+        let resources = self
+            .provider
+            .complete_storage_transfer(&environment.resources)
+            .map_err(crate::lifecycle::effect_failure)?;
+        let mut next = self.state.clone();
+        next.environments
+            .get_mut(environment_id)
+            .ok_or_else(HostControlError::provider_contract_mismatch)?
+            .resources = resources;
+        self.store.save(&next)?;
+        self.state = next;
+        Ok(())
     }
 
     fn environment_unregistration_fence(
@@ -2029,7 +2069,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
             Err(failure) if !failure.may_have_mutated => {
                 // An incomplete retained realization cannot promise retained
                 // state. Fresh exact removal observations may still prove no
-                // running owned compute for v3 Delete; v1/v2 stay closed.
+                // running owned compute for exact removal.
                 let remaining = self
                     .provider
                     .observe_cleanup_resources(&environment.resources)
@@ -2202,6 +2242,8 @@ impl RuntimeBackend for DockerRuntimeBackend {
     ) -> Result<Option<RuntimeEnvironmentRecord>, RuntimeBackendFailure> {
         use spacesuit_core::operations::DurabilityScope;
 
+        self.complete_storage_transfer(&recorded.environment_id)
+            .map_err(|_| uncertain_failure())?;
         let environment = self
             .state
             .environments
@@ -4788,6 +4830,8 @@ impl DockerRuntimeControllerService {
             .profile(&capability.profile_id)
             .cloned()
             .ok_or_else(|| HostControlError::backend_failure(false))?;
+        self.backend
+            .complete_storage_transfer(&capability.environment_id)?;
         let environment = self
             .backend
             .state
@@ -5943,6 +5987,23 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn complete_storage_transfer(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<DockerResourceSet, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            assert_eq!(
+                state.environments.get(&resources.environment_id),
+                Some(resources)
+            );
+            state.calls.push("complete-storage-transfer");
+            let mut completed = resources.clone();
+            completed.pending_storage_predecessor = None;
+            state
+                .environments
+                .insert(resources.environment_id.clone(), completed.clone());
+            Ok(completed)
+        }
         fn prepare_codex_update(
             &mut self,
             _: &DockerResourceSet,
@@ -7100,6 +7161,50 @@ mod tests {
     }
 
     #[test]
+    fn compute_recreation_accepts_only_its_selected_network_replacement() {
+        use spacesuit_core::operations::{DestructiveOperation, DurabilityScope};
+        let current = fake_resources(&target(), false);
+        let preview = crate::lifecycle::removal_preview(
+            DestructiveOperation::Recreate,
+            &current,
+            &Digest::of_text("plan"),
+            vec![DurabilityScope::Compute],
+        )
+        .unwrap();
+        let mut replacement = current.clone();
+        replacement
+            .network_ownership
+            .as_mut()
+            .unwrap()
+            .receipt_digest = Digest::of_text("new-network");
+        assert!(!super::resource_lineage_matches(
+            &current,
+            &replacement,
+            None
+        ));
+        assert!(super::resource_lineage_matches(
+            &current,
+            &replacement,
+            Some(&preview)
+        ));
+        for field in ["owner", "resource", "provider", "nonce"] {
+            let mut foreign = replacement.clone();
+            let proof = foreign.network_ownership.as_mut().unwrap();
+            match field {
+                "owner" => proof.owner_id = Id::new("foreign").unwrap(),
+                "resource" => proof.resource_id = Id::new("foreign").unwrap(),
+                "provider" => proof.provider_id = Id::new("foreign").unwrap(),
+                "nonce" => proof.creation_nonce = Id::new("foreign").unwrap(),
+                _ => unreachable!(),
+            }
+            assert!(
+                !super::resource_lineage_matches(&current, &foreign, Some(&preview)),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
     fn release_replaced_primary_storage_preserves_lineage_and_exact_volume_fences() {
         for (workspace_volume, codex_volume) in [(false, false), (false, true), (true, false)] {
             let mut fixture = FreshFixture::new();
@@ -7712,6 +7817,53 @@ mod tests {
             .unwrap();
         fake.lock().unwrap().calls.clear();
         (root, service, fake)
+    }
+
+    #[test]
+    fn restart_finishes_retired_storage_cleanup_without_starting_compute() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        let id = Id::new("env-project-1").unwrap();
+        let environment = service.backend.state.environments.get_mut(&id).unwrap();
+        let mut prior = environment.resources.clone();
+        prior.compute_instance_id = Some(Id::new("retired-compute").unwrap());
+        environment.resources.pending_storage_predecessor = Some(Box::new(prior));
+        fake.lock()
+            .unwrap()
+            .environments
+            .insert(id.clone(), environment.resources.clone());
+        service.backend.store.save(&service.backend.state).unwrap();
+        let capability = service.capability_snapshot().unwrap();
+        drop(service);
+
+        let mut service = open_recovery_service(&root, &fake);
+        service.recover_next_environment(&mut None).unwrap();
+        assert!(
+            service.backend.state.environments[&id]
+                .resources
+                .pending_storage_predecessor
+                .is_none()
+        );
+        assert_eq!(service.capability_snapshot().unwrap(), capability);
+        drop(service);
+        let mut service = open_recovery_service(&root, &fake);
+        service.recover_next_environment(&mut None).unwrap();
+        let fake = fake.lock().unwrap();
+        assert_eq!(
+            fake.calls
+                .iter()
+                .filter(|call| **call == "complete-storage-transfer")
+                .count(),
+            1
+        );
+        assert!(
+            !fake
+                .calls
+                .iter()
+                .any(|call| ["start", "stop"].contains(call))
+        );
+        drop(fake);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
