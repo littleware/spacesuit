@@ -828,4 +828,11 @@ corrected before this passing run. Formatting, diff checks and focused canonical
 checks pass. `cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings`
 remains blocked by unchanged `large_enum_variant` in `runtime_control/contract.rs`
 and `collapsible_if` in `runtime_control/store.rs`; those files are unchanged by
-this amendment. Linux completion and installed naming qualification follow.
+this amendment. The complete Linux suite passed 1,103 tests with 20 ignored.
+CLI, Hub and Controller at `91804c0` were built and installed locally. Registration
+saved the project but Slack setup timed out without observing a channel. This
+does not qualify channel creation. Inspection also found that `name_taken` was
+still treated as retryable after exact-name discovery found no adoptable channel.
+It now fails as a conflict; an explicit later registration can discover a
+concurrent owned create. The existing lost-reply recovery remains tested. All
+nine Linux `project_setup` tests passed after that correction.

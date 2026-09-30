@@ -2263,12 +2263,13 @@ impl SlackConnection {
             &["name_taken"],
         )?;
         if response.get("error").and_then(Value::as_str) == Some("name_taken") {
-            // The previous create may have succeeded before its reply was
-            // lost. Retry discovery of this identity, never create another.
+            // Discovery found no channel this application can safely adopt.
+            // The occupied name may be hidden from this token. An explicit
+            // later registration may discover a concurrent owned create.
             return Err(provider_error(
-                RadioErrorCode::ProviderUnavailable,
-                true,
-                "Slack project channel creation is awaiting reconciliation",
+                RadioErrorCode::Conflict,
+                false,
+                "project.name is occupied by a Slack channel this application cannot discover or adopt",
             ));
         }
         let value = response
@@ -8861,7 +8862,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn project_setup_name_taken_retries_discovery_and_requires_configured_human() {
+    fn project_setup_name_taken_reports_conflict_and_requires_configured_human() {
         let (connection, server) = super::project_setup_test_connection(vec![
             ("conversations.list", json!({"ok": true, "channels": []})),
             (
@@ -8869,12 +8870,11 @@ mod tests {
                 json!({"ok": false, "error": "name_taken"}),
             ),
         ]);
-        assert!(
-            connection
-                .ensure_project_channel(&id("project-1"), None)
-                .unwrap_err()
-                .retryable
-        );
+        let error = connection
+            .ensure_project_channel(&id("project-1"), None)
+            .unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::Conflict);
+        assert!(!error.retryable);
         assert_eq!(
             connection
                 .ensure_project_owner(&id("CSETUP"), &id("UBOT"))
