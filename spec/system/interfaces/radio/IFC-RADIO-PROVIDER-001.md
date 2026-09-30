@@ -53,6 +53,16 @@ Block Kit, component, token, URL, cursor, and raw error objects remain entirely
 adapter-private. Provider kind and ingress transport are distinct generic
 identities; neither selects a Hub route or Codex target.
 
+## Local project setup naming
+
+The existing private `ensure-project-setup` request accepts optional `channelName`
+(1–256 characters) beside projectId, credentialRef and ownerUserId. Omission uses
+`project-` plus projectId. Normalize according to FR-RADIO-001-BINDING and retain
+the normalized desired name as an optional field in the existing current-format
+setup record; an omitted field uses the same default. Name changes
+reconcile the verified owned channel by immutable ID, preserving history; a
+foreign collision fails visibly. Provider message envelope versions are unchanged.
+
 ## Behavioral contract
 
 ### Invariants

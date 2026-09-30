@@ -173,7 +173,11 @@ but returns without attaching a native client.
 Omit `--session` for the project's default container. Use `--session NAME` for
 an independent environment. Primary containers are named
 `spacesuit-<project name>-<session name>`, including the literal `default`.
-The Slack channel is `#<project name>-channel`, using `project.name` from `spacesuit.yaml`.
+The Slack channel defaults to `#project-<project name>`, using `project.name`
+from `spacesuit.yaml`. Optional `radio.slack.channel_name` overrides it:
+`"Project Spacesuit"` normalizes to `project-spacesuit`. Prefer lowercase letters,
+digits and hyphens for project, session and channel names. Updating the channel
+name preserves the verified owned channel's ID and history.
 Container names get a short random hex suffix only when another environment
 occupies the simple name. Slack name conflicts and unsupported provider names
 produce errors. Registration rejects a name already used by a different project

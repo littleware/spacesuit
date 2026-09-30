@@ -27,9 +27,15 @@ root conversation SHALL start one Codex thread in the selected running
 environment and SHALL atomically create one provider attachment to that exact
 thread; replies SHALL continue only that stored opaque Codex thread reference.
 
-The managed Slack channel name SHALL equal the configured `project.name` followed
-by `-channel`, with no product prefix, session component, truncation or identity
-suffix. A complete name outside Slack's naming rules SHALL fail visibly. An existing
+The managed Slack channel name SHALL default to `project-` followed by
+`project.name`; optional `radio.slack.channel_name` overrides the complete name.
+Normalize ASCII uppercase to lowercase, preserve ASCII letters, digits, hyphens
+and underscores, replace each run of other characters with one hyphen, and trim
+leading/trailing hyphens. The normalized name MUST contain an ASCII letter or
+digit and fit Slack's 80-character limit; reject invalid results without
+truncation or a generated suffix. A changed desired name SHALL rename the
+verified private app-created retained channel, preserving its immutable ID and
+history; foreign channels SHALL never be renamed. An existing
 channel may be reconnected only after the current ownership and authority
 checks; an occupied foreign name SHALL report a conflict without allocating
 another name. An archived channel that cannot be restored SHALL report the

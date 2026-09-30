@@ -64,7 +64,8 @@ And only the authored closed configuration controls enablement
 
 - Inputs: strict authored `capabilities.radio.enabled`, optional closed
   `capabilities.radio.slack.appToken` and `botToken` values, optional
-  `ownerUserId`, ancestor state,
+  `ownerUserId` and `channelName` (public `radio.slack.channel_name`, 1–256
+  characters), ancestor state,
   and immutable provider feasibility facts without grants.
 - Outputs: canonical capability record, redacted component-plan binding, plan
   fingerprint, and no provider/user-content fields.

@@ -8,7 +8,7 @@ created: '2026-09-26'
 updated: '2026-09-29'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
-interfaces_touched: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
+interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 risk_level: high
 rollout_strategy: staged
 ---
@@ -917,3 +917,29 @@ evidence were retained. Channel history and the bot name were preserved.
 Useful Slack task execution, Remote continuation, VS Code UI entry/re-entry and Hub
 recreation remain owner-run acceptance, as do physical Mac observations. Naming and
 installed lifecycle checks do not complete those journeys; PR #166 remains draft.
+
+## Configurable Slack naming amendment — 2026-09-30
+
+The owner approved default `project-` plus project.name and optional
+`radio.slack.channel_name`, accepting display text through the exact normalization
+in FR-RADIO-001-BINDING. Existing private setup carries the name and renames only
+the verified owned retained channel, preserving ID/history. Update the existing
+configuration parser/expansion, CLI setup request, Hub setup record/worker and
+Slack transport with colocated tests. Update the public/internal schemas and
+three directly affected user guides, including `.devcontainer/spacesuit.example.yaml`.
+No new file, dependency, process, service, store or evidence corpus is expected;
+only one bounded name is added to the existing setup record. Current metadata
+format remains the sole format. Container naming needs no further change.
+Before implementation, validate the amended contract in checkout
+`f33881a8d406f5457c4f12e25375a7ddb934407e`. Then test normalization, durable
+name changes, exact-ID rename/replay and foreign conflicts; build/install and
+verify actual default/custom Slack names, leaving a fresh Controller baseline.
+Prior dated qualification remains scoped to its then-current naming policy.
+
+Pre-implementation validation: all 336 framework tests passed. Schema, traces,
+arbitrations, modules, CODEOWNERS, clarifications, semantics, tasks, readiness,
+sensitive changes and work packages passed. Front-door initially found two
+missing change-list IDs; after adding them, trusted front-door/workflow-policy,
+coverage, code-linkage, interfaces and drift passed. The base/digest are unchanged
+from the trusted invocation above; GITHUB_BASE_REF was unset for framework tests
+and set to main for checkout interface/drift checks. No enforcement code changed.

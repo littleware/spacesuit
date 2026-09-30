@@ -446,6 +446,8 @@ struct ProjectIdBody {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProjectSetupBody {
     project_id: RadioId,
+    #[serde(default)]
+    channel_name: Option<String>,
     credential_ref: RadioId,
     #[serde(default)]
     owner_user_id: Option<RadioId>,
@@ -3647,9 +3649,11 @@ impl HubLiveSlack {
                 .state
                 .project_setup(&setup.project_id)
                 .expect("checked setup");
-            let channel = shared
-                .connection
-                .ensure_project_channel(&setup.project_id, current.conversation_id.as_ref())?;
+            let channel = shared.connection.ensure_project_channel(
+                &setup.project_id,
+                current.channel_name.as_deref(),
+                current.conversation_id.as_ref(),
+            )?;
             let mut next = runtime.state.clone();
             next.observe_setup_channel(&setup.project_id, channel.clone())?;
             if next != runtime.state {
@@ -10868,6 +10872,7 @@ impl HubRuntime {
                 request.project_id.clone(),
                 request.credential_ref,
                 request.owner_user_id,
+                request.channel_name.as_deref(),
             )?;
             self.store.write(&next)?;
             self.state = next;
@@ -12396,7 +12401,7 @@ mod tests {
             .apply(AdminAction::InstallSlackCredentials, &credentials())
             .unwrap();
         runtime.apply(AdminAction::EnableForLaunch, &[]).unwrap();
-        let request = json!({"projectId": "project-1", "credentialRef": "slack-credential", "ownerUserId": "UOWNER"});
+        let request = json!({"projectId": "project-1", "credentialRef": "slack-credential", "ownerUserId": "UOWNER", "channelName": "Project One & Review"});
         apply_json(&mut runtime, AdminAction::EnsureProjectSetup, &request).unwrap();
         // Intent survives a process restart before any provider call.
         drop(runtime);
@@ -12404,8 +12409,9 @@ mod tests {
         let project = RadioId::new("project-1").unwrap();
         let setup = runtime.state.project_setup(&project).unwrap().clone();
         assert!(!setup.ready);
+        assert_eq!(setup.channel_name.as_deref(), Some("project-one-review"));
         assert!(slack_connection_required(&runtime.state));
-        let channel = json!({"id": "CSETUP", "name": "project-1-channel",
+        let channel = json!({"id": "CSETUP", "name": "project-one-review",
             "creator": "UBOT", "is_private": true, "is_ext_shared": false, "is_shared": false,
             "is_archived": false, "is_member": true, "shared_team_ids": ["T123"]});
         let (mut connection, server) = crate::slack_transport::project_setup_test_connection(vec![

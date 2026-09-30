@@ -782,6 +782,9 @@ fn expand_radio(value: &Value) -> Option<Value> {
         "appToken": radio.pointer("/slack/app_token").cloned().unwrap_or(Value::Null),
         "botToken": radio.pointer("/slack/bot_token").cloned().unwrap_or(Value::Null)
     });
+    if let Some(name) = radio.pointer("/slack/channel_name") {
+        slack["channelName"] = name.clone();
+    }
     if let Some(owner) = radio.pointer("/slack/owner_user_id") {
         slack["ownerUserId"] = owner.clone();
     }
@@ -1378,6 +1381,50 @@ workspace:
                 .owner_user_id
                 .is_none()
         );
+    }
+
+    // TC-ACC-RADIO-003: authored display names survive the closed configuration boundary.
+    #[test]
+    fn radio_channel_name_expands_without_changing_project_identity() {
+        let source = MINIMAL_PROJECT.replace(
+            "    app_token:",
+            "    channel_name: Project Spacesuit & QA\n    app_token:",
+        );
+        let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        assert_eq!(document.project_id(), "example-project");
+        assert_eq!(
+            document
+                .radio_slack_credentials()
+                .unwrap()
+                .channel_name
+                .as_deref(),
+            Some("Project Spacesuit & QA")
+        );
+        assert_eq!(
+            document
+                .resolved_value()
+                .pointer("/capabilities/radio/slack/channelName")
+                .and_then(serde_json::Value::as_str),
+            Some("Project Spacesuit & QA")
+        );
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(MINIMAL_PROJECT.as_bytes())
+                .unwrap()
+                .radio_slack_credentials()
+                .unwrap()
+                .channel_name
+                .is_none()
+        );
+        for invalid in ["\"\"".to_owned(), "42".to_owned(), "a".repeat(257)] {
+            assert!(
+                ConfigurationDocument::from_yaml_bytes(
+                    source
+                        .replace("Project Spacesuit & QA", &invalid)
+                        .as_bytes()
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]

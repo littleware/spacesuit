@@ -52,9 +52,17 @@ The complete Docker name must fit 63 ASCII letters, digits, dots, underscores
 or hyphens.
 Registering the same name from a different canonical project root fails; updates
 from the original root remain allowed.
-The managed Slack channel is `#<project name>-channel` from `project.name`; Slack naming
-rules apply: lowercase letters, digits, underscores or hyphens, at most 80
-characters. Names never replace immutable ownership and authorization checks.
+The managed Slack channel defaults to `#project-<project name>`. Override the
+complete name with `radio.slack.channel_name`, for example `"Project Spacesuit"`
+becomes `project-spacesuit`. ASCII uppercase becomes lowercase; runs of spaces
+or special characters become hyphens; outer hyphens are removed. Underscores
+are preserved. The result must contain an ASCII letter or digit and fit 80
+characters; Spacesuit rejects invalid results without truncation. Use lowercase
+letters, digits and hyphens for project/session names that work cleanly across
+Slack and Docker. Keep the `project-` prefix in channel overrides to group them
+alphabetically. Changing the setting renames the verified owned channel while
+preserving ID/history; a foreign name collision fails. Names never replace
+immutable ownership and authorization checks.
 
 ## Storage
 

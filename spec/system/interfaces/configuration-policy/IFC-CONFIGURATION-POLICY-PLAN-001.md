@@ -8,7 +8,7 @@ module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-09-28'
-version: 6.0.0
+version: 6.1.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
@@ -54,6 +54,13 @@ invalid. Kubeconfig projection is not a capability grant or component plan. A re
 immutable, redacted, and identified by
 a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
+
+## Slack project channel naming
+
+Optional `radio.slack.channel_name` is a 1–256-character string, expanded as
+`capabilities.radio.slack.channelName`. Omission defaults to `project-` plus
+project.name. The Radio boundary normalizes and validates the complete name as
+specified by FR-RADIO-001-BINDING. This display setting grants no authority.
 
 ## Registration and selected authentication
 

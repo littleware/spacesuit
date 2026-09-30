@@ -72,6 +72,7 @@ pub struct RadioSlackCredentialConfiguration {
     pub app_token: ConfiguredSecretValue,
     pub bot_token: ConfiguredSecretValue,
     pub owner_user_id: Option<String>,
+    pub channel_name: Option<String>,
 }
 
 /// Status fields selected for a Spacesuit-owned client surface.
@@ -1134,6 +1135,14 @@ fn parse_radio_slack_credentials(
     Ok(Some(RadioSlackCredentialConfiguration {
         app_token: parse_secret_value(app_token, "xapp-", &format!("{base_path}/{app_field}"))?,
         bot_token: parse_secret_value(bot_token, "xoxb-", &format!("{base_path}/{bot_field}"))?,
+        channel_name: slack
+            .get(if app_field == "app_token" {
+                "channel_name"
+            } else {
+                "channelName"
+            })
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         owner_user_id: slack
             .get(if app_field == "app_token" {
                 "owner_user_id"

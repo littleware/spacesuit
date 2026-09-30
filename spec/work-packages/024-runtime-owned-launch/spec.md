@@ -7,7 +7,7 @@ owners: ['@emyhrer']
 created: '2026-09-26'
 updated: '2026-09-29'
 modules_touched: [host-control, configuration-policy, projections, workspace, environment, codex, radio, network-control, backend-docker]
-interfaces_touched: [IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
+interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 use_cases_impacted: [UC-RUNTIME-LAUNCH-001]
 requires_arb_review: true
@@ -101,6 +101,8 @@ contracts with conflicting ownership or authentication rules:
   IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE, TC-CON-RADIO-001 and
   TC-ACC-HOST-CONTROL-002.
 - Naming amendments also update FR-RADIO-001-BINDING and TC-SEC-RADIO-004.
+- Configurable channel naming also updates FR-CONFIGURATION-POLICY-007-RADIO,
+  SPEC-CONFIGURATION-POLICY-001-PLAN and the configuration schema/interface.
 - Registration collision handling amends FR-HOST-CONTROL-010-RUNTIME-LAUNCH and
   SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, with the approved private check/conflict
   reply in IFC-HOST-CONTROL-RUNTIME-002 and TC-ACC-HOST-CONTROL-002.
@@ -109,7 +111,10 @@ contracts with conflicting ownership or authentication rules:
 
 The owner-approved 2026-09-30 naming amendment rejects registration of an existing
 project name from a different canonical root. Managed Slack channels use the
-configured project name followed by `-channel`; the bot name stays unchanged.
+normalized `project-` plus configured project name by default; optional
+`radio.slack.channel_name` overrides it. The owner approved accepting display
+text through normalization and renaming the verified owned retained channel
+without changing its ID/history. The bot name stays unchanged.
 Primary containers use `spacesuit-<project>-<session>`, including `default`,
 adding a random six-character hex suffix only for a proven foreign collision.
 Exact ownership validation and interrupted-create reuse remain mandatory.

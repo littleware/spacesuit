@@ -115,7 +115,7 @@ pub use slack_transport::{
     SlackCredentials, SlackHubLifecycleDelivery, SlackHubResumeDelivery,
     SlackMissionControlAgentAction, SlackMissionControlAgentControl, SlackReceive,
     SlackRoutableDelivery, SlackRouteReceive, SlackSocket, SlackSocketDelivery, SlackSocketFrame,
-    SlackSocketPayloadKind, SlackTransport,
+    SlackSocketPayloadKind, SlackTransport, slack_project_channel_name,
 };
 pub use spool::{
     ContentKeyStore, EncryptedSpool, OsContentKeyStore, SpoolRecordIdentity, SpoolScope,

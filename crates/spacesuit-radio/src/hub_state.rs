@@ -132,6 +132,7 @@ pub struct HubProjectRoute {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubProjectSetup {
     pub project_id: RadioId,
+    pub channel_name: Option<String>,
     pub credential_ref: RadioId,
     pub owner_user_id: Option<RadioId>,
     pub provider_registration_id: Option<RadioId>,
@@ -726,7 +727,12 @@ impl HubState {
         project_id: RadioId,
         credential_ref: RadioId,
         owner_user_id: Option<RadioId>,
+        channel_name: Option<&str>,
     ) -> Result<(), RadioError> {
+        let channel_name = Some(crate::slack_project_channel_name(
+            project_id.as_str(),
+            channel_name,
+        )?);
         if !self.mode.enabled || self.mode.panic_locked {
             return Err(error(RadioErrorCode::Disabled, "Radio is disabled"));
         }
@@ -742,6 +748,7 @@ impl HubState {
             && current.credential_ref == credential_ref
             && (owner_user_id.is_none() || current.owner_user_id == owner_user_id)
         {
+            current.channel_name = channel_name;
             current.ready = false;
             current.failure = None;
             return Ok(());
@@ -750,6 +757,7 @@ impl HubState {
             project_id.clone(),
             HubProjectSetup {
                 project_id,
+                channel_name,
                 credential_ref,
                 owner_user_id,
                 provider_registration_id: None,
@@ -3079,6 +3087,12 @@ impl HubState {
                 .is_some_and(|id| !self.providers.contains_key(id))
             || self.project_setups.iter().any(|(id, setup)| {
                 id != &setup.project_id
+                    || setup.channel_name.as_ref().is_some_and(|name| {
+                        crate::slack_project_channel_name(id.as_str(), Some(name))
+                            .ok()
+                            .as_ref()
+                            != Some(name)
+                    })
                     || setup
                         .provider_registration_id
                         .as_ref()
@@ -4425,7 +4439,7 @@ mod tests {
         state.admit_creation(job.clone()).unwrap();
         let original_project = state.project(&id("p1")).unwrap().clone();
         state
-            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")), None)
             .unwrap();
         let identity = provider().identity();
         let registered = state
@@ -4449,8 +4463,24 @@ mod tests {
         assert_eq!(state.historical_projects, [original_project]);
         assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
         state
-            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .request_project_setup(
+                id("p1"),
+                id("configured-slack"),
+                None,
+                Some("Project Review & QA"),
+            )
             .unwrap();
+        let state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        assert_eq!(
+            state
+                .project_setup(&id("p1"))
+                .unwrap()
+                .channel_name
+                .as_deref(),
+            Some("project-review-qa")
+        );
+        assert!(!state.project_setup(&id("p1")).unwrap().ready);
+        let mut state = state;
         assert_eq!(
             state.project_setup(&id("p1")).unwrap().conversation_id,
             Some(id("replacement-channel"))
@@ -4473,7 +4503,7 @@ mod tests {
             state.register_provider(old).unwrap();
         }
         state
-            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")), None)
             .unwrap();
         state
             .reconcile_setup_provider(&id("p1"), &provider().identity())
@@ -4485,7 +4515,12 @@ mod tests {
         state.complete_project_setup(&id("p1")).unwrap();
         assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
         state
-            .request_project_setup(id("p1"), id("configured-slack"), Some(id("another-owner")))
+            .request_project_setup(
+                id("p1"),
+                id("configured-slack"),
+                Some(id("another-owner")),
+                None,
+            )
             .unwrap();
         assert_eq!(
             state
@@ -4497,7 +4532,7 @@ mod tests {
         let mut fresh = HubState::new();
         fresh.local_enable();
         fresh
-            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .request_project_setup(id("p1"), id("configured-slack"), None, None)
             .unwrap();
         assert_eq!(
             fresh

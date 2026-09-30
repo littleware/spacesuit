@@ -389,10 +389,15 @@ Ready. Admin requests remain responsive. Preserve IDs and work; historical
 channels cannot become new-ingress authority or another project's destination.
 Compatible existing registrations converge instead of requiring manual cleanup.
 
-Use the configured project name followed by `-channel` for the managed Slack channel. Validate
-Slack's lowercase letter, digit, hyphen and underscore rules and 80-character
-limit on the complete name before provider I/O. Discover or create only that name. A foreign name
-collision, mismatched retained name, or archived channel that the bot cannot
-restore is a visible conflict requiring owner action. Never append an alternate
-suffix. Keep immutable provider/channel/project ownership checks, bounded
-discovery, and lost-create reconciliation.
+Resolve `radio.slack.channel_name`, or `project-` plus project.name when omitted,
+using FR-RADIO-001-BINDING normalization before provider I/O. The optional authored
+value is bounded to 256 characters. Persist the normalized desired name in the
+existing setup intent as an optional field, defaulting from project identity
+when omitted. A repeated setup with a changed name retains channel and
+provider IDs, clears readiness and reconciles the same channel. Verify private
+workspace identity and app creator before restore or rename; verify the rename
+reply's exact channel ID and desired name before Ready. Lost rename replies
+reconcile by the retained ID. Foreign name collisions and archives the bot cannot
+restore remain visible conflicts, without alternate names. Keep immutable
+provider/channel/project ownership checks, bounded discovery and lost-create
+reconciliation. No new store or historical-format conversion is introduced.

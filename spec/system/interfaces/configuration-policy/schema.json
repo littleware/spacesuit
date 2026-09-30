@@ -1831,6 +1831,7 @@
           "properties": {
             "appToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
             "botToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
+            "channelName": { "type": "string", "minLength": 1, "maxLength": 256 },
             "ownerUserId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$" },
             "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }
           }

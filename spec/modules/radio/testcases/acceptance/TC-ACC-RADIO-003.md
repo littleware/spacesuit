@@ -473,7 +473,7 @@ commands and concise counted outcomes, not user content or resource dumps.
 From the actual configured project, run ordinary `spacesuit launch` with supplied
 Slack app/bot credentials, channel-management grants and `owner_user_id`.
 Require automatic Hub readiness, one private project channel named with the
-configured project name followed by `-channel`, owner membership,
+normalized `project-` plus configured project name by default, owner membership,
 provider/project/environment registration and working ordinary Slack conversation,
 with no further authorization, selection, registration code, setup command or SSH
 operation. Repeat with existing registration aliases, interrupted create/invite
@@ -488,3 +488,10 @@ controller: rotate the configured token or remove retained SSH material,
 relaunch the same project, and verify actual repaired Radio registration before
 Ready without replacing that controller. Reject credential/target fields in
 its closed private reconciliation request. Record native journey proof separately.
+
+For configurable naming, set `radio.slack.channel_name: "Project Spacesuit"`
+and require `project-spacesuit`. Cover ASCII case, repeated spaces/special
+characters, underscores, invalid empty/non-alphanumeric results and names beyond
+80 normalized characters. Change the name of a ready owned channel, repeat setup
+and simulate a lost rename reply; require the same immutable channel ID, history,
+owner, routes and admitted work. Restore the default by removing the override.

@@ -689,6 +689,14 @@ pub(crate) fn ensure_project_for_launch(
     if !configuration.radio_enabled() {
         return Ok(());
     }
+    let configured = configuration.radio_slack_credentials().ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::InvalidState,
+            "Slack credentials are absent from the Radio configuration",
+        )
+    })?;
+    let channel_name =
+        spacesuit_radio::slack_project_channel_name(project, configured.channel_name.as_deref())?;
     let system = ensure_radio_system(None)?;
     let status = reconciliation_admin_json::<Value>(&system, "status", None)?;
     if !matches!(status.result, Some(HubAdminResult::Status { ref status }) if !status.panic_locked)
@@ -700,14 +708,8 @@ pub(crate) fn ensure_project_for_launch(
         reconciliation_admin_json::<Value>(&system, "enable-for-launch", None)?,
         "enable-for-launch",
     )?;
-    let configured = configuration.radio_slack_credentials().ok_or_else(|| {
-        radio_error(
-            RadioErrorCode::InvalidState,
-            "Slack credentials are absent from the Radio configuration",
-        )
-    })?;
     let project = RadioId::new(project.to_owned())?;
-    let request = json!({"projectId": project, "credentialRef": DEFAULT_SLACK_CREDENTIAL_REF, "ownerUserId": configured.owner_user_id});
+    let request = json!({"projectId": project, "credentialRef": DEFAULT_SLACK_CREDENTIAL_REF, "ownerUserId": configured.owner_user_id, "channelName": channel_name});
     let mut response = reconciliation_admin_json(&system, "ensure-project-setup", Some(&request))?;
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {
