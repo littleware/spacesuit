@@ -460,13 +460,11 @@ Trusted full specification validation also passed with this correction at
 `fe17ece1b36bbcf34d13edc07993b44391dc2a79`: exit 0, 387747 ms, anchor generation 1
 and the unchanged enforcement root recorded above. Formatting and diff checks pass.
 
-Further caller review leaves a remote relaunch gap open: a new Fresh request
-intentionally allocates another environment, while an uncertain creation retains
-its reservation. The current remote request has no selector for ordinary launch
-of that unfinished environment. Native selected launch retry passed; it does not
-prove this Slack path. A proposed optional existing creation identity on ordinary
-launch, with matching Slack selection, is awaiting owner approval as an interface
-amendment. No implicit reuse or new retry command has been implemented.
+A new Fresh request intentionally allocates another environment, while an
+uncertain creation retains its reservation. Native selected launch retry passed.
+The owner clarified that unwanted environments are deleted before creating a new
+one. No additional Slack relaunch selector is required for that flow; the proposed
+interface extension is not part of this implementation.
 
 ### Delete then launch qualification
 
@@ -526,3 +524,17 @@ The commands and pairing flow are documented in `docs/reference/cli.md`,
 These observations supplement the six journeys; they do not add mobile, Kubernetes,
 online token renewal or sustained-use qualification. Existing local evidence and
 remaining acceptance gaps continue to apply.
+
+### Private maintenance transport correction
+
+At `ad4e4ff`, the synthetic 2 MiB captured-file transport test reproduced an
+incorrect control-message limit for generated-file sync and copied-auth refresh.
+Both private operations now use the existing prepared-input transport bound,
+like registration and launch. Per-file and aggregate input limits are unchanged.
+The correction adds two production lines in `radio_system.rs`; the test checks
+encoder/decoder round trips for both operations, without credentials or fixtures.
+
+`cargo test -p spacesuit-provider-docker --lib --locked -j 2 -- --quiet` passed
+with this amendment: Windows 193 passed/one ignored, Linux 195 passed/one ignored.
+The Linux build used the existing disposable compiler container, which exited and
+was removed. This is transport/provider evidence, not live Slack/Remote acceptance.

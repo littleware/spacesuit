@@ -811,6 +811,8 @@ fn encode_controller_admin(
         request,
         DockerControllerAdminRequest::RegisterProject { .. }
             | DockerControllerAdminRequest::LaunchPrepared { .. }
+            | DockerControllerAdminRequest::SyncGenerated { .. }
+            | DockerControllerAdminRequest::RefreshAuthentication { .. }
     ) {
         crate::MAX_PREPARED_PROJECT_BYTES
     } else {
@@ -1562,6 +1564,57 @@ mod tests {
             bounded_controller_admin_body(vec![b'x'; MAX_RUNTIME_CONTROLLER_FRAME_BYTES + 1])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn private_maintenance_transports_captured_files() {
+        use crate::DockerControllerAdminRequest;
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use spacesuit_core::{
+            configuration::Digest, runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        };
+
+        let content = vec![b'x'; 2 * 1024 * 1024];
+        let encoded = STANDARD.encode(&content);
+        let digest = Digest::of_bytes(&content);
+        let file = serde_json::json!({
+            "projectionId": "selected-file", "targetClaimIdDigest": digest,
+            "targetPath": "/workspace/generated.txt", "permissions": 384,
+            "sourceVersion": "auth-source-00000000000000000000000000000000",
+            "integrityDigest": digest, "content": encoded,
+        });
+        let authentication = serde_json::json!({
+            "projectionId": "selected-auth", "targetClaimIdDigest": digest,
+            "targetPath": "/home/developer/.codex/auth.json", "planFingerprint": digest,
+            "sourceVersion": "auth-source-00000000000000000000000000000000",
+            "priorSourceVersion": null, "integrityDigest": digest, "secret": encoded,
+        });
+        for operation in ["sync-generated", "refresh-authentication"] {
+            let request = serde_json::json!({
+                "contractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
+                "operation": operation, "runtimeId": "runtime", "projectId": "project",
+                "environmentId": "environment", "registrationGeneration": 1,
+                "expectedEnvironmentGeneration": 1, "idempotencyKey": "maintenance",
+            });
+            let value = if operation == "sync-generated" {
+                serde_json::json!({"kind":operation, "request":request,
+                    "configuration_digest":digest, "files":[file]})
+            } else {
+                serde_json::json!({"kind":operation, "request":request,
+                    "authentication":authentication})
+            };
+            let request: DockerControllerAdminRequest = serde_json::from_value(value).unwrap();
+            let body = super::encode_controller_admin(&request).unwrap();
+            let decoded: DockerControllerAdminRequest =
+                spacesuit_core::runtime_control::read_bounded_runtime_controller_admin_json(
+                    body.as_slice(),
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(decoded).unwrap(),
+                serde_json::to_value(request).unwrap()
+            );
+        }
     }
 
     #[test]
