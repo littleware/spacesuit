@@ -1152,7 +1152,11 @@ impl HubState {
         let revision = self.next_notification_control_revision()?;
         self.lifecycle_jobs
             .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
-        self.projects.remove(project_id);
+        let removed = self.projects.remove(project_id).expect("checked project");
+        self.event_dedup.retain(|receipt| {
+            receipt.provider_registration_id != removed.provider_registration_id
+                || receipt.conversation_id != removed.conversation_id
+        });
         self.project_setups.remove(project_id);
         self.historical_projects
             .retain(|route| &route.project_id != project_id);
@@ -5127,8 +5131,22 @@ mod tests {
         );
         assert_eq!(state.bytes().unwrap(), before_no_op);
 
+        for project in ["p1", "p2"] {
+            let route = state.project(&id(project)).unwrap().clone();
+            state
+                .remember_event(
+                    &route.provider_registration_id,
+                    &route.conversation_id,
+                    id(format!("event-{project}")),
+                    Digest::of_text(project),
+                )
+                .unwrap();
+        }
         state.detach_project(&id("p1")).unwrap();
         assert_eq!(state.notification_control_revision(), 5);
+        assert_eq!(state.event_dedup.len(), 1);
+        assert_eq!(state.event_dedup[0].event_id, id("event-p2"));
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
         let detached = state.bytes().unwrap();
         assert!(state.detach_project(&id("p1")).is_err());
         assert_eq!(state.bytes().unwrap(), detached);

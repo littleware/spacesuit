@@ -1902,7 +1902,7 @@ fn install_credentials_and_enable(
     configuration: &ConfigurationDocument,
 ) -> Result<(), CommandError> {
     install_credentials(system, configuration)?;
-    admin_json::<Value>(system, ["enable"], None)?;
+    require_accepted_action(admin_json::<Value>(system, ["enable"], None)?, "enable")?;
     Ok(())
 }
 
@@ -1923,7 +1923,10 @@ fn install_credentials(
         app_token: &app_token,
         bot_token: &bot_token,
     };
-    admin_json(system, ["install-slack-credentials"], Some(&body))?;
+    require_accepted_action(
+        admin_json(system, ["install-slack-credentials"], Some(&body))?,
+        "install-slack-credentials",
+    )?;
     Ok(())
 }
 
@@ -1993,7 +1996,10 @@ fn register_provider(command: RegisterProviderCommand) -> Result<(), CommandErro
         owner_user_id: id(command.owner_user_id)?,
         credential_ref: id(command.credential_ref)?,
     };
-    admin_json(&radio_system()?, ["register-provider"], Some(&registration))?;
+    require_accepted_action(
+        admin_json(&radio_system()?, ["register-provider"], Some(&registration))?,
+        "register-provider",
+    )?;
     println!("Radio provider registered.");
     Ok(())
 }
@@ -2014,14 +2020,20 @@ fn register_project_channel(command: RegisterProjectChannelCommand) -> Result<()
         notification_policy: command.notifications.into(),
         authorized_principals,
     };
-    admin_json(&radio_system()?, ["register-project-channel"], Some(&route))?;
+    require_accepted_action(
+        admin_json(&radio_system()?, ["register-project-channel"], Some(&route))?,
+        "register-project-channel",
+    )?;
     println!("Project channel registered.");
     Ok(())
 }
 
 fn detach_project_channel(command: DetachProjectChannelCommand) -> Result<(), CommandError> {
     let body = json!({ "projectId": id(command.project_id)? });
-    admin_json(&radio_system()?, ["detach-project-channel"], Some(&body))?;
+    require_accepted_action(
+        admin_json(&radio_system()?, ["detach-project-channel"], Some(&body))?,
+        "detach-project-channel",
+    )?;
     println!("Project channel detached.");
     Ok(())
 }
@@ -2031,10 +2043,13 @@ fn set_project_notifications(command: SetProjectNotificationsCommand) -> Result<
         "projectId": id(command.project_id)?,
         "policy": ProjectNotificationPolicy::from(command.policy),
     });
-    admin_json(
-        &radio_system()?,
-        ["set-project-notification-policy"],
-        Some(&body),
+    require_accepted_action(
+        admin_json(
+            &radio_system()?,
+            ["set-project-notification-policy"],
+            Some(&body),
+        )?,
+        "set-project-notification-policy",
     )?;
     println!("Project notification policy updated.");
     Ok(())
@@ -2047,7 +2062,10 @@ fn stop() -> Result<(), CommandError> {
 }
 
 fn mode_action(action: &'static str) -> Result<(), CommandError> {
-    admin_json::<Value>(&radio_system()?, [action], None)?;
+    require_accepted_action(
+        admin_json::<Value>(&radio_system()?, [action], None)?,
+        action,
+    )?;
     if action == "panic" {
         println!("Radio is panic-locked.");
     } else {

@@ -959,7 +959,12 @@ fn remove_owned_file(path: &Path) -> Result<(), CommandError> {
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(HostControlError::invalid("an owned SSH path is not a regular file").into());
     }
-    fs::remove_file(path).map_err(|_| ssh_io("SSH file removal").into())
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        // Another owned cleanup may complete after the metadata inspection.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(ssh_io("SSH file removal").into()),
+    }
 }
 
 fn optional_metadata(path: &Path) -> Result<Option<fs::Metadata>, CommandError> {

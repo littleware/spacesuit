@@ -710,4 +710,21 @@ with five explicitly ignored CLI tests. The initial new cleanup fixture omitted
 the unrelated environment it intended to preserve; after adding that fixture,
 the exact cleanup test passes through Connecting, unpublished Ready, stale
 cleanup fences, uncertain creation, durable retry and creation-event deduplication.
-Full workspace validation and live deployment/reset are still in progress.
+At `af5a825`, full workspace tests passed: 1,005 Windows and 1,103 Linux,
+zero failures and 20 explicitly ignored integration/manual tests per platform.
+The Linux runner first needed its existing cached absolute paths and the core
+fixture tmpfs restored; no product changes were made for those runner failures.
+The release CLI and Hub were built and installed locally; the project image now
+contains the current session helper while retaining its existing development tools.
+
+Live reset then removed the stuck Fresh environment through ordinary CLI cleanup.
+The default environment was removed from the Controller and Hub; host SSH cleanup
+reported a transient file-removal failure, and subsequent inspection confirmed
+both owned alias and endpoint were absent. Concurrent already-absent SSH removal
+is now idempotent. A separate observed channel-detach failure was `RAD_INTEGRITY`:
+detachment retained event receipts that require the removed route. Detachment now
+removes only that channel's receipts. The CLI now checks the existing accepted
+action response before announcing success for Radio administration. The extended
+detach test verifies restore and preservation of another channel's receipts;
+156 CLI, eight setup and 357 Windows Hub tests pass, with six explicit ignores.
+The final rebuild and live editor/session qualification are still in progress.
