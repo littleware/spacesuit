@@ -962,7 +962,7 @@ fn remove_owned_file(path: &Path) -> Result<(), CommandError> {
             Ok(()) => return Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             // Windows readers can briefly deny deletion while reading SSH config.
-            Err(error) if cfg!(windows) && error.raw_os_error() == Some(32) && retries < 5 => {
+            Err(error) if cfg!(windows) && error.raw_os_error() == Some(32) && retries < 40 => {
                 retries += 1;
                 std::thread::sleep(Duration::from_millis(50));
                 let Some(current) = read_regular_file(path, MAX_SSH_CONFIG_BYTES)? else {
@@ -1176,7 +1176,7 @@ mod tests {
             .open(&path)
             .unwrap();
         let release = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(75));
+            std::thread::sleep(Duration::from_millis(600));
             drop(reader);
         });
         let result = fixture.remove(&selected);

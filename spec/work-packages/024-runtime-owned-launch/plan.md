@@ -836,3 +836,24 @@ still treated as retryable after exact-name discovery found no adoptable channel
 It now fails as a conflict; an explicit later registration can discover a
 concurrent owned create. The existing lost-reply recovery remains tested. All
 nine Linux `project_setup` tests passed after that correction.
+
+Installed naming checks proved `spacesuit-spacesuit-default` and
+`spacesuit-spacesuit-review` with Radio disabled only by invocation override.
+Repeated default launch reused the same immutable container. Dev Containers
+`exec` entered `/workspace` as `developer` and wrote/read/removed a synthetic
+file. These checks do not qualify Slack-enabled launch. The normal configured
+registration fails channel setup. Slack's channel-name form reports that
+`spacesuit` is already taken by a channel, username or group; `auth.test` reports
+the app bot username `spacesuit`. The user-visible channel directory has no
+exact matching channel. Resolving the bot-name conflict awaits owner direction;
+no bot rename, channel creation or history deletion was performed manually.
+
+Immediate retirement reproduced a Windows sharing violation lasting beyond the
+existing 250 ms allowance. A temporary diagnostic confirmed code 32 on the owned
+SSH configuration; that diagnostic was removed. The existing bounded retry now
+allows two seconds and still checks regular-file identity/content between
+attempts. Its real deny-delete-handle test now holds the reader for 600 ms;
+eight focused desktop-SSH tests passed with one explicitly manual test ignored,
+including persistent-lock preservation. A fresh launch and removal through the
+corrected debug CLI succeeded, including SSH/setup cleanup. This adds only two
+lines to the already owning cleanup file and test; no new cleanup mechanism.
