@@ -953,17 +953,30 @@ pub(super) fn regular_file(path: &Path, maximum: u64) -> Result<bool, CommandErr
 }
 
 fn remove_owned_file(path: &Path) -> Result<(), CommandError> {
-    let Some(metadata) = optional_metadata(path)? else {
+    let Some(expected) = read_regular_file(path, MAX_SSH_CONFIG_BYTES)? else {
         return Ok(());
     };
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return Err(HostControlError::invalid("an owned SSH path is not a regular file").into());
-    }
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        // Another owned cleanup may complete after the metadata inspection.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(ssh_io("SSH file removal").into()),
+    let mut retries = 0;
+    loop {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            // Windows readers can briefly deny deletion while reading SSH config.
+            Err(error) if cfg!(windows) && error.raw_os_error() == Some(32) && retries < 5 => {
+                retries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+                let Some(current) = read_regular_file(path, MAX_SSH_CONFIG_BYTES)? else {
+                    return Ok(());
+                };
+                if current != expected {
+                    return Err(HostControlError::invalid(
+                        "the owned SSH file changed during cleanup",
+                    )
+                    .into());
+                }
+            }
+            Err(_) => return Err(ssh_io("SSH file removal").into()),
+        }
     }
 }
 
@@ -1145,6 +1158,55 @@ mod tests {
             serde_json::from_slice(&fs::read(fixture.0.join("codex-app/config.json")).unwrap())
                 .unwrap();
         assert_eq!(config["remoteConnections"], serde_json::json!([]));
+    }
+
+    // TC-ACC-HOST-CONTROL-001: a transient Windows reader must not leave
+    // successful environment removal reported as failed local cleanup.
+    #[cfg(windows)]
+    #[test]
+    fn cleanup_retries_a_transient_windows_sharing_violation() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let path = fixture.declare(&selected);
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 2) // Share reads/writes, but hold deletion.
+            .open(&path)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(75));
+            drop(reader);
+        });
+        let result = fixture.remove(&selected);
+        release.join().unwrap();
+        assert!(result.unwrap());
+        assert!(!path.exists());
+        assert!(!path.with_extension("endpoint").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cleanup_preserves_a_persistently_locked_windows_registration() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let fixture = Fixture::new();
+        let selected = fixture.selector(EnvironmentInstanceId::default());
+        let path = fixture.declare(&selected);
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 2)
+            .open(&path)
+            .unwrap();
+        assert!(fixture.remove(&selected).is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            registration_text(&selected)
+        );
+        drop(reader);
+        assert!(fixture.remove(&selected).unwrap());
+        assert!(!path.exists());
     }
 
     #[test]

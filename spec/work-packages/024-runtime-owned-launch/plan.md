@@ -727,4 +727,34 @@ removes only that channel's receipts. The CLI now checks the existing accepted
 action response before announcing success for Radio administration. The extended
 detach test verifies restore and preservation of another channel's receipts;
 156 CLI, eight setup and 357 Windows Hub tests pass, with six explicit ignores.
-The final rebuild and live editor/session qualification are still in progress.
+At `8499e1b`, the rebuilt CLI and Hub were installed locally and the Controller
+configuration was refreshed to use that Hub image. Full workspace tests again
+passed 1,005 Windows and 1,103 Linux tests, with 20 explicit ignores per platform.
+Ordinary cleanup removed the test environments; channel detach then succeeded.
+Registration created a separate project channel with zero environments. After
+detachment, another registration reconnected that same channel and reported it
+ready, preserving its history and unrelated routes.
+
+Live editor qualification initially failed because the temporary project-image
+build used reserved ownership labels for build metadata. The provider correctly
+rejected the inherited extra labels. Rebuilding that local image with ordinary
+metadata labels fixed the test setup; no ownership validation was weakened.
+The unchanged `initializeCommand` then passed through the installed Dev Containers
+CLI's `up` command, returning `developer` and `/workspace`. Its `exec` command
+wrote, read and removed a synthetic workspace file. Repeating `up` reused the
+same immutable container. A pinned Hub SSH connection negotiated session protocol
+3 and received an app-server initialize response; no model task was sent. An
+initial probe polled too quickly to receive that asynchronous response; bounded
+polling confirmed it. This proves the transport, not useful Slack work or Remote
+continuation.
+
+Another live removal exposed Windows sharing violation 32 while deleting the
+owned SSH configuration. A temporary diagnostic build identified that OS error
+without recording file contents or paths and was removed from the source. The
+earlier NotFound handling alone was insufficient. Local cleanup now retries only
+that Windows sharing violation, at most five times over 250 ms, checking the
+regular file and unchanged contents before retrying. Persistent locks and changed
+files remain failures. Two Windows tests exercise release of a real deny-delete
+handle and preservation while it remains locked. All 158 CLI and eight setup
+tests pass, with five explicit ignores. Final complete tests, installation and
+live cleanup qualification follow before the next handoff.
