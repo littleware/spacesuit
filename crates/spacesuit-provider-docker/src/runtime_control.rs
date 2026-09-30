@@ -6238,6 +6238,98 @@ mod tests {
         service.register_project(project).unwrap()
     }
 
+    // TC-ACC-HOST-CONTROL-002: registration refresh selects saved inputs without
+    // changing an existing environment. Launch admission is tested separately
+    // from Docker effects; the real lifecycle canary covers execution.
+    #[test]
+    fn project_registration_refresh_preserves_existing_environments() {
+        for auto_update in [true, false] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            let started = service
+                .handle(request(
+                    RuntimeControllerOperation::StartEnvironment,
+                    "start-existing",
+                    Some(1),
+                ))
+                .unwrap();
+            assert_eq!(started.running, Some(true));
+            let project_id = Id::new("project-1").unwrap();
+            register_native_project(&mut service, &root);
+            let configuration = |auto_update: bool| {
+                let mut value = serde_json::json!({
+                    "schema_version":"1", "project":{"name":"project-1"},
+                    "workspace":{"mode":"local-only"},
+                    "container":{"engine":{"host":"deny"}},
+                    "network":{"mode":"default-allow"}
+                });
+                if !auto_update {
+                    value["project"]["registration"] = serde_json::json!({"autoUpdate":false});
+                }
+                spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                    &serde_json::to_vec(&value).unwrap(),
+                )
+                .unwrap()
+            };
+            let mut original = service.prepared_project(&project_id).unwrap();
+            original.configuration = configuration(true);
+            service.register_project(original.clone()).unwrap();
+            let before = serde_json::to_value(&service.backend.state).unwrap();
+            let running = {
+                let state = fake.lock().unwrap();
+                (state.environments.clone(), state.app_servers.clone())
+            };
+            let mut selected = original.clone();
+            selected.configuration = configuration(auto_update);
+            selected.image = ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+            let receipt = service
+                .launch_prepared(crate::DockerPreparedLaunch {
+                    project: selected.clone(),
+                    environment_instance: spacesuit_core::environment::EnvironmentInstanceId::new(
+                        "new-work",
+                    )
+                    .unwrap(),
+                    idempotency_key: Id::new("local-launch").unwrap(),
+                    rebuild: false,
+                    cleanup: None,
+                    desktop_public_key: Some(public_key(20)),
+                    source_ref: None,
+                })
+                .unwrap();
+            assert_eq!(
+                receipt.outcome,
+                spacesuit_core::runtime_control::FreshOutcome::Pending
+            );
+            let saved = service.prepared_project(&project_id).unwrap();
+            assert_eq!(
+                saved.image,
+                if auto_update {
+                    selected.image.clone()
+                } else {
+                    original.image
+                }
+            );
+            // Explicit registration ignores the launch auto-refresh preference.
+            service.register_project(selected.clone()).unwrap();
+            assert_eq!(
+                service.prepared_project(&project_id).unwrap().image,
+                selected.image
+            );
+            assert_eq!(
+                serde_json::to_value(&service.backend.state).unwrap(),
+                before
+            );
+            {
+                let state = fake.lock().unwrap();
+                assert_eq!(
+                    (state.environments.clone(), state.app_servers.clone()),
+                    running
+                );
+            }
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     struct FreshFixture {
         root: PathBuf,
         service: DockerRuntimeControllerService,

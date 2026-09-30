@@ -366,3 +366,23 @@ results above cover the same unchanged source. `cargo fmt --all -- --check` and
 fixture environment and registration; independent checks proved compute/network
 absence. The task Controller and its labeled state volume were then removed.
 Synthetic files remain only in the ignored scratch directory noted above.
+
+
+### Registration refresh and caller review
+
+`cargo test -p spacesuit-provider-docker --lib --locked -j 2
+project_registration_refresh_preserves_existing_environments -- --nocapture`
+passed both default refresh and explicit autoUpdate-false cases. The existing
+provider fixture starts retained work, admits a new local launch with a different
+prepared image, and checks the saved definition. Explicit registration then
+updates it regardless of autoUpdate. Backend environment records and simulated
+running compute/app-server state remain unchanged. Temporary fixture directories
+are removed. This is unit coverage of admission/registration, not real remote
+launch or proof of the complete registration-refresh acceptance journey.
+
+Caller review confirms default-allow `launch`, `codex` and `exec` converge on
+`launch_through_runtime`; strong networking retains its native branch. Project
+register/list/unregister use Controller administration. Healthy SSH preparation
+can verify its saved endpoint without querying the Controller. No additional
+production code or runtime resource was needed for these checks. The full PR
+review, diagnostic approval and live acceptance remain open.
