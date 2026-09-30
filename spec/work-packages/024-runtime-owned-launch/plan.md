@@ -494,3 +494,35 @@ remains unimplemented and unapproved; deletion followed by new creation needs no
 such interface extension. Caller review also checked native launch/headless/Remote
 routing, Controller dispatch, bounded private transport and creation cleanup.
 Whole-diff review remains incomplete; this is not a final review verdict.
+
+### Review checkpoint and owner-run acceptance
+
+At `c88343e`, reviewed prepared configuration redaction, bounded private input
+serialization, selected live/copy auth capture and publication, image preparation,
+and launch/headless/Remote ownership routing. Corrected a stale mount comment:
+source paths are private registration data, not public diagnostics. No behavior,
+process, storage, dependency or interface was added by this review slice.
+
+Against the fixed main base, Git reports 57 Rust files with +13,586/-9,291 lines
+(net +4,295, including inline tests). Splitting at test-module boundaries gives
+approximately +5,992 non-test lines and -1,697 test lines; separate fixtures remove
+535 lines. Specification files are net +329 and user documentation net +52.
+These counts include moved/reworked code and are not a minimality verdict. The
+whole-diff review remains open; neither tests nor deletions hide the added source.
+
+The owner explicitly deferred full native startup and live Slack/Remote acceptance
+to a later owner-run test. Those cells remain unverified, not failed or passed.
+Use an isolated installation and the reviewed candidate for the handoff:
+
+| Deferred check | Owner action and evidence |
+| --- | --- |
+| Register with no environment, then launch remotely | Run `spacesuit project register --project` with a disposable initialized project directory. Confirm the saved project in `spacesuit project list` and Slack Mission Control with no environment. Close native clients/Desktop, create from Slack, request a small workspace file change, and verify the actual file. |
+| Same inventory and Remote continuation | Compare Slack and `spacesuit list --format json` for the same environment; use the documented Remote pairing flow and continue the same task. Record the observed result, without credential values or raw transcripts. |
+| Full native Dev Containers entry | Use the generated descriptor unchanged and VS Code's Reopen in Container. Verify its native initializeCommand launches through the Controller, then reopen and confirm the same container ID/workspace contents. |
+| Hub recreation | On the disposable installation, recreate the Hub using existing lifecycle commands. Verify running and stopped environments regain Slack management, stopped compute stays stopped, and existing work is retained. |
+
+The commands and pairing flow are documented in `docs/reference/cli.md`,
+`docs/guides/dev-containers-and-vscode.md` and `docs/guides/radio-and-slack.md`.
+These observations supplement the six journeys; they do not add mobile, Kubernetes,
+online token renewal or sustained-use qualification. Existing local evidence and
+remaining acceptance gaps continue to apply.

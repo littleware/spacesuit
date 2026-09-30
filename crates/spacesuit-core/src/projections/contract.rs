@@ -154,8 +154,8 @@ impl fmt::Debug for ManagedCodexRequirementsIntent {
     }
 }
 
-/// One exact native host bind selected by the accepted projection plan.
-/// The source path is deliberately absent from Debug and serialized records.
+/// One exact host bind selected by the accepted projection plan.
+/// The source path is private registration data and is redacted in Debug.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectionMount {

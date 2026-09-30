@@ -212,4 +212,5 @@ in T004; source completion is not a qualified release claim.
   reporting now passes receipt persistence, CLI/Slack display and real partial
   launch/restart/replay/cleanup checks. Full native initializeCommand entry,
   the six full acceptance journeys, real Slack/Remote work and final
-  whole-diff review remain open before merge.
+  whole-diff review remain open before merge. The owner will run full native
+  startup and live Slack/Remote acceptance later; those cells remain unverified.
