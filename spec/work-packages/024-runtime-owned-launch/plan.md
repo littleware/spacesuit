@@ -789,6 +789,42 @@ checks do not replace them. The PR remains draft.
 
 ### Owner-approved naming amendment (2026-09-30)
 
+The later owner correction supersedes the initial naming policy below: reject
+same-name registration from a different canonical root, use project.name plus
+`-channel` for Slack without renaming the bot, and use a random six-character hex
+container suffix only for proven foreign collisions. Reuse existing owned
+containers before allocation, including after lost replies. Bound allocation to
+eight suffix candidates and retain the existing 63-character limit. Expected
+additional footprint is the existing Controller registration/admission check and
+colocated tests; root identity already exists in Dev Containers registration.
+The owner explicitly approved a bounded addition to the existing private admin
+interface: a read-only project-name/root check before native Hub enrollment and
+a content-free project-name-conflict reply for check, registration and launch.
+Controller admission rechecks the identity. Amend IFC-HOST-CONTROL-RUNTIME-002,
+the existing service/admin dispatch and CLI request/error rendering, with focused
+tests. No new store, dependency, process or evidence corpus is needed.
+
+The corrected contract passed pre-implementation validation at `6085325` with
+local amendments: all 336 framework tests passed with GITHUB_BASE_REF unset.
+The full run stopped at two missing delta impact IDs; both were added. Schema,
+traces, semantics, readiness, front-door, workflow-policy, coverage, code-linkage,
+drift and interfaces then passed with the same trusted base/digest and the actual
+checkout base set to main. Drift's Windows subprocess decoding warning was
+resolved by invoking its unchanged checker directly with Python `-X utf8 -I -B`
+and its tools directory on sys.path; that rerun passed without warnings.
+
+Implementation adds the approved private check/reply, rechecks registration and
+launch (including autoUpdate false), and maps the conflict to a clear native
+error without exposing paths. Slack uses the configured name plus `-channel`;
+the bot is unchanged. Container allocation discovers an owned suffixed primary
+after interrupted creation before choosing another random candidate. Focused
+tests cover conflict preservation, exact error transport, allocation exhaustion,
+uncertain discovery, multiple candidates and ordinary owned reuse.
+`cargo test --workspace --locked -j 2 -- --quiet` passed 1,008 Windows tests with
+20 explicit ignores. The first Linux invocation lacked the core tests' writable
+scratch mount and failed eleven unchanged fixtures with read-only filesystem
+errors; the corrected full run uses the existing disposable scratch mount.
+
 Use the configured `project.name` as the entire Slack channel name; no
 product-specific project value is hardcoded. Primary Docker containers use
 `spacesuit-<project>-<session>`, including `default`.

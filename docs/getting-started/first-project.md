@@ -173,9 +173,11 @@ but returns without attaching a native client.
 Omit `--session` for the project's default container. Use `--session NAME` for
 an independent environment. Primary containers are named
 `spacesuit-<project name>-<session name>`, including the literal `default`.
-The Slack channel is `#<project name>`, using `project.name` from `spacesuit.yaml`.
-There are no generated name suffixes; an occupied foreign name or an unsupported
-provider name produces an error. All sessions
+The Slack channel is `#<project name>-channel`, using `project.name` from `spacesuit.yaml`.
+Container names get a short random hex suffix only when another environment
+occupies the simple name. Slack name conflicts and unsupported provider names
+produce errors. Registration rejects a name already used by a different project
+root; updates from the original root still work. All sessions
 share the same stable project image while retaining separate workspace and
 runtime state.
 

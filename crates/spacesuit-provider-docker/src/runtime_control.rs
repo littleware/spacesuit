@@ -3029,6 +3029,33 @@ pub struct DockerRuntimeControllerService {
 }
 
 impl DockerRuntimeControllerService {
+    pub fn check_project_name(
+        &self,
+        project_id: &Id,
+        identity: &crate::DevContainerAttachIdentity,
+    ) -> Result<(), HostControlError> {
+        crate::DevContainerAttachIdentity::from_label_values(
+            identity.local_folder().to_owned(),
+            identity.config_file().to_owned(),
+        )?;
+        let path = self
+            .backend
+            .store
+            .root
+            .join("projects")
+            .join(format!("{project_id}.json"));
+        if path.try_exists().map_err(|error| storage_failure(&error))?
+            && self
+                .prepared_project(project_id)?
+                .dev_container_attach
+                .local_folder()
+                != identity.local_folder()
+        {
+            return Err(project_name_conflict());
+        }
+        Ok(())
+    }
+
     /// Registration owns a single complete definition. Replacing it never
     /// mutates an existing environment or its retained prepared inputs.
     pub fn register_project(
@@ -3037,6 +3064,10 @@ impl DockerRuntimeControllerService {
     ) -> Result<FreshTemplateCapability, HostControlError> {
         let runtime = self.controller.capability_snapshot()?.runtime_id;
         project.validate(&runtime, &self.backend.state.target)?;
+        self.check_project_name(
+            &Id::new(project.configuration.project_id())?,
+            &project.dev_container_attach,
+        )?;
         let quota = self.installation_quota();
         if project.project_quota.max_environments > quota.max_environments
             || project.project_quota.max_running_environments > quota.max_running_environments
@@ -3088,6 +3119,10 @@ impl DockerRuntimeControllerService {
     ) -> Result<FreshReceipt, HostControlError> {
         let runtime = self.controller.capability_snapshot()?.runtime_id;
         launch.validate(&runtime, &self.backend.state.target)?;
+        self.check_project_name(
+            &Id::new(launch.project.configuration.project_id())?,
+            &launch.project.dev_container_attach,
+        )?;
         let request = launch.request()?;
         let digest = launch.digest()?;
         let known = self
@@ -5258,6 +5293,10 @@ pub enum DockerControllerAdminRequest {
         project_id: Id,
         environment_id: Id,
     },
+    CheckProjectName {
+        project_id: Id,
+        identity: crate::DevContainerAttachIdentity,
+    },
     RegisterProject {
         project: Box<DockerPreparedProject>,
     },
@@ -5441,6 +5480,8 @@ pub enum DockerControllerAdminResponse {
         receipt: FreshReceipt,
         connection: Option<Box<DockerLaunchedEnvironment>>,
     },
+    ProjectNameAvailable,
+    ProjectNameConflict,
     ProjectRegistered {
         project: FreshTemplateCapability,
     },
@@ -5503,6 +5544,15 @@ pub enum DockerControllerAdminResponse {
     Failed {
         failure: RuntimeControllerControlFailure,
     },
+}
+
+pub(crate) fn project_name_conflict() -> HostControlError {
+    HostControlError {
+        code: spacesuit_core::host_control::HostControlErrorCode::Conflict,
+        category: spacesuit_core::host_control::ErrorCategory::Configuration,
+        message: "Project name is already registered to another project root; choose a different project.name.".to_owned(),
+        retryable: false,
+    }
 }
 
 fn observation(
@@ -6416,6 +6466,55 @@ mod tests {
             let mut selected = original.clone();
             selected.configuration = configuration(auto_update);
             selected.image = ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+            // TC-ACC-HOST-CONTROL-002: a different root may neither replace
+            // the registration nor bypass it with autoUpdate disabled.
+            let mut conflicting = selected.clone();
+            conflicting.dev_container_attach = crate::DevContainerAttachIdentity::for_project_root(
+                &root.join("another-project-root"),
+            )
+            .unwrap();
+            let saved_before =
+                serde_json::to_vec(&service.prepared_project(&project_id).unwrap()).unwrap();
+            assert_eq!(
+                service
+                    .check_project_name(&project_id, &conflicting.dev_container_attach)
+                    .unwrap_err()
+                    .code,
+                spacesuit_core::host_control::HostControlErrorCode::Conflict
+            );
+            assert_eq!(
+                service
+                    .register_project(conflicting.clone())
+                    .unwrap_err()
+                    .code,
+                spacesuit_core::host_control::HostControlErrorCode::Conflict
+            );
+            let error = service
+                .launch_prepared(crate::DockerPreparedLaunch {
+                    project: conflicting,
+                    environment_instance: spacesuit_core::environment::EnvironmentInstanceId::new(
+                        "conflicting-work",
+                    )
+                    .unwrap(),
+                    idempotency_key: Id::new("conflicting-launch").unwrap(),
+                    rebuild: false,
+                    cleanup: None,
+                    desktop_public_key: Some(public_key(20)),
+                    source_ref: None,
+                })
+                .unwrap_err();
+            assert_eq!(
+                error.code,
+                spacesuit_core::host_control::HostControlErrorCode::Conflict
+            );
+            assert!(error.message.contains("choose a different project.name"));
+            assert_eq!(
+                serde_json::to_vec(&service.prepared_project(&project_id).unwrap()).unwrap(),
+                saved_before
+            );
+            service
+                .check_project_name(&project_id, &selected.dev_container_attach)
+                .unwrap();
             let receipt = service
                 .launch_prepared(crate::DockerPreparedLaunch {
                     project: selected.clone(),

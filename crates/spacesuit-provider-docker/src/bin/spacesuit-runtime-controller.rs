@@ -339,9 +339,7 @@ fn admin_response(
                     receipt,
                     connection: None,
                 },
-                Err(error) => DockerControllerAdminResponse::Failed {
-                    failure: classify_error(&error),
-                },
+                Err(error) => project_admin_failure(&error),
             }
         }
         DockerControllerAdminRequest::QueryLaunch { idempotency_key } => {
@@ -352,12 +350,17 @@ fn admin_response(
                 },
             }
         }
+        DockerControllerAdminRequest::CheckProjectName {
+            project_id,
+            identity,
+        } => match service.check_project_name(&project_id, &identity) {
+            Ok(()) => DockerControllerAdminResponse::ProjectNameAvailable,
+            Err(error) => project_admin_failure(&error),
+        },
         DockerControllerAdminRequest::RegisterProject { project } => {
             match service.register_project(*project) {
                 Ok(project) => DockerControllerAdminResponse::ProjectRegistered { project },
-                Err(error) => DockerControllerAdminResponse::Failed {
-                    failure: classify_error(&error),
-                },
+                Err(error) => project_admin_failure(&error),
             }
         }
         DockerControllerAdminRequest::ListProjects => match service.registered_projects() {
@@ -568,7 +571,11 @@ fn admin_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>>
     let response = admin_response(&mut open_service(configuration)?, request);
     write_one_shot_response(
         &response,
-        matches!(response, DockerControllerAdminResponse::Failed { .. }),
+        matches!(
+            response,
+            DockerControllerAdminResponse::Failed { .. }
+                | DockerControllerAdminResponse::ProjectNameConflict
+        ),
         "runtime controller rejected the local registration",
     )
 }
@@ -664,7 +671,11 @@ fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     let response: DockerControllerAdminResponse = read_runtime_controller_frame(&mut stream)?;
     serde_json::to_writer(io::stdout().lock(), &response)?;
     io::stdout().lock().write_all(b"\n")?;
-    if matches!(response, DockerControllerAdminResponse::Failed { .. }) {
+    if matches!(
+        response,
+        DockerControllerAdminResponse::Failed { .. }
+            | DockerControllerAdminResponse::ProjectNameConflict
+    ) {
         Err("runtime controller rejected the local registration".into())
     } else {
         Ok(())
@@ -682,6 +693,17 @@ fn classify_error(error: &HostControlError) -> RuntimeControllerControlFailure {
         RuntimeControllerControlFailure::Invalid
     } else {
         RuntimeControllerControlFailure::Unavailable
+    }
+}
+
+#[cfg(unix)]
+fn project_admin_failure(error: &HostControlError) -> DockerControllerAdminResponse {
+    if error.code == HostControlErrorCode::Conflict {
+        DockerControllerAdminResponse::ProjectNameConflict
+    } else {
+        DockerControllerAdminResponse::Failed {
+            failure: classify_error(error),
+        }
     }
 }
 

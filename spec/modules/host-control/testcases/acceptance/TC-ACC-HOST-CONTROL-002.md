@@ -33,6 +33,10 @@ environment. Existing tests may supply coverage; do not duplicate them here.
 | Mounts and security | Use a small synthetic file canary for host-to-container updates, RW writes back, RO denial and copy isolation. Run relevant existing authorization, foreign-resource cleanup, secret handling and strong-network checks. |
 
 Record revision, commands, concise pass/fail/unverified results and cleanup.
+Register two distinct canonical project roots with the same project.name. Require
+a visible conflict and unchanged saved inputs, Hub route and running environment;
+repeat through native launch with autoUpdate both enabled and disabled. An update
+from the original root succeeds. A different project name remains independent.
 Mocked sessions do not prove the real Slack/Remote journey. Physical Mac remains
 a separately identified owner-run verification; mobile and Kubernetes are not
 test cells here. No AWS/AKS login, online auth-renewal, repeated endurance quota,

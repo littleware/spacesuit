@@ -101,13 +101,18 @@ contracts with conflicting ownership or authentication rules:
   IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE, TC-CON-RADIO-001 and
   TC-ACC-HOST-CONTROL-002.
 - Naming amendments also update FR-RADIO-001-BINDING and TC-SEC-RADIO-004.
+- Registration collision handling amends FR-HOST-CONTROL-010-RUNTIME-LAUNCH and
+  SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH, with the approved private check/conflict
+  reply in IFC-HOST-CONTROL-RUNTIME-002 and TC-ACC-HOST-CONTROL-002.
 
 ## REMOVED
 
-The owner-approved 2026-09-30 naming amendment removes generated display suffixes:
-managed Slack channels use the configured project name only, and primary
-containers use `spacesuit-<project>-<session>`, including `default`. Exact ownership
-validation remains; collisions and unsupported names fail without an alternate.
+The owner-approved 2026-09-30 naming amendment rejects registration of an existing
+project name from a different canonical root. Managed Slack channels use the
+configured project name followed by `-channel`; the bot name stays unchanged.
+Primary containers use `spacesuit-<project>-<session>`, including `default`,
+adding a random six-character hex suffix only for a proven foreign collision.
+Exact ownership validation and interrupted-create reuse remain mandatory.
 
 The following scope from the superseded proposal is not carried forward:
 

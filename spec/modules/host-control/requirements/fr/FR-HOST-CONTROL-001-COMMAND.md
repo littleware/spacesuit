@@ -83,7 +83,7 @@ When the developer omits --session
 Then Spacesuit selects the environment whose literal session name is default
 When the developer supplies --session review
 Then Spacesuit selects the independent named environment and its display container name includes the project and review names
-And the display name normally uses the first six hexadecimal characters of its stable identity digest and extends that prefix only as needed to avoid an existing Docker container-name collision
+And the display name is spacesuit-project-session, adding a random six-character lowercase hexadecimal suffix only when the simple name belongs to a different environment
 And immutable environment identity and ownership proof rather than the display name authorize every operation
 ```
 
@@ -132,9 +132,10 @@ And immutable environment identity and ownership proof rather than the display n
     of each named session through launch, stop, status, exec, and removal;
     verify the exact primary container name `spacesuit-<project>-<session>`,
     including the literal `default` session. Use the configured project name;
-    do not truncate it or append an identity suffix. Reuse requires the current
-    immutable ownership checks. An occupied foreign name or a name outside the
-    provider's supported limits fails visibly without selecting another name.
+    do not truncate it. Reuse requires the current immutable ownership checks.
+    A proven foreign collision permits a random six-character hexadecimal suffix;
+    uncertain ownership fails. Retry reuses any already created owned container.
+    Names outside provider limits and exhausted bounded allocation fail visibly.
 
 ## Observability evidence
 

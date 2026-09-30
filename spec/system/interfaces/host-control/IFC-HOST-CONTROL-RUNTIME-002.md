@@ -39,6 +39,7 @@ The existing authenticated local administration boundary has these responsibilit
 
 | Input | Result and ownership |
 | --- | --- |
+| Check project name: project identity and existing typed Dev Containers local-folder identity | Read-only check before native launch enrolls its Hub route. Return `project-name-available` or `project-name-conflict`; a saved name belongs to one canonical root. No private path is returned. |
 | Register prepared project: selected runtime, validated current configuration, prepared image and existing typed projection inputs | Atomically save the definition and selected private inputs in existing Controller storage; return project identity and revision. No environment is required. |
 | Launch prepared project: the same inputs, selected environment and auto-update choice | Default-on replacement of the saved definition; false uses these inputs only for this launch. The Controller records and executes launch. |
 | List/select environments by runtime/project/environment | Return authoritative Controller inventory, independent of native local records. |
@@ -53,6 +54,13 @@ Live bindings contain exact engine-accessible source identities and access modes
 they do not copy a home directory or require a native client to stay running.
 Failed temporary transfers are discarded and leave the current definition intact.
 Retain only current definitions and inputs still owned by environments.
+
+Registration and prepared launch repeat the project-root check at admission,
+including launch with autoUpdate false. A different root receives the private
+`project-name-conflict` reply, without replacing saved inputs or admitting work.
+CLI reports that project.name is already registered to another root and directs
+the user to choose another name. This reply and the read-only check belong only
+to private administration; the remote Hub error contract is unchanged.
 
 After registration, CLI enrolls the existing Hub project route when enabled.
 An enrollment failure is visible incomplete setup; ordinary registration repeats

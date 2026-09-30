@@ -4943,7 +4943,7 @@ done
         else {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
-                "the exact Docker container name does not match this environment ownership",
+                "Docker container naming could not prove ownership or find an available name within provider limits",
             ));
         };
         if let Some(recorded) = networked.and_then(|request| request.retained_resources.as_ref()) {
@@ -7054,16 +7054,94 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         let observed = self
             .observe_container(&expected.container_name)
             .map_err(observation_failure)?;
-        // Configuration drift is checked below against the complete contract.
-        // A foreign identity at the exact name must never allocate another name.
-        if observed.as_ref().is_some_and(|observed| {
-            ![LABEL_OWNER, LABEL_ENVIRONMENT, LABEL_TARGET]
+        let owns = |observed: &ContainerObservation| {
+            [LABEL_OWNER, LABEL_ENVIRONMENT, LABEL_TARGET]
                 .iter()
                 .all(|key| observed.config.labels.get(*key) == expected.container_labels.get(*key))
-        }) {
+        };
+        // Configuration drift still passes through the complete contract below.
+        if observed.as_ref().is_some_and(&owns) {
+            return Ok(Some(true));
+        }
+        // A prior interrupted create may have selected a suffix. Discover it
+        // even if the original foreign container has since disappeared.
+        let output = self.successful_docker(
+            strings([
+                "container",
+                "ls",
+                "--all",
+                "--filter",
+                &format!("label={LABEL_ENVIRONMENT}={}", expected.environment_id),
+                "--filter",
+                &format!("label={LABEL_RESOURCE_KIND}=primary-container"),
+                "--format",
+                "{{json .Names}}",
+            ]),
+            false,
+        )?;
+        let mut retained = None;
+        for line in output
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .map(trim_ascii)
+            .filter(|line| !line.is_empty())
+        {
+            let name: String = serde_json::from_slice(line).map_err(|_| provider_contract())?;
+            if retained.is_some()
+                || !environment_container_name_matches(
+                    &expected.owner_id,
+                    &expected.environment_instance_id,
+                    &name,
+                )
+            {
+                return Ok(None);
+            }
+            let Some(container) = self.observe_container(&name).map_err(observation_failure)?
+            else {
+                return Err(provider_contract());
+            };
+            if !owns(&container) {
+                return Ok(None);
+            }
+            retained = Some(name);
+        }
+        if let Some(name) = retained {
+            expected.container_name = name;
+            return Ok(Some(true));
+        }
+        let Some(observed) = observed else {
+            return Ok(Some(false));
+        };
+        if observed.config.labels.get(LABEL_ENVIRONMENT)
+            == Some(&expected.environment_id.to_string())
+        {
             return Ok(None);
         }
-        Ok(Some(observed.is_some()))
+        let base = expected.container_name.clone();
+        if base.len() + 7 > DOCKER_DNS_LABEL_MAX {
+            return Ok(None);
+        }
+        for _ in 0..8 {
+            let name = format!("{base}-{}", &random_suffix()?[..6]);
+            match self.observe_container(&name).map_err(observation_failure)? {
+                None => {
+                    expected.container_name = name;
+                    return Ok(Some(false));
+                }
+                Some(container) if owns(&container) => {
+                    expected.container_name = name;
+                    return Ok(Some(true));
+                }
+                Some(container)
+                    if container.config.labels.get(LABEL_ENVIRONMENT)
+                        == Some(&expected.environment_id.to_string()) =>
+                {
+                    return Ok(None);
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(None)
     }
 
     fn network_exists(&mut self, name: &str) -> Result<bool, ProviderFailure> {
@@ -13525,7 +13603,12 @@ fn environment_container_name_matches(
     environment_instance: &EnvironmentInstanceId,
     candidate: &str,
 ) -> bool {
-    candidate == environment_container_name(owner, environment_instance)
+    let base = environment_container_name(owner, environment_instance);
+    environment_container_name_is_supported(candidate)
+        && (candidate == base
+            || candidate
+                .strip_prefix(&format!("{base}-"))
+                .is_some_and(|suffix| valid_lower_hex(suffix, 6)))
 }
 
 fn resource_identity_suffix(owner: &Id, environment: &Id, workspace: &Id) -> String {
@@ -16586,12 +16669,8 @@ mod tests {
         let expected_name = expected.container_name.clone();
         let (_, volume_output, codex_session_volume_output, container_output, network_output) =
             recorded_resources();
-        for foreign in [false, true] {
-            let mut container: serde_json::Value =
-                serde_json::from_slice(&container_output).unwrap();
-            if foreign {
-                container["Config"]["Labels"][super::LABEL_OWNER] = json!("another-project");
-            }
+        {
+            let container: serde_json::Value = serde_json::from_slice(&container_output).unwrap();
             let calls = Arc::new(Mutex::new(Vec::new()));
             let mut provider = DockerFoundationProvider::with_runner(
                 target(),
@@ -16610,9 +16689,188 @@ mod tests {
                 provider
                     .select_environment_container_name(&mut expected, None)
                     .unwrap(),
-                if foreign { None } else { Some(true) }
+                Some(true)
             );
             assert_eq!(expected.container_name, expected_name);
+        }
+    }
+
+    #[test]
+    // TC-ACC-HOST-CONTROL-001: collision allocation preserves foreign compute
+    // and finds an owned primary after an interrupted create.
+    fn container_collision_allocation_reuses_owned_compute_and_fails_closed() {
+        struct Names {
+            containers: BTreeMap<String, serde_json::Value>,
+            foreign: serde_json::Value,
+            fill_suffixes: bool,
+            fail_discovery: bool,
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for Names {
+            fn run(&mut self, args: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(args.to_vec());
+                let name = args.iter().find_map(|arg| {
+                    arg.strip_prefix("name=^/")
+                        .and_then(|value| value.strip_suffix('$'))
+                });
+                let stdout = if args.iter().any(|arg| arg == "inspect") {
+                    let name = args.last().unwrap();
+                    let mut value = self.containers.get(name).unwrap_or(&self.foreign).clone();
+                    value["Name"] = json!(format!("/{name}"));
+                    serde_json::to_vec(&value).unwrap()
+                } else if let Some(name) = name {
+                    if self.containers.contains_key(name) || self.fill_suffixes {
+                        serde_json::to_vec(name).unwrap()
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    assert!(args.iter().any(|arg| arg == "ls"));
+                    if self.fail_discovery {
+                        return Err(());
+                    }
+                    let environment = args
+                        .iter()
+                        .find_map(|arg| {
+                            arg.strip_prefix(&format!("label={}=", super::LABEL_ENVIRONMENT))
+                        })
+                        .unwrap();
+                    self.containers
+                        .iter()
+                        .filter(|(_, value)| {
+                            value["Config"]["Labels"][super::LABEL_ENVIRONMENT] == environment
+                        })
+                        .flat_map(|(name, _)| {
+                            let mut line = serde_json::to_vec(name).unwrap();
+                            line.push(b'\n');
+                            line
+                        })
+                        .collect()
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: vec![],
+                })
+            }
+        }
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId":"workspace-1", "runtimePath":"/workspace",
+            "creation":{"mode":"local-only","initialBranch":"main"},
+            "durability":"durable", "pushPolicy":"disabled-until-user-configures"
+        }))
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        let base = expected.container_name.clone();
+        let (_, _, _, bytes, _) = recorded_resources();
+        let owned: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let mut foreign = owned.clone();
+        foreign["Config"]["Labels"][super::LABEL_OWNER] = json!("another-project");
+        foreign["Config"]["Labels"][super::LABEL_ENVIRONMENT] = json!("another-environment");
+        let suffix = format!("{base}-a1b2c3");
+        for (containers, fill, fail, outcome, selected) in [
+            (
+                BTreeMap::new(),
+                false,
+                false,
+                Some(false),
+                Some(base.clone()),
+            ),
+            (
+                BTreeMap::from([(base.clone(), foreign.clone())]),
+                false,
+                false,
+                Some(false),
+                None,
+            ),
+            (
+                BTreeMap::from([(suffix.clone(), owned.clone())]),
+                false,
+                false,
+                Some(true),
+                Some(suffix.clone()),
+            ),
+            (
+                BTreeMap::from([
+                    (base.clone(), foreign.clone()),
+                    (suffix.clone(), owned.clone()),
+                ]),
+                false,
+                false,
+                Some(true),
+                Some(suffix.clone()),
+            ),
+            (
+                BTreeMap::from([
+                    (suffix.clone(), owned.clone()),
+                    (format!("{base}-d4e5f6"), owned.clone()),
+                ]),
+                false,
+                false,
+                None,
+                Some(base.clone()),
+            ),
+            (
+                BTreeMap::from([(base.clone(), foreign.clone())]),
+                true,
+                false,
+                None,
+                Some(base.clone()),
+            ),
+            (BTreeMap::new(), false, true, None, Some(base.clone())),
+        ] {
+            let calls = Arc::new(Mutex::new(vec![]));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(Names {
+                    containers,
+                    foreign: foreign.clone(),
+                    fill_suffixes: fill,
+                    fail_discovery: fail,
+                    calls: calls.clone(),
+                }),
+            );
+            let mut current = expected.clone();
+            let result = provider.select_environment_container_name(&mut current, None);
+            if fail {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), outcome);
+            }
+            if let Some(selected) = selected {
+                assert_eq!(current.container_name, selected);
+            } else {
+                assert_ne!(current.container_name, base);
+                assert!(environment_container_name_matches(
+                    &current.owner_id,
+                    &current.environment_instance_id,
+                    &current.container_name
+                ));
+                assert_eq!(current.container_name.len(), base.len() + 7);
+            }
+            let calls = calls.lock().unwrap();
+            assert!(
+                calls
+                    .iter()
+                    .all(|args| args.iter().any(|arg| arg == "ls" || arg == "inspect"))
+            );
+            if fill {
+                assert_eq!(
+                    calls
+                        .iter()
+                        .filter(|args| args.iter().any(|arg| arg.starts_with("name=^/")))
+                        .count(),
+                    9
+                );
+            }
         }
     }
 
@@ -16622,6 +16880,18 @@ mod tests {
         let session = EnvironmentInstanceId::new("review").unwrap();
         let exact = environment_container_name(&owner, &session);
         assert!(environment_container_name_matches(&owner, &session, &exact));
+        assert!(environment_container_name_matches(
+            &owner,
+            &session,
+            &format!("{exact}-a1b2c3")
+        ));
+        for suffix in ["a1b2c", "A1B2C3", "a1b2c3d", "nothex"] {
+            assert!(!environment_container_name_matches(
+                &owner,
+                &session,
+                &format!("{exact}-{suffix}")
+            ));
+        }
         assert!(!environment_container_name_matches(
             &Id::new("other-project").unwrap(),
             &session,

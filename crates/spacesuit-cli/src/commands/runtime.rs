@@ -2580,6 +2580,19 @@ pub(crate) fn launch_through_runtime(
         capability.installation_quota,
         rebuild,
     )?;
+    let checked = system.controller_admin(&DockerControllerAdminRequest::CheckProjectName {
+        project_id: Id::new(project.configuration.project_id())?,
+        identity: project.dev_container_attach.clone(),
+    })?;
+    if !matches!(
+        checked,
+        spacesuit_provider_docker::DockerControllerAdminResponse::ProjectNameAvailable
+    ) {
+        return Err(HostControlError::backend_rejected(
+            "Controller could not verify the project name",
+        )
+        .into());
+    }
     super::radio::ensure_project_for_launch(
         &project.configuration,
         project.configuration.project_id(),

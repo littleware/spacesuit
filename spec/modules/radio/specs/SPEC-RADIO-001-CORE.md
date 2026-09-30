@@ -389,9 +389,9 @@ Ready. Admin requests remain responsive. Preserve IDs and work; historical
 channels cannot become new-ingress authority or another project's destination.
 Compatible existing registrations converge instead of requiring manual cleanup.
 
-Use the exact configured project name for the managed Slack channel. Validate
+Use the configured project name followed by `-channel` for the managed Slack channel. Validate
 Slack's lowercase letter, digit, hyphen and underscore rules and 80-character
-limit before provider I/O. Discover or create only that name. A foreign name
+limit on the complete name before provider I/O. Discover or create only that name. A foreign name
 collision, mismatched retained name, or archived channel that the bot cannot
 restore is a visible conflict requiring owner action. Never append an alternate
 suffix. Keep immutable provider/channel/project ownership checks, bounded

@@ -20,6 +20,7 @@ applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, 
 | Required behavior | Contract |
 | --- | --- |
 | Register | Setup and explicit registration SHALL save the selected prepared project and enroll its existing Hub route when enabled, without creating an environment or agent turn. |
+| Name conflict | A name already registered to a different canonical local project root SHALL be rejected with a visible conflict and the saved definition preserved. The same root MAY refresh its registration. Native launch SHALL enforce the same check even with autoUpdate disabled. |
 | Refresh | Native launch SHALL refresh the saved definition by default. `project.registration.autoUpdate: false` SHALL preserve the saved remote definition while using current local inputs for that invocation. Explicit registration SHALL update regardless of the flag. Failed registration SHALL preserve the previous complete definition and report failure. |
 | Own lifecycle | The Controller SHALL own default-allow inventory and launch/start/stop/recreate/maintenance/remove for CLI and Slack. CLI SHALL only prepare local inputs/images, submit requests, display results and attach clients. |
 | Use available inputs | Remote launch SHALL use the prepared image, selected copied inputs and engine-accessible live mount bindings. Unavailable required inputs SHALL produce a specific failure, without silently changing access, network policy or credentials. |

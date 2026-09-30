@@ -83,8 +83,9 @@ automated_by: []
    user, `/workspace`, app-server, and thread, while only `launch -c` attaches a native client.
    Repeat with omitted `--session` and two named sessions; verify omission and
    `--session default` select the same literal `default` environment and exact
-   `spacesuit-<project>-<session>` container name. Require explicit collision or
-   unsupported-name failure without suffixes or truncation; preserve foreign
+   `spacesuit-<project>-<session>` container name. Require a short random hex suffix
+   only for a proven foreign collision, bounded exhaustion and unsupported-name
+   failures, and owned-container reuse after interruption; preserve foreign
    resources. Verify independent state and selection through every environment-scoped
    operation. Repeat filesystem project selection with `codex` and `exec`;
    verify omission discovers the nearest initialized ancestor while an

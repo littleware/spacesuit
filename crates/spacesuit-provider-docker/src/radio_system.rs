@@ -762,8 +762,15 @@ fn decode_controller_admin_response(
     }
     let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
         .map_err(|_| HostControlError::backend_failure(false))?;
-    let response_succeeded = !matches!(response, DockerControllerAdminResponse::Failed { .. });
+    let response_succeeded = !matches!(
+        response,
+        DockerControllerAdminResponse::Failed { .. }
+            | DockerControllerAdminResponse::ProjectNameConflict
+    );
     if response_succeeded == success(&outcome) {
+        if matches!(response, DockerControllerAdminResponse::ProjectNameConflict) {
+            return Err(crate::runtime_control::project_name_conflict());
+        }
         Ok(response)
     } else {
         Err(HostControlError::backend_failure(false))
@@ -1690,6 +1697,38 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn project_name_conflict_reaches_the_native_user_without_private_paths() {
+        let body = serde_json::to_vec(&DockerControllerAdminResponse::ProjectNameConflict).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"kind":"project-name-conflict"})
+        );
+        let error = decode_controller_admin_response(process_outcome(
+            SupervisedTermination::Natural,
+            1,
+            body.clone(),
+        ))
+        .unwrap_err();
+        assert_eq!(
+            error.code,
+            spacesuit_core::host_control::HostControlErrorCode::Conflict
+        );
+        assert_eq!(
+            error.message,
+            "Project name is already registered to another project root; choose a different project.name."
+        );
+        assert!(!error.retryable);
+        assert!(
+            decode_controller_admin_response(process_outcome(
+                SupervisedTermination::Natural,
+                0,
+                body
+            ))
+            .is_err()
+        );
     }
 
     #[test]

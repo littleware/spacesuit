@@ -17,6 +17,13 @@ related_adrs: [ADR-025]
 
 ## Registration and input delivery
 
+Before registration replacement or native prepared-launch admission, compare the
+existing Dev Containers local-folder identity for the configured project name.
+Reject a different canonical root before saving inputs or changing Hub routes,
+with a clear instruction to choose another project.name. The same canonical root
+may update configuration normally. Apply this check even when autoUpdate is false;
+no new identifier, registry, path disclosure or storage format is needed.
+
 Use the existing validated configuration, projection capture, image preparation
 and private administration transport. CLI captures only selected copied inputs;
 live mounts remain exact engine-accessible bindings. Controller validates and

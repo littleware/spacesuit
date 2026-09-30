@@ -55,11 +55,15 @@ the explicit exception. Both clients use the same provider lifecycle effects.
 
 ## Detailed behavior
 
-Primary Docker names are exactly `spacesuit-<project>-<session>`, with the
+Primary Docker names start with `spacesuit-<project>-<session>`, with the
 configured project name and literal `default` when the session is omitted.
 Names are presentation and discovery values; immutable IDs and ownership labels
-remain authoritative. Refuse a foreign collision or unsupported provider name
-without truncating, hashing, extending, or adopting a different identity.
+remain authoritative. Reuse an already owned primary, including after an
+interrupted create, before allocating a name. Only a proven foreign collision
+permits appending a hyphen and six random lowercase hexadecimal characters.
+Try at most eight suffix candidates; refuse uncertainty, multiple owned matches,
+exhaustion or names exceeding the existing 63-character limit without truncation.
+Persist the selected name in existing resource facts and reuse it on later work.
 
 The owner-approved deletion/reconnect amendment in `ADR-024` adds explicit
 `storage.workspace` and `storage.codex_home` choices. Each managed connection
