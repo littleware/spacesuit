@@ -182,7 +182,7 @@
       "required": ["kind", "template"],
       "properties": {
         "kind": { "const": "init" },
-        "template": { "const": "spacesuit-default/9" },
+        "template": { "const": "spacesuit-default/10" },
         "source": { "$ref": "#/$defs/WorkspaceSelection" }
       }
     },

@@ -38,3 +38,13 @@ a separately identified owner-run verification; mobile and Kubernetes are not
 test cells here. No AWS/AKS login, online auth-renewal, repeated endurance quota,
 historical-version or implementation-name absence tests. Link concrete test
 functions only when they exist; this draft makes no automation/completion claim.
+
+Owner acceptance corrections (2026-09-30): verify native commands default to
+human output and preserve explicit JSON/JSONL. Use the current unchanged init
+template for full Dev Containers initializeCommand entry, then re-enter the
+same container at `/workspace`. Verify a newly enrolled project creates its
+private project channel and registration reconnects that channel without
+duplicating it. Verify normal full removal can finish after creation reached
+a Controller result but its Radio session never became Ready; retain unrelated
+projects, environments and Slack history. Qualify the environment session helper
+and project image together with the CLI, Hub and Controller before live testing.

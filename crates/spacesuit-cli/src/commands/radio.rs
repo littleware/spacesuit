@@ -68,7 +68,7 @@ enum RadioAction {
     /// Install configured Slack credentials and enable Radio.
     Enable(EnsureCommand),
     /// Report Hub health, mode, and bounded route counts.
-    Status,
+    Status(StatusCommand),
     /// Control the optional privileged Runtime Controller.
     RemoteLifecycle(RemoteLifecycleCommand),
     /// Register one authenticated provider installation.
@@ -92,6 +92,19 @@ struct EnsureCommand {
     /// Select the Radio Hub image until a later explicit override.
     #[arg(long)]
     image: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
+struct StatusCommand {
+    #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
+    format: StatusFormat,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+enum StatusFormat {
+    #[default]
+    Human,
+    Json,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
@@ -303,7 +316,7 @@ impl RadioCommand {
             RadioAction::Fresh(command) => command.run(),
             RadioAction::Ensure(command) => ensure(command),
             RadioAction::Enable(command) => enable(command),
-            RadioAction::Status => status(),
+            RadioAction::Status(command) => status(command.format),
             RadioAction::RemoteLifecycle(command) => remote_lifecycle(command),
             RadioAction::RegisterProvider(command) => register_provider(command),
             RadioAction::RegisterProjectChannel(command) => register_project_channel(command),
@@ -320,7 +333,7 @@ impl RadioAction {
     const fn requires_installation_lock(&self) -> bool {
         !matches!(
             self,
-            Self::Status
+            Self::Status(_)
                 | Self::Fresh(_)
                 | Self::RemoteLifecycle(RemoteLifecycleCommand {
                     action: RemoteLifecycleAction::Status,
@@ -1930,7 +1943,7 @@ fn environment_credential_ref(
     ))
 }
 
-fn status() -> Result<(), CommandError> {
+fn status(format: StatusFormat) -> Result<(), CommandError> {
     let system = radio_system()?;
     match system.hub_status()? {
         DockerRadioHubStatus::Absent => println!("Radio Hub is not installed."),
@@ -1938,15 +1951,36 @@ fn status() -> Result<(), CommandError> {
         DockerRadioHubStatus::Starting => println!("Radio Hub is starting."),
         DockerRadioHubStatus::Unhealthy => println!("Radio Hub is unhealthy."),
         DockerRadioHubStatus::Healthy => {
-            let value = admin_json::<Value>(&system, ["status"], None)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&value)
-                    .map_err(|_| HostControlError::backend_failure(false))?
-            );
+            let value = admin_json::<HubAdminResponse>(&system, ["status"], None)?;
+            println!("{}", render_status(&value, format)?);
         }
     }
     Ok(())
+}
+
+fn render_status(
+    value: &HubAdminResponse,
+    format: StatusFormat,
+) -> Result<String, HostControlError> {
+    if format == StatusFormat::Json {
+        return serde_json::to_string_pretty(value)
+            .map_err(|_| HostControlError::backend_failure(false));
+    }
+    let Some(HubAdminResult::Status { status }) = &value.result else {
+        return Err(HostControlError::backend_failure(false));
+    };
+    Ok(format!(
+        "Radio Hub is healthy.\nReady: {}. Enabled: {}. Panic locked: {}.\nProviders: {}. Projects: {}. Environments: {}.\nThreads: {}. Attachments: {}. Pending output: {}.",
+        status.ready,
+        status.enabled,
+        status.panic_locked,
+        status.provider_count,
+        status.project_count,
+        status.environment_count,
+        status.thread_count,
+        status.attachment_count,
+        status.outbox_count,
+    ))
 }
 
 fn register_provider(command: RegisterProviderCommand) -> Result<(), CommandError> {
@@ -2358,6 +2392,53 @@ mod tests {
     use crate::commands::{Cli, CommandError};
 
     #[test]
+    fn status_defaults_to_human_and_preserves_explicit_json() {
+        let response = spacesuit_radio::HubAdminResponse {
+            ok: true,
+            result: Some(spacesuit_radio::HubAdminResult::Status {
+                status: spacesuit_radio::HubStatus {
+                    ready: true,
+                    enabled: true,
+                    panic_locked: false,
+                    provider_count: 1,
+                    project_count: 2,
+                    environment_count: 0,
+                    thread_count: 0,
+                    attachment_count: 0,
+                    outbox_count: 0,
+                },
+            }),
+            error: None,
+        };
+        for (args, machine) in [
+            (vec!["spacesuit", "radio", "status"], false),
+            (
+                vec!["spacesuit", "radio", "status", "--format", "json"],
+                true,
+            ),
+        ] {
+            let crate::commands::Command::Radio(command) =
+                Cli::try_parse_from(args).unwrap().command.unwrap()
+            else {
+                panic!("expected radio")
+            };
+            let RadioAction::Status(command) = command.action else {
+                panic!("expected status")
+            };
+            let text = super::render_status(&response, command.format).unwrap();
+            if machine {
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+                    serde_json::to_value(&response).unwrap()
+                );
+            } else {
+                assert!(text.starts_with("Radio Hub is healthy."));
+                assert!(text.contains("Projects: 2. Environments: 0."));
+            }
+        }
+    }
+
+    #[test]
     fn installation_mutation_lock_excludes_other_lifecycle_mutations() {
         let root = std::env::temp_dir().join(format!(
             "spacesuit-radio-installation-lock-{}-{}",
@@ -2403,7 +2484,7 @@ mod tests {
 
     #[test]
     fn radio_observations_and_emergency_panic_do_not_wait_for_the_mutation_lock() {
-        assert!(!RadioAction::Status.requires_installation_lock());
+        assert!(!RadioAction::Status(super::StatusCommand::default()).requires_installation_lock());
         assert!(!RadioAction::Panic.requires_installation_lock());
         assert!(RadioAction::Ensure(EnsureCommand::default()).requires_installation_lock());
         assert!(RadioAction::Stop.requires_installation_lock());

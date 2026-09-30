@@ -139,7 +139,7 @@ scopes must remain intact or the destructive request is rejected.
    closed attachment field and launches the installed native Codex client after
    that same realization. No separate `connect` or `start` operation exists.
    `spacesuit init` is the distinct plan-free `InitOperation`, scoped to the
-   project and normalized with template `spacesuit-default/9`. It renders the
+   project and normalized with template `spacesuit-default/10`. It renders the
    frozen `init-template.yaml` contract into exactly six UTF-8 files:
    `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`,
    `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`,

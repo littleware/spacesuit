@@ -38,15 +38,17 @@ const DEFAULT_STALL_SECONDS: u64 = 30;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
 enum OutputFormat {
     #[default]
+    Human,
     Json,
     Jsonl,
 }
 
-impl From<OutputFormat> for HeadlessOutputMode {
+impl From<OutputFormat> for Option<HeadlessOutputMode> {
     fn from(value: OutputFormat) -> Self {
         match value {
-            OutputFormat::Json => Self::Json,
-            OutputFormat::Jsonl => Self::Jsonl,
+            OutputFormat::Human => None,
+            OutputFormat::Json => Some(HeadlessOutputMode::Json),
+            OutputFormat::Jsonl => Some(HeadlessOutputMode::Jsonl),
         }
     }
 }
@@ -87,8 +89,8 @@ pub struct CodexCommand {
     #[arg(long)]
     stdin: bool,
 
-    /// Select one JSON array or an ordered JSONL stream.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Jsonl)]
+    /// Select human text, one JSON array, or an ordered JSONL stream.
+    #[arg(long, global = true, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
 
     #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECONDS)]
@@ -120,7 +122,7 @@ enum CodexAction {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CodexRequest {
     pub invocation: PreparedHeadlessInvocation,
-    pub format: HeadlessOutputMode,
+    pub format: Option<HeadlessOutputMode>,
     pub timeout_seconds: u64,
     pub limits: HeadlessOutputLimits,
 }
@@ -165,12 +167,7 @@ impl CodexCommand {
             return match action {
                 CodexAction::Update => {
                     let result = update_codex(&project_root, &overrides, &environment_instance)?;
-                    serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
-                        HostControlError::invalid("Codex update result could not be rendered")
-                    })?;
-                    std::io::stdout().lock().write_all(b"\n").map_err(|_| {
-                        HostControlError::invalid("Codex update result could not be written")
-                    })?;
+                    render_update(&result, self.format, &mut std::io::stdout().lock())?;
                     Ok(())
                 }
             };
@@ -226,9 +223,13 @@ impl CodexCommand {
             collector.push_upstream_line(&completed_at, line)?;
         }
         collector.finish(&completed_at, &termination)?;
+        let rendered = match request.format {
+            Some(mode) => collector.render(mode)?,
+            None => collector.render_text()?,
+        };
         std::io::stdout()
             .lock()
-            .write_all(&collector.render(request.format)?)
+            .write_all(&rendered)
             .map_err(|_| HostControlError::invalid("headless result could not be written"))?;
 
         match outcome.termination {
@@ -266,8 +267,8 @@ pub struct ExecCommand {
     #[command(flatten)]
     session: SessionArguments,
 
-    /// Select one terminal JSON value or one terminal JSONL record.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Json)]
+    /// Select program output or an explicit terminal JSON/JSONL record.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
 
     #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECONDS)]
@@ -287,7 +288,7 @@ pub struct ExecCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecRequest {
     pub argv: Vec<String>,
-    pub format: HeadlessOutputMode,
+    pub format: Option<HeadlessOutputMode>,
     pub timeout_seconds: u64,
     pub maximum_buffered_bytes: u64,
     pub maximum_retained_bytes: u64,
@@ -362,12 +363,12 @@ impl ExecCommand {
             stdout: outcome.stdout,
             stderr: outcome.stderr,
         };
-        serde_json::to_writer(std::io::stdout().lock(), &result)
-            .map_err(|_| HostControlError::invalid("exec result could not be rendered"))?;
-        std::io::stdout()
-            .lock()
-            .write_all(b"\n")
-            .map_err(|_| HostControlError::invalid("exec result could not be written"))?;
+        render_exec(
+            &result,
+            request.format,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        )?;
 
         match outcome.termination {
             SupervisedTermination::Natural if exit_code == Some(0) => Ok(()),
@@ -379,6 +380,61 @@ impl ExecCommand {
             }
         }
     }
+}
+
+fn render_update(
+    result: &runtime::CodexUpdateResult,
+    format: OutputFormat,
+    output: &mut impl std::io::Write,
+) -> Result<(), HostControlError> {
+    if format == OutputFormat::Human {
+        let status = match result.disposition {
+            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Current => {
+                "is current"
+            }
+            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Updated => {
+                "was updated"
+            }
+            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Deferred => {
+                "update was deferred"
+            }
+        };
+        writeln!(output, "Codex {status} ({}).", result.release)
+            .map_err(|_| HostControlError::invalid("Codex update result could not be written"))?;
+        if let Some(reason) = &result.reason {
+            writeln!(output, "{reason}").map_err(|_| {
+                HostControlError::invalid("Codex update result could not be written")
+            })?;
+        }
+    } else {
+        serde_json::to_writer(&mut *output, result)
+            .map_err(|_| HostControlError::invalid("Codex update result could not be rendered"))?;
+        output
+            .write_all(b"\n")
+            .map_err(|_| HostControlError::invalid("Codex update result could not be written"))?;
+    }
+    Ok(())
+}
+
+fn render_exec(
+    result: &CapturedExecResult,
+    format: Option<HeadlessOutputMode>,
+    output: &mut impl std::io::Write,
+    error_output: &mut impl std::io::Write,
+) -> Result<(), HostControlError> {
+    if format.is_some() {
+        serde_json::to_writer(&mut *output, result)
+            .map_err(|_| HostControlError::invalid("exec result could not be rendered"))?;
+        output
+            .write_all(b"\n")
+            .map_err(|_| HostControlError::invalid("exec result could not be written"))?;
+    } else {
+        output
+            .write_all(&result.stdout)
+            .and_then(|()| error_output.write_all(&result.stderr))
+            .map_err(|_| HostControlError::invalid("exec result could not be written"))?;
+    }
+    Ok(())
 }
 
 /// Connection facts only; lifecycle authority stays with the selected controller.
@@ -462,6 +518,93 @@ mod tests {
                 "two"
             ])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn native_output_defaults_to_human_and_machine_formats_are_explicit() {
+        assert_eq!(
+            codex(&["spacesuit", "codex", "--prompt", "DONE"])
+                .normalize(None)
+                .unwrap()
+                .format,
+            None
+        );
+        assert_eq!(
+            exec(&["spacesuit", "exec", "--", "pwd"])
+                .normalize()
+                .unwrap()
+                .format,
+            None
+        );
+        for (name, mode) in [
+            ("json", spacesuit_core::codex::HeadlessOutputMode::Json),
+            ("jsonl", spacesuit_core::codex::HeadlessOutputMode::Jsonl),
+        ] {
+            assert_eq!(
+                codex(&["spacesuit", "codex", "--format", name, "--prompt", "DONE"])
+                    .normalize(None)
+                    .unwrap()
+                    .format,
+                Some(mode)
+            );
+            assert_eq!(
+                exec(&["spacesuit", "exec", "--format", name, "--", "pwd"])
+                    .normalize()
+                    .unwrap()
+                    .format,
+                Some(mode)
+            );
+        }
+        assert_eq!(
+            codex(&["spacesuit", "codex", "update"]).format,
+            super::OutputFormat::Human
+        );
+        assert_eq!(
+            codex(&["spacesuit", "codex", "update", "--format", "json"]).format,
+            super::OutputFormat::Json
+        );
+    }
+
+    #[test]
+    fn exec_preserves_program_bytes_and_explicit_machine_result() {
+        use spacesuit_core::configuration::Digest;
+        let result = spacesuit_provider_docker::CapturedExecResult {
+            exit_code: Some(3),
+            stdout: b"{\"program\":true}\n".to_vec(),
+            stderr: b"detail\n".to_vec(),
+            stdout_digest: Digest::of_bytes(b"{\"program\":true}\n"),
+            stderr_digest: Digest::of_bytes(b"detail\n"),
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        super::render_exec(&result, None, &mut out, &mut err).unwrap();
+        assert_eq!(out, result.stdout);
+        assert_eq!(err, result.stderr);
+        out.clear();
+        err.clear();
+        super::render_exec(
+            &result,
+            Some(spacesuit_core::codex::HeadlessOutputMode::Json),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
+            serde_json::to_value(&result).unwrap()
+        );
+        assert!(err.is_empty());
+        let update = super::runtime::CodexUpdateResult {
+            disposition: spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Deferred,
+            previous_release: "1.0.0".into(),
+            release: "1.0.0".into(),
+            reason: Some("Active work is running.".into()),
+        };
+        out.clear();
+        super::render_update(&update, super::OutputFormat::Human, &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Codex update was deferred (1.0.0).\nActive work is running.\n"
         );
     }
 

@@ -198,7 +198,8 @@ in T004; source completion is not a qualified release claim.
 - Definition of done:
   - required behavior is proven, remaining manual cells are explicit,
   and the final diff contains no unexplained mechanism or duplicate lifecycle.
-- Status: awaiting owner-run acceptance. Final whole-workspace runs at `211c7ef`
+- Status: owner-run acceptance found failures on 2026-09-30; approved repairs
+  and fresh qualification are in progress (see plan.md). Final whole-workspace runs at `211c7ef`
   passed 998 Windows and 1,096 Linux tests, with zero failures and 20 explicitly
   ignored integration/manual tests per platform. Source/diff review is complete.
   Formatting, diff checks and trusted full specification validation pass.
@@ -216,4 +217,5 @@ in T004; source completion is not a qualified release claim.
   Dev Containers initializeCommand/VS Code entry and Hub recreation. The owner
   explicitly deferred these checks; they remain unverified before merge. The
   concrete handoff is in plan.md. No further implementation finding remains open
-  from the completed source review.
+  from the completed source review; the subsequent owner run found the template,
+  project-image/session, CLI-output and cleanup issues recorded in plan.md.

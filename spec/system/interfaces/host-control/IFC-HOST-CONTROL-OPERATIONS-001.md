@@ -76,7 +76,7 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   lifecycle, authority, or outcome. The launch request's closed `connect`
   boolean is the only native-client attachment switch; there is no separate
   `connect` or `start` operation. `init` is a distinct plan-free,
-  project-scoped request with template value exactly `spacesuit-default/9`.
+  project-scoped request with template value exactly `spacesuit-default/10`.
   It renders and previews the frozen `init-template.yaml` contract, whose
   ordered manifest contains exactly `.devcontainer/spacesuit.yaml`,
   `.devcontainer/spacesuit.compose.yaml`, `.devcontainer/Dockerfile`,

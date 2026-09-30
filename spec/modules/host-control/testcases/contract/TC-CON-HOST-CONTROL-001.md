@@ -113,7 +113,7 @@ automated_by: []
    boolean and omitted versus explicit session selection; omission and
    explicit `default` must normalize identically. Round-trip a
    project-scoped, plan-free `InitOperation` with
-   template exactly `spacesuit-default/9`, plus its ordered six-file
+   template exactly `spacesuit-default/10`, plus its ordered six-file
    `InitializationManifest` and `InitializationOperationResult`. Require paths
    `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`,
    `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`,

@@ -661,3 +661,53 @@ correcting it preceded the passing complete CLI run. `cargo fmt --all -- --check
 and `git diff --check` pass. The existing fully validated canonical contract is
 unchanged; focused work-package and task validation pass. The remaining owner
 live journeys stay unverified.
+
+### Owner acceptance repairs approved 2026-09-30
+
+The owner approved correcting the remaining init-template/schema v9 references
+to the already implemented v10 Controller-owned creation behavior. The old
+mandatory volume declarations contradict container-backed storage and prevent
+VS Code entry; use the current image/build and attachment descriptor. Fix the
+canonical-template test to read the repository-local specification and fail if
+it is missing. Reconcile its direct command requirement, design and test intent.
+
+The owner also requested cleanup and a fresh acceptance run: human CLI defaults
+with explicit machine formats, per-project Slack channel creation/reconnection,
+and correction of the remaining failures. The retained project route explains
+reuse of the old test channel; detach only that unused local association after
+cleanup, preserving Slack history and unrelated routes. Existing channel setup
+provides bounded name discovery, ownership validation and reconnection.
+
+Live diagnosis found a stale project image whose session helper rejects the
+current Hub protocol with SES_VERSION. Rebuild/qualify the selected project
+image together with the services; do not add compatibility or migration code.
+Normal removal also failed because a creation job still connecting blocked exact
+Hub cleanup after compute removal. Permit fenced cleanup of that completed
+creation result without waiting for Ready, preserving active-creation protection.
+
+Expected implementation footprint: existing CLI renderers, the core template
+test and headless text accessor, and existing Hub cleanup with focused tests.
+No new service, store, dependency or lifecycle interface is required. Retain only
+concise commands/outcomes here; build caches and local image staging are ignored.
+The prior automated results did not exercise the unchanged native descriptor or
+catch the skipped canonical-template comparison. Those acceptance cells failed
+and must be rerun after these corrections.
+
+At `f629980` with the approved local amendments, the complete validation sequence
+ran 336 framework tests and passed schema, traces, arbitration, modules, ownership,
+clarification, semantics, tasks, readiness, sensitive-change, work-package,
+trusted front-door/workflow, coverage and code-linkage checks. The final interface
+check initially compared branch history because `GITHUB_BASE_REF` was omitted;
+drift also encountered Windows CP1252 decoding. With `GITHUB_BASE_REF=main` and
+UTF-8 enabled, `bin/spec-tools validate interfaces --profile agent` and
+`bin/spec-tools validate drift --profile agent` pass; `bin/spec-tools traces generate`
+completed the remaining step. No enforcement code or policy was changed. The
+trusted run used base `0b9e5ad22d036f2b92d5a85b70e021c6bda5c279` and enforcement
+root `sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+
+The affected Windows CLI/core tests pass: 156 CLI, eight setup and 258 core tests,
+with five explicitly ignored CLI tests. The initial new cleanup fixture omitted
+the unrelated environment it intended to preserve; after adding that fixture,
+the exact cleanup test passes through Connecting, unpublished Ready, stale
+cleanup fences, uncertain creation, durable retry and creation-event deduplication.
+Full workspace validation and live deployment/reset are still in progress.

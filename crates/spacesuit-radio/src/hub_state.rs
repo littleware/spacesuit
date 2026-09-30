@@ -1865,16 +1865,6 @@ impl HubState {
         expected_route_generation: u64,
         expected_credential_ref: &RadioId,
     ) -> Result<bool, RadioError> {
-        if self
-            .creation_jobs
-            .iter()
-            .any(|job| job.environment_id.as_ref() == Some(environment_id))
-        {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "environment creation has not settled",
-            ));
-        }
         let route = self
             .environments
             .get(environment_id)
@@ -1904,7 +1894,49 @@ impl HubState {
             return Ok(false);
         }
 
+        // Container creation may have completed even when the session or Ready
+        // publication never did. Cancel only those exact, completed selections.
+        let creations = self
+            .creation_jobs
+            .iter()
+            .filter(|job| job.environment_id.as_ref() == Some(environment_id))
+            .cloned()
+            .collect::<Vec<_>>();
+        for job in &creations {
+            let settled = &job.project_id == project_id
+                && match &job.target {
+                    HubCreationTarget::Reuse {
+                        environment_id: selected,
+                        route_revision,
+                    } => {
+                        selected == environment_id
+                            && Self::creation_route_revision(route)
+                                .is_ok_and(|current| &current == route_revision)
+                    }
+                    HubCreationTarget::Fresh { .. } => matches!(job.receipt.as_deref(),
+                    Some(RuntimeControllerRemoteReceipt::Fresh(receipt))
+                        if receipt.outcome == FreshOutcome::Created
+                            && receipt.environment_generation == Some(route.environment_generation)
+                            && receipt.app_server_process_generation == Some(route.app_server_process_generation)),
+                };
+            if !settled {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "environment creation has not settled",
+                ));
+            }
+        }
         let mut next = self.clone();
+        for job in creations {
+            next.remember_event(
+                &job.provider_registration_id,
+                &job.conversation_id,
+                job.job_id,
+                job.content_digest,
+            )?;
+        }
+        next.creation_jobs
+            .retain(|job| job.environment_id.as_ref() != Some(environment_id));
         next.cleanup_pending_environments
             .insert(environment_id.clone());
         next.validate()?;
@@ -4917,6 +4949,127 @@ mod tests {
         state.mark_creation_ready(&job.job_id).unwrap();
         assert!(state.thread_routes().next().is_none());
         assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+    }
+
+    #[test]
+    fn cleanup_cancels_completed_creation_before_session_or_ready_publication() {
+        for ready in [false, true] {
+            let mut state = creation_state();
+            state
+                .bind_environment(None, environment("p1", "environment-p1", 1))
+                .unwrap();
+            let job = fresh_creation("creation-to-remove");
+            state.admit_creation(job.clone()).unwrap();
+            state
+                .record_creation_root(&job.job_id, id("creation-root"))
+                .unwrap();
+            state.mark_creation_dispatched(&job.job_id).unwrap();
+            let request = job.controller_request().unwrap();
+            let receipt = fresh_result(&request, FreshOutcome::Created);
+            state
+                .record_creation_result(
+                    &job.job_id,
+                    &request,
+                    RuntimeControllerRemoteReceipt::Fresh(receipt),
+                )
+                .unwrap();
+            let route = environment("p1", "fresh-environment", 1);
+            state.bind_environment(None, route.clone()).unwrap();
+            if ready {
+                let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
+                state
+                    .reserve_creation_attachment(&job.job_id, attachment)
+                    .unwrap();
+                state.mark_creation_ready(&job.job_id).unwrap();
+                state.begin_creation_ready_delivery(&job.job_id).unwrap();
+            }
+            let retained = state.environment(&id("environment-p1")).unwrap().clone();
+            state
+                .mark_environment_unavailable(&job.project_id, &route.environment_id, 1)
+                .unwrap();
+            let before = state.bytes().unwrap();
+            for (project, generation, credential) in [
+                (id("other-project"), 1, route.session.credential_ref.clone()),
+                (
+                    job.project_id.clone(),
+                    2,
+                    route.session.credential_ref.clone(),
+                ),
+                (job.project_id.clone(), 1, id("other-credential")),
+            ] {
+                assert!(
+                    state
+                        .begin_environment_cleanup(
+                            &project,
+                            &route.environment_id,
+                            generation,
+                            &credential
+                        )
+                        .is_err()
+                );
+                assert_eq!(state.bytes().unwrap(), before);
+            }
+            let mut unsettled = state.clone();
+            if let Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) =
+                unsettled.creation_jobs[0].receipt.as_deref_mut()
+            {
+                *receipt = fresh_result(&request, FreshOutcome::Uncertain);
+            }
+            assert!(
+                unsettled
+                    .begin_environment_cleanup(
+                        &job.project_id,
+                        &route.environment_id,
+                        1,
+                        &route.session.credential_ref
+                    )
+                    .is_err()
+            );
+            assert!(
+                state
+                    .begin_environment_cleanup(
+                        &job.project_id,
+                        &route.environment_id,
+                        1,
+                        &route.session.credential_ref
+                    )
+                    .unwrap()
+            );
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(
+                !state
+                    .begin_environment_cleanup(
+                        &job.project_id,
+                        &route.environment_id,
+                        1,
+                        &route.session.credential_ref
+                    )
+                    .unwrap()
+            );
+            assert!(state.creation_job(&job.job_id).is_none());
+            assert!(
+                state
+                    .creation_seen(
+                        &job.provider_registration_id,
+                        &job.job_id,
+                        &job.content_digest
+                    )
+                    .unwrap()
+            );
+            assert!(!state.admit_creation(job.clone()).unwrap());
+            state
+                .unregister_environment(
+                    &job.project_id,
+                    &route.environment_id,
+                    Some(1),
+                    &route.session.credential_ref,
+                )
+                .unwrap();
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(state.environment(&route.environment_id).is_none());
+            assert_eq!(state.environment(&retained.environment_id), Some(&retained));
+            assert_eq!(state.attachment_count(), 0);
+        }
     }
 
     #[test]

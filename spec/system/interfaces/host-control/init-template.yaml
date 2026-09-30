@@ -1,12 +1,12 @@
-version: "9.0.0"
+version: "10.0.0"
 status: "draft"
 owner: "@emyhrer"
-updated: "2026-08-28"
+updated: "2026-09-30"
 
 template:
   id: "spacesuit-default"
-  version: "9"
-  operationValue: "spacesuit-default/9"
+  version: "10"
+  operationValue: "spacesuit-default/10"
   encoding: "utf-8"
   lineEnding: "lf"
   finalLineFeed: true
@@ -43,22 +43,7 @@ manifest:
             network_mode: ${SPACESUIT_NETWORK_MODE:-bridge}
             working_dir: /workspace
             user: ${SPACESUIT_CONTAINER_USER:-developer}
-            volumes:
-              - type: volume
-                source: workspace
-                target: /workspace
-              - type: volume
-                source: codex-session
-                target: /home/developer/.codex
             command: ["sleep", "infinity"]
-
-        volumes:
-          workspace:
-            external: true
-            name: ${SPACESUIT_WORKSPACE_VOLUME:?run spacesuit launch first}
-          codex-session:
-            external: true
-            name: ${SPACESUIT_CODEX_SESSION_VOLUME:?run spacesuit launch first}
     - path: ".devcontainer/Dockerfile"
       contentTemplate: |
         # Optional project-image customization. Ordinary launch uses the prebuilt image

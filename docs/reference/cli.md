@@ -198,11 +198,17 @@ installation configuration and authentication, Hub/Controller durable named
 volumes, images, build cache, the installed binary, and project
 `.devcontainer` files.
 
+`spacesuit config schema` describes the embedded configuration schema. Export
+its exact JSON Schema with `spacesuit config schema --format json`.
+
 ## Headless work
 
 Headless Codex runs in the foreground of the invoking process and returns one
 bounded terminal result. It uses the same accepted environment and image-owned
-official runtime as interactive use. JSON/JSONL output, timeouts, signals,
+official runtime as interactive use. Native commands use human output by default:
+`codex` prints the completed agent response, `codex update` prints its outcome,
+and `exec` preserves the program's stdout and stderr. Select `--format json` or
+`--format jsonl` explicitly for machine output. JSON/JSONL output, timeouts, signals,
 final results, and backpressure remain typed and bounded. V1 has no separate
 durable asynchronous run registry or `follow`, `wait`, or `cancel` command
 family. Radio owns its own queued-job controls.
@@ -240,7 +246,7 @@ relay.
 | --- | --- | --- |
 | `spacesuit radio ensure [--image IMAGE]` | Installation | Ensure the installation-scoped Hub container is running without enabling provider processing. |
 | `spacesuit radio enable [--image IMAGE]` | Installation (reads current project configuration) | Ensure the Hub, resolve the configured literal, `env://`, or `op://` Slack tokens without prompting, install them in Hub-only secret storage, and enable Radio. |
-| `spacesuit radio status` | Installation | Report whether the Hub is absent, starting, unhealthy, or healthy; a healthy Hub reports its ready/enabled/panic state and bounded provider, project, environment, thread, attachment, and outbox counts. |
+| `spacesuit radio status [--format human\|json]` | Installation | Report whether the Hub is absent, starting, unhealthy, or healthy; a healthy Hub reports its ready/enabled/panic state and bounded provider, project, environment, thread, attachment, and outbox counts. Human output is the default. |
 | `spacesuit radio remote-lifecycle enable [--image IMAGE]` | Installation | Explicitly start the separate privileged Runtime Controller and wait for it to become healthy. The image override applies only to this invocation. |
 | `spacesuit radio remote-lifecycle disable` | Installation | Remove the Runtime Controller workload and its engine-socket mount while leaving the unprivileged Hub and retained controller state unchanged. |
 | `spacesuit radio remote-lifecycle status` | Installation | Report the Runtime Controller container's actual absent, starting, healthy, or unhealthy state. |

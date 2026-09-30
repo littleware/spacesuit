@@ -96,7 +96,8 @@ contracts with conflicting ownership or authentication rules:
 - Owner approved one bounded non-secret launch diagnostic in the existing v5
   receipt, retained by the existing journal and displayed in CLI and Slack.
   No new store, service or raw command-output transport is authorized.
-- Direct amendments: SPEC-CODEX-001-SESSION, TC-CON-CODEX-001,
+- Direct amendments: FR-HOST-CONTROL-001-COMMAND, TC-ACC-HOST-CONTROL-001,
+  SPEC-CODEX-001-SESSION, TC-CON-CODEX-001,
   IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE, TC-CON-RADIO-001 and
   TC-ACC-HOST-CONTROL-002.
 
