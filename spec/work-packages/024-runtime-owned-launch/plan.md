@@ -756,5 +756,33 @@ that Windows sharing violation, at most five times over 250 ms, checking the
 regular file and unchanged contents before retrying. Persistent locks and changed
 files remain failures. Two Windows tests exercise release of a real deny-delete
 handle and preservation while it remains locked. All 158 CLI and eight setup
-tests pass, with five explicit ignores. Final complete tests, installation and
-live cleanup qualification follow before the next handoff.
+tests pass, with five explicit ignores.
+
+At `9068fe3`, `cargo test --workspace --locked -j 2 -- --quiet` passed 1,007
+Windows and 1,103 Linux tests, with zero failures and 20 explicit ignores per
+platform. Formatting, diff checks and focused work-package, task and readiness
+validation pass. `cargo build --locked --release -p spacesuit-cli --bins -j 2`
+completed; the staged setup executable installed the CLI and its installed hash
+matches the release binary. The ordinary installed `spacesuit launch` and
+`spacesuit remove --project spacesuit --yes` then succeeded, including owned SSH
+registration cleanup. `spacesuit project unregister spacesuit` restored an empty
+Controller inventory: no registered projects or environments. Hub status is
+healthy with zero environments, threads, attachments and pending output. The
+project's separate Slack channel remains ready for reconnection. Unrelated
+running environments and channel histories are preserved.
+
+Local acceptance setup also corrected the existing project's Compose descriptor
+and disabled optional VS Code WSL service forwarding, which had attempted to
+bootstrap the internal Docker WSL distribution. Both files were backed up first;
+other local changes were preserved. Reload VS Code before its next UI check.
+Build caches and local image staging remain ignored; test compute, staging
+volumes and networks are removed. The bad temporary project image was removed
+after proving it had no remaining containers.
+
+For renewed owner acceptance, run `spacesuit project register` in the project
+folder. Expect human confirmation and zero environments, with the existing
+project channel reconnected. Then create Fresh work through Slack and complete a
+useful file task, continue it through Remote, and verify VS Code UI entry/re-entry
+and Hub recreation with work preserved. Those full journeys and physical Mac
+observations remain unverified; the protocol round trip and Dev Containers CLI
+checks do not replace them. The PR remains draft.

@@ -198,9 +198,9 @@ in T004; source completion is not a qualified release claim.
 - Definition of done:
   - required behavior is proven, remaining manual cells are explicit,
   and the final diff contains no unexplained mechanism or duplicate lifecycle.
-- Status: owner-run acceptance found failures on 2026-09-30; approved repairs
-  and fresh qualification are in progress (see plan.md). Final whole-workspace runs at `211c7ef`
-  passed 998 Windows and 1,096 Linux tests, with zero failures and 20 explicitly
+- Status: owner-run full-journey acceptance remains incomplete after the approved
+  2026-09-30 repairs. Final whole-workspace runs at `9068fe3`
+  passed 1,007 Windows and 1,103 Linux tests, with zero failures and 20 explicitly
   ignored integration/manual tests per platform. Source/diff review is complete.
   Formatting, diff checks and trusted full specification validation pass.
   The production updater canary passed lock contention, prior-identity rejection,
@@ -212,10 +212,13 @@ in T004; source completion is not a qualified release claim.
   correction passes full validation. Official Dev Containers CLI entry, workspace
   execution and re-entry after Controller stop/start pass. Bounded launch-failure
   reporting now passes receipt persistence, CLI/Slack display and real partial
-  launch/restart/replay/cleanup checks. The remaining full-journey evidence requires
-  owner-run native startup, real Slack work and Remote continuation, unchanged
-  Dev Containers initializeCommand/VS Code entry and Hub recreation. The owner
-  explicitly deferred these checks; they remain unverified before merge. The
-  concrete handoff is in plan.md. No further implementation finding remains open
-  from the completed source review; the subsequent owner run found the template,
-  project-image/session, CLI-output and cleanup issues recorded in plan.md.
+  launch/restart/replay/cleanup checks. Subsequent installed native startup and
+  the unchanged Dev Containers initializer now pass, including workspace execution
+  and exact container reuse. Project channel creation/reconnection, the current
+  session protocol and app-server initialization, and installed CLI removal
+  including Windows SSH cleanup pass. The Controller is left with no registered
+  projects or environments. Remaining full journeys require useful Slack work,
+  Remote continuation, VS Code UI entry/re-entry and Hub recreation; physical Mac
+  observations remain separate. These are unverified before merge. The concrete
+  handoff and repaired template, project-image/session, CLI-output and cleanup
+  findings are in plan.md.
