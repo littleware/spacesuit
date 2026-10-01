@@ -979,3 +979,26 @@ kept its immutable ID, original start time and zero restarts. The retained Slack
 channel remains available for normal reconnection. The full owner-run Slack task,
 Remote continuation, VS Code UI, Hub recreation and physical Mac observations
 remain unverified; this naming qualification does not complete T004.
+
+## Channel-name interpolation correction — 2026-09-30
+
+The owner clarified that channel_name is a template with an optional static
+string override. Use `${project.name}` with the existing `${...}` delimiter
+style, defaulting to `project-${project.name}`. Expand the current project name
+before the accepted Slack normalization. Reject unknown/unfinished references;
+this does not add environment lookup, secret interpolation or an expression
+engine. The existing normalization helper already receives the project name,
+so the change needs only that helper and its colocated/Hub integration tests,
+plus the directly affected contract and three user guides. No schema shape,
+interface field, dependency, process or store is added. Full validation uses
+checkout `26f604bd5090883c024562ba07723991c10f91a5` with these amendments retained.
+Then run the package tests, build/install and qualify an actual YAML template,
+restoring the original configuration and empty Controller baseline.
+
+Pre-implementation validation passed all 336 framework tests and every contract
+check. The wrapper's Windows cp1252 reader emitted a drift decoding warning;
+the unchanged drift checker passed directly with Python `-X utf8 -I -B`.
+Interface validation passed with `GITHUB_BASE_REF=main`, selecting the declared
+PR base `origin/main` at `0b9e5ad`; without it the checker walked historical
+intermediate interface revisions and reported superseded baselines. No checker,
+policy or enforcement anchor changed.

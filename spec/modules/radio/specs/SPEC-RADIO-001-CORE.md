@@ -389,9 +389,13 @@ Ready. Admin requests remain responsive. Preserve IDs and work; historical
 channels cannot become new-ingress authority or another project's destination.
 Compatible existing registrations converge instead of requiring manual cleanup.
 
-Resolve `radio.slack.channel_name`, or `project-` plus project.name when omitted,
-using FR-RADIO-001-BINDING normalization before provider I/O. The optional authored
-value is bounded to 256 characters. Persist the normalized desired name in the
+Resolve `radio.slack.channel_name`, or `project-${project.name}` when omitted,
+by substituting the current project's name for every exact `${project.name}`
+reference, then applying FR-RADIO-001-BINDING normalization before provider I/O.
+Reject unknown or unfinished interpolation references instead of converting them
+to literal channel text. Static strings remain valid. The authored template is
+bounded to 256 characters; the normalized expanded name retains the 80-character
+limit. No general template engine, environment lookup or secret resolution is added. Persist the normalized desired name in the
 existing setup intent as an optional field, defaulting from project identity
 when omitted. A repeated setup with a changed name retains channel and
 provider IDs, clears readiness and reconciles the same channel. Verify private

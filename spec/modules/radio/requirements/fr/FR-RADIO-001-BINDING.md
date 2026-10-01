@@ -27,8 +27,12 @@ root conversation SHALL start one Codex thread in the selected running
 environment and SHALL atomically create one provider attachment to that exact
 thread; replies SHALL continue only that stored opaque Codex thread reference.
 
-The managed Slack channel name SHALL default to `project-` followed by
-`project.name`; optional `radio.slack.channel_name` overrides the complete name.
+The managed Slack channel name SHALL default to the template
+`project-${project.name}`. Optional `radio.slack.channel_name` MAY be a template
+using `${project.name}` or a static string. Replace every exact `${project.name}`
+reference with the current project's configured name before normalization.
+Reject unknown or unfinished `${...}` references before provider I/O; this field
+has no environment-variable, secret-resolution or general expression context.
 Normalize ASCII uppercase to lowercase, preserve ASCII letters, digits, hyphens
 and underscores, replace each run of other characters with one hyphen, and trim
 leading/trailing hyphens. The normalized name MUST contain an ASCII letter or

@@ -57,7 +57,10 @@ identities; neither selects a Hub route or Codex target.
 
 The existing private `ensure-project-setup` request accepts optional `channelName`
 (1–256 characters) beside projectId, credentialRef and ownerUserId. Omission uses
-`project-` plus projectId. Normalize according to FR-RADIO-001-BINDING and retain
+the template `project-${project.name}`, with projectId supplying project.name.
+Resolve the closed `${project.name}` interpolation and normalize according to
+FR-RADIO-001-BINDING; static names remain valid. Reject unknown or unfinished
+interpolation references. Retain
 the normalized desired name as an optional field in the existing current-format
 setup record; an omitted field uses the same default. Name changes
 reconcile the verified owned channel by immutable ID, preserving history; a

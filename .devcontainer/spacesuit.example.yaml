@@ -139,7 +139,7 @@ skills:
   #     authentication_host: github.com
 
 # Optional authentication projected only to declared consumers. Token values
-# may be literal, env://NAME, ${NAME}, or op:// references. Interpolation is a
+# may be literal, env://NAME, ${NAME}, or op:// references. Token interpolation is a
 # whole-value operation; Spacesuit never writes resolved values to config,
 # plans, logs, diagnostics, or generated project files.
 authentication:
@@ -259,17 +259,21 @@ radio:
   # slack:
   #   app_token: ${SPACESUIT_SLACK_APP_TOKEN}
   #   bot_token: op://Private/Spacesuit Slack/bot-token
-  #   # Optional complete channel-name override. Default: project-<project name>,
-  #   # so project.name: spacesuit creates #project-spacesuit. Keep the project-
-  #   # prefix in overrides if you want project channels sorted together.
+  #   # Optional channel-name template; the default below uses this project's
+  #   # project.name. For example, project.name: spacesuit -> #project-spacesuit.
+  #   # Use ${project.name} inside a custom template, or supply a static string
+  #   # such as "Project Spacesuit". Only project.name is available here; unknown
+  #   # or unfinished ${...} references are errors. This is not an ENV lookup.
+  #   # Keep the project- prefix to sort project channels together.
   #   # Recommend lowercase ASCII letters, digits and hyphens (no leading #).
   #   # Display text is accepted: "Project Spacesuit" becomes project-spacesuit.
-  #   # Uppercase becomes lowercase; runs of spaces/special characters become
-  #   # hyphens; outer hyphens are removed. Existing underscores are preserved.
+  #   # Interpolation happens first. Uppercase becomes lowercase; runs of spaces
+  #   # or special characters become hyphens. Outer hyphens are removed and
+  #   # existing underscores are preserved.
   #   # Include at least one ASCII letter/digit; the result must fit 80 characters.
   #   # Changing this setting renames the verified owned channel and keeps its
   #   # ID/history. A name occupied by another channel fails visibly.
-  #   channel_name: project-spacesuit
+  #   channel_name: "project-${project.name}"
   #   # Optional Slack-only override using the same statusline shape. When
   #   # omitted, Slack reads the effective agents.codex.statusline from the
   #   # running app-server handshake. Fields unavailable in that bounded

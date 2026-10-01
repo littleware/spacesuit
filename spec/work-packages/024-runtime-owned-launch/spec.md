@@ -112,7 +112,9 @@ contracts with conflicting ownership or authentication rules:
 The owner-approved 2026-09-30 naming amendment rejects registration of an existing
 project name from a different canonical root. Managed Slack channels use the
 normalized `project-` plus configured project name by default; optional
-`radio.slack.channel_name` overrides it. The owner approved accepting display
+`radio.slack.channel_name` overrides it with a template or static string.
+The default template is `project-${project.name}`; substitute the current
+project's name before normalization. The owner approved accepting display
 text through normalization and renaming the verified owned retained channel
 without changing its ID/history. The bot name stays unchanged.
 Primary containers use `spacesuit-<project>-<session>`, including `default`,

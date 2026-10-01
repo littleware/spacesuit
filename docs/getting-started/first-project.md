@@ -174,8 +174,10 @@ Omit `--session` for the project's default container. Use `--session NAME` for
 an independent environment. Primary containers are named
 `spacesuit-<project name>-<session name>`, including the literal `default`.
 The Slack channel defaults to `#project-<project name>`, using `project.name`
-from `spacesuit.yaml`. Optional `radio.slack.channel_name` overrides it:
-`"Project Spacesuit"` normalizes to `project-spacesuit`. Prefer lowercase letters,
+from `spacesuit.yaml`. Optional `radio.slack.channel_name` defaults to
+`"project-${project.name}"`; use `${project.name}` in custom templates or supply
+a static string. Interpolation happens before normalization, so a static
+`"Project Spacesuit"` becomes `project-spacesuit`. Prefer lowercase letters,
 digits and hyphens for project, session and channel names. Updating the channel
 name preserves the verified owned channel's ID and history.
 Container names get a short random hex suffix only when another environment

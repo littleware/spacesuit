@@ -58,9 +58,11 @@ uses only discriminated opaque sources and typed delivery targets.
 ## Slack project channel naming
 
 Optional `radio.slack.channel_name` is a 1–256-character string, expanded as
-`capabilities.radio.slack.channelName`. Omission defaults to `project-` plus
-project.name. The Radio boundary normalizes and validates the complete name as
-specified by FR-RADIO-001-BINDING. This display setting grants no authority.
+`capabilities.radio.slack.channelName`. Omission defaults to
+`project-${project.name}`. The Radio boundary replaces `${project.name}` with
+the current project's name before normalization; static overrides remain valid.
+Unknown or unfinished interpolation references fail as specified by
+FR-RADIO-001-BINDING. This display setting grants no authority.
 
 ## Registration and selected authentication
 

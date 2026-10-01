@@ -12401,7 +12401,7 @@ mod tests {
             .apply(AdminAction::InstallSlackCredentials, &credentials())
             .unwrap();
         runtime.apply(AdminAction::EnableForLaunch, &[]).unwrap();
-        let request = json!({"projectId": "project-1", "credentialRef": "slack-credential", "ownerUserId": "UOWNER", "channelName": "Project One & Review"});
+        let request = json!({"projectId": "project-1", "credentialRef": "slack-credential", "ownerUserId": "UOWNER", "channelName": "Project ${project.name} & Review"});
         apply_json(&mut runtime, AdminAction::EnsureProjectSetup, &request).unwrap();
         // Intent survives a process restart before any provider call.
         drop(runtime);
@@ -12409,9 +12409,12 @@ mod tests {
         let project = RadioId::new("project-1").unwrap();
         let setup = runtime.state.project_setup(&project).unwrap().clone();
         assert!(!setup.ready);
-        assert_eq!(setup.channel_name.as_deref(), Some("project-one-review"));
+        assert_eq!(
+            setup.channel_name.as_deref(),
+            Some("project-project-1-review")
+        );
         assert!(slack_connection_required(&runtime.state));
-        let channel = json!({"id": "CSETUP", "name": "project-one-review",
+        let channel = json!({"id": "CSETUP", "name": "project-project-1-review",
             "creator": "UBOT", "is_private": true, "is_ext_shared": false, "is_shared": false,
             "is_archived": false, "is_member": true, "shared_team_ids": ["T123"]});
         let (mut connection, server) = crate::slack_transport::project_setup_test_connection(vec![

@@ -495,3 +495,11 @@ characters, underscores, invalid empty/non-alphanumeric results and names beyond
 80 normalized characters. Change the name of a ready owned channel, repeat setup
 and simulate a lost rename reply; require the same immutable channel ID, history,
 owner, routes and admitted work. Restore the default by removing the override.
+
+Channel templates use `${project.name}` in the same `${...}` delimiter style as
+other configuration references. Verify the omitted default and explicit
+`project-${project.name}` for distinct project names; verify a custom prefix,
+repeated substitutions and a static override. Interpolate before normalization,
+including case/spaces/special characters; enforce the final 80-character bound
+after expansion. Unknown or unfinished references fail before provider I/O.
+Exercise actual YAML registration and preserve the retained channel ID/history.

@@ -7845,13 +7845,20 @@ pub fn slack_project_channel_name(
     project: &str,
     configured: Option<&str>,
 ) -> Result<String, RadioError> {
-    let default_name = format!("project-{project}");
-    let source = configured.unwrap_or(&default_name);
+    let source = configured.unwrap_or("project-${project.name}");
     if !(1..=256).contains(&source.chars().count()) {
         return Err(provider_error(
             RadioErrorCode::Unsupported,
             false,
             "radio.slack.channel_name must contain 1 to 256 characters",
+        ));
+    }
+    let source = source.replace("${project.name}", project);
+    if source.contains("${") {
+        return Err(provider_error(
+            RadioErrorCode::Unsupported,
+            false,
+            "radio.slack.channel_name supports only complete ${project.name} references",
         ));
     }
     let mut name = String::new();
@@ -8874,10 +8881,22 @@ mod tests {
 
     // TC-ACC-RADIO-003: configured display text resolves before provider I/O.
     #[test]
-    fn project_channel_names_normalize_and_enforce_slack_bounds() {
+    fn project_channel_templates_expand_before_normalization_and_enforce_slack_bounds() {
         for (project, configured, expected) in [
             ("alpha", None, "project-alpha"),
             ("Beta.App", None, "project-beta-app"),
+            ("alpha", Some("project-${project.name}"), "project-alpha"),
+            ("beta", Some("project-${project.name}"), "project-beta"),
+            (
+                "Beta.App",
+                Some("Team ${project.name} & QA"),
+                "team-beta-app-qa",
+            ),
+            (
+                "alpha",
+                Some("${project.name}-${project.name}"),
+                "alpha-alpha",
+            ),
             ("unused", Some("Project Spacesuit"), "project-spacesuit"),
             ("unused", Some("  Team @ & QA!  "), "team-qa"),
             ("unused", Some("My_Project--2"), "my_project--2"),
@@ -8888,11 +8907,31 @@ mod tests {
                 expected
             );
         }
-        for invalid in ["", "   ", "!!!", "___", "🚀"] {
+        for invalid in [
+            "",
+            "   ",
+            "!!!",
+            "___",
+            "🚀",
+            "project-${unknown}",
+            "project-${project.name",
+            "project-${}",
+            "${${project.name}}",
+        ] {
             assert!(super::slack_project_channel_name("alpha", Some(invalid)).is_err());
         }
         assert!(super::slack_project_channel_name("alpha", Some(&"a".repeat(80))).is_ok());
         assert!(super::slack_project_channel_name("alpha", Some(&"a".repeat(81))).is_err());
+        assert_eq!(
+            super::slack_project_channel_name(&"a".repeat(73), Some("project-${project.name}"))
+                .unwrap()
+                .len(),
+            80
+        );
+        assert!(
+            super::slack_project_channel_name(&"a".repeat(74), Some("project-${project.name}"))
+                .is_err()
+        );
         assert!(
             super::slack_project_channel_name("alpha", Some(&format!("a{}", "!".repeat(256))))
                 .is_err()
@@ -8906,6 +8945,8 @@ mod tests {
             ("project-one", None, "project-project-one"),
             ("another_project", None, "project-another_project"),
             ("spacesuit", None, "project-spacesuit"),
+            ("alpha", Some("team-${project.name}"), "team-alpha"),
+            ("beta", Some("team-${project.name}"), "team-beta"),
             (
                 "any-project",
                 Some("Project Review & QA"),
@@ -8924,15 +8965,17 @@ mod tests {
                 .unwrap();
             assert_eq!(server.join().unwrap()[1]["name"], expected);
         }
-        let (connection, server) = super::project_setup_test_connection(vec![]);
-        assert_eq!(
-            connection
-                .ensure_project_channel(&id("alpha"), Some("!!!"), None)
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Unsupported
-        );
-        assert!(server.join().unwrap().is_empty());
+        for invalid in ["!!!", "project-${unknown}", "project-${project.name"] {
+            let (connection, server) = super::project_setup_test_connection(vec![]);
+            assert_eq!(
+                connection
+                    .ensure_project_channel(&id("alpha"), Some(invalid), None)
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Unsupported
+            );
+            assert!(server.join().unwrap().is_empty());
+        }
     }
 
     // TC-ACC-RADIO-003: rename and lost replies retain immutable conversation identity.
