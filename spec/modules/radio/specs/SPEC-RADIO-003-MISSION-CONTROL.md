@@ -85,6 +85,14 @@ New task selects one registered project, defaults to Fresh, and offers explicit
 Reuse with "Shares files with existing tasks" and bounded access to the
 selected environment's task list. Fresh selects a saved project/template revision
 from Controller inventory, including projects registered with no environment.
+Fresh offers one optional session-name input, bounded to the existing 64-byte
+portable session identifier. Empty input is omitted from the Controller request;
+the Controller selects `default` through the same launch path as native requests.
+Validate explicit names before submission and bind them into the existing
+creation-selection digest. The Controller alone checks occupancy and creates
+the selected environment. Display its occupied-name diagnostic in the existing
+project channel without changing the channel, choosing another name or invoking
+Reuse. There is no separate Fresh session allocator.
 Project default uses the saved configuration's ref or repository default; an
 optional existing typed ref override stays within that repository. Native edits
 reach remote launch only through registration/auto-update. Strong mode separately
@@ -101,7 +109,7 @@ transport acknowledgement and presentation. A logical creation identity binds
 the authenticated provider installation/application, owner, native submission
 identity and fixed creation purpose. Its digest binds immutable selected
 project, Fresh/Reuse mode, signed exact target/template authority and selected
-typed source override or its absence.
+typed source override or its absence, and the optional session name.
 Socket envelope identity is acknowledgement metadata, not operation identity.
 Changed content under the same logical identity conflicts. Replayed admitted
 operations return their committed disposition before expiry or current-route

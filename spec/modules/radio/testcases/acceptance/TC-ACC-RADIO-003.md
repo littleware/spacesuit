@@ -51,6 +51,12 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   recorded exact source, separate Codex state and unchanged
   configured authority. The same blank conversation progresses Starting to
   Ready only after shared launch, applicable admission and exact Hub session registration.
+- Verify omitted session input reaches the Controller as omission and produces
+  `default`; an explicit portable name reaches it unchanged. The Controller uses
+  its shared launch path. A new request for an occupied session reports that it
+  already exists in the current project channel, without alternative allocation,
+  reuse or additional compute/channel creation. Editing or replaying a submitted
+  selection retains the existing exact-input conflict and idempotency rules.
 - Verify default-allow Fresh uses the saved project definition without a native
   client. Change local configuration without re-registering and confirm remote
   launch keeps the saved values. Explicit registration or default-on launch

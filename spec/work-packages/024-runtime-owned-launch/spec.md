@@ -101,6 +101,11 @@ contracts with conflicting ownership or authentication rules:
   IFC-RADIO-PROVIDER-001, SPEC-RADIO-001-CORE, TC-CON-RADIO-001 and
   TC-ACC-HOST-CONTROL-002.
 - Naming amendments also update FR-RADIO-001-BINDING and TC-SEC-RADIO-004.
+- The owner-approved 2026-10-01 session correction removes automatic remote
+  session allocation. Slack supplies optional session input; the Controller uses
+  `default` when omitted and the existing shared launch path. Create-only requests
+  for occupied sessions report the conflict. Amend the existing Controller and
+  provider request contracts and direct creation tests; no second launcher.
 - Configurable channel naming also updates FR-CONFIGURATION-POLICY-007-RADIO,
   SPEC-CONFIGURATION-POLICY-001-PLAN and the configuration schema/interface.
 - Registration collision handling amends FR-HOST-CONTROL-010-RUNTIME-LAUNCH and

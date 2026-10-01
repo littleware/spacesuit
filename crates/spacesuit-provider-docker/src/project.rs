@@ -299,6 +299,7 @@ impl DockerPreparedLaunch {
             template_id: capability.template_id,
             template_revision: capability.template_revision,
             idempotency_key: self.idempotency_key.clone(),
+            session_name: None,
             source_ref: self.source_ref.clone(),
         })
     }

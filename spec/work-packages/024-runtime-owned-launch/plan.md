@@ -1035,3 +1035,48 @@ themselves; no credentials or message content were retained. The unrelated
 running environment retained its exact ID, original start time and zero restarts.
 The existing owner-run Slack task, Remote, VS Code UI, Hub-recreation and physical
 Mac acceptance cells remain unverified; PR #166 stays draft.
+
+## Controller session selection correction — 2026-10-01
+
+The owner observed that Slack creation still produced a generated session and
+clarified the approved behavior: omission means `default`, explicit session names
+are preserved, and an occupied session is reported in the existing channel.
+The owner approved the bounded session-input interface amendment and required
+the single Controller launch path, with no automatic Fresh allocator. Slack
+only supplies input and displays the result. Native launch retains ordinary
+create-or-reuse semantics; remote Fresh is a create-only request to that path.
+
+Expected footprint: the existing provider selection/modal and Controller request,
+the shared admission and stored-selection checks, and their colocated tests.
+Direct interface schemas, requirements, designs, test intent and user guidance
+describe the same rule. Amend the unreleased Controller v5 contract in this PR.
+The provider interface advances to v6 for the changed owner interaction request;
+its durable conversation-work record versions remain v5. This keeps the version
+change at the edited boundary, with no stored-envelope conversion. There is no
+additional service, store, dependency or lifecycle implementation.
+Preserve admitted environment identities and the owner's running environments.
+Validate the amended contract before implementation, then prove default/named
+creation, occupied-name rejection, replay/restart and unchanged native reuse.
+The earlier status inspection failure for the owner's new environment remains
+unqualified and will be diagnosed separately within this acceptance work.
+
+Implementation removes request-digest session allocation from remote admission.
+Both native prepared requests and remote requests continue through the existing
+Controller admission, journal and provider launch. The Slack form carries an
+optional bounded session name; the existing portable identifier validator checks
+submission, and the selection digest binds it. Occupied or reserved sessions
+produce the existing conflict receipt and a bounded diagnostic. Slack displays
+that diagnostic in the existing project channel. Stored admitted selections and
+their receipt identity remain authoritative across restart; no migration runs.
+
+The amended contract in `0333cca` plus local amendments passed all 336 framework
+tests and the full validation sequence before implementation. Direct UTF-8 runs
+of the unchanged drift/interface checkers verified the declared `origin/main`
+baseline after the Windows wrapper encoding limitation. Focused schema, traces,
+semantics, readiness and all remaining package/policy/linkage gates also passed.
+`cargo test --workspace --locked -- --quiet` passed 1,013 Windows tests;
+the existing bounded Rust 1.94.1 Linux container harness with `-j 2` passed 1,113.
+Each platform has 20 explicitly ignored manual/integration cases. Tests cover
+default/named input, typed wire/schema round trips, modal rendering/parsing,
+Controller forwarding, changed-input conflicts, restart/replay, occupied-session
+diagnostics and unchanged native reuse. Installed qualification follows.

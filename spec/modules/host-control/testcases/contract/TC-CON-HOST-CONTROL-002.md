@@ -32,6 +32,12 @@ compute and a native strong-mode project. Use synthetic secret canaries only.
 2. Launch from the saved default-allow definition without a native worker or
    local environment record. Observe/manage it through the same inventory from
    both clients. Registration changes do not alter running compute.
+   Omitted remote session selects `default`; an explicit session selects that
+   exact name through the same launch path. A new request for an occupied or
+   reserved session returns a clear conflict with no lifecycle effect. Replay
+   returns the original result before occupancy checks, including after restart.
+   Changing the name under the same idempotency key conflicts. Distinct
+   project/session selections remain isolated.
 3. Repeat a delivered operation and interrupt one operation after an effect.
    Reopen the Controller and inspect the same owned resources; no unintended
    second environment is created. A corrected failure permits ordinary launch

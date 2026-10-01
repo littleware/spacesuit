@@ -52,3 +52,11 @@ duplicating it. Verify normal full removal can finish after creation reached
 a Controller result but its Radio session never became Ready; retain unrelated
 projects, environments and Slack history. Qualify the environment session helper
 and project image together with the CLI, Hub and Controller before live testing.
+
+Remote session correction (2026-10-01): submit creation with an omitted session
+name and verify `default` and `spacesuit-<project>-default`; submit an explicit
+name and verify that exact session and container name. Repeat a new request for
+each occupied name and require a clear "Session already exists" result with no
+new compute or channel and unchanged original work. Replay the original request
+and require its original result. CLI launch of the same selection reuses the
+existing environment through the same Controller launch path.

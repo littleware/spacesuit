@@ -79,7 +79,11 @@ The Hub's authenticated closed interface accepts exactly:
   existing policy and available selected inputs, with no remote credential bytes;
 - `delete-environment` with `retainState=false`, separately confirmed by the owner;
 - `create-fresh-environment` selecting a registered project/template revision,
-  an idempotency key and an optional existing typed `WorkspaceRef`.
+  an idempotency key, an optional existing typed `WorkspaceRef`, and optional
+  `sessionName` using the existing `EnvironmentInstanceId` rules: one to 64 ASCII
+  lowercase letters, digits, dots, underscores or hyphens, starting with a letter
+  or digit. The Controller resolves omission to `default` and uses the same
+  launch path as native requests, with create-only admission.
 
 Requests cannot supply mounts, paths, repository replacements, engine flags,
 commands, images, network grants, privileges, session keys or prompts. The
@@ -105,8 +109,11 @@ selected ownership. Docker holds resource facts, not a parallel launch checkpoin
 An exact transport replay returns the same operation result or pending state.
 After a failure, ordinary launch with a new request identity selects the same
 owned environment and inspects partial effects before continuing. Fresh callers
-retain the allocated environment identity after admission; a new Fresh selection
-intentionally creates another environment. A lost response is queried/replayed
+retain the selected environment identity after admission. A new create-only
+request for an existing or reserved project session returns `RTC_CONFLICT` and
+a bounded "Session already exists" diagnostic before lifecycle effects. A
+different environment requires an explicitly different session name; no automatic
+session allocator chooses an alternative. A lost response is queried/replayed
 under its original identity before another creation is requested.
 There is no per-creation lifetime deadline, attempt counter/limit, or separate
 retry/cancel operation. Individual I/O and operations retain existing bounds.

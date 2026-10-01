@@ -794,6 +794,7 @@ impl RuntimeController {
         request: &CreateFreshRequest,
         environment_id: &Id,
         project: &super::RuntimeProjectCapability,
+        occupied: bool,
     ) -> Result<(RuntimeControllerQuota, Option<(Id, u64)>), RuntimeControllerErrorCode> {
         if project.validate().is_err()
             || project.project_id != request.project_id
@@ -829,7 +830,7 @@ impl RuntimeController {
                 Some((host.host_id.clone(), host.host_generation))
             }
         };
-        if self.state.pending.is_some() {
+        if occupied || self.state.pending.is_some() {
             return Err(RuntimeControllerErrorCode::Conflict);
         }
         if let Some(key) = &self.state.fresh_pending {
@@ -890,18 +891,13 @@ impl RuntimeController {
             }
             RuntimeControllerRemoteRequest::CreateFresh(create) => create,
         };
-        let digest = RuntimeControllerRemoteRequest::CreateFresh(create.clone()).digest()?;
-        let instance = crate::environment::EnvironmentInstanceId::new(format!(
-            "fresh-{}",
-            &digest.as_str()[7..39]
-        ))
-        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        let instance = create.session_name.clone().unwrap_or_default();
         let project = backend.registered_project(&create.runtime_id, &create.project_id);
         self.admit_creation(create, instance, None, None, project, backend)
     }
 
     /// Private administration has already validated and captured these inputs.
-    /// Selection is explicit; Fresh allocation is only the remote convenience.
+    /// Native and remote requests share the same admission and launch machinery.
     pub fn handle_prepared_launch<B: RuntimeBackend>(
         &mut self,
         request: CreateFreshRequest,
@@ -973,7 +969,22 @@ impl RuntimeController {
                 RuntimeControllerErrorCode::Quota,
             ));
         }
-        if self.state.pending.is_some() {
+        let environment_id = creation.environment_id()?;
+        let occupied = creation.prepared_input_digest.is_none()
+            && (self.state.environments.contains_key(&environment_id)
+                || self
+                    .state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.request.environment_id == environment_id)
+                || self.state.fresh_pending.as_ref().is_some_and(|key| {
+                    self.state.fresh_creations[key]
+                        .environment_id()
+                        .ok()
+                        .as_ref()
+                        == Some(&environment_id)
+                }));
+        if self.state.pending.is_some() && !occupied {
             let _ = self.reconcile_pending(backend)?;
         }
         let admission = project
@@ -994,22 +1005,22 @@ impl RuntimeController {
                     }
                     self.admit_mutation(request).map_err(|error| error.code)?;
                 }
-                self.admit_fresh(
-                    &create,
-                    &creation
-                        .environment_id()
-                        .map_err(|_| RuntimeControllerErrorCode::Registration)?,
-                    &project,
-                )
+                self.admit_fresh(&create, &environment_id, &project, occupied)
             });
         let (project_quota, native_host) = match admission {
             Ok(admission) => admission,
             Err(error) => {
-                return self.store_fresh_reply(
-                    self.state.clone(),
-                    digest,
-                    Self::fresh_rejection(&create, error),
-                );
+                let mut rejection = Self::fresh_rejection(&create, error);
+                if occupied
+                    && error == RuntimeControllerErrorCode::Conflict
+                    && let RuntimeControllerRemoteReceipt::Fresh(receipt) = &mut rejection
+                {
+                    receipt.diagnostic = Some(format!(
+                        "Session '{}' already exists.",
+                        creation.environment_instance.as_str()
+                    ));
+                }
+                return self.store_fresh_reply(self.state.clone(), digest, rejection);
             }
         };
         // Save the new reservation atomically before closing the old uncertain
@@ -3157,6 +3168,7 @@ mod tests {
             template_id: id("template-1"),
             template_revision: Digest::of_text("template"),
             idempotency_key: id(key),
+            session_name: None,
             source_ref: None,
         })
     }
@@ -3837,6 +3849,174 @@ mod tests {
     }
 
     #[test]
+    fn remote_session_selection_survives_replay_and_rejects_occupied_names() {
+        use crate::environment::EnvironmentInstanceId;
+        for selected in [None, Some("review")] {
+            let directory = TestDirectory::new();
+            let root = directory.path().join("sessions");
+            let mut controller = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+            let RuntimeControllerRemoteRequest::CreateFresh(mut request) = fresh_create("create-1")
+            else {
+                unreachable!()
+            };
+            request.session_name = selected.map(|name| EnvironmentInstanceId::new(name).unwrap());
+            let instance = request.session_name.clone().unwrap_or_default();
+            let environment_id =
+                id(&crate::environment::derive_environment_id("project-1", &instance).unwrap());
+            let project = super::super::RuntimeProjectCapability {
+                project_id: request.project_id.clone(),
+                template_id: request.template_id.clone(),
+                template_revision: request.template_revision.clone(),
+                project_quota: quota(),
+                configured_ref: None,
+                launch_mode: RuntimeProjectLaunchMode::Runtime,
+                available: true,
+            };
+            let mut backend = FakeBackend {
+                project: Some(project.clone()),
+                ..Default::default()
+            };
+            let remote = RuntimeControllerRemoteRequest::CreateFresh(request.clone());
+            let pending = controller
+                .handle_remote(remote.clone(), &mut backend)
+                .unwrap();
+            let RuntimeControllerRemoteReceipt::Fresh(receipt) = &pending else {
+                unreachable!()
+            };
+            assert_eq!(receipt.outcome, FreshOutcome::Pending);
+            assert_eq!(receipt.environment_id.as_ref(), Some(&environment_id));
+            assert_eq!(
+                controller.pending_runtime_launch().unwrap().unwrap().1,
+                instance
+            );
+            assert_eq!(instance.as_str(), selected.unwrap_or("default"));
+            drop(controller);
+            let mut controller = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+            assert_eq!(
+                controller
+                    .handle_remote(remote.clone(), &mut backend)
+                    .unwrap(),
+                pending
+            );
+            assert_eq!(
+                controller.pending_runtime_launch().unwrap().unwrap().1,
+                instance
+            );
+            let occupied =
+                |key: &str, controller: &mut RuntimeController, backend: &mut FakeBackend| {
+                    let mut other = request.clone();
+                    other.idempotency_key = id(key);
+                    let RuntimeControllerRemoteReceipt::Fresh(rejected) = controller
+                        .handle_remote(RuntimeControllerRemoteRequest::CreateFresh(other), backend)
+                        .unwrap()
+                    else {
+                        unreachable!()
+                    };
+                    assert_eq!(
+                        rejected.error_code,
+                        Some(RuntimeControllerErrorCode::Conflict)
+                    );
+                    assert_eq!(
+                        rejected.diagnostic,
+                        Some(format!("Session '{}' already exists.", instance.as_str()))
+                    );
+                    assert!(rejected.operation_id.is_none());
+                };
+            occupied("while-pending", &mut controller, &mut backend);
+            let mut changed = request.clone();
+            changed.session_name = Some(EnvironmentInstanceId::new("different").unwrap());
+            let RuntimeControllerRemoteReceipt::Fresh(rejected) = controller
+                .handle_remote(
+                    RuntimeControllerRemoteRequest::CreateFresh(changed),
+                    &mut backend,
+                )
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                rejected.error_code,
+                Some(RuntimeControllerErrorCode::Conflict)
+            );
+            let profile = profile();
+            let environment = RuntimeEnvironmentRecord {
+                runtime_id: profile.runtime_id.clone(),
+                project_id: profile.project_id.clone(),
+                environment_id: environment_id.clone(),
+                profile_id: profile.profile_id.clone(),
+                profile_generation: profile.generation,
+                environment_generation: 1,
+                app_server_process_generation: 1,
+                running: true,
+                restart_supported: true,
+                retained_workspace: true,
+                retained_codex_home: true,
+                ownership: ownership(environment_id.as_str()),
+            };
+            let created = controller
+                .finish_runtime_launch(&request.idempotency_key, profile, environment, connection())
+                .unwrap();
+            drop(controller);
+            let mut controller = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+            assert_eq!(
+                controller.handle_remote(remote, &mut backend).unwrap(),
+                RuntimeControllerRemoteReceipt::Fresh(created)
+            );
+            occupied("after-created", &mut controller, &mut backend);
+            assert_eq!(controller.state.environments.len(), 1);
+            assert_eq!(controller.state.fresh_creations.len(), 1);
+            assert_eq!(backend.observes, 0);
+            let mut restart_request = restart("pending-restart");
+            restart_request.environment_id = environment_id.clone();
+            backend.uncertain_restart_without_mutation = true;
+            backend.observe_unavailable = true;
+            assert_eq!(
+                controller
+                    .handle(restart_request.clone(), &mut backend)
+                    .unwrap()
+                    .error_code,
+                Some(RuntimeControllerErrorCode::Uncertain)
+            );
+            backend.uncertain_restart_without_mutation = false;
+            backend.observe_unavailable = false;
+            backend.observation = Some(present(1, true, environment_id.as_str()));
+            let effects = (backend.observes, backend.restarts);
+            occupied("while-restarting", &mut controller, &mut backend);
+            assert_eq!((backend.observes, backend.restarts), effects);
+            assert_eq!(
+                controller
+                    .handle(restart_request, &mut backend)
+                    .unwrap()
+                    .outcome,
+                RuntimeControllerOutcome::Restarted
+            );
+            // Native create-or-reuse uses this same admitted session.
+            let mut native = request;
+            native.idempotency_key = id("native-reuse");
+            native.session_name = None;
+            let RuntimeControllerRemoteReceipt::Fresh(reused) = controller
+                .handle_prepared_launch(
+                    native,
+                    instance.clone(),
+                    Digest::of_text("inputs"),
+                    None,
+                    project,
+                    &mut backend,
+                )
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            assert_eq!(reused.outcome, FreshOutcome::Pending);
+            assert_eq!(reused.environment_id, Some(environment_id));
+            assert_eq!(
+                controller.pending_runtime_launch().unwrap().unwrap().1,
+                instance
+            );
+        }
+    }
+
+    #[test]
     fn fresh_quota_and_registration_denials_never_dispatch() {
         let directory = TestDirectory::new();
         let (mut controller, _lease) = fresh_controller(&directory);
@@ -3867,7 +4047,11 @@ mod tests {
                 connection(),
             )
             .unwrap();
-        let rejected_request = fresh_create("create-2");
+        let mut rejected_request = fresh_create("create-2");
+        if let RuntimeControllerRemoteRequest::CreateFresh(create) = &mut rejected_request {
+            create.session_name =
+                Some(crate::environment::EnvironmentInstanceId::new("second").unwrap());
+        }
         let rejected = run_fresh(&mut controller, rejected_request.clone());
         assert_eq!(rejected.error_code, Some(RuntimeControllerErrorCode::Quota));
         assert!(rejected.operation_id.is_none());

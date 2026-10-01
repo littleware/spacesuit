@@ -95,6 +95,8 @@ const NEW_TASK_MODE_BLOCK_ID: &str = "new_task_mode";
 const NEW_TASK_MODE_ACTION_ID: &str = "spacesuit_radio_new_task_mode";
 const NEW_TASK_TARGET_BLOCK_ID: &str = "new_task_target";
 const NEW_TASK_TARGET_ACTION_ID: &str = "spacesuit_radio_new_task_target";
+const NEW_TASK_SESSION_BLOCK_ID: &str = "new_task_session";
+const NEW_TASK_SESSION_ACTION_ID: &str = "spacesuit_radio_new_task_session";
 const NEW_TASK_SOURCE_BLOCK_ID: &str = "new_task_source";
 const NEW_TASK_SOURCE_ACTION_ID: &str = "spacesuit_radio_new_task_source";
 const NEW_TASK_BRANCH_BLOCK_ID: &str = "new_task_branch";
@@ -6280,6 +6282,11 @@ fn new_task_field(
         }
     }
     match block_id {
+        NEW_TASK_SESSION_BLOCK_ID => Ok((
+            NEW_TASK_SESSION_BLOCK_ID,
+            NEW_TASK_SESSION_ACTION_ID,
+            "plain_text_input",
+        )),
         NEW_TASK_MODE_BLOCK_ID => Ok((
             NEW_TASK_MODE_BLOCK_ID,
             NEW_TASK_MODE_ACTION_ID,
@@ -6404,6 +6411,8 @@ fn new_task_selection(
     };
     if submission
         && ((mode == ProviderCreationMode::Reuse && fields.contains_key(NEW_TASK_SOURCE_BLOCK_ID))
+            || (mode == ProviderCreationMode::Reuse
+                && fields.contains_key(NEW_TASK_SESSION_BLOCK_ID))
             || (fields.contains_key(NEW_TASK_BRANCH_BLOCK_ID)
                 && !matches!(source, ProviderCreationSource::Branch(_)))
             || (fields.contains_key(NEW_TASK_PR_BLOCK_ID)
@@ -6418,6 +6427,11 @@ fn new_task_selection(
         mode,
         target: correlation(NEW_TASK_TARGET_BLOCK_ID, NEW_TASK_TARGET_ACTION_ID)?,
         source,
+        session_name: if mode == ProviderCreationMode::Fresh {
+            text(NEW_TASK_SESSION_BLOCK_ID, NEW_TASK_SESSION_ACTION_ID, 64)?
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -6460,6 +6474,7 @@ fn new_task_error_payload(
         MissionControlCreationField::Project => NEW_TASK_PROJECT_BLOCK_ID,
         MissionControlCreationField::Mode => NEW_TASK_MODE_BLOCK_ID,
         MissionControlCreationField::Target => NEW_TASK_TARGET_BLOCK_ID,
+        MissionControlCreationField::Session => NEW_TASK_SESSION_BLOCK_ID,
         MissionControlCreationField::Source => NEW_TASK_SOURCE_BLOCK_ID,
     };
     let block = view
@@ -6674,6 +6689,23 @@ pub(crate) fn render_slack_new_task_view_native(
         "options": modes, "initial_option": modes[usize::from(!fresh)]}}));
     push_new_task_page(&mut blocks, &view.targets, false, view.selection.mode)?;
     if fresh {
+        if view.selection.session_name.len() > 64
+            || !view
+                .selection
+                .session_name
+                .bytes()
+                .all(|byte| (b' '..=b'~').contains(&byte))
+        {
+            return Err(interaction_error("Slack session name is outside its bound"));
+        }
+        let mut session = json!({"type": "plain_text_input", "action_id": NEW_TASK_SESSION_ACTION_ID,
+            "max_length": 64, "placeholder": new_task_text("default")});
+        if !view.selection.session_name.is_empty() {
+            session["initial_value"] = json!(view.selection.session_name);
+        }
+        blocks.push(json!({"type": "input", "block_id": NEW_TASK_SESSION_BLOCK_ID, "optional": true,
+            "label": new_task_text("Session name"), "element": session,
+            "hint": new_task_text("Leave blank for default. An existing session will be reported.")}));
         let options = [
             json!({"text": new_task_text("Use spacesuit.yaml at launch"), "value": "configured"}),
             json!({"text": new_task_text("Branch"), "value": "branch"}),
@@ -6725,7 +6757,9 @@ pub(crate) fn render_slack_new_task_view_native(
         }
         blocks.push(json!({"type": "context", "elements": [new_task_text("Clones the selected source into an independent workspace with fresh Codex history.")]}));
     } else {
-        if view.selection.source != ProviderCreationSource::Configured {
+        if view.selection.source != ProviderCreationSource::Configured
+            || !view.selection.session_name.is_empty()
+        {
             return Err(interaction_error(
                 "Slack Reuse cannot override the environment source",
             ));
@@ -10212,11 +10246,15 @@ mod tests {
             .find(|block| block["block_id"] == "new_task_mode")
             .unwrap();
         assert_eq!(mode["element"]["initial_option"]["value"], "fresh");
-        assert!(
-            !blocks
-                .iter()
-                .any(|block| block["element"]["type"] == "plain_text_input")
-        );
+        let session = blocks
+            .iter()
+            .find(|block| block["block_id"] == "new_task_session")
+            .unwrap();
+        assert_eq!(session["optional"], true);
+        assert_eq!(session["element"]["type"], "plain_text_input");
+        assert_eq!(session["element"]["max_length"], 64);
+        assert_eq!(session["element"]["placeholder"]["text"], "default");
+        assert!(session["element"].get("initial_value").is_none());
         assert!(rendered.to_string().contains(
             "Last registered source: Repository default. Launch reads the current spacesuit.yaml."
         ));
@@ -10231,6 +10269,15 @@ mod tests {
                 .filter_map(|block| block["block_id"].as_str())
                 .any(|block| block == format!("new_task_target_{}", new_task_token(2)))
         );
+        selection.session_name = "review".to_owned();
+        let named = new_task_render_fixture(&selection, &choices, true).unwrap();
+        let session = named["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|block| block["block_id"] == "new_task_session")
+            .unwrap();
+        assert_eq!(session["element"]["initial_value"], "review");
         for (source, block_id, bound) in [
             (
                 ProviderCreationSource::Branch("feature/source".to_owned()),
@@ -10257,6 +10304,8 @@ mod tests {
         }
         selection.mode = ProviderCreationMode::Reuse;
         selection.source = ProviderCreationSource::Configured;
+        assert!(new_task_render_fixture(&selection, &choices, true).is_err());
+        selection.session_name.clear();
         let rendered = new_task_render_fixture(&selection, &choices, true).unwrap();
         assert!(
             rendered
@@ -10268,7 +10317,10 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|block| block["block_id"] == "new_task_source")
+                .any(|block| matches!(
+                    block["block_id"].as_str(),
+                    Some("new_task_source" | "new_task_session")
+                ))
         );
         selection.target = None;
         let rendered = new_task_render_fixture(&selection, &[], false).unwrap();
@@ -10343,6 +10395,47 @@ mod tests {
             ProviderCreationSource::Branch("feature/source".to_owned())
         );
         assert!(!format!("{first:?}").contains("mcc."));
+    }
+
+    #[test]
+    fn new_task_session_input_is_optional_bounded_and_only_valid_for_creation() {
+        for value in [
+            Value::Null,
+            json!(""),
+            json!("review"),
+            json!("a".repeat(64)),
+        ] {
+            let mut frame = new_task_submission_frame();
+            frame["payload"]["view"]["state"]["values"]["new_task_session"] = json!({
+                "spacesuit_radio_new_task_session": {"type": "plain_text_input", "value": value}
+            });
+            let parsed = parse_new_task_frame(&frame).unwrap();
+            let super::SlackNewTaskAction::Submit { selection, .. } = parsed.action else {
+                unreachable!()
+            };
+            assert_eq!(selection.session_name, value.as_str().unwrap_or(""));
+        }
+        for value in ["a".repeat(65), "line\nbreak".to_owned()] {
+            let mut frame = new_task_submission_frame();
+            frame["payload"]["view"]["state"]["values"]["new_task_session"] = json!({
+                "spacesuit_radio_new_task_session": {"type": "plain_text_input", "value": value}
+            });
+            assert!(parse_new_task_frame(&frame).is_err());
+        }
+        let mut frame = new_task_submission_frame();
+        let fields = frame["payload"]["view"]["state"]["values"]
+            .as_object_mut()
+            .unwrap();
+        fields.remove("new_task_source");
+        fields["new_task_mode"]["spacesuit_radio_new_task_mode"]["selected_option"]["value"] =
+            json!("reuse");
+        fields.insert(
+            "new_task_session".to_owned(),
+            json!({
+                "spacesuit_radio_new_task_session": {"type": "plain_text_input", "value": "review"}
+            }),
+        );
+        assert!(parse_new_task_frame(&frame).is_err());
     }
 
     #[test]

@@ -4577,6 +4577,7 @@ mod tests {
                     template_id: HostControlId::new("template-1").unwrap(),
                     template_revision: Digest::of_text("template"),
                     idempotency_key: HostControlId::new(name).unwrap(),
+                    session_name: None,
                     source_ref: None,
                 }),
             },

@@ -35,6 +35,15 @@ IFC-HOST-CONTROL-RUNTIME-002. The Controller owns default-allow launch without a
 native client; strong mode retains required native admission. Fresh SHALL never
 fall back to a shared environment.
 
+Fresh SHALL offer an optional session name. Omission selects `default`; an
+explicit name uses the existing project-local session identifier rules. The
+Controller SHALL resolve the default, check whether that session exists or is
+reserved, and use the same launch path as native requests. An occupied session
+SHALL produce a clear "Session already exists" result in the existing project
+channel. Slack SHALL only submit the input and display the result; it SHALL not
+allocate an alternative name, reuse compute or create another channel. Exact
+delivery replay SHALL retain the original operation and result.
+
 Cross-agent orchestration remains outside this requirement.
 
 Creation SHALL take no prompt. Fresh prepares the environment and its blank

@@ -64,6 +64,7 @@ pub(crate) enum MissionControlCreationField {
     Project,
     Mode,
     Target,
+    Session,
     Source,
 }
 

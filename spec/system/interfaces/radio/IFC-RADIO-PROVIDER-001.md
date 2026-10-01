@@ -8,11 +8,11 @@ module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
 updated: '2026-09-29'
-version: 5.0.0
+version: 6.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 4.x
+breaking_change_from: 5.x
 deprecation_date: null
 ---
 
@@ -167,13 +167,19 @@ foreign collision fails visibly. Provider message envelope versions are unchange
 
 ## Transient view and request boundary
 
-`ProviderInteractionRequest` is a strict v5 JSON record with request identity,
+`ProviderInteractionRequest` is a strict v6 JSON record with request identity,
 principal and a closed intent. Settings operations are Open, Select model or
 effort by signed choice, Page, Refresh and Close. New task operations are Open
 with Global/Project/Environment context, Change, Refresh, Page by signed cursor,
 Submit and Close. Fresh/Reuse selection retains optional signed project/target
 choices and configured, branch or PR source input. Incomplete source text may
 be empty while editing; submission still uses the existing workspace validator.
+Fresh selection also carries optional `sessionName` text, at most 64 ASCII
+characters. Empty input means omission; explicit submission uses the existing
+portable session identifier validator. Reuse carries no session-name input.
+The selection digest binds this field. The adapter never allocates names or
+checks authoritative occupancy; the Controller owns those decisions and the
+existing creation receipt carries an occupied-session diagnostic.
 There is no arbitrary field-name/value UI language.
 
 `ProviderViewPresentation` is an in-process Rust enum over the existing bounded
@@ -194,10 +200,10 @@ service can run.
 
 ## Compatibility notes
 
-Version 4 removes Slack as a core provider enum, separates provider kind from
-ingress transport, and adds the WP-021 thread/catalog/lifecycle action and
-presentation shapes. Version 3 readers must reject version 4 rather than
-discarding route, capability, or authority semantics.
+Version 6 adds explicit session selection to owner interaction requests.
+Those requests use contract `6.0.0`; conversation-work envelopes, capabilities,
+health, acknowledgements and delivery receipts retain their current `5.0.0`
+record contracts. Unsupported record versions fail explicitly.
 
 ## Known consumers
 
@@ -210,8 +216,9 @@ discarding route, capability, or authority semantics.
 
 ## Migration guidance
 
-Provider writers, live readers and private stored-envelope readers use the
-current v5 contract. The Slack adapter maps its immutable installation/workspace/
+Owner interaction writers and readers use the current v6 request contract.
+Conversation-work writers and private stored-envelope readers use their current
+v5 record contracts. The Slack adapter maps its immutable installation/workspace/
 app/channel/thread/user IDs into the generic fields, declares `providerKind=slack`
 and `ingressTransport=outbound-session`, and preserves current durable job/delivery
 identities. Stored metadata uses each record's current format only; there is no

@@ -59,6 +59,8 @@ pub struct CreateFreshRequest {
     pub template_revision: Digest,
     pub idempotency_key: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<crate::environment::EnvironmentInstanceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<crate::workspace::WorkspaceRef>,
 }
 

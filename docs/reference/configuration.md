@@ -48,6 +48,9 @@ workspace identity, not the project image. Primary container names start with
 `spacesuit-<project name>-<session name>`, including `default`. A name occupied by
 another environment gets a short random hex suffix. Existing owned containers
 are reused. Uncertain ownership or unsupported names fail explicitly.
+Slack Fresh sends an optional session name to the Controller. Omission selects
+`default`; an occupied session reports "Session already exists" without creating
+or selecting another environment. Native launch still reuses its selected session.
 The complete Docker name must fit 63 ASCII letters, digits, dots, underscores
 or hyphens.
 Registering the same name from a different canonical project root fails; updates

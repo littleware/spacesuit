@@ -25,7 +25,8 @@ automated_by: []
 
 ## Preconditions
 
-- The Radio provider bundle is fixed at major version 4, the Codex provider
+- The Radio provider bundle is fixed at major version 6, with owner interaction
+  requests at version 6 and conversation-work records at version 5; the Codex provider
   bundle at major version 7, the Codex-provided driver contract at major
   version 5, the environment-session bundle at major version
   1, and every declared consumer revision is fixed.
@@ -110,6 +111,9 @@ automated_by: []
 
 ## Expected results
 
+- Round-trip optional session-name input in current owner interaction requests.
+  Empty input is omitted, explicit input remains bound to the selection digest,
+  and malformed or out-of-mode submission fails before Controller dispatch.
 - TC-CON-RADIO-001 provider v5 continuation: validate actual Rust serialization
   against the canonical schema and decode canonical records with strict Rust
   readers. Include generic non-Slack identities, both ingress transports,

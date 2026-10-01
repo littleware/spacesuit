@@ -55,6 +55,20 @@ Docker lifecycle functions. Current ownership checks precede effects. Provider
 state contains necessary Docker resource facts, not a second operation checkpoint
 machine. CLI owns no persistent lifecycle coordinator or authoritative catalog.
 
+Remote creation accepts an optional `sessionName` using the existing
+`EnvironmentInstanceId` type. The Controller resolves omission to `default`,
+then submits the selected instance through the same admission, journal and
+provider launch path as native requests. The provider joins `spacesuit-`, the
+configured project name, `-` and the session name. There is no automatic session
+allocator or separate Slack creation implementation. Replay is checked before
+admission. A different create-only request for an existing or reserved session
+returns `RTC_CONFLICT` with the bounded diagnostic
+`Session 'default' already exists.` (substituting the selected session).
+It causes no lifecycle effect and selects no alternative name. Native launch
+retains its existing create-or-reuse behavior. The journal retains each admitted
+selection and its bound receipt; restart or replay never reselects an admitted
+environment.
+
 Return operation status and existing non-secret connection facts for attachment.
 For Slack, the Hub establishes the existing authenticated environment session
 and blank task destination before reporting Ready. Creation sends no model turn.

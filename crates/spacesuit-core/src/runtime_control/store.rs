@@ -320,17 +320,15 @@ impl DurableControllerState {
             creation.project_quota.validate()?;
             super::RuntimeControllerRemoteRequest::CreateFresh(creation.request.clone())
                 .validate()?;
-            if creation.prepared_input_digest.is_none() {
-                let digest =
-                    super::RuntimeControllerRemoteRequest::CreateFresh(creation.request.clone())
-                        .digest()?;
-                if creation.environment_instance.as_str()
-                    != format!("fresh-{}", &digest.as_str()[7..39])
-                {
-                    return Err(HostControlError::invalid(
-                        "Fresh selection differs from its request",
-                    ));
-                }
+            // The admitted resolved selection is retained across restart. An
+            // explicit remote selection must agree with that durable result.
+            if creation.prepared_input_digest.is_none()
+                && let Some(session_name) = &creation.request.session_name
+                && session_name != &creation.environment_instance
+            {
+                return Err(HostControlError::invalid(
+                    "Session selection differs from its request",
+                ));
             }
             let digest = creation.digest()?;
             let environment_id = creation.environment_id()?;

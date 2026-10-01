@@ -176,7 +176,9 @@ mod tests {
             "operation":"stop-environment", "runtimeId":"runtime-1",
             "projectId":"project-1", "environmentId":"environment-1", "registrationGeneration":1,
             "expectedEnvironmentGeneration":1, "idempotencyKey":"stop-1", "retainState":true});
-        for request in [create.clone(), stop] {
+        let mut named = create.clone();
+        named["sessionName"] = serde_json::json!("review");
+        for request in [create.clone(), named, stop] {
             let value = serde_json::json!({"kind":"runtime", "request": request});
             let mut frame = Vec::new();
             write_runtime_controller_frame(&mut frame, &value).unwrap();
@@ -190,6 +192,16 @@ mod tests {
             assert_eq!(
                 request.digest().unwrap(),
                 crate::configuration::Digest::of_json(&value["request"]).unwrap()
+            );
+        }
+        for name in ["", "Uppercase", "../outside", "two words", &"a".repeat(65)] {
+            let mut request = create.clone();
+            request["sessionName"] = serde_json::json!(name);
+            assert!(
+                serde_json::from_value::<crate::runtime_control::RuntimeControllerRemoteRequest>(
+                    request
+                )
+                .is_err()
             );
         }
         for field in [

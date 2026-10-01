@@ -4792,6 +4792,22 @@ impl HubLiveSlack {
                         "Choose a project before creating a task.",
                     );
             }
+            let session_name = match creation_session_name(&selection.session_name) {
+                Ok(name) => name,
+                Err(error) => {
+                    return self
+                        .router
+                        .shared
+                        .borrow_mut()
+                        .connection
+                        .reject_new_task_submission(
+                            &request.delivery_id,
+                            view,
+                            MissionControlCreationField::Session,
+                            error.message(),
+                        );
+                }
+            };
             let admission = (|| {
                 if !runtime.state.mode().enabled()
                     || !creation_launcher_authenticates(
@@ -4849,6 +4865,7 @@ impl HubLiveSlack {
                         )
                     })?,
                     &selection.source,
+                    session_name,
                 )?;
                 let environment_id = match &target {
                     HubCreationTarget::Reuse { environment_id, .. } => Some(environment_id.clone()),
@@ -7687,6 +7704,9 @@ fn creation_progress_text(job: &HubCreationJob) -> String {
     ) && let Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) = job.receipt.as_deref()
         && let Some(diagnostic) = &receipt.diagnostic
     {
+        if receipt.error_code == Some(RuntimeControllerErrorCode::Conflict) {
+            return diagnostic.clone();
+        }
         return format!("{progress} {diagnostic}");
     }
     progress
@@ -7791,6 +7811,7 @@ impl SelectedCreationTarget {
         &self,
         key: HostControlId,
         source: &ProviderCreationSource,
+        session_name: Option<spacesuit_core::environment::EnvironmentInstanceId>,
     ) -> Result<HubCreationTarget, RadioError> {
         Ok(match self {
             Self::Reuse(environment) => HubCreationTarget::Reuse {
@@ -7809,11 +7830,28 @@ impl SelectedCreationTarget {
                     template_id: template.template_id.clone(),
                     template_revision: template.template_revision.clone(),
                     idempotency_key: key,
+                    session_name,
                     source_ref: creation_source_ref(source)?,
                 }),
             },
         })
     }
+}
+
+#[cfg(unix)]
+fn creation_session_name(
+    value: &str,
+) -> Result<Option<spacesuit_core::environment::EnvironmentInstanceId>, RadioError> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    spacesuit_core::environment::EnvironmentInstanceId::new(value)
+        .map(Some)
+        .map_err(|_| radio_error(
+            RadioErrorCode::Malformed,
+            false,
+            "Use 1–64 lowercase letters, digits, dots, underscores or hyphens; start with a letter or digit.",
+        ))
 }
 
 #[cfg(unix)]
@@ -7991,6 +8029,7 @@ fn creation_projection(
     normalized.target = None;
     if normalized.mode == ProviderCreationMode::Reuse {
         normalized.source = ProviderCreationSource::Configured;
+        normalized.session_name.clear();
     }
     let mut projection = CreationProjection {
         selection: normalized,
@@ -8031,7 +8070,8 @@ fn creation_projection(
         serde_json::to_vec(&json!({
             "kind": "targets",
             "project": creation_project_claims(registration, project)?, "mode": selection.mode,
-            "source": projection.selection.source, "revision": revision, "page": page,
+            "source": projection.selection.source, "sessionName": projection.selection.session_name,
+            "revision": revision, "page": page,
         }))
         .map_err(|_| {
             radio_error(
@@ -19942,6 +19982,53 @@ mod tests {
     }
 
     #[test]
+    fn new_task_passes_session_input_to_controller_and_binds_selection() {
+        let target = SelectedCreationTarget::Fresh {
+            runtime_id: HostControlId::new("runtime-1").unwrap(),
+            template: spacesuit_core::runtime_control::RuntimeProjectCapability {
+                project_id: HostControlId::new("project-1").unwrap(),
+                template_id: HostControlId::new("template-1").unwrap(),
+                template_revision: Digest::of_text("template"),
+                project_quota: spacesuit_core::runtime_control::RuntimeControllerQuota {
+                    max_environments: 10,
+                    max_running_environments: 10,
+                },
+                configured_ref: None,
+                launch_mode: spacesuit_core::runtime_control::RuntimeProjectLaunchMode::Runtime,
+                available: true,
+            },
+        };
+        let launcher = RadioId::new("launcher").unwrap();
+        let blank = ProviderCreationSelection::default();
+        let blank_digest = creation_selection_digest(&launcher, &blank).unwrap();
+        for input in ["", "review"] {
+            let session_name = creation_session_name(input).unwrap();
+            let HubCreationTarget::Fresh { request } = target
+                .admit(
+                    HostControlId::new("create-1").unwrap(),
+                    &ProviderCreationSource::Configured,
+                    session_name.clone(),
+                )
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            assert_eq!(request.session_name, session_name);
+            let selection = ProviderCreationSelection {
+                session_name: input.to_owned(),
+                ..blank.clone()
+            };
+            assert_eq!(
+                creation_selection_digest(&launcher, &selection).unwrap() == blank_digest,
+                input.is_empty()
+            );
+        }
+        for invalid in ["Uppercase", "../outside", "two words"] {
+            assert!(creation_session_name(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn new_task_projection_pages_every_exact_reuse_target_and_preserves_original_expiry() {
         let mut state = HubState::new();
         state.local_enable();
@@ -19985,6 +20072,7 @@ mod tests {
             mode: ProviderCreationMode::Reuse,
             target: None,
             source: ProviderCreationSource::Configured,
+            session_name: String::new(),
         };
         let mut page = None;
         let mut seen = BTreeSet::new();
@@ -20167,6 +20255,7 @@ mod tests {
             mode: ProviderCreationMode::Reuse,
             target: Some(select_target(selected_environment.clone())),
             source: ProviderCreationSource::Configured,
+            session_name: String::new(),
         };
         let services = BTreeMap::new();
         let project_view =
@@ -20275,6 +20364,7 @@ mod tests {
                     template_id: HostControlId::new("template-1").unwrap(),
                     template_revision: Digest::of_text("template"),
                     idempotency_key: HostControlId::new("original-creation").unwrap(),
+                    session_name: None,
                     source_ref: None,
                 }),
             },
@@ -20338,6 +20428,19 @@ mod tests {
         assert!(
             creation_progress_text(runtime.state.creation_job(&job.job_id).unwrap())
                 .contains(receipt.diagnostic.as_deref().unwrap())
+        );
+        let mut occupied = runtime.state.creation_job(&job.job_id).unwrap().clone();
+        occupied.progress = HubCreationProgress::Failed;
+        let RuntimeControllerRemoteReceipt::Fresh(conflict) =
+            occupied.receipt.as_deref_mut().unwrap()
+        else {
+            unreachable!()
+        };
+        conflict.error_code = Some(RuntimeControllerErrorCode::Conflict);
+        conflict.diagnostic = Some("Session 'default' already exists.".to_owned());
+        assert_eq!(
+            creation_progress_text(&occupied),
+            "Session 'default' already exists."
         );
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let client = std::net::TcpStream::connect(socket.local_addr().unwrap()).unwrap();
@@ -20486,6 +20589,7 @@ mod tests {
                 .unwrap(),
             ),
             source: ProviderCreationSource::Configured,
+            session_name: String::new(),
         };
         let request = SlackNewTaskRequest {
             delivery_id: RadioId::new("creation-delivery").unwrap(),

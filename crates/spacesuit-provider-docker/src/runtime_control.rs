@@ -4693,7 +4693,11 @@ impl DockerRuntimeControllerService {
         };
         launch.validate(&request.runtime_id, &self.backend.state.target)?;
         let actual_digest = launch.digest()?;
-        if launch.request()? != *request
+        let selected_request = spacesuit_core::runtime_control::CreateFreshRequest {
+            session_name: request.session_name.clone(),
+            ..launch.request()?
+        };
+        if selected_request != *request
             || launch.environment_instance != *instance
             || input_digest.is_some_and(|expected| expected != &actual_digest)
         {
@@ -6627,6 +6631,7 @@ mod tests {
                         template_id: template.template_id,
                         template_revision: template.template_revision,
                         idempotency_key: Id::new("fresh-create").unwrap(),
+                        session_name: None,
                         source_ref: None,
                     },
                 ))

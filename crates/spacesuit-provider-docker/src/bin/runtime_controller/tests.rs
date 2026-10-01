@@ -398,6 +398,7 @@ fn waiting_host_receives_the_durable_claim_after_admission_and_rejects_a_second_
                 template_id: template.template_id,
                 template_revision: template.template_revision,
                 idempotency_key: id("create-1"),
+                session_name: None,
                 source_ref: None,
             },
         )),

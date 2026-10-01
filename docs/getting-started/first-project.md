@@ -173,6 +173,10 @@ but returns without attaching a native client.
 Omit `--session` for the project's default container. Use `--session NAME` for
 an independent environment. Primary containers are named
 `spacesuit-<project name>-<session name>`, including the literal `default`.
+Slack's Fresh form has the same optional session selection: leave it empty for
+`default`, or enter an explicit name. The Controller uses the shared launch path
+and reports an existing session without creating another environment. The
+existing project channel is retained.
 The Slack channel defaults to `#project-<project name>`, using `project.name`
 from `spacesuit.yaml`. Optional `radio.slack.channel_name` defaults to
 `"project-${project.name}"`; use `${project.name}` in custom templates or supply
