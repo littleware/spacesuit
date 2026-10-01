@@ -199,7 +199,7 @@ in T004; source completion is not a qualified release claim.
   - required behavior is proven, remaining manual cells are explicit,
   and the final diff contains no unexplained mechanism or duplicate lifecycle.
 - Status: owner-run full-journey acceptance remains incomplete after the approved
-  2026-09-30 repairs and naming corrections. Final whole-workspace runs at `71ffb65`
+  2026-09-30 repairs and naming corrections. Final whole-workspace runs at `c3e3b99`
   passed 1,010 Windows and 1,109 Linux tests, with zero failures and 20 explicitly
   ignored integration/manual tests per platform. Source/diff review is complete.
   Formatting, diff checks and trusted full specification validation pass.
@@ -235,3 +235,8 @@ in T004; source completion is not a qualified release claim.
   Slack API inspection confirmed both names and the unchanged bot/channel IDs.
   CLI, Hub and Controller are updated and healthy; Controller inventories and
   project resource selections are empty. No channel history was deleted.
+
+  Interpolation qualification at `c3e3b99` passed actual YAML `${project.name}`
+  expansion before normalization, default-template restoration and unchanged
+  Slack channel identity. Full Windows/Linux suites pass. Updated CLI/Hub/Controller
+  are installed; original YAML and the empty Controller baseline are restored.

@@ -1002,3 +1002,36 @@ Interface validation passed with `GITHUB_BASE_REF=main`, selecting the declared
 PR base `origin/main` at `0b9e5ad`; without it the checker walked historical
 intermediate interface revisions and reported superseded baselines. No checker,
 policy or enforcement anchor changed.
+
+Implementation uses the existing Radio name helper: the default is the template
+`project-${project.name}`; exact project-name substitutions precede normalization.
+Static values use the same path. Expanded-name boundary tests initially counted
+`project-` as seven characters instead of eight; the implementation correctly
+rejected the 81-character fixture. The fixture now checks exactly 80 and 81
+characters. The corrected full Windows suite at `c3e3b99` passed all 1,010 tests
+with 20 explicitly ignored cases. The complete Linux suite also passed all 1,109
+tests with 20 ignored cases using the existing Rust 1.94.1 Docker build environment.
+Both ran `cargo test --workspace --locked -j 2 -- --quiet` with no remaining
+failures. This includes Slack API simulations for per-project templates,
+static overrides, malformed references with zero API calls, and Hub setup restart
+with the expanded desired name. Formatting, diff checks and focused canonical
+checks pass; generated traces remain untracked.
+
+Installed interpolation qualification at `c3e3b99`: release-built CLI, Hub and
+Controller were installed and reported healthy; the installed CLI hash matched.
+Temporarily setting the actual project YAML to
+`channel_name: "Project ${project.name} Review & QA"` and running
+`spacesuit project register` produced `project-spacesuit-review-qa`. Hub readiness
+and Slack `conversations.info` verified the expanded name and the same retained
+private channel ID. The original YAML was restored byte-for-byte with an
+intervening-edit guard. Ordinary registration with the field omitted then
+restored `project-spacesuit`; Slack API inspection again confirmed the actual
+name and unchanged ID. No channel or history was replaced or deleted.
+
+Final `spacesuit project unregister spacesuit`, `spacesuit project list` and
+`spacesuit list` left no Controller projects or environments. Owner-label
+container/network/volume selections were empty. Disposable API helpers removed
+themselves; no credentials or message content were retained. The unrelated
+running environment retained its exact ID, original start time and zero restarts.
+The existing owner-run Slack task, Remote, VS Code UI, Hub-recreation and physical
+Mac acceptance cells remain unverified; PR #166 stays draft.
