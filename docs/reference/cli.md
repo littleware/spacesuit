@@ -69,7 +69,7 @@ launch while preserving the saved definition for later Slack launches. Explicit
 `project register` always updates the saved definition; it does not change
 already running environments.
 
-Omitting `--session` is exactly shorthand for `--session default`. A named
+For launch, omitting `--session` is shorthand for `--session default`. A named
 session is an independent environment for the same project. Readable container
 names include the project, the session when present, and a short derived
 identity suffix that prevents ambiguous valid names from colliding. Names are
@@ -164,7 +164,7 @@ authority and voids verified policy containment.
 | `spacesuit recover inspect [--session NAME]` | Compare the host journal, immutable receipts, and fresh provider inspection and return supported recovery actions. |
 | `spacesuit recover apply [--session NAME]` | Apply one exact recovery action from the current inspection result. |
 | `spacesuit reset [--session NAME]` | Remove explicitly selected resettable scopes while retaining the environment identity. |
-| `spacesuit remove [--project NAME] [--session NAME] [-c\|--component compute,workspace,codex-session,engine] [--dry-run] [-y\|--yes] [--format human\|json]` | Remove the selected environment components. Omitted project means the current initialized project; omitted session means `default`; omitted components means all four. Shared services remain. |
+| `spacesuit remove [--project NAME] [--session NAME] [-c\|--component compute,workspace,codex-session,engine] [--dry-run] [-y\|--yes] [--format human\|json]` | List the current or named project's environments and choose one or more interactively. `--session NAME` selects one directly. Omitted components means all four. Shared services remain. |
 | `spacesuit remove hub [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Radio Hub workload while retaining its installation configuration, authentication, routes, journals, and named volumes. |
 | `spacesuit remove controller [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Runtime Controller workload while retaining its installation state and named volumes. |
 | `spacesuit remove all [--dry-run] [-y\|--yes] [--format human\|json]` | Remove every project environment, both shared workloads, and their now-unused system network. No project, session, or component selector is accepted. Protected installation state, images, and project definitions remain. |
@@ -189,6 +189,14 @@ and caches.
 
 For `remove`, `--project` is a registered project name shown by `spacesuit
 list`, not a filesystem path. This permits cleanup outside the project tree.
+Without `--session`, the command lists only that project's environments with
+their session names, IDs and states. Enter one or more numbers separated by
+commas, or leave the selection blank to cancel. All selected environments are
+previewed before one confirmation. With no environments, the command reports
+that fact and changes nothing. For scripts, select one explicitly with
+`--session NAME`; use `--session default` to select the default environment.
+`--yes` skips confirmation but never selects environments, and `--dry-run`
+shows the chosen previews without removing resources.
 The only selectable environment components are `compute`, `workspace`,
 `codex-session`, and `engine`. Partial component removal retains the lifecycle
 record; full environment removal deletes that inert record after all four

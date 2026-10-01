@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-29'
+updated: '2026-10-01'
 version: 5.0.0
 provided_by:
   module: host-control
@@ -139,7 +139,13 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   through an operational selector. In the removal command family only,
   `--project` selects an existing project by its registered ID/name rather than
   by filesystem path. Omitted environment sessions normalize to the literal ID
-  `default`.
+  `default` except for removal: omission lists the selected project's
+  environments for explicit interactive selection of one or more entries.
+  `remove --session NAME` selects one directly. Without a TTY, omission requires
+  an explicit `--session`; `--yes` does not choose environments. Empty inventory
+  is a visible no-op; an absent explicit session reports the project/session
+  and selection guidance. Blank selection cancels and invalid choices mutate
+  nothing. Include unfinished launches and preserve all unselected environments.
 - INV-2: Every mutation journals intent before action and a receipt after
   observation; unknown partial state is inspected rather than blindly retried.
 - INV-3: Only immutable recorded ownership proves mutation or cleanup
@@ -155,8 +161,8 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   authority are separate. The controller journal is Controller-owned and is never
   delegated to a provider as a resource or destructive scope.
 - INV-4a: Environment removal accepts only the closed components `compute`,
-  `workspace`, `codex-session`, and `engine`; omission selects all four for the
-  one selected environment and removes its inert lifecycle record only after
+  `workspace`, `codex-session`, and `engine`; omission selects all four for
+  each selected environment and removes its inert lifecycle record only after
   all four and the selected environment's exact Controller registration, Hub
   route/thread/attachment/outbox/lifecycle records, bounded route artifacts/
   content keys, and Hub-owned SSH identity are absent. This mandatory full-
@@ -166,8 +172,13 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   workload containers. `remove all` accepts no project, session, or component
   selector, selects every environment plus both workloads, and requires the
   exact interactive acknowledgement `remove all` or `--yes`. Every form
-  supports `--dry-run` and human or JSON output. The shared system network is
-  selected only by `remove all` and is removed only when neither workload
+  supports `--dry-run` and human or JSON output. Interactive multi-selection
+  previews all exact targets before one confirmation and uses existing
+  per-environment generation and ownership fences. A failure stops the batch;
+  completion already observed for another selected environment is not rolled
+  back. Chooser prompts and progress use stderr; JSON emits one final aggregate
+  with the selected per-environment previews/results. The shared system network
+  is selected only by `remove all` and is removed only when neither workload
   remains. Environment activation and `remove all` serialize on one
   installation-scoped environment-set lock from inventory through teardown.
   Shared installation authentication/configuration, provider and project

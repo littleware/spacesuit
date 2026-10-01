@@ -874,7 +874,7 @@ pub struct RemoveCommand {
     #[arg(long, value_name = "NAME")]
     project: Option<String>,
 
-    /// Select a named session; omission means the literal `default` session.
+    /// Select one session directly; omit to choose environments interactively.
     #[arg(long, value_name = "NAME")]
     session: Option<EnvironmentInstanceId>,
 
@@ -886,7 +886,7 @@ pub struct RemoveCommand {
     #[arg(long, global = true)]
     dry_run: bool,
 
-    /// Confirm removal noninteractively.
+    /// Skip confirmation after environment selection; does not choose environments.
     #[arg(short = 'y', long, global = true, conflicts_with = "dry_run")]
     yes: bool,
 
@@ -939,7 +939,6 @@ fn run_project_remove(
     yes: bool,
     format: project::OperationFormat,
 ) -> Result<(), CommandError> {
-    let selected_session = session.unwrap_or_default();
     let project_id = match project {
         Some(project) => Id::new(project)?,
         None => Id::new(
@@ -952,18 +951,298 @@ fn run_project_remove(
                 .project_id(),
         )?,
     };
+    let store = OperationsStore::for_current_user()?;
+    let sessions = match session {
+        Some(session) => vec![session],
+        None => {
+            let choices = project_removal_choices(&store, &project_id)?;
+            if choices.is_empty() {
+                return render_remove(
+                    format,
+                    &serde_json::json!({
+                        "schema": if dry_run { "spacesuit.remove-preview/v1" } else { "spacesuit.remove/v1" },
+                        "mode": "project", "projectId": project_id, "environments": [],
+                        "changed": false, "sharedServices": "retained",
+                    }),
+                    &format!("Project '{project_id}' has no environments to remove."),
+                );
+            }
+            choose_removal_sessions(&project_id, &choices)?
+        }
+    };
+    if sessions.is_empty() {
+        return render_remove_cancelled(format);
+    }
+    let (full_removal, components) = remove_component_selection(components);
+    let mut selections = sessions
+        .into_iter()
+        .map(|session| {
+            prepare_project_removal(&store, &project_id, session, full_removal, &components)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // An unfinished launch holds the Controller's existing reservation.
+    selections.sort_by_key(|selection| {
+        !matches!(&selection.owner, ProjectRemovalOwner::Runtime { request, .. }
+            if request.creation_idempotency_key.is_some())
+    });
+    let preview = if selections.len() == 1 {
+        selections[0].preview.clone()
+    } else {
+        serde_json::json!({
+            "schema": "spacesuit.remove-preview/v1", "mode": "project",
+            "projectId": project_id,
+            "environments": selections.iter().map(|selection| &selection.preview).collect::<Vec<_>>(),
+            "sharedServices": "retained",
+        })
+    };
+    let human = selections
+        .iter()
+        .map(|selection| selection.human.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if dry_run {
+        return render_remove(format, &preview, &human);
+    }
+    render_remove_before_apply(format, &preview, &human)?;
+    if !yes && !confirm_remove("Permanently remove these selected resources?")? {
+        return render_remove_cancelled(format);
+    }
+    let mut results = Vec::new();
+    for selection in selections {
+        let result =
+            apply_project_removal(&store, &project_id, &selection, full_removal, &components);
+        match result {
+            Ok(result) => {
+                eprintln!("Removal completed for {project_id}/{}.", selection.session);
+                results.push(result);
+            }
+            Err(error) => {
+                eprintln!(
+                    "Removal stopped at {project_id}/{}; {} selected environment(s) completed.",
+                    selection.session,
+                    results.len()
+                );
+                return Err(error);
+            }
+        }
+    }
+    let count = results.len();
+    let result = if count == 1 {
+        results.pop().expect("one removal result")
+    } else {
+        serde_json::json!({
+            "schema": "spacesuit.remove/v1", "mode": "project", "projectId": project_id,
+            "environments": results, "preview": preview, "sharedServices": "retained",
+        })
+    };
+    let human = if full_removal {
+        format!("Removed {count} selected environment(s); shared services retained.")
+    } else {
+        format!(
+            "Selected components removed from {count} environment(s); environment registrations and shared services retained."
+        )
+    };
+    render_remove(format, &result, &human)
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct RemovalChoice {
+    session: EnvironmentInstanceId,
+    environment_id: Id,
+    state: String,
+}
+
+fn runtime_removal_choices(
+    project_id: &Id,
+    response: &spacesuit_provider_docker::DockerControllerAdminResponse,
+) -> Result<Vec<RemovalChoice>, HostControlError> {
+    use spacesuit_provider_docker::DockerControllerAdminResponse;
+    let DockerControllerAdminResponse::Inventory {
+        environments,
+        unfinished_environment,
+        ..
+    } = response
+    else {
+        return Err(HostControlError::backend_rejected(
+            "Controller inventory is unavailable",
+        ));
+    };
+    let mut choices = environments
+        .iter()
+        .filter(|entry| &entry.environment.project_id == project_id)
+        .map(|entry| RemovalChoice {
+            session: entry.environment_instance.clone(),
+            environment_id: entry.environment.environment_id.clone(),
+            state: if entry.environment.running {
+                "running"
+            } else {
+                "stopped"
+            }
+            .to_owned(),
+        })
+        .collect::<Vec<_>>();
+    if let Some(entry) = unfinished_environment
+        .as_ref()
+        .filter(|entry| &entry.launch.project_id == project_id)
+    {
+        choices.push(RemovalChoice {
+            session: entry.environment_instance.clone(),
+            environment_id: entry
+                .launch
+                .environment_id
+                .clone()
+                .ok_or_else(HostControlError::provider_contract_mismatch)?,
+            state: if entry.removal.is_some() {
+                "removal incomplete"
+            } else {
+                "launch unfinished"
+            }
+            .to_owned(),
+        });
+    }
+    Ok(choices)
+}
+
+fn project_removal_choices(
+    store: &OperationsStore,
+    project_id: &Id,
+) -> Result<Vec<RemovalChoice>, CommandError> {
+    use spacesuit_provider_docker::DockerControllerAdminRequest;
+    let system = radio::radio_system()?;
+    let transport = radio::controller_reconciliation_transport(&system)?;
+    let response =
+        radio::controller_admin_via(&system, transport, &DockerControllerAdminRequest::Inventory)?;
+    let mut choices = runtime_removal_choices(project_id, &response)?;
+    for state in store
+        .all_environment_states()?
+        .into_iter()
+        .filter(|state| &state.project_id == project_id && state.image.is_some())
+    {
+        let record = runtime::load_docker_operation_record(store, &state)?;
+        if record.resources().network_access
+            != spacesuit_provider_docker::DockerNetworkAccess::Isolated
+        {
+            continue;
+        }
+        let choice = RemovalChoice {
+            session: record.environment_instance_id().clone(),
+            environment_id: state.environment_id,
+            state: format!("{:?}", state.lifecycle).to_ascii_lowercase(),
+        };
+        if let Some(existing) = choices
+            .iter_mut()
+            .find(|entry| entry.environment_id == choice.environment_id)
+        {
+            if existing.session != choice.session {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            *existing = choice;
+        } else {
+            choices.push(choice);
+        }
+    }
+    choices.sort_by(|left, right| left.session.cmp(&right.session));
+    if choices
+        .windows(2)
+        .any(|pair| pair[0].session == pair[1].session)
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    Ok(choices)
+}
+
+fn choose_removal_sessions(
+    project_id: &Id,
+    choices: &[RemovalChoice],
+) -> Result<Vec<EnvironmentInstanceId>, CommandError> {
+    eprintln!("Environments in project '{project_id}':");
+    for (index, choice) in choices.iter().enumerate() {
+        eprintln!(
+            "  {}. {}  [{}]  {}",
+            index + 1,
+            choice.session,
+            choice.state,
+            choice.environment_id
+        );
+    }
+    if !io::stdin().is_terminal() {
+        return Err(HostControlError::invalid(format!(
+            "Choose an environment interactively with 'spacesuit remove --project {project_id}', or pass '--session NAME'. --yes skips confirmation, not environment selection."
+        )).into());
+    }
+    eprint!("Choose environment numbers separated by commas (blank cancels): ");
+    io::stderr()
+        .flush()
+        .map_err(|_| HostControlError::invalid("environment selection output failed"))?;
+    let mut response = String::new();
+    io::stdin()
+        .read_line(&mut response)
+        .map_err(|_| HostControlError::invalid("environment selection input failed"))?;
+    Ok(parse_removal_choices(&response, choices.len())?
+        .into_iter()
+        .map(|index| choices[index].session.clone())
+        .collect())
+}
+
+fn parse_removal_choices(response: &str, count: usize) -> Result<Vec<usize>, HostControlError> {
+    let response = response.trim();
+    if response.is_empty() {
+        return Ok(Vec::new());
+    }
+    response.split(',').map(|value| {
+        value.trim().parse::<usize>().ok()
+            .and_then(|number| number.checked_sub(1))
+            .filter(|index| *index < count)
+            .ok_or_else(|| HostControlError::invalid(format!(
+                "Invalid environment selection. Enter numbers from 1 to {count}, separated by commas; nothing was removed."
+            )))
+    }).collect::<Result<BTreeSet<_>, _>>()
+        .map(|indices| indices.into_iter().collect())
+}
+
+fn missing_removal_session(project_id: &Id, session: &EnvironmentInstanceId) -> HostControlError {
+    HostControlError::invalid(format!(
+        "Project '{project_id}' has no environment for session '{session}'. Run 'spacesuit remove --project {project_id}' to choose an environment, or 'spacesuit list --project {project_id}' and pass '--session NAME'."
+    ))
+}
+
+struct ProjectRemovalSelection {
+    session: EnvironmentInstanceId,
+    environment_id: Id,
+    preview: serde_json::Value,
+    human: String,
+    owner: ProjectRemovalOwner,
+}
+
+enum ProjectRemovalOwner {
+    Native {
+        state: Box<EnvironmentStateRecord>,
+        ownership: DestructivePreview,
+    },
+    Runtime {
+        request: Box<spacesuit_core::runtime_control::RuntimeControllerRequest>,
+        ownership: Option<DestructivePreview>,
+    },
+}
+
+fn prepare_project_removal(
+    store: &OperationsStore,
+    project_id: &Id,
+    selected_session: EnvironmentInstanceId,
+    full_removal: bool,
+    components: &BTreeSet<RemoveComponent>,
+) -> Result<ProjectRemovalSelection, CommandError> {
     let environment_id = Id::new(
         derive_environment_id(project_id.as_str(), &selected_session).map_err(|_| {
             HostControlError::invalid("selected session could not be mapped to an environment")
         })?,
     )?;
-    let store = OperationsStore::for_current_user()?;
-    let local = store.read_environment(&project_id, &environment_id)?;
+    let local = store.read_environment(project_id, &environment_id)?;
     let native_strong = local
         .as_ref()
         .filter(|state| state.image.is_some())
         .map(|state| {
-            runtime::load_docker_operation_record(&store, state).map(|record| {
+            runtime::load_docker_operation_record(store, state).map(|record| {
                 record.resources().network_access
                     == spacesuit_provider_docker::DockerNetworkAccess::Isolated
             })
@@ -971,22 +1250,19 @@ fn run_project_remove(
         .transpose()?
         .unwrap_or(false);
     if !native_strong {
-        return remove_runtime_environment(
-            project_id,
+        return prepare_runtime_removal(
+            project_id.clone(),
             environment_id,
             selected_session,
+            full_removal,
             components,
-            dry_run,
-            yes,
-            format,
         );
     }
-    let mut state = local.ok_or_else(|| {
+    let state = local.ok_or_else(|| {
         HostControlError::invalid("the selected project session has no recorded environment")
     })?;
-    let (full_removal, components) = remove_component_selection(components);
-    validate_removal_state(&state, &components)?;
-    let removal_preview = environment_remove_preview(&state, &components)?;
+    validate_removal_state(&state, components)?;
+    let removal_preview = environment_remove_preview(&state, components)?;
     let selected_resource_count = removal_preview.selected_candidates().count();
     let retained_resources = removal_preview.candidates.len() - selected_resource_count;
     let preview = serde_json::json!({
@@ -1004,60 +1280,33 @@ fn run_project_remove(
     let preview_human = environment_remove_human_preview(
         &state.project_id,
         &selected_session,
-        &components,
+        components,
         &removal_preview,
         retained_resources,
     );
-    if dry_run {
-        render_remove(format, &preview, &preview_human)?;
-        return Ok(());
-    }
-    render_remove_before_apply(format, &preview, &preview_human)?;
-    if !yes && !confirm_remove("Permanently remove these resources?")? {
-        return render_remove_cancelled(format);
-    }
-    let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
-    state = current;
-    remove_environment(&store, &mut state, &removal_preview, full_removal, None)?;
-    let result = serde_json::json!({
-        "schema": "spacesuit.remove/v1",
-        "mode": "environment",
-        "projectId": state.project_id,
-        "environmentId": state.environment_id,
-        "fullRemoval": full_removal,
-        "components": components,
-        "preview": preview,
-        "remainingResources": state.resources,
-        "sharedServices": "retained"
-    });
-    let human = if full_removal {
-        "Project environment removed; shared services retained.".to_owned()
-    } else if state.resources.is_empty() {
-        "Selected components removed; no owned resources remain and the project environment record was retained. Shared services retained."
-            .to_owned()
-    } else {
-        format!(
-            "Selected components removed; {} owned resources remain. Shared services retained.",
-            state.resources.len()
-        )
-    };
-    render_remove(format, &result, &human)?;
-    Ok(())
+    Ok(ProjectRemovalSelection {
+        session: selected_session,
+        environment_id,
+        preview,
+        human: preview_human,
+        owner: ProjectRemovalOwner::Native {
+            state: Box::new(state),
+            ownership: removal_preview,
+        },
+    })
 }
 
-fn remove_runtime_environment(
+fn prepare_runtime_removal(
     project_id: Id,
     environment_id: Id,
     session: EnvironmentInstanceId,
-    components: Vec<RemoveComponent>,
-    dry_run: bool,
-    yes: bool,
-    format: project::OperationFormat,
-) -> Result<(), CommandError> {
-    use spacesuit_provider_docker::DockerControllerAdminRequest;
+    full_removal: bool,
+    components: &BTreeSet<RemoveComponent>,
+) -> Result<ProjectRemovalSelection, CommandError> {
+    use spacesuit_core::runtime_control::RuntimeControllerControlFailure;
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
     let system = radio::radio_system()?;
     let transport = radio::controller_reconciliation_transport(&system)?;
-    let (full_removal, components) = remove_component_selection(components);
     let response = radio::controller_admin_via(
         &system,
         transport,
@@ -1072,54 +1321,88 @@ fn remove_runtime_environment(
                 .collect(),
         },
     )?;
+    if matches!(
+        response,
+        DockerControllerAdminResponse::Failed {
+            failure: RuntimeControllerControlFailure::Invalid,
+        }
+    ) {
+        let inventory = radio::controller_admin_via(
+            &system,
+            transport,
+            &DockerControllerAdminRequest::Inventory,
+        )?;
+        let choices = runtime_removal_choices(&project_id, &inventory)?;
+        if !choices
+            .iter()
+            .any(|choice| choice.environment_id == environment_id)
+        {
+            return Err(missing_removal_session(&project_id, &session).into());
+        }
+    }
     let selection = runtime_removal_selection(
         &project_id,
         &environment_id,
         &session,
         full_removal,
-        &components,
+        components,
         response,
     )?;
-    if dry_run {
-        return render_remove(format, &selection.preview, &selection.human);
-    }
-    render_remove_before_apply(format, &selection.preview, &selection.human)?;
-    if !yes && !confirm_remove("Permanently remove these resources?")? {
-        return render_remove_cancelled(format);
-    }
-    let remaining = apply_runtime_removal(
-        &system,
-        transport,
-        &selection.request,
-        if full_removal {
-            None
-        } else {
-            selection.ownership
+    Ok(ProjectRemovalSelection {
+        session,
+        environment_id,
+        preview: selection.preview,
+        human: selection.human,
+        owner: ProjectRemovalOwner::Runtime {
+            request: Box::new(selection.request),
+            ownership: selection.ownership,
         },
-    )?;
-    if full_removal {
-        crate::commands::foundation::unregister_desktop(
-            &project_id,
-            &session,
-            &environment_id,
-            None,
-        )?;
-    }
-    let result = serde_json::json!({
+    })
+}
+
+fn apply_project_removal(
+    store: &OperationsStore,
+    project_id: &Id,
+    selection: &ProjectRemovalSelection,
+    full_removal: bool,
+    components: &BTreeSet<RemoveComponent>,
+) -> Result<serde_json::Value, CommandError> {
+    let remaining = match &selection.owner {
+        ProjectRemovalOwner::Native { state, ownership } => {
+            let (_environment_set, mut current) = lock_unchanged_environment(store, state)?;
+            remove_environment(store, &mut current, ownership, full_removal, None)?;
+            current.resources
+        }
+        ProjectRemovalOwner::Runtime { request, ownership } => {
+            let system = radio::radio_system()?;
+            let transport = radio::controller_reconciliation_transport(&system)?;
+            let remaining = apply_runtime_removal(
+                &system,
+                transport,
+                request,
+                if full_removal {
+                    None
+                } else {
+                    ownership.clone()
+                },
+            )?;
+            if full_removal {
+                crate::commands::foundation::unregister_desktop(
+                    project_id,
+                    &selection.session,
+                    &selection.environment_id,
+                    None,
+                )?;
+            }
+            remaining
+        }
+    };
+    Ok(serde_json::json!({
         "schema": "spacesuit.remove/v1", "mode": "environment",
-        "projectId": project_id, "environmentId": environment_id,
+        "projectId": project_id, "environmentId": selection.environment_id,
         "fullRemoval": full_removal, "components": components, "preview": selection.preview,
         "remainingResources": remaining, "sharedServices": "retained",
-    });
-    let human = if full_removal {
-        "Project environment removed; shared services retained.".to_owned()
-    } else {
-        format!(
-            "Selected components removed; {} owned resources remain. Environment registration and shared services retained.",
-            remaining.len()
-        )
-    };
-    render_remove(format, &result, &human)
+    }))
 }
 
 struct RuntimeRemovalSelection {
@@ -2441,11 +2724,142 @@ mod tests {
     use super::{
         ALL_REMOVE_COMPONENTS, RemoveComponent, confirmation_is_remove_all, confirmation_is_yes,
         environment_remove_human_preview, environment_remove_preview, inactive_resources,
-        lock_unchanged_environment, radio_cleanup_credential, remove_component_selection,
-        remove_environment, require_stopped_destructive_state, require_unchanged_environment_set,
-        require_unchanged_remove_state,
+        lock_unchanged_environment, missing_removal_session, parse_removal_choices,
+        radio_cleanup_credential, remove_component_selection, remove_environment,
+        require_stopped_destructive_state, require_unchanged_environment_set,
+        require_unchanged_remove_state, runtime_removal_choices,
     };
     use crate::commands::CommandError;
+
+    // TC-CON-HOST-CONTROL-001: choices select only displayed entries, never a default/all fallback.
+    #[test]
+    fn removal_choices_allow_explicit_multiple_entries_and_blank_cancellation() {
+        assert_eq!(parse_removal_choices("2", 3).unwrap(), vec![1]);
+        assert_eq!(
+            parse_removal_choices(" 3, 1, 3\r\n", 3).unwrap(),
+            vec![0, 2]
+        );
+        assert!(parse_removal_choices(" \r\n", 3).unwrap().is_empty());
+        for value in [
+            "0",
+            "4",
+            "1,4",
+            "-1",
+            "1,",
+            "1,,2",
+            "all",
+            "default",
+            "1 2",
+            "999999999999999999999999",
+        ] {
+            assert!(parse_removal_choices(value, 3).is_err(), "{value}");
+        }
+        assert!(parse_removal_choices("1", 0).is_err());
+    }
+
+    #[test]
+    fn removal_inventory_filters_projects_and_includes_unfinished_environments() {
+        use spacesuit_core::runtime_control::RuntimeControllerEnvironmentCapability;
+        use spacesuit_provider_docker::{DockerControllerAdminResponse, DockerEnvironmentSummary};
+
+        let environment = |project: &str, session: &str, running| DockerEnvironmentSummary {
+            plan_fingerprint: Digest::of_text("plan"),
+            authentication_source_version: None,
+            environment: RuntimeControllerEnvironmentCapability {
+                runtime_id: Id::new("runtime-1").unwrap(),
+                project_id: Id::new(project).unwrap(),
+                environment_id: Id::new(format!("{project}-{session}")).unwrap(),
+                profile_id: Id::new(format!("profile-{project}-{session}")).unwrap(),
+                profile_generation: 1,
+                environment_generation: 1,
+                app_server_process_generation: 1,
+                running,
+                restart_supported: true,
+                delete_supported: true,
+            },
+            environment_instance: EnvironmentInstanceId::new(session).unwrap(),
+        };
+        let response = DockerControllerAdminResponse::Inventory {
+            projects: Vec::new(),
+            environments: vec![
+                environment("project-1", "default", true),
+                environment("project-2", "other", true),
+                environment("project-1", "review", false),
+            ],
+            unfinished_environment: Some(serde_json::from_value(serde_json::json!({
+                "launch": {
+                    "contractVersion": spacesuit_core::runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION,
+                    "operation": "create-fresh-environment", "idempotencyKey": "create-pending",
+                    "runtimeId": "runtime-1", "projectId": "project-1", "outcome": "pending",
+                    "creationIdempotencyKey": "create-pending", "environmentId": "project-1-pending"
+                },
+                "environmentInstance": "pending", "removal": null
+            })).unwrap()),
+        };
+        let choices = runtime_removal_choices(&Id::new("project-1").unwrap(), &response).unwrap();
+        let displayed = choices
+            .iter()
+            .map(|choice| (choice.session.as_str(), choice.state.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            displayed,
+            vec![
+                ("default", "running"),
+                ("review", "stopped"),
+                ("pending", "launch unfinished")
+            ]
+        );
+        let other = runtime_removal_choices(&Id::new("project-2").unwrap(), &response).unwrap();
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].session.as_str(), "other");
+        assert!(
+            runtime_removal_choices(&Id::new("empty-project").unwrap(), &response)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unavailable_removal_inventory_is_not_reported_as_an_empty_project() {
+        use spacesuit_core::{
+            host_control::HostControlErrorCode, runtime_control::RuntimeControllerControlFailure,
+        };
+        use spacesuit_provider_docker::DockerControllerAdminResponse;
+        for failure in [
+            RuntimeControllerControlFailure::Invalid,
+            RuntimeControllerControlFailure::Unavailable,
+        ] {
+            let error = runtime_removal_choices(
+                &Id::new("project-1").unwrap(),
+                &DockerControllerAdminResponse::Failed { failure },
+            )
+            .unwrap_err();
+            assert_eq!(error.code, HostControlErrorCode::BackendFailure);
+        }
+    }
+
+    #[test]
+    fn absent_removal_session_names_the_selection_and_how_to_choose_another() {
+        for session in ["default", "review"] {
+            let error = missing_removal_session(
+                &Id::new("project-1").unwrap(),
+                &EnvironmentInstanceId::new(session).unwrap(),
+            );
+            assert_eq!(
+                error.code,
+                spacesuit_core::host_control::HostControlErrorCode::InvalidRequest
+            );
+            assert!(error.message.contains(&format!(
+                "Project 'project-1' has no environment for session '{session}'"
+            )));
+            assert!(
+                error
+                    .message
+                    .contains("spacesuit remove --project project-1")
+            );
+            assert!(error.message.contains("--session NAME"));
+        }
+    }
 
     #[test]
     fn full_removal_reconciles_recorded_radio_state_without_relying_on_current_ingress() {

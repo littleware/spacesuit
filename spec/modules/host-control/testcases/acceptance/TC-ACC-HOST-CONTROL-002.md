@@ -8,7 +8,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-28'
+updated: '2026-10-01'
 verifies: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, UC-RUNTIME-LAUNCH-001, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
 use_case_refs: [UC-RUNTIME-LAUNCH-001]
@@ -60,3 +60,13 @@ each occupied name and require a clear "Session already exists" result with no
 new compute or channel and unchanged original work. Replay the original request
 and require its original result. CLI launch of the same selection reuses the
 existing environment through the same Controller launch path.
+
+Owner removal-selection correction (2026-10-01): without `--session`, list only
+the current or explicitly named project's environments and let the owner choose
+one or more. Preview the full selection before one confirmation. Include
+unfinished launches; blank input cancels, invalid input removes nothing, and an
+empty project reports no environments. Noninteractive omission requires an
+explicit `--session` even with `--yes`. An absent explicit session names its
+project/session and explains how to list and select an existing one. Prove
+unselected environments and shared services are preserved and each selected
+deletion still uses its existing ownership/generation checks.

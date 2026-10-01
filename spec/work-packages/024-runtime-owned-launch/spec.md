@@ -5,7 +5,7 @@ title: Runtime-owned project launch and lifecycle
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-29'
+updated: '2026-10-01'
 modules_touched: [host-control, configuration-policy, projections, workspace, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -39,6 +39,13 @@ not requirements or evidence for this replacement. The approved flows are in
 - TM-HOST-CONTROL-001 records the input/authority boundary being moved.
 
 ## MODIFIED
+
+- Owner-approved 2026-10-01 removal correction: when `--session` is omitted,
+  list the selected project's environments and let the owner choose one or
+  more before one combined preview/confirmation. Preserve direct single-session
+  selection, per-environment ownership/generation checks, component retention
+  and explicit shared-service commands. Missing sessions have actionable
+  diagnostics; noninteractive omission requires an explicit selector.
 
 The reconciliation amends these existing artifacts, rather than leaving parallel
 contracts with conflicting ownership or authentication rules:

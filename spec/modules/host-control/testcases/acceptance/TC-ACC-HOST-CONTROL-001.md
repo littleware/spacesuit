@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-10-01'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -92,8 +92,13 @@ automated_by: []
    explicit `--project` selects only that exact initialized root.
 2. Inject termination before and after each journal boundary, then retry and reconcile from observed receipts.
 3. Stop, restart, reboot the runtime and host, and replace compute while editing acknowledged workspace state.
-4. From a running environment, preview and confirm bare removal. Verify it
-   selects the current project and literal `default` session, stops and removes
+4. With default, named and unfinished environments in the selected project,
+   run bare removal and choose one, then multiple entries. Verify the menu
+   excludes other projects, cancellation and invalid input delete nothing, and
+   one confirmation follows all selected previews. Verify an empty project is
+   a clear no-op, missing explicit sessions have actionable diagnostics, and
+   no-TTY omission is refused even with `--yes`. Direct `--session default`
+   still selects only default. Verify each confirmed selection stops and removes
    the exact owned compute, network, workspace, Codex-session, and enabled
    engine resources; reconciles and deregisters its exact Controller
    registration through the independent administration path; and
@@ -107,7 +112,7 @@ automated_by: []
    durable boundary and with an already absent route whose matching lifecycle
    profile remains. Verify the Hub and Runtime Controller workloads, shared
    installation state, provider/project registrations, notification policy,
-   unrelated routes, images, and another environment remain. Select a
+   unrelated routes, images, and unselected environments remain. Select a
    registered project outside its project tree,
    select a named session, and exercise each closed `--component` value and
    dependency-valid combination; verify omitted components and the lifecycle

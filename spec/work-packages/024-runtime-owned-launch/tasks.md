@@ -182,6 +182,17 @@ in T004; source completion is not a qualified release claim.
 
 ### T004 - Verify the finished architecture and prepare review
 
+Owner-approved removal chooser follow-up (2026-10-01): the direct contract is
+validated and project-filtered single/multiple selection is implemented with
+one combined preview and confirmation. Direct `--session` and existing
+ownership/generation checks remain. Full suites pass 1,019 Windows and 1,119
+Linux tests, with 20 explicitly ignored cases per platform. Disposable live
+qualification passes multiple removal, unselected identity preservation,
+cancellation, refusal, invalid choices, missing explicit sessions, noninteractive
+refusal and empty-project reporting. Fixture environments, registration and
+temporary keys are removed. CLI installation follows source qualification.
+This does not complete the remaining owner journeys.
+
 - Depends on: [T003]
 - Impacts:
   - Requirements: [NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-REL-003, NFR-PLATFORM-PRIV-002]

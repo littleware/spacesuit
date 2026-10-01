@@ -102,6 +102,28 @@ The six acceptance journeys remain the qualification scope.
 
 ## Qualification and delivery
 
+### Owner-approved removal chooser, 2026-10-01
+
+The owner requests project-filtered interactive single/multiple environment
+selection when `remove` omits `--session`. This supersedes the previous default-
+session rule for removal only. An explicit selector still chooses one; `--yes`
+does not select targets. Update the directly affected command requirement,
+operations design/interface, ADR-012 removal clause and contract/acceptance
+intent, then validate before implementation. This amends the current unreleased
+Operations v5 contract; no runtime wire or persistent schema changes are needed.
+
+Keep implementation in the existing CLI removal module: list the existing
+inventory, collect explicit numbered selections, prepare all existing ownership
+previews, confirm once, and invoke the existing native/Controller removal paths.
+Replace duplicated single-environment preview/apply handling as needed. Add no
+crate, dependency, process, store or batch journal. Expected footprint is one
+Rust module with focused colocated tests, the command reference and directly
+affected specification text. Verify filtering, one/multiple choices, cancellation,
+empty and unavailable inventory, missing explicit sessions, noninteractive
+refusal, component retention and stale-selection rejection. Use task-owned
+disposable environments for destructive qualification; existing owner work is
+read-only unless separately selected by the owner for deletion.
+
 Complete the architecture and obsolete-path removal, then run formatting,
 compilation, relevant existing tests and the six acceptance journeys. Record
 the exact revision, commands, concise results and fixture cleanup. Use local
@@ -1209,3 +1231,67 @@ resolved both setup failures. No test or production code changed for either.
 All temporary test/build containers were automatically removed. Final focused
 task, readiness, code-linkage and work-package checks passed. Manual acceptance
 and merge remain pending; the installed inspection failure is resolved.
+
+### Removal chooser qualification, 2026-10-01
+
+At `772b3e48a1161448d5fc685226b37acc7d36aaec` with the owner-approved amendments,
+bare removal now lists only the current or named project's environments. Explicit
+numbered choices are frozen before one combined preview and confirmation;
+`--session NAME` still selects one directly. The implementation uses the existing
+native/Controller removal paths and stops on a failed selection. No process,
+dependency, store or runtime wire change was added.
+
+Before implementation, the trusted full specification invocation used the same
+base and enforcement digest recorded above, with `--head-ref` set to that
+checkout revision. All 336 framework tests and the schema, trace, arbitration,
+module, ownership, clarification, semantic, task/readiness, sensitive-content,
+work-package, frontdoor, policy, coverage and code-linkage checks passed. Setting
+`GITHUB_BASE_REF=main` for the entire run initially contaminated six synthetic
+Git fixtures; the complete clean-environment rerun passed. As in the previous
+qualification, only the direct interface rerun used that environment variable,
+and the unchanged drift checker passed with the explicit UTF-8/runpy loader.
+Generated traces remain ignored. No enforcement source changed.
+
+`cargo check --locked -p spacesuit-cli -j 2`,
+`cargo build --locked -p spacesuit-cli --bin spacesuit -j 2`,
+`cargo fmt --all -- --check`, and `git diff --check` passed.
+`cargo test --workspace --locked -j 2 -- --quiet` passed 1,019 Windows and 1,119
+Linux tests, zero failures and 20 explicitly ignored cases per platform. Linux
+used the existing Rust 1.94.1 harness with `/build` cache and ephemeral package
+scratch mounts. Focused tests cover project filtering, unfinished inventory,
+single/multiple/duplicate selections, cancellation, invalid input, unavailable
+inventory and missing-session guidance. Existing ownership, generation and
+component-retention coverage also passes.
+
+Three task-owned prepared launches (`keep`, `one`, `two`) exercised the unchanged
+Controller path under project `removal-choice-check`. Live terminal commands:
+
+```text
+spacesuit remove --project removal-choice-check --dry-run
+spacesuit remove --project removal-choice-check
+spacesuit remove --project removal-choice-check --yes
+spacesuit remove --project removal-choice-check --session absent --dry-run
+spacesuit remove --project removal-choice-check --session keep --component compute --dry-run
+spacesuit list --project removal-choice-check
+spacesuit remove --project removal-choice-check --session keep --yes
+spacesuit remove --yes
+spacesuit project unregister removal-choice-check
+```
+
+The dry run selected `2,3` and previewed exactly `one` and `two`. Blank input,
+invalid `2,4`, and a refused confirmation changed nothing. Noninteractive `--yes`
+required an explicit session; the absent session named its project/session and
+gave selection guidance. The component preview retained the omitted resource.
+Accepting `2,3` removed exactly those environments; inventory retained only
+`keep`, whose immutable container ID, start time and zero restart count were
+unchanged. Explicit removal then cleaned `keep`; bare removal from the fixture's
+project directory reported no environments. All three containers and networks,
+the project registration, prepared input copy and temporary SSH key pair are
+removed. The small configuration remains in ignored build scratch.
+
+Existing owner environments and shared services retain their exact container
+IDs, start times and zero restart counts. No owner work was selected for removal.
+Live mixed native/Controller and unfinished batch selection remain covered by
+their component tests rather than claimed as new end-to-end observations. The
+remaining Slack/Remote/editor, Hub recreation and physical Mac journeys are
+still unverified; this bounded correction does not complete T004.

@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-10-01'
 level: contract
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -58,9 +58,15 @@ automated_by: []
    reject every cross-pair, an embedded destructive flag, and provider
    delegation of `controller-journal`. Verify destructive scope and authority
    only through their separate operation fields.
-   Verify bare CLI removal selects the current project's literal `default`
-   session and the closed `compute`, `workspace`, `codex-session`, and `engine`
-   component set without selecting shared services. Verify `--project` selects
+   Verify bare CLI removal lists the current project's environments and requires
+   explicit interactive selection of one or more entries, then previews them
+   before one confirmation. Cover empty inventory, blank cancellation, invalid
+   indices, duplicate choices, unfinished launches and a different project.
+   Refuse absent explicit sessions with project/session and selection guidance;
+   preserve backend failures as such. Without a TTY require `--session`, including
+   when `--yes` is present. Omitted components select the closed `compute`,
+   `workspace`, `codex-session`, and `engine` set without shared services.
+   Verify `--project` selects
    a registered project by name, `--session` selects one environment, and
    `--component` preserves every omitted component and rejects a provider-
    coupled selection that would also destroy an omitted component. Verify `remove hub` and

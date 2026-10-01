@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-10-01'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -170,7 +170,19 @@ scopes must remain intact or the destructive request is rejected.
    an initialized project tree. `init --project <path>`
    similarly selects its target root. For removal only, `--project` names an
    existing registered project rather than a filesystem path. Omitted
-   environment sessions normalize to the literal ID `default`.
+   environment sessions normalize to the literal ID `default` except for
+   removal. Without `--session`, removal lists that project's current
+   environments from their lifecycle owner and prompts for one or more explicit
+   numbered selections. Include unfinished launches; show session, environment
+   ID and state. Blank input cancels; invalid choices delete nothing. No TTY
+   requires `--session NAME`, even with `--yes`. An empty inventory is an
+   explanatory no-op; an absent explicit session names the project and session
+   and directs the caller to `spacesuit list` and `remove --session NAME`.
+   Prepare every selected ownership preview before a single confirmation, then
+   apply only those frozen selections through the existing native strong or
+   Controller removal path. Each path retains its generation/ownership checks.
+   New unselected environments remain untouched; drift or a failed deletion
+   stops the batch visibly. No new batch journal or lifecycle owner is added.
 2. Acquire the minimum lock, journal intent, compile or load the exact plan,
    and preflight every dependency before credential-bearing work.
 3. Invoke component and provider operations with stable operation and
@@ -199,8 +211,8 @@ scopes must remain intact or the destructive request is rejected.
 6. Keep retention decisions separate from destructive selection and consent.
    Preview exact effects and ownership, then mutate only resources whose
    immutable ownership is proven. `spacesuit remove` selects the current
-   project's `default` session when selectors are omitted, accepts an existing
-   registered name through `--project`, and accepts only `compute`,
+   project's explicitly chosen sessions when `--session` is omitted, accepts an
+   existing registered name through `--project`, and accepts only `compute`,
    `workspace`, `codex-session`, and `engine` through `--component`. Omitting
    the component list selects all four. Full removal first reconciles and
    deregisters the target environment's exact Controller registration through
