@@ -1064,7 +1064,7 @@ impl HubSlackRouter {
         &self,
         binding: &RadioBinding,
         text: &str,
-    ) -> Result<(), RadioError> {
+    ) -> Result<bool, RadioError> {
         if self
             .shared
             .borrow()
@@ -1077,8 +1077,9 @@ impl HubSlackRouter {
                 &RadioId::new(format!("remote-pair-notice:{}", jiff::Timestamp::now().as_nanosecond()))?,
                 "The private Remote pairing reply could not be confirmed. Request @Spacesuit /remote pair again for a fresh code, or use spacesuit remote pair locally.",
             )?;
+            return Ok(false);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn present_lifecycle(
@@ -1422,13 +1423,29 @@ fn remote_pair_binding(
     project: &HubProjectRoute,
     candidate: &ProviderRouteCandidate,
 ) -> Result<RadioBinding, RadioError> {
-    let attachment = state.provider_attachment_for_thread(
-        &project.provider_registration_id, &candidate.conversation_id, &candidate.provider_thread_id,
-    ).filter(|attachment| {
-        !candidate.is_new_root && attachment.project_id == project.project_id
-            && matches!(&attachment.target, HubAttachmentTarget::Attached { codex_thread_id }
-                if state.thread(codex_thread_id).is_some_and(|thread| thread.lifecycle == ThreadLifecycle::Active))
-    }).ok_or_else(|| radio_error(RadioErrorCode::Binding, false, "Remote pairing requires an attached active Slack thread"))?;
+    let attachment = state
+        .provider_attachment_for_thread(
+            &project.provider_registration_id,
+            &candidate.conversation_id,
+            &candidate.provider_thread_id,
+        )
+        .filter(|attachment| {
+            !candidate.is_new_root
+                && attachment.project_id == project.project_id
+                && match &attachment.target {
+                    HubAttachmentTarget::Reserved { .. } => true,
+                    HubAttachmentTarget::Attached { codex_thread_id } => state
+                        .thread(codex_thread_id)
+                        .is_some_and(|thread| thread.lifecycle == ThreadLifecycle::Active),
+                }
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Remote pairing requires an existing ready Slack task",
+            )
+        })?;
     binding_for_attachment_with_readiness(
         state,
         &project.provider_registration_id,
@@ -3888,8 +3905,8 @@ impl HubLiveSlack {
             HubSlackPumpStep::RemotePair { binding, delivery } => {
                 let mut next = runtime.state.clone();
                 let digest = Digest::of_text(&format!(
-                    "remote-pair:{}:{}",
-                    binding.owner_user_id, binding.provider_thread_id
+                    "remote-pair:{}:{}:{}",
+                    binding.owner_user_id, binding.provider_thread_id, delivery.new_device
                 ));
                 let fresh = next.remember_event(
                     &self.provider_registration_id,
@@ -3929,7 +3946,7 @@ impl HubLiveSlack {
                             .service
                             .controller_mut()
                             .driver_mut()
-                            .start_remote_pairing()
+                            .start_remote_pairing(delivery.new_device)
                     } else {
                         Err(radio_error(
                             RadioErrorCode::Binding,
@@ -4096,6 +4113,15 @@ impl HubLiveSlack {
                 continue;
             };
             let binding = service.service.controller().core().binding().clone();
+            if !remote_pair_binding_is_current(&runtime.state, &binding) {
+                self.services
+                    .get_mut(&service_id)
+                    .expect("collected service remains present")
+                    .service
+                    .controller_mut()
+                    .driver_mut()
+                    .cancel_remote_pairing();
+            }
             let draining =
                 environment_is_draining_for_restart(&runtime.state, &binding.target.environment_id);
             if draining
@@ -4153,16 +4179,38 @@ impl HubLiveSlack {
                         .unwrap_or(binding.target.project_id.as_str());
                     let now = jiff::Timestamp::now().as_second();
                     let text = Zeroizing::new(match result {
-                        Ok(pairing) if pairing.expires_at() > now => format!(
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::SignIn(login)) => format!(
+                            "Set up Codex Remote for project {project_name}, environment {}. Open {} and enter sign-in code {}. Complete sign-in and MFA on OpenAI's page; pairing will continue automatically here (up to 10 minutes). Signing in updates this environment's Codex credentials; configured live sharing also updates the selected host auth file. Do not send passwords or MFA codes to Slack.",
+                            binding.target.environment_id, login.verification_url(), login.user_code(),
+                        ),
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::AlreadyPaired) => format!(
+                            "Codex Remote is already paired for project {project_name}, environment {}. Open that environment's project in Remote; reused tasks share its connection. To add another device, request @Spacesuit /remote pair new in this task thread.",
+                            binding.target.environment_id,
+                        ),
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::Pairing(pairing)) if pairing.expires_at() > now => format!(
                             "Pair Codex Remote with project {project_name}, environment {}. Code: {}. Expires in {} seconds. Enter it in ChatGPT Remote's pairing screen.",
                             binding.target.environment_id,
                             pairing.manual_code(),
                             pairing.expires_at().saturating_sub(now),
                         ),
-                        Ok(_) => "The Remote pairing code expired before delivery. Request @Spacesuit /remote pair again for a fresh code.".to_owned(),
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::Pairing(_)) => "The Remote pairing code expired before delivery. Request @Spacesuit /remote pair again for a fresh code.".to_owned(),
                         Err(error) => error.message().to_owned(),
                     });
-                    self.router.post_remote_pair_notice(&binding, &text)?;
+                    let delivered = self.router.post_remote_pair_notice(&binding, &text);
+                    if !matches!(&delivered, Ok(true)) {
+                        service
+                            .service
+                            .controller_mut()
+                            .driver_mut()
+                            .cancel_remote_pairing();
+                    }
+                    delivered?;
+                } else {
+                    service
+                        .service
+                        .controller_mut()
+                        .driver_mut()
+                        .cancel_remote_pairing();
                 }
             }
         }
@@ -16824,7 +16872,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_pairing_requires_owned_active_attachment_and_never_selects_default() {
+    fn remote_pairing_requires_owned_ready_task_and_never_selects_default() {
         let mut state = HubState::new();
         state.local_enable();
         state.register_provider(provider()).unwrap();
@@ -16854,6 +16902,19 @@ mod tests {
                 environment_route_generation: 1,
             },
         };
+        let mut reserved = state.clone();
+        reserved
+            .reserve_provider_attachment(attachment.clone())
+            .unwrap();
+        let blank = remote_pair_binding(&reserved, &project, &owner).unwrap();
+        assert!(blank.codex_thread_ref.is_none());
+        assert_eq!(blank.target.environment_id.as_str(), "environment-1");
+        assert_eq!(reserved.thread_count(), 0);
+        assert!(remote_pair_binding_is_current(&reserved, &blank));
+        reserved
+            .set_environment_ready(&project.project_id, &blank.target.environment_id, false)
+            .unwrap();
+        assert!(remote_pair_binding(&reserved, &project, &owner).is_err());
         state
             .attach_existing_provider_root(
                 attachment,
@@ -20743,7 +20804,15 @@ mod tests {
                     Operation::AppServerSend => {
                         let call: Value = serde_json::from_slice(&request_body).unwrap();
                         let result = match call["method"].as_str().unwrap() {
-                            "thread/start" => resumed_thread(self.thread),
+                            "project/list" => json!({"data":[{
+                                "id":"workspace-project","roots":[{"path":"/workspace"}]
+                            }],"nextCursor":null}),
+                            "thread/start" => {
+                                assert_eq!(call["params"]["projectId"], "workspace-project");
+                                let mut result = resumed_thread(self.thread);
+                                result["thread"]["projectId"] = json!("workspace-project");
+                                result
+                            }
                             "turn/start" => {
                                 json!({"turn":{"id":"019c1234-1234-7000-8000-222222222222"}})
                             }

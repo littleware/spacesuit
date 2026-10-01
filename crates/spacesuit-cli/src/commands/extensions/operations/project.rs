@@ -106,7 +106,7 @@ fn render_project_response(
 
     let human = match response {
         DockerControllerAdminResponse::ProjectRegistered { project } => format!(
-            "Registered project {}.\nSaved inputs for later launch; no environment was created.",
+            "Registered project {}.\nSaved inputs for later launch; no environment was created.\nAfter launch, set up Codex Remote with spacesuit remote pair --session NAME or @Spacesuit /remote pair in its Slack task thread. Pairing is per environment; reuse it for more tasks.",
             project.project_id
         ),
         DockerControllerAdminResponse::Projects { projects } if projects.is_empty() => {
@@ -1305,10 +1305,10 @@ mod tests {
             "kind": "project-registered", "project": project
         }))
         .unwrap();
-        assert_eq!(
-            render_project_response(&registered, OperationFormat::Human).unwrap(),
-            "Registered project example.\nSaved inputs for later launch; no environment was created."
-        );
+        let registration = render_project_response(&registered, OperationFormat::Human).unwrap();
+        assert!(registration.starts_with("Registered project example.\nSaved inputs for later launch; no environment was created."));
+        assert!(registration.contains("spacesuit remote pair --session NAME"));
+        assert!(registration.contains("@Spacesuit /remote pair"));
 
         let empty = DockerControllerAdminResponse::Projects { projects: vec![] };
         assert_eq!(

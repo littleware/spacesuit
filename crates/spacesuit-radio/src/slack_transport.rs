@@ -579,8 +579,7 @@ pub struct SlackRoutableDelivery {
 }
 
 #[cfg(any(unix, test))]
-pub(crate) const SLACK_CREATION_READY_TEXT: &str =
-    "Ready — reply in this thread with your first message to start the task.";
+pub(crate) const SLACK_CREATION_READY_TEXT: &str = "Ready — reply in this thread with your first message to start the task. To set up Codex Remote for this environment, mention @Spacesuit with /remote pair here. Reuse this environment for more tasks on the same Remote connection.";
 
 #[cfg(any(unix, test))]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -623,6 +622,7 @@ pub struct SlackHubResumeDelivery {
 pub struct SlackRemotePairDelivery {
     pub delivery_id: RadioId,
     pub message_id: RadioId,
+    pub new_device: bool,
 }
 
 /// One App Home agent-card control after Socket Mode authentication and before
@@ -3603,15 +3603,15 @@ impl SlackSocketDelivery {
             return Ok(None);
         }
         let event = &self.payload["event"];
-        if !crate::slack::is_remote_pair_command(
+        let Some(new_device) = crate::slack::remote_pair_new_device(
             event
                 .get("text")
                 .and_then(Value::as_str)
                 .unwrap_or_default(),
             bot_user_id,
-        ) {
+        ) else {
             return Ok(None);
-        }
+        };
         if self.retry
             || event.get("subtype").is_some()
             || event.get("edited").is_some()
@@ -3633,6 +3633,7 @@ impl SlackSocketDelivery {
         Ok(Some(SlackRemotePairDelivery {
             delivery_id: self.delivery_id.clone(),
             message_id: json_id_value(event, "ts")?,
+            new_device,
         }))
     }
 
@@ -9379,6 +9380,26 @@ mod tests {
         assert_eq!(notice["text"], "Use your temporary code");
         assert_eq!(notice["mrkdwn"], false);
         assert_eq!(notice.as_object().unwrap().len(), 5);
+        for (text, new_device) in [
+            ("<@B123> /remote pair", false),
+            ("<@B123> /remote pair new", true),
+        ] {
+            let mut request = frame.clone();
+            request["payload"]["event"]["text"] = text.into();
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&request.to_string()).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                delivery
+                    .remote_pair(&id("B123"))
+                    .unwrap()
+                    .unwrap()
+                    .new_device,
+                new_device
+            );
+        }
         for text in [
             "please /remote pair",
             "<@OTHER> /remote pair",
@@ -9415,6 +9436,7 @@ mod tests {
         let binding = binding();
         let result = normalize_history_messages(vec![
             json!({"type":"message","user":"U123","ts":"1700000000.000001","text":"<@B123> /remote pair"}),
+            json!({"type":"message","user":"U123","ts":"1700000000.000002","text":"<@B123> /remote pair new"}),
         ], &binding, &id("B123"), &binding.provider_thread_id, true,
             RadioTimestamp::new("2026-09-04T00:00:00Z").unwrap()).unwrap();
         let ProviderReconciliation::Complete { items, watermark } = result else {

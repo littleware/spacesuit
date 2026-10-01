@@ -35,7 +35,7 @@ json` only when a script needs the complete typed result.
 The first interactive human-output launch offers phone Remote pairing after
 the environment is ready. Declining does not enable Remote and does not repeat
 the offer for that retained environment. Noninteractive and JSON launches never
-prompt. Use `--pair` to request a fresh code explicitly, optionally together
+prompt. Use `--pair` to request guided Remote setup explicitly, optionally together
 with `--connect`; use human output because pairing credentials are not JSON
 launch records. The phone must use the container's ChatGPT account, with MFA
 enabled. A code authorizes access to the environment, not just one thread.
@@ -97,15 +97,17 @@ host runner.
 ## Direct phone Remote
 
 ```text
-spacesuit remote pair [--project PATH] [--session NAME]
+spacesuit remote pair [--project PATH] [--session NAME] [--new-device]
 spacesuit remote status [--project PATH] [--session NAME]
 spacesuit remote disable [--project PATH] [--session NAME]
 ```
 
 These commands target the existing app-server; they never start a second one
 or create an environment. `pair` enables persistent upstream Remote access and
-prints a short-lived manual code and its expiry. Enter it in the phone's Remote
-device-pairing screen. Request a fresh code if it expires. `status` reports the
+reuses an existing paired connection. If no device is paired, it prints a
+short-lived manual code and its expiry. Enter it in the phone's Remote
+device-pairing screen. Use `--new-device` to add another device to an already
+paired environment. Request setup again if an unused code expires. `status` reports the
 relay connection state, not proof that a phone is paired. `disable` stops Remote
 access without stopping the environment or revoking previously paired devices.
 
@@ -116,10 +118,27 @@ an out-of-band Docker restart currently does not restore the environment's
 app-server/SSH processes. See [recovery](../operations/recovery.md).
 
 Remote requires ChatGPT authentication and account MFA; API-key-only login is
-not supported by upstream. If enrollment reports MFA required, complete a
-fresh MFA-backed sign-in for the container. The device-login code and the
-subsequent phone-pairing code are different credentials. Never paste either
-into an agent prompt or public channel.
+not supported by upstream. When sign-in is missing or enrollment requires MFA,
+setup displays OpenAI's device sign-in URL and a user code. Open the URL, enter
+that code, and complete sign-in/MFA on OpenAI's page. Keep the CLI open; it waits
+up to ten minutes and then continues pairing automatically. Device-code login
+must be enabled in the account's security settings or workspace permissions.
+The sign-in code and subsequent phone-pairing code are different credentials.
+Never paste either into an agent prompt or public channel.
+
+Signing in changes the environment's Codex credentials. Existing optional auth
+sharing stays as configured: live mode also writes the selected host auth file;
+copy mode and unshared credentials remain local to the environment. Codex owns
+routine token renewal. If access is revoked, sign-in expires, or setup is
+interrupted, run the same setup command again; it preserves workspace and tasks.
+An interrupted CLI may leave an upstream login to expire. Setup never logs out
+first or automatically replays task input.
+
+Pairing belongs to an environment. Its default session uses the Spacesuit
+project name for the Codex project rooted at `/workspace`; named sessions use
+`project (session)`. Tasks reusing an environment share this project and Remote
+connection. Fresh environments have separate connections. Registration saves
+launch inputs with no compute; complete Remote setup after launch.
 
 Strong mode preserves the existing admitted policy. The default ChatGPT model
 and authentication routes cover `chatgpt.com:443` and `auth.openai.com:443`.

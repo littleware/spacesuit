@@ -6,7 +6,7 @@ use std::{
 use clap::{Args, Subcommand};
 use serde_json::json;
 use spacesuit_core::{
-    codex::{RemotePairing, RemoteStatus},
+    codex::{CodexError, CodexErrorCode, RemoteSetupUpdate, RemoteStatus},
     configuration::ProjectConfigurationOverrides,
     environment::derive_environment_id,
     host_control::{HostControlError, Id},
@@ -14,7 +14,7 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, DockerFoundationProvider, DockerNetworkAccess, DockerResourceSet,
-    app_server_requests,
+    app_server_requests, pair_remote,
 };
 
 use super::{
@@ -31,12 +31,21 @@ pub struct RemoteCommand {
 
 #[derive(Debug, Subcommand)]
 enum RemoteAction {
-    /// Create a short-lived manual code for the phone's Add device screen.
-    Pair(RemoteTarget),
+    /// Set up this environment's Remote connection, including required sign-in.
+    Pair(RemotePairArguments),
     /// Read the running app-server's direct Remote connection status.
     Status(RemoteTarget),
     /// Disable direct Remote access without stopping the app-server.
     Disable(RemoteTarget),
+}
+
+#[derive(Debug, Args)]
+struct RemotePairArguments {
+    #[command(flatten)]
+    target: RemoteTarget,
+    /// Create a code for another device even when this environment is paired.
+    #[arg(long)]
+    new_device: bool,
 }
 
 #[derive(Debug, Args)]
@@ -51,9 +60,8 @@ struct RemoteTarget {
 impl RemoteCommand {
     pub fn run(self) -> Result<(), CommandError> {
         let target = match &self.action {
-            RemoteAction::Pair(target)
-            | RemoteAction::Status(target)
-            | RemoteAction::Disable(target) => target,
+            RemoteAction::Pair(arguments) => &arguments.target,
+            RemoteAction::Status(target) | RemoteAction::Disable(target) => target,
         };
         let root = resolve_project_root(target.project_root.as_deref())?;
         let prepared = prepare_project(&root, &ProjectConfigurationOverrides::default())?;
@@ -69,11 +77,23 @@ impl RemoteCommand {
         } else {
             DockerFoundationProvider::new(runtime::selected_docker_target()?)
         };
+        if let RemoteAction::Pair(arguments) = &self.action {
+            println!(
+                "Codex Remote setup for project {}, session {}. Pairing covers this environment's tasks.",
+                project_id,
+                target.session.selected()
+            );
+            pair_remote(
+                &mut provider,
+                &connection.resources,
+                &connection.process,
+                arguments.new_device,
+                display_setup,
+            )?;
+            return Ok(());
+        }
         let requests = match self.action {
-            RemoteAction::Pair(_) => vec![
-                ("remoteControl/enable", json!({})),
-                ("remoteControl/pairing/start", json!({"manualCode":true})),
-            ],
+            RemoteAction::Pair(_) => unreachable!(),
             RemoteAction::Status(_) => vec![("remoteControl/status/read", json!({}))],
             RemoteAction::Disable(_) => vec![("remoteControl/disable", json!({}))],
         };
@@ -86,24 +106,67 @@ impl RemoteCommand {
         let result = results
             .pop()
             .ok_or_else(HostControlError::provider_contract_mismatch)?;
-        match self.action {
-            RemoteAction::Pair(_) => display_pairing(&RemotePairing::from_response(&result)?),
-            RemoteAction::Status(_) | RemoteAction::Disable(_) => {
-                let status = RemoteStatus::from_response(&result)?;
-                println!("Codex Remote: {}", status.state());
-            }
-        }
+        let status = RemoteStatus::from_response(&result)?;
+        println!("Codex Remote: {}", status.state());
         Ok(())
     }
 }
 
-fn display_pairing(pairing: &RemotePairing) {
-    println!("On your phone, open Codex Remote, add a device, and choose Enter code.");
-    println!("Pairing code: {}", pairing.manual_code());
-    if let Ok(expires) = jiff::Timestamp::from_second(pairing.expires_at()) {
-        println!("Expires: {expires} (UTC)");
-    }
-    println!("After pairing, this container remains reachable while running.");
+fn display_setup(update: RemoteSetupUpdate) -> Result<(), CodexError> {
+    let mut output = io::stdout().lock();
+    let result = (|| -> io::Result<()> {
+        match update {
+            RemoteSetupUpdate::SignIn(login) => {
+                writeln!(output, "Remote setup needs a ChatGPT sign-in with MFA.")?;
+                writeln!(
+                    output,
+                    "Open: {}\nSign-in code: {}",
+                    login.verification_url(),
+                    login.user_code()
+                )?;
+                writeln!(
+                    output,
+                    "Complete sign-in and MFA on OpenAI's page. Signing in updates this environment's Codex credentials; configured live sharing also updates the selected host auth file."
+                )?;
+                writeln!(
+                    output,
+                    "Waiting up to 10 minutes. Pairing will continue automatically."
+                )?;
+            }
+            RemoteSetupUpdate::Pairing(pairing) => {
+                writeln!(
+                    output,
+                    "On your phone, open Codex Remote, add a device, and choose Enter code."
+                )?;
+                writeln!(output, "Pairing code: {}", pairing.manual_code())?;
+                if let Ok(expires) = jiff::Timestamp::from_second(pairing.expires_at()) {
+                    writeln!(output, "Expires: {expires} (UTC)")?;
+                }
+                writeln!(
+                    output,
+                    "After pairing, open this environment's project. Reused tasks share that connection while this environment is running."
+                )?;
+            }
+            RemoteSetupUpdate::AlreadyPaired => {
+                writeln!(
+                    output,
+                    "This environment already has a paired device. Open its project in Codex Remote."
+                )?;
+                writeln!(
+                    output,
+                    "To add another device, use spacesuit remote pair --new-device with the same project/session selection, or @Spacesuit /remote pair new in its Slack task thread."
+                )?;
+            }
+        }
+        output.flush()
+    })();
+    result.map_err(|_| {
+        CodexError::new(
+            CodexErrorCode::TransportLost,
+            false,
+            "The private Remote setup instructions could not be displayed",
+        )
+    })
 }
 
 pub(crate) fn pairing_was_offered(resources: &DockerResourceSet) -> Result<bool, CommandError> {
@@ -134,11 +197,13 @@ pub(crate) fn pair_on_launch(
     connect: bool,
 ) -> Result<bool, CommandError> {
     if !explicit {
-        let available = automatic_pairing_available(provider, resources, process);
+        let available = already_paired(provider, resources, process);
         match available {
-            Ok(Some(true)) => return Ok(true),
-            Ok(Some(false)) => {}
-            Ok(None) | Err(_) => return Ok(false),
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(_) => eprintln!(
+                "Remote pairing could not be checked. Setup can check sign-in and pairing now."
+            ),
         }
         print!("Pair a phone for Codex Remote now? [y/N] ");
         io::stdout()
@@ -153,27 +218,10 @@ pub(crate) fn pair_on_launch(
             return Ok(true);
         }
     }
-    let result = app_server_requests(
-        provider,
-        resources,
-        process,
-        &[
-            ("remoteControl/enable", json!({})),
-            ("remoteControl/pairing/start", json!({"manualCode":true})),
-        ],
-    )
-    .map_err(CommandError::from)
-    .and_then(|responses| {
-        RemotePairing::from_response(
-            responses
-                .last()
-                .ok_or_else(HostControlError::provider_contract_mismatch)?,
-        )
-        .map_err(CommandError::from)
-    });
+    let result =
+        pair_remote(provider, resources, process, false, display_setup).map_err(CommandError::from);
     match result {
-        Ok(pairing) => {
-            display_pairing(&pairing);
+        Ok(()) => {
             if connect && interactive_terminal() == (true, true) {
                 print!("Press Enter to continue to Codex CLI. ");
                 io::stdout().flush().map_err(|_| {
@@ -193,27 +241,20 @@ pub(crate) fn pair_on_launch(
     Ok(true)
 }
 
-// None: cannot offer; Some(true): already paired; Some(false): offer now.
-fn automatic_pairing_available(
+fn already_paired(
     provider: &mut DockerFoundationProvider,
     resources: &DockerResourceSet,
     process: &AppServerProcess,
-) -> Result<Option<bool>, CommandError> {
+) -> Result<bool, CommandError> {
     let responses = app_server_requests(
         provider,
         resources,
         process,
-        &[
-            ("account/read", json!({"refreshToken":false})),
-            ("remoteControl/status/read", json!({})),
-        ],
+        &[("remoteControl/status/read", json!({}))],
     )?;
-    if !can_pair_account(&responses[0]) {
-        return Ok(None);
-    }
-    let status = RemoteStatus::from_response(&responses[1])?;
+    let status = RemoteStatus::from_response(&responses[0])?;
     let Some(environment_id) = status.environment_id() else {
-        return Ok(Some(false));
+        return Ok(false);
     };
     let clients = app_server_requests(
         provider,
@@ -227,15 +268,19 @@ fn automatic_pairing_available(
     let data = clients[0]
         .get("data")
         .and_then(serde_json::Value::as_array)
+        .filter(|data| {
+            data.len() <= 1
+                && data.iter().all(|client| {
+                    client
+                        .get("clientId")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|id| {
+                            !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control)
+                        })
+                })
+        })
         .ok_or_else(|| HostControlError::invalid("Codex returned an invalid paired-device list"))?;
-    Ok(Some(!data.is_empty()))
-}
-
-fn can_pair_account(response: &serde_json::Value) -> bool {
-    response
-        .pointer("/account/type")
-        .and_then(serde_json::Value::as_str)
-        == Some("chatgpt")
+    Ok(!data.is_empty())
 }
 
 pub(crate) fn interactive_terminal() -> (bool, bool) {
@@ -277,10 +322,23 @@ mod tests {
     }
 
     #[test]
-    fn remote_offer_requires_chatgpt_authentication() {
-        assert!(can_pair_account(&json!({"account":{"type":"chatgpt"}})));
-        assert!(!can_pair_account(&json!({"account":{"type":"apiKey"}})));
-        assert!(!can_pair_account(&json!({"account":null})));
-        assert!(!can_pair_account(&json!({})));
+    fn additional_device_is_an_explicit_pair_option() {
+        assert!(
+            super::super::Cli::try_parse_from([
+                "spacesuit",
+                "remote",
+                "pair",
+                "--new-device",
+                "--session",
+                "review"
+            ])
+            .is_ok()
+        );
+        for action in ["status", "disable"] {
+            assert!(
+                super::super::Cli::try_parse_from(["spacesuit", "remote", action, "--new-device"])
+                    .is_err()
+            );
+        }
     }
 }

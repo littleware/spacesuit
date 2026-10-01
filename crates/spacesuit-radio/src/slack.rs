@@ -184,10 +184,18 @@ pub fn parse_slack_hub_resume(
 
 /// Pairing is a Hub control and must never become agent input or history replay.
 pub(crate) fn is_remote_pair_command(text: &str, bot_user_id: &RadioId) -> bool {
+    remote_pair_new_device(text, bot_user_id).is_some()
+}
+
+pub(crate) fn remote_pair_new_device(text: &str, bot_user_id: &RadioId) -> Option<bool> {
     leading_control(text, bot_user_id)
         .ok()
         .flatten()
-        .is_some_and(|command| command == "/remote pair")
+        .and_then(|command| match command {
+            "/remote pair" => Some(false),
+            "/remote pair new" => Some(true),
+            _ => None,
+        })
 }
 
 /// Select an ordinary attachment-bearing message without fabricating a

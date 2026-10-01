@@ -13,7 +13,7 @@ use std::{
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use spacesuit_agent_session::AgentSessionIdentity;
-use spacesuit_core::codex::{RemotePairing, remote_control_error};
+use spacesuit_core::codex::{RemoteSetup, RemoteSetupRequest, RemoteSetupStep, RemoteSetupUpdate};
 use spacesuit_core::configuration::{Digest, StatuslineConfiguration};
 
 use crate::{
@@ -922,7 +922,7 @@ pub struct NativeCodexDriver {
     result_drops: BTreeMap<RadioId, PreparedResultDrop>,
     next_request_id: u64,
     remote_pairing: Option<PendingRemotePairing>,
-    remote_pairing_result: Option<Result<RemotePairing, RadioError>>,
+    remote_pairing_result: Option<Result<RemoteSetupUpdate, RadioError>>,
     active: Option<ActiveDriverTurn>,
     pending: BTreeMap<OpaqueRef, PendingRequest>,
     pending_display_budget: Option<Arc<PendingDisplayBudget>>,
@@ -941,9 +941,8 @@ pub struct NativeCodexDriver {
 }
 
 struct PendingRemotePairing {
-    request_id: String,
-    enabling: bool,
-    deadline: Instant,
+    request_id: Option<String>,
+    setup: RemoteSetup,
 }
 
 impl NativeCodexDriver {
@@ -1050,7 +1049,7 @@ impl NativeCodexDriver {
     }
 
     #[cfg(any(unix, test))]
-    pub(crate) fn start_remote_pairing(&mut self) -> Result<(), RadioError> {
+    pub(crate) fn start_remote_pairing(&mut self, new_device: bool) -> Result<(), RadioError> {
         if self.remote_pairing.is_some() || self.remote_pairing_result.is_some() {
             return Err(driver_error(
                 RadioErrorCode::Conflict,
@@ -1058,13 +1057,11 @@ impl NativeCodexDriver {
                 "Remote pairing is already pending",
             ));
         }
-        let request_id = self.next_wire_request_id()?;
-        self.wire
-            .send(&json!({"id": request_id, "method": "remoteControl/enable", "params": {}}))?;
+        let (setup, request) = RemoteSetup::start(new_device, Instant::now());
+        let request_id = self.send_remote_setup_request(request)?;
         self.remote_pairing = Some(PendingRemotePairing {
-            request_id,
-            enabling: true,
-            deadline: Instant::now() + RESPONSE_TIMEOUT,
+            request_id: Some(request_id),
+            setup,
         });
         Ok(())
     }
@@ -1085,75 +1082,95 @@ impl NativeCodexDriver {
     }
 
     #[cfg(any(unix, test))]
-    pub(crate) fn take_remote_pairing(&mut self) -> Option<Result<RemotePairing, RadioError>> {
-        if self
+    pub(crate) fn take_remote_pairing(&mut self) -> Option<Result<RemoteSetupUpdate, RadioError>> {
+        if let Some(error) = self
             .remote_pairing
             .as_ref()
-            .is_some_and(|pending| Instant::now() >= pending.deadline)
+            .and_then(|pending| pending.setup.check_deadline(Instant::now()).err())
         {
-            self.remote_pairing = None;
+            self.cancel_remote_pairing();
             self.remote_pairing_result = Some(Err(driver_error(
                 RadioErrorCode::DriverSession,
                 false,
-                "Remote pairing timed out; request a new code explicitly",
+                error.message(),
             )));
         }
         self.remote_pairing_result.take()
     }
 
+    /// Stop setup after a revoked route or uncertain private delivery. This
+    /// never signs out, disables Remote, or affects ordinary agent work.
+    #[cfg(any(unix, test))]
+    pub(crate) fn cancel_remote_pairing(&mut self) {
+        if let Some(mut pending) = self.remote_pairing.take()
+            && let Some(request) = pending.setup.cancel()
+        {
+            let _ = self.send_remote_setup_request(request);
+        }
+        self.remote_pairing_result = None;
+    }
+
+    fn send_remote_setup_request(
+        &mut self,
+        request: RemoteSetupRequest,
+    ) -> Result<String, RadioError> {
+        let request_id = self.next_wire_request_id()?;
+        self.wire
+            .send(&json!({"id":request_id,"method":request.method,"params":request.params}))?;
+        Ok(request_id)
+    }
+
     fn process_remote_pairing_response(&mut self, value: &Value) -> bool {
-        let Some(pending) = self.remote_pairing.as_ref().filter(|pending| {
-            value.get("method").is_none()
-                && value.get("id").and_then(Value::as_str) == Some(pending.request_id.as_str())
-        }) else {
+        let Some(pending) = self.remote_pairing.as_ref() else {
             return false;
         };
-        let enabling = pending.enabling;
-        let deadline = pending.deadline;
-        self.remote_pairing = None;
+        let response = value.get("method").is_none()
+            && pending
+                .request_id
+                .as_ref()
+                .is_some_and(|id| value.get("id").and_then(Value::as_str) == Some(id.as_str()));
+        let login_notification = pending.setup.waiting_for_login()
+            && value.get("id").is_none()
+            && value.get("method").and_then(Value::as_str) == Some("account/login/completed");
+        if !response && !login_notification {
+            return false;
+        }
+        let mut pending = self
+            .remote_pairing
+            .take()
+            .expect("pending setup was checked");
         let result = (|| {
-            if let Some(error) = value.get("error") {
-                return Err(driver_error(
-                    RadioErrorCode::DriverSession,
-                    false,
-                    remote_control_error(error).message(),
-                ));
-            }
-            let response = value
-                .get("result")
-                .filter(|_| Instant::now() < deadline)
-                .ok_or_else(|| {
-                    driver_error(
-                        RadioErrorCode::DriverSession,
-                        false,
-                        "Remote pairing was rejected or timed out; request a new code explicitly",
-                    )
-                })?;
-            if enabling {
-                let request_id = self.next_wire_request_id()?;
-                self.wire.send(&json!({"id": request_id, "method": "remoteControl/pairing/start", "params": {"manualCode": true}}))?;
-                self.remote_pairing = Some(PendingRemotePairing {
-                    request_id,
-                    enabling: false,
-                    deadline,
-                });
-                Ok(None)
+            let step = if response {
+                pending.request_id = None;
+                pending.setup.response(value, Instant::now())
             } else {
-                RemotePairing::from_response(response)
-                    .map(Some)
-                    .map_err(|_| {
-                        driver_error(
-                            RadioErrorCode::DriverSession,
-                            false,
-                            "Remote pairing returned an invalid response",
-                        )
-                    })
+                pending.setup.notification(value, Instant::now())
+            }
+            .map_err(|error| driver_error(RadioErrorCode::DriverSession, false, error.message()))?;
+            match step {
+                RemoteSetupStep::Request(request) => {
+                    pending.request_id = Some(self.send_remote_setup_request(request)?);
+                    Ok(None)
+                }
+                RemoteSetupStep::Update(update) => Ok(Some(update)),
+                RemoteSetupStep::Waiting => Ok(None),
             }
         })();
         match result {
-            Ok(Some(pairing)) => self.remote_pairing_result = Some(Ok(pairing)),
-            Err(error) => self.remote_pairing_result = Some(Err(error)),
-            Ok(None) => {}
+            Ok(update) => {
+                if let Some(update) = update {
+                    self.remote_pairing_result = Some(Ok(update));
+                }
+                if pending.setup.pending() {
+                    self.remote_pairing = Some(pending);
+                }
+            }
+            Err(error) => {
+                if let Some(request) = pending.setup.cancel() {
+                    let _ = self.send_remote_setup_request(request);
+                }
+                self.remote_pairing_result = Some(Err(error));
+            }
         }
         true
     }
@@ -2374,15 +2391,46 @@ impl NativeCodexDriver {
                     "a driver turn or server request is already active",
                 ));
             }
+            let project_id = spacesuit_core::codex::find_workspace_project(|method, params| {
+                self.request(method, params).map_err(|error| {
+                    spacesuit_core::host_control::HostControlError::backend_failure(error.retryable)
+                })
+            })
+            .map_err(|_| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "Codex workspace project discovery failed; check workspace registration before starting a task",
+                )
+            })?
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "Codex workspace project is missing; launch the environment again to register it",
+                )
+            })?;
             let response = self.request(
                 "thread/start",
                 json!({
                     "cwd": "/workspace",
+                    "projectId": project_id.as_str(),
                     "approvalPolicy": "never",
                     "permissions": ":danger-full-access",
                     "ephemeral": false
                 }),
             )?;
+            if response
+                .pointer("/thread/projectId")
+                .and_then(Value::as_str)
+                != Some(project_id.as_str())
+            {
+                return Err(driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "Codex did not assign the new thread to the workspace project; no turn was started",
+                ));
+            }
             let thread_ref = opaque_at(
                 &response,
                 "/thread/id",
@@ -4977,9 +5025,11 @@ fn preflight_rejection(command_id: RadioId, error: &RadioError) -> DriverPreflig
 
 #[cfg(test)]
 mod tests {
+    use spacesuit_core::codex::{RemoteSetup, RemoteSetupUpdate};
     use std::collections::VecDeque;
     use std::io::Cursor;
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
     use spacesuit_agent_session::{
@@ -5320,19 +5370,22 @@ mod tests {
     #[test]
     fn remote_pairing_uses_existing_wire_without_turns_or_blocking() {
         let expiry = jiff::Timestamp::now().as_second() + 60;
-        let (mut driver, state, _) = driver(vec![
-            json!({"id":"unrelated-response","result":{}}),
-            json!({"id":"spacesuit-radio-1","result":{"enabled":true}}),
-            json!({"id":"spacesuit-radio-2","result":{"manualPairingCode":"AB12-CD34","environmentId":"env_remote","expiresAt":expiry}}),
-        ]);
-        driver.start_remote_pairing().unwrap();
+        let mut responses = remote_pairing_responses(
+            json!({"manualPairingCode":"AB12-CD34","environmentId":"env_remote","expiresAt":expiry}),
+        );
+        responses.insert(0, json!({"id":"unrelated-response","result":{}}));
+        let (mut driver, state, _) = driver(responses);
+        driver.start_remote_pairing(false).unwrap();
         assert!(driver.remote_pairing_pending());
-        assert!(driver.start_remote_pairing().is_err());
+        assert!(driver.start_remote_pairing(true).is_err());
         assert!(driver.take_remote_pairing().is_none());
-        for _ in 0..3 {
+        for _ in 0..6 {
             assert!(driver.poll_event().unwrap().is_none());
         }
-        let pairing = driver.take_remote_pairing().unwrap().unwrap();
+        let RemoteSetupUpdate::Pairing(pairing) = driver.take_remote_pairing().unwrap().unwrap()
+        else {
+            panic!("expected pairing code")
+        };
         assert_eq!(pairing.manual_code(), "AB12-CD34");
         assert!(!driver.remote_pairing_pending());
         assert!(driver.take_remote_pairing().is_none());
@@ -5340,8 +5393,11 @@ mod tests {
         assert_eq!(
             state.lock().unwrap().outbound,
             vec![
-                json!({"id":"spacesuit-radio-1","method":"remoteControl/enable","params":{}}),
-                json!({"id":"spacesuit-radio-2","method":"remoteControl/pairing/start","params":{"manualCode":true}}),
+                json!({"id":"spacesuit-radio-1","method":"account/read","params":{"refreshToken":false}}),
+                json!({"id":"spacesuit-radio-2","method":"remoteControl/enable","params":{}}),
+                json!({"id":"spacesuit-radio-3","method":"remoteControl/status/read","params":{}}),
+                json!({"id":"spacesuit-radio-4","method":"remoteControl/client/list","params":{"environmentId":"env_remote","limit":1}}),
+                json!({"id":"spacesuit-radio-5","method":"remoteControl/pairing/start","params":{"manualCode":true}}),
             ]
         );
     }
@@ -5351,13 +5407,14 @@ mod tests {
         let (mut driver, state, _) = driver(vec![
             json!({"id":"spacesuit-radio-1","error":{"message":"sensitive server data"}}),
         ]);
-        driver.start_remote_pairing().unwrap();
+        driver.start_remote_pairing(false).unwrap();
         driver.poll_event().unwrap();
         let error = driver.take_remote_pairing().unwrap().unwrap_err();
         assert!(!error.to_string().contains("sensitive server data"));
         assert_eq!(state.lock().unwrap().outbound.len(), 1);
-        driver.start_remote_pairing().unwrap();
-        driver.remote_pairing.as_mut().unwrap().deadline = std::time::Instant::now();
+        driver.start_remote_pairing(false).unwrap();
+        driver.remote_pairing.as_mut().unwrap().setup =
+            RemoteSetup::start(false, Instant::now() - Duration::from_secs(31)).0;
         assert!(driver.take_remote_pairing().unwrap().is_err());
         assert!(driver.take_remote_pairing().is_none());
         assert_eq!(state.lock().unwrap().outbound.len(), 2);
@@ -5368,15 +5425,13 @@ mod tests {
         // TC-ACC-RADIO-003: interrupted pairing is visible without retaining its code.
         for code_received in [false, true] {
             let (mut driver, state, _) = driver(vec![]);
-            driver.start_remote_pairing().unwrap();
+            driver.start_remote_pairing(false).unwrap();
             if code_received {
                 let expiry = jiff::Timestamp::now().as_second() + 60;
-                state.lock().unwrap().inbound.extend([
-                    json!({"id":"spacesuit-radio-1","result":{}}),
-                    json!({"id":"spacesuit-radio-2","result":{"manualPairingCode":"PRIVATE-CODE","environmentId":"env_remote","expiresAt":expiry}}),
-                ]);
-                driver.poll_event().unwrap();
-                driver.poll_event().unwrap();
+                state.lock().unwrap().inbound.extend(remote_pairing_responses(json!({"manualPairingCode":"PRIVATE-CODE","environmentId":"env_remote","expiresAt":expiry})));
+                for _ in 0..5 {
+                    driver.poll_event().unwrap();
+                }
             }
             state.lock().unwrap().closed = true;
             assert_eq!(
@@ -5400,15 +5455,97 @@ mod tests {
             json!({}),
             json!({"manualPairingCode":"EXPIRED","environmentId":"env","expiresAt":1}),
         ] {
-            let (mut driver, _, _) = driver(vec![
-                json!({"id":"spacesuit-radio-1","result":{}}),
-                json!({"id":"spacesuit-radio-2","result":result}),
-            ]);
-            driver.start_remote_pairing().unwrap();
-            driver.poll_event().unwrap();
-            driver.poll_event().unwrap();
+            let (mut driver, _, _) = driver(remote_pairing_responses(result));
+            driver.start_remote_pairing(false).unwrap();
+            for _ in 0..5 {
+                driver.poll_event().unwrap();
+            }
             assert!(driver.take_remote_pairing().unwrap().is_err());
         }
+    }
+
+    fn remote_pairing_responses(pairing: Value) -> Vec<Value> {
+        [json!({"account":{"type":"chatgpt"}}), json!({}),
+            json!({"status":"connected","environmentId":"env_remote"}), json!({"data":[]}), pairing]
+            .into_iter().enumerate().map(|(index, result)| json!({"id":format!("spacesuit-radio-{}", index + 1),"result":result})).collect()
+    }
+
+    #[test]
+    fn remote_sign_in_is_private_nonblocking_and_cancelled_after_delivery_failure() {
+        // TC-CON-RADIO-001: setup notifications never enter ordinary driver events.
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{"account":null}}),
+            json!({"id":"spacesuit-radio-2","result":{"type":"chatgptDeviceCode","loginId":"private-login","verificationUrl":"https://auth.openai.com/codex/device","userCode":"PRIVATE-CODE"}}),
+            json!({"method":"account/login/completed","params":{"loginId":"other-login","success":true}}),
+        ]);
+        driver.start_remote_pairing(false).unwrap();
+        assert!(driver.poll_event().unwrap().is_none());
+        assert!(driver.poll_event().unwrap().is_none());
+        let update = driver.take_remote_pairing().unwrap().unwrap();
+        assert!(matches!(update, RemoteSetupUpdate::SignIn(_)));
+        assert!(!format!("{update:?}").contains("PRIVATE-CODE"));
+        assert!(driver.remote_pairing_pending());
+        assert!(driver.poll_event().unwrap().is_none());
+        assert!(driver.take_remote_pairing().is_none());
+        driver.cancel_remote_pairing();
+        assert!(!driver.remote_pairing_pending());
+        assert_eq!(
+            state.lock().unwrap().outbound.last().unwrap(),
+            &json!({"id":"spacesuit-radio-3","method":"account/login/cancel","params":{"loginId":"private-login"}})
+        );
+        assert!(driver.active.is_none());
+        assert!(driver.buffered_events.is_empty());
+    }
+
+    #[test]
+    fn remote_mfa_login_completion_resumes_same_wire_and_reuses_existing_pairing() {
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{"account":{"type":"chatgpt"}}}),
+            json!({"id":"spacesuit-radio-2","error":{"code":-32000,"message":"Multi-factor authentication required"}}),
+            json!({"id":"spacesuit-radio-3","result":{"type":"chatgptDeviceCode","loginId":"this-login","verificationUrl":"https://auth.openai.com/codex/device","userCode":"ABCD-1234"}}),
+        ]);
+        driver.start_remote_pairing(false).unwrap();
+        for _ in 0..3 {
+            assert!(driver.poll_event().unwrap().is_none());
+        }
+        assert!(matches!(
+            driver.take_remote_pairing().unwrap().unwrap(),
+            RemoteSetupUpdate::SignIn(_)
+        ));
+        assert!(driver.remote_pairing_pending());
+        state.lock().unwrap().inbound.extend([
+            json!({"method":"account/login/completed","params":{"loginId":"this-login","success":true}}),
+            json!({"id":"spacesuit-radio-4","result":{}}),
+            json!({"id":"spacesuit-radio-5","result":{"status":"connected","environmentId":"env_remote"}}),
+            json!({"id":"spacesuit-radio-6","result":{"data":[{"clientId":"paired-client"}]}}),
+        ]);
+        for _ in 0..4 {
+            assert!(driver.poll_event().unwrap().is_none());
+        }
+        assert!(matches!(
+            driver.take_remote_pairing().unwrap().unwrap(),
+            RemoteSetupUpdate::AlreadyPaired
+        ));
+        assert!(!driver.remote_pairing_pending());
+        let methods: Vec<_> = state
+            .lock()
+            .unwrap()
+            .outbound
+            .iter()
+            .map(|frame| frame["method"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                "account/read",
+                "remoteControl/enable",
+                "account/login/start",
+                "remoteControl/enable",
+                "remoteControl/status/read",
+                "remoteControl/client/list"
+            ]
+        );
+        assert!(driver.active.is_none());
     }
 
     #[test]
@@ -5580,8 +5717,9 @@ mod tests {
                     "gpt-test",
                     Some("high"),
                 ),
-                json!({"id":"spacesuit-radio-1","result":{
-                    "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+                json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+                json!({"id":"spacesuit-radio-2","result":{
+                    "thread":{"projectId":"workspace-project","id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
                     "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                     "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
                 }}),
@@ -5590,7 +5728,7 @@ mod tests {
                     "gpt-test",
                     Some("high"),
                 ),
-                json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+                json!({"id":"spacesuit-radio-3","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
                 json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
                 json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","itemsView":"summary","items":[{"type":"agentMessage","id":"item-2","phase":"final_answer","text":final_answer}]}}}),
             ];
@@ -5637,10 +5775,53 @@ mod tests {
                 assert_eq!(snapshot.latest.as_deref(), Some(text.as_str()));
             }
             let sent = &state.lock().unwrap().outbound;
-            assert_eq!(sent[0]["method"], "thread/start");
-            assert_eq!(sent[0]["params"]["approvalPolicy"], "never");
-            assert_eq!(sent[0]["params"]["permissions"], ":danger-full-access");
-            assert_eq!(sent[1]["method"], "turn/start");
+            assert_eq!(sent[0]["method"], "project/list");
+            assert_eq!(sent[1]["method"], "thread/start");
+            assert_eq!(sent[1]["params"]["projectId"], "workspace-project");
+            assert_eq!(sent[1]["params"]["approvalPolicy"], "never");
+            assert_eq!(sent[1]["params"]["permissions"], ":danger-full-access");
+            assert_eq!(sent[2]["method"], "turn/start");
+        }
+    }
+
+    // TC-CON-RADIO-001: no model turn before a verified project assignment.
+    #[test]
+    fn new_task_requires_a_unique_project_and_matching_thread_assignment() {
+        let workspace = json!({"id":"workspace-project","roots":[{"path":"/workspace"}]});
+        for (catalog, assignment, expected_requests) in [
+            (json!({"data":[]}), Value::Null, 1),
+            (
+                json!({"data":[workspace.clone(), {"id":"other","roots":[{"path":"/workspace"}]}]}),
+                Value::Null,
+                1,
+            ),
+            (json!({"data":[{}]}), Value::Null, 1),
+            (json!({"data":[workspace.clone()]}), Value::Null, 2),
+            (json!({"data":[workspace]}), json!("wrong-project"), 2),
+        ] {
+            let (mut driver, state, binding) = driver(vec![
+                json!({"id":"spacesuit-radio-1","result":catalog}),
+                json!({"id":"spacesuit-radio-2","result":{"thread":{
+                    "id":"019c1234-1234-7000-8000-123456789abc","projectId":assignment
+                }}}),
+            ]);
+            let envelope = DriverCommandEnvelope::new(
+                id("command-project"),
+                id("idempotency-project"),
+                0,
+                DriverBinding::New(binding),
+                DriverCommand::start(Some(BoundedText::new("work").unwrap()), vec![]).unwrap(),
+            )
+            .unwrap();
+            assert!(driver.dispatch(envelope).is_err());
+            let state = state.lock().unwrap();
+            assert_eq!(state.outbound.len(), expected_requests);
+            assert!(
+                state
+                    .outbound
+                    .iter()
+                    .all(|frame| frame["method"] != "turn/start")
+            );
         }
     }
 
@@ -5895,13 +6076,14 @@ mod tests {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":thread,"status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":thread,"status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
-            json!({"id":"spacesuit-radio-3","result":{"turnId":turn}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-4","result":{"turnId":turn}}),
         ];
         let (mut driver, state, binding) = driver(inbound);
         let start = DriverCommandEnvelope::new(
@@ -5948,11 +6130,11 @@ mod tests {
             } if event_target == &target
         ));
         let sent = &state.lock().unwrap().outbound;
-        assert_eq!(sent.len(), 3);
+        assert_eq!(sent.len(), 4);
         assert_eq!(
-            sent[2],
+            sent[3],
             json!({
-                "id":"spacesuit-radio-3",
+                "id":"spacesuit-radio-4",
                 "method":"turn/steer",
                 "params":{
                     "threadId":thread,
@@ -5969,13 +6151,14 @@ mod tests {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":thread,"status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":thread,"status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
-            json!({"id":"spacesuit-radio-3","result":{}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-4","result":{}}),
         ];
         let (mut driver, state, binding) = driver(inbound);
         let start = DriverCommandEnvelope::new(
@@ -6021,11 +6204,11 @@ mod tests {
             } if event_target == &target
         ));
         let sent = &state.lock().unwrap().outbound;
-        assert_eq!(sent.len(), 3);
+        assert_eq!(sent.len(), 4);
         assert_eq!(
-            sent[2],
+            sent[3],
             json!({
-                "id":"spacesuit-radio-3",
+                "id":"spacesuit-radio-4",
                 "method":"turn/interrupt",
                 "params":{"threadId":thread,"turnId":turn}
             })
@@ -6074,12 +6257,13 @@ mod tests {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":thread,"name":"Control plane","status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":thread,"name":"Control plane","status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":turn}}}),
             json!({"method":"thread/goal/updated","params":{
                 "threadId":thread,"turnId":turn,"goal":{
                     "threadId":thread,"objective":"Finish the Docker control plane",
@@ -6197,12 +6381,13 @@ mod tests {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let (mut driver, state, binding) = driver(vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":thread,"status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":thread,"status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":turn}}}),
         ]);
         driver
             .dispatch(
@@ -6253,12 +6438,13 @@ mod tests {
         let later_turn = "019c1234-1234-7000-8000-bbbbbbbbbbbb";
         let prose = "Waiting for your approval. The goal is complete.";
         let (mut driver, _, binding) = driver(vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":thread,"status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":thread,"status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":turn}}}),
             json!({"method":"item/agentMessage/delta","params":{
                 "threadId":thread,"turnId":turn,"itemId":"item-1","delta":prose
             }}),
@@ -6640,12 +6826,13 @@ mod tests {
             }})
         };
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":thread,"status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":thread,"status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":turn}}}),
             goal("active", 1788000001),
             goal("blocked", 1788000002),
             goal("blocked", 1788000002),
@@ -9115,12 +9302,13 @@ mod tests {
     #[test]
     fn stale_control_never_reaches_app_server() {
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
         ];
         let (mut driver, state, binding) = driver(inbound);
         let start = DriverCommandEnvelope::new(
@@ -9162,18 +9350,19 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(state.lock().unwrap().outbound.len(), 2);
+        assert_eq!(state.lock().unwrap().outbound.len(), 3);
     }
 
     #[test]
     fn unqualified_request_user_input_fails_visible_and_interrupts() {
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+            json!({"id":"spacesuit-radio-1","result":{"data":[{"id":"workspace-project","roots":[{"path":"/workspace"}]}],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"projectId":"workspace-project","id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
             json!({
                 "id": 77,
                 "method": "item/tool/requestUserInput",
@@ -9211,7 +9400,7 @@ mod tests {
             }
         ));
         let sent = &state.lock().unwrap().outbound;
-        assert_eq!(sent[2], json!({"id":77,"result":{"answers":{}}}));
-        assert_eq!(sent[3]["method"], "turn/interrupt");
+        assert_eq!(sent[3], json!({"id":77,"result":{"answers":{}}}));
+        assert_eq!(sent[4]["method"], "turn/interrupt");
     }
 }

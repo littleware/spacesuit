@@ -87,6 +87,46 @@ container, limited to one CPU, 256 MiB memory, 64 PIDs and 32 MiB tmpfs. Its
 completion fields. Generated schemas are discarded with the container. This
 qualifies message shape, not a real account sign-in or phone acceptance.
 
+An offline disposable 0.153.2 app-server also showed that `cwd: /workspace`
+alone returns `thread.projectId: null` after project bootstrap. Explicit
+`thread/start.projectId` returns the selected project assignment. Correct the
+direct design/test intent and reuse bootstrap's bounded catalog lookup for new
+Radio threads, validating the returned assignment before any turn. This adds
+one shared core project helper by moving existing bootstrap parsing, without
+a catalog cache, persistent field, new interface, or history migration.
+
+Implementation qualification at `e0d7ead` with the local amendment:
+
+- `cargo test --workspace --locked -j 2 -- --quiet` passes 1,031 Windows and
+  1,131 Linux tests, zero failures and 21 existing opt-in ignores per platform.
+  Linux uses the existing Rust 1.94.1 container, two CPUs, 6 GiB memory,
+  read-only source, existing build/registry caches and executable tmpfs scratch.
+  The first Linux run exposed a Hub fixture that omitted project discovery;
+  updating it to assert the requested/returned project assignment passes the
+  complete rerun. No production fallback was added.
+- The shared setup tests cover missing sign-in, exact completion, one MFA retry,
+  reuse/additional device, expiry, malformed and crossed responses, private
+  fields and sanitized failures. Radio tests cover nonblocking delivery,
+  cancellation, existing-wire continuation, Ready reservations, owner/route
+  rechecks and exclusion from ordinary/history input. New-thread tests reject
+  missing/ambiguous projects and mismatched assignments before turn creation.
+- `cargo fmt --all -- --check` and `git diff --check` pass. Windows
+  `cargo clippy --workspace --all-targets --all-features --locked -j 2` completes
+  with eight pre-existing warnings in unchanged lifecycle/control code; none
+  points to new code. The strict `-- -D warnings` check remains failed on those
+  warnings, first stopping at the existing runtime receipt enum and nested
+  claim validation. This amendment does not claim a clean strict lint gate.
+- All 336 framework tests ran. Six interface fixture failures came from applying
+  `GITHUB_BASE_REF=main` to the test process; the complete 23-test interface
+  module passes with that override removed. Restrict the override to the real
+  interface gate. A bytecode cache created by that module was moved out of the
+  trusted tool root into ignored scratch before trusted validation. No tool,
+  enforcement source or anchor changed. The final contract gates use the pinned
+  base/digest below and the existing UTF-8 drift invocation.
+
+Release build/install and owner sign-in/phone observations follow separately.
+The latter remain unproven by synthetic and offline app-server checks.
+
 ## Owner acceptance repair, 2026-10-01
 
 At `c714310`, ordinary registration fails after reconnecting a missing Slack

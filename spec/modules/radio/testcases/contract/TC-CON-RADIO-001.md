@@ -42,7 +42,8 @@ missing auth and MFA recovery, exact login completion, rejected/unsupported
 device login, failed login, per-step expiry, no second-login loop, malformed URL
 and code rejection, redacted diagnostics, unrelated notification isolation and
 disconnect without replay. Exercise Slack owner/route revalidation, per-environment
-pending admission, replay/history exclusion for both exact command forms and
+pending admission, Ready reservation before the first agent turn,
+replay/history exclusion for both exact command forms and
 private-delivery failure. No credential may enter ordinary Radio events or
 durable output. Check CLI registration/launch instructions and Slack Ready help.
 
@@ -120,6 +121,11 @@ durable output. Check CLI registration/launch instructions and Slack Ready help.
    ingress/staging/outbound item, or too-frequent progress post.
 
 ## Expected results
+
+- New Radio threads explicitly select the app-server's unique `/workspace`
+  project and verify its returned project ID before starting a turn. Repeated
+  tasks in one environment share that project; missing, malformed, ambiguous
+  catalogs and mismatched returned assignments fail without starting a turn.
 
 - Round-trip optional session-name input in current owner interaction requests.
   Empty input is omitted, explicit input remains bound to the selection digest,

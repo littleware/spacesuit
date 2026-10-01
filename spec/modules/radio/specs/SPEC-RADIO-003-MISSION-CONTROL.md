@@ -226,7 +226,9 @@ flow between native CLI and the existing asynchronous Hub driver. It checks
 connection alone is not proof of pairing. Existing automatic launch offers must
 also work when sign-in is absent. Registration creates no environment and gives
 the later CLI/Slack setup instructions; the Slack Ready reply offers the exact
-private command without automatically enabling Remote or signing in.
+private command without automatically enabling Remote or signing in. A current
+Ready task reservation may invoke it before the first agent message: its exact
+environment route is sufficient, and pairing must not create an agent turn.
 
 Missing ChatGPT authentication or a recognized Remote authentication/MFA
 rejection starts `account/login/start` with `type: chatgptDeviceCode`. Display
@@ -260,6 +262,12 @@ an upstream login to expire; it never records credentials for later replay.
 Pairing belongs to one environment/app-server, not one task or an aggregate of
 all project environments. Existing project bootstrap owns the `/workspace`
 project (`project` for default, `project (session)` for named environments).
+Before creating a Radio thread, resolve that app-server's unique sole-root
+`/workspace` project with the same bounded catalog validation as bootstrap and
+pass its ID explicitly as `thread/start.projectId`. Require the returned thread
+to retain that assignment before starting a turn. A missing or ambiguous
+project fails visibly; do not infer assignment from cwd, invent a project ID,
+or move existing threads between projects.
 Reuse that environment for multiple separately addressable task threads; keep
 fresh environments separate. Retained Codex state restores pairing through
 normal startup, but credential revocation can require this explicit sign-in

@@ -304,6 +304,10 @@ Controller can then launch its first environment from Slack while no native CLI
 or Desktop client is running. The runtime host, Docker engine, Hub and Controller
 must remain available, as must any selected live mount sources.
 
+Remote pairing is completed after an environment is running. Registration does
+not create compute or certify permanent sign-in. The Ready reply explains how
+to start private setup from its task thread.
+
 Ordinary `spacesuit launch` also refreshes the saved definition by default. To
 keep the saved definition while using current local inputs for a local launch:
 
@@ -414,21 +418,46 @@ clients. Upstream may preserve both connections or cleanly displace an earlier
 client. A displaced client can later reconnect to the exact thread;
 simultaneous presence is not guaranteed.
 
-## Pair a phone later
+## Set up Codex Remote from Slack
 
-In an existing Spacesuit agent thread, send `@Spacesuit /remote pair`. The Hub
-checks the configured project principal and exact thread owner, then asks the
-same app-server to enable Codex Remote and create a short-lived manual code.
-The reply is visible only to the requesting Slack user. Enter that code in the
-phone's Remote device-pairing screen using the container's ChatGPT account.
-That account requires MFA. Pairing grants access to the environment, not only
-the Slack-linked Codex thread.
+After a task is Ready, mention the Spacesuit app and send `/remote pair` in that
+thread, including before its first agent message. The Hub checks the project
+principal, task owner and exact environment. Setup reuses an existing paired
+connection. Send `@Spacesuit /remote pair new` to add another device.
+
+If sign-in or MFA is required, a reply visible only to you contains an OpenAI
+URL and temporary sign-in code. Open it on your phone or computer and complete
+sign-in/MFA on OpenAI's page. Do not send passwords or MFA codes to Slack.
+Spacesuit waits up to ten minutes, then continues pairing automatically in the
+same environment. Slack remains usable while it waits; no host terminal or
+running Codex Desktop is required. Device-code login must be enabled in your
+ChatGPT account security settings or workspace permissions.
+
+Signing in updates this environment's Codex credentials; if you configured live
+auth sharing, it also updates the selected host auth file. Optional auth sharing
+is otherwise unchanged. Copy and unshared credentials stay in the environment.
+Codex manages routine token renewal; revocation or expiry may require setup again.
+
+The next private reply provides a short-lived phone-pairing code. Enter it in
+the phone's Remote device-pairing screen using the environment's ChatGPT account.
+The sign-in code and pairing code serve different steps. Pairing grants access
+to that environment and its tasks.
+
+| Spacesuit selection | Codex Remote project and connection |
+| --- | --- |
+| Default environment | The project name, rooted at `/workspace` |
+| Named environment | `project (session)`, with its own connection |
+| New task using **Reuse** | Another conversation under that environment's project |
+| New task using **Fresh** | A separate environment and Remote setup |
 
 Codes never enter agent prompts, ordinary channel messages, or durable Hub
-output. A retry or history replay does not create another code. If private
-delivery fails or the code expires, send a new request; no public fallback
-contains the code. You can also run `spacesuit remote pair` locally. This path
-does not require Codex Desktop to remain running.
+output. A duplicate delivery or history replay does not start another setup.
+If private delivery fails, sign-in expires, or the Hub restarts during setup,
+send the command again. Known pending logins are cancelled when their connection
+remains available; an interrupted upstream login otherwise expires. A public
+failure notice contains no code. Existing workspace and task state are preserved.
+You can also run `spacesuit remote pair --session NAME` locally; see the
+[CLI reference](../reference/cli.md#direct-phone-remote).
 
 Strong mode must already allow the upstream relay and authentication origins;
 pairing does not change its network policy. See [direct phone Remote](../reference/cli.md#direct-phone-remote).

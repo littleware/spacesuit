@@ -47,6 +47,6 @@ pub use runtime_control::{
     DockerRuntimeRealization, DockerUnfinishedEnvironment,
 };
 pub use tunnel::{
-    REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests,
+    REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests, pair_remote,
     run_native_remote_client,
 };
