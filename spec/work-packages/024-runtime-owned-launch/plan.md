@@ -1080,3 +1080,44 @@ Each platform has 20 explicitly ignored manual/integration cases. Tests cover
 default/named input, typed wire/schema round trips, modal rendering/parsing,
 Controller forwarding, changed-input conflicts, restart/replay, occupied-session
 diagnostics and unchanged native reuse. Installed qualification follows.
+
+Final review moved occupied-session rejection ahead of pending lifecycle
+reconciliation. The same test now leaves an uncertain restart untouched when a
+separate create-only request selects that session. All 47 Controller tests passed
+again on Windows and Linux after this adjustment. Source commit `545415a` is
+pushed to draft PR #166. Release builds completed on both platforms; the installed
+Windows CLI hash matches its payload and the updated Hub/Controller are healthy.
+
+Installed qualification used a disposable local-only registered project and the
+existing `spacesuit-runtime-controller admin` `launch-prepared`/`query-launch`
+operations with a temporary normalized SSH public key. No Desktop declaration or
+Slack channel was created. The first remote fixture request correctly failed
+because Radio was disabled and no client identity existed; that invalid setup is
+not counted as successful remote creation. A key with an SSH comment was also
+rejected before admission, then normalized to the accepted public-key format.
+The supported prepared launches created `spacesuit-session-selection-check-default`
+and `spacesuit-session-selection-check-review`, each completing about 19 seconds
+after admission. Both executed a synthetic workspace write/read via `docker exec`.
+Exact private request replay retained the same immutable containers. Installed
+remote `create-fresh-environment` requests with omitted and explicit `sessionName`
+then returned `RTC_CONFLICT` and the exact occupied-session diagnostic without
+changing either container. Unit/schema/modal tests prove remote selection and
+forwarding; the owner's real Slack creation/task journey remains unverified.
+
+`spacesuit remove --project session-selection-check --session default --yes`,
+the same command with `--session review`, and
+`spacesuit project unregister session-selection-check` completed. Label-filtered
+container/network/volume inspection is empty for that fixture. Its temporary SSH
+key pair was removed, and its small configuration directory moved into ignored
+build scratch. The owner-created environment and unrelated running environment
+retain their exact IDs, original start times and zero restarts.
+
+Read-only inspection of the original launch journal measured approximately
+40.2 seconds from Controller intent to terminal success. Slack button-submission
+to Ready latency is still unmeasured; channel registration is a separate event.
+`spacesuit status` for the owner's environment still reports OPS_BACKEND_FAILURE
+with Controller environment inspection unavailable. The inspection path invokes
+native-host discovery, which rejects the Linux Controller process. No discovery
+contract, host-identity assumption or reduced compatibility claim was added here.
+That failure, useful Slack work, Remote continuation, VS Code UI entry/re-entry,
+Hub recreation and physical Mac observations remain open acceptance work.

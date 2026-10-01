@@ -202,7 +202,12 @@ in T004; source completion is not a qualified release claim.
   input, Controller default selection, occupied-name reporting and the existing
   shared launch path. The contract and implementation are complete. Full suites
   passed 1,013 Windows and 1,113 Linux tests, with 20 explicitly ignored per
-  platform. Installed default/named creation and conflict qualification follow.
+  platform. Final admission ordering passed 47 Controller tests on each platform.
+  Installed shared-path default/named creation, exact replay and remote occupied-
+  name rejection pass at `545415a`; task-owned fixtures and temporary keys are
+  removed. Existing owner environments retain their identity and start times.
+  Real Slack creation/task acceptance remains owner-run. Controller environment
+  inspection still fails with OPS_BACKEND_FAILURE and remains an open T004 issue.
 - Status: owner-run full-journey acceptance remains incomplete after the approved
   2026-09-30 repairs and naming corrections. Final whole-workspace runs at `c3e3b99`
   passed 1,010 Windows and 1,109 Linux tests, with zero failures and 20 explicitly
