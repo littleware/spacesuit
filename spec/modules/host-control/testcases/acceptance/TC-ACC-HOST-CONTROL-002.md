@@ -33,6 +33,10 @@ environment. Existing tests may supply coverage; do not duplicate them here.
 | Mounts and security | Use a small synthetic file canary for host-to-container updates, RW writes back, RO denial and copy isolation. Run relevant existing authorization, foreign-resource cleanup, secret handling and strong-network checks. |
 
 Record revision, commands, concise pass/fail/unverified results and cleanup.
+Open New task with several registered projects and no selected target. Require
+the native form to open with its required submit control; premature submission
+must show field validation and create no task or environment. Complete ordinary
+selection afterwards, including a project with zero environments.
 Register two distinct canonical project roots with the same project.name. Require
 a visible conflict and unchanged saved inputs, Hub route and running environment;
 repeat through native launch with autoUpdate both enabled and disabled. An update

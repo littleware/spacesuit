@@ -6774,12 +6774,12 @@ pub(crate) fn render_slack_new_task_view_native(
         blocks.push(json!({"type": "section", "text": new_task_text(notice)}));
     }
     blocks.push(json!({"type": "actions", "elements": [{"type": "button", "action_id": NEW_TASK_REFRESH_ACTION_ID, "text": new_task_text("Refresh choices")}]}));
-    let mut result = json!({"type": "modal", "callback_id": NEW_TASK_MODAL_CALLBACK_ID,
+    // Slack requires a submit control whenever a modal contains input blocks.
+    // Incomplete selections are rejected by the existing submission handler.
+    let result = json!({"type": "modal", "callback_id": NEW_TASK_MODAL_CALLBACK_ID,
         "private_metadata": new_task_metadata_json(launcher_correlation)?, "notify_on_close": true,
-        "title": new_task_text("New task"), "close": new_task_text("Cancel"), "blocks": blocks});
-    if view.can_submit {
-        result["submit"] = new_task_text("Create task");
-    }
+        "title": new_task_text("New task"), "close": new_task_text("Cancel"),
+        "submit": new_task_text("Create task"), "blocks": blocks});
     Ok(result)
 }
 
@@ -10324,8 +10324,33 @@ mod tests {
         );
         selection.target = None;
         let rendered = new_task_render_fixture(&selection, &[], false).unwrap();
-        assert!(rendered.get("submit").is_none());
+        assert_eq!(rendered["submit"]["text"], "Create task");
         assert!(rendered.to_string().contains("Refresh choices"));
+    }
+
+    #[test]
+    // TC-ACC-HOST-CONTROL-002: Slack requires submit for every form with inputs.
+    fn new_task_unselected_project_form_has_required_submit_control() {
+        use crate::mission_control::{MissionControlCreationChoice, ProviderCreationSelection};
+        let choices = (0..3)
+            .map(|index| MissionControlCreationChoice {
+                label: format!("Project {index}"),
+                value: new_task_token(index),
+                description: None,
+                selected: false,
+            })
+            .collect::<Vec<_>>();
+        let rendered =
+            new_task_render_fixture(&ProviderCreationSelection::default(), &choices, false)
+                .unwrap();
+        assert!(
+            rendered["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|block| block["type"] == "input")
+        );
+        assert_eq!(rendered["submit"]["text"], "Create task");
     }
 
     #[test]

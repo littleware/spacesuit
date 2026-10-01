@@ -160,6 +160,12 @@ automated_by: []
 
 ## Automatic launch contract continuation (2026-09-10)
 
+Registration recovery regression (2026-10-01): reconnect a project to its
+verified replacement channel after the previous channel has delivery receipts.
+Require a serializable Ready state, unchanged receipts and unrelated routes,
+and exact replay recognition after restart. Retained channel ownership does not
+authorize new ingress through the previous channel.
+
 Exercise config owner identity, private ensure/get setup requests, pending setup
 and retained channel metadata. Restore current Hub metadata and preserve all
 routes/jobs/receipts. Test actual provider grant sets,

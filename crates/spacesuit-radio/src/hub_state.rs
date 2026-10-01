@@ -976,6 +976,9 @@ impl HubState {
                 j.project_id == p.project_id
                     && j.provider_registration_id == p.provider_registration_id
                     && j.conversation_id == p.conversation_id
+            }) || self.event_dedup.iter().any(|receipt| {
+                receipt.provider_registration_id == p.provider_registration_id
+                    && receipt.conversation_id == p.conversation_id
             })
         });
         self.historical_projects.dedup();
@@ -1162,8 +1165,16 @@ impl HubState {
             .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
         let removed = self.projects.remove(project_id).expect("checked project");
         self.event_dedup.retain(|receipt| {
-            receipt.provider_registration_id != removed.provider_registration_id
-                || receipt.conversation_id != removed.conversation_id
+            !std::iter::once(&removed)
+                .chain(
+                    self.historical_projects
+                        .iter()
+                        .filter(|route| &route.project_id == project_id),
+                )
+                .any(|route| {
+                    receipt.provider_registration_id == route.provider_registration_id
+                        && receipt.conversation_id == route.conversation_id
+                })
         });
         self.project_setups.remove(project_id);
         self.historical_projects
@@ -3213,10 +3224,14 @@ impl HubState {
             })
             || attachment_routes_collide(self.attachments.values())
             || self.event_dedup.iter().any(|receipt| {
-                !self.projects.values().any(|route| {
-                    route.provider_registration_id == receipt.provider_registration_id
-                        && route.conversation_id == receipt.conversation_id
-                })
+                !self
+                    .projects
+                    .values()
+                    .chain(self.historical_projects.iter())
+                    .any(|route| {
+                        route.provider_registration_id == receipt.provider_registration_id
+                            && route.conversation_id == receipt.conversation_id
+                    })
             })
             || event_receipts_collide(&self.event_dedup)
             || self.outbox.iter().any(|(id, item)| {
@@ -4423,6 +4438,91 @@ mod tests {
         state.register_project(project("p1")).unwrap();
         state.local_enable();
         state
+    }
+
+    #[test]
+    // TC-CON-RADIO-001: reconnection preserves replay evidence without new ingress.
+    fn project_setup_retains_delivery_receipts_after_channel_replacement() {
+        for retained_work in [false, true] {
+            let mut state = creation_state();
+            state.register_project(project("p2")).unwrap();
+            let original = state.project(&id("p1")).unwrap().clone();
+            let unrelated = state.project(&id("p2")).unwrap().clone();
+            let digest = Digest::of_text("accepted-before-reconnection");
+            for route in [&original, &unrelated] {
+                state
+                    .remember_event(
+                        &route.provider_registration_id,
+                        &route.conversation_id,
+                        id(format!("event-{}", route.project_id)),
+                        digest.clone(),
+                    )
+                    .unwrap();
+            }
+            if retained_work {
+                state
+                    .admit_creation(fresh_creation("retained-work"))
+                    .unwrap();
+            }
+            let receipts = state.event_dedup.clone();
+            state
+                .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")), None)
+                .unwrap();
+            state
+                .reconcile_setup_provider(&id("p1"), &provider().identity())
+                .unwrap();
+            state
+                .observe_setup_channel(&id("p1"), id("replacement-channel"))
+                .unwrap();
+            state.complete_project_setup(&id("p1")).unwrap();
+
+            let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(restored.project_setup(&id("p1")).unwrap().ready);
+            assert_eq!(restored.event_dedup, receipts);
+            assert_eq!(restored.project(&id("p2")), Some(&unrelated));
+            assert!(restored.historical_projects.contains(&original));
+            assert!(
+                restored
+                    .creation_seen(&original.provider_registration_id, &id("event-p1"), &digest)
+                    .unwrap()
+            );
+            assert_eq!(
+                restored
+                    .remember_event(
+                        &original.provider_registration_id,
+                        &original.conversation_id,
+                        id("new-old-channel-event"),
+                        digest.clone()
+                    )
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Binding,
+            );
+            assert!(
+                restored
+                    .remember_event(
+                        &original.provider_registration_id,
+                        &id("replacement-channel"),
+                        id("new-current-channel-event"),
+                        digest
+                    )
+                    .unwrap()
+            );
+            assert_eq!(restored.creation_jobs.len(), usize::from(retained_work));
+            let mut invalid = restored.clone();
+            invalid.event_dedup[0].conversation_id = id("unowned-channel");
+            assert!(invalid.bytes().is_err());
+            if !retained_work {
+                restored.detach_project(&id("p1")).unwrap();
+                assert_eq!(restored.event_dedup.len(), 1);
+                assert_eq!(restored.event_dedup[0], receipts[1]);
+                assert!(restored.historical_projects.is_empty());
+                assert_eq!(
+                    HubState::restore(&restored.bytes().unwrap()).unwrap(),
+                    restored
+                );
+            }
+        }
     }
 
     #[test]

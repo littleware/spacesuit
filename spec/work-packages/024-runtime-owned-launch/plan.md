@@ -15,6 +15,24 @@ rollout_strategy: staged
 
 # Implementation plan
 
+## Owner acceptance repair, 2026-10-01
+
+At `c714310`, ordinary registration fails after reconnecting a missing Slack
+channel: retained delivery receipts still reference the previous channel, which
+the state validator only matches against current routes. Preserve the receipts
+and their existing historical ownership through reconnection and restart;
+historical ownership must not enable new ingress. New task also omits Slack's
+required submit control while inputs are incomplete, so Slack rejects the modal
+before the owner can select a project. Always render the required control and
+retain existing server-side admission and field validation.
+
+Expected repair footprint: the existing Hub state and Slack transport modules,
+colocated regression tests and these direct testcase/evidence notes. No new
+interface, persistent field, dependency, service or evidence corpus. Qualify
+ordinary registration and real Slack form opening/selection on the installation;
+use synthetic state for replay and authority regressions. Broader file-work,
+Remote and editor acceptance remains pending.
+
 ## Basis
 
 Start from merged main `0b9e5ad22d036f2b92d5a85b70e021c6bda5c279`.
