@@ -1295,3 +1295,16 @@ Live mixed native/Controller and unfinished batch selection remain covered by
 their component tests rather than claimed as new end-to-end observations. The
 remaining Slack/Remote/editor, Hub recreation and physical Mac journeys are
 still unverified; this bounded correction does not complete T004.
+
+Source `dab73d6a95964f41ba64e915aa6af22fe0e4a11c` was release-built using
+`cargo build --release --locked -p spacesuit-cli --bin spacesuit -j 2`, with that
+source revision and build ID `pr166-dab73d6-removal`. The installed executable
+matches SHA-256 `952dd9e6e5f2ff0d9255f3d0d29324917e42c4c633b68313354f7e1b3e5b7488`;
+the previous executable remains in ignored task scratch. Installed
+`spacesuit --version` and `spacesuit remove --help` report the new build and
+selection semantics. From the owner's current project, `spacesuit remove
+--dry-run` lists the actual named environment and selecting `1` previews its
+exact resources. Bare `spacesuit remove` with blank input cancels. Explicit
+`--session default --dry-run` reports the absent default with selection guidance.
+Final inspection confirms all existing environment and shared-service container
+IDs, start times and restart counts unchanged. No owner environment was deleted.

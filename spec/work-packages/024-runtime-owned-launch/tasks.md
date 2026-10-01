@@ -190,7 +190,8 @@ Linux tests, with 20 explicitly ignored cases per platform. Disposable live
 qualification passes multiple removal, unselected identity preservation,
 cancellation, refusal, invalid choices, missing explicit sessions, noninteractive
 refusal and empty-project reporting. Fixture environments, registration and
-temporary keys are removed. CLI installation follows source qualification.
+temporary keys are removed. Release CLI `dab73d6` is installed with a matching
+payload hash; current-project selection, preview and cancellation pass.
 This does not complete the remaining owner journeys.
 
 - Depends on: [T003]
