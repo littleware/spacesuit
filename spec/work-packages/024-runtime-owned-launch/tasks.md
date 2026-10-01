@@ -199,8 +199,8 @@ in T004; source completion is not a qualified release claim.
   - required behavior is proven, remaining manual cells are explicit,
   and the final diff contains no unexplained mechanism or duplicate lifecycle.
 - Status: owner-run full-journey acceptance remains incomplete after the approved
-  2026-09-30 repairs and naming corrections. Final whole-workspace runs at `8db70aa`
-  passed 1,008 Windows and 1,105 Linux tests, with zero failures and 20 explicitly
+  2026-09-30 repairs and naming corrections. Final whole-workspace runs at `71ffb65`
+  passed 1,010 Windows and 1,109 Linux tests, with zero failures and 20 explicitly
   ignored integration/manual tests per platform. Source/diff review is complete.
   Formatting, diff checks and trusted full specification validation pass.
   The production updater canary passed lock contention, prior-identity rejection,
@@ -222,8 +222,16 @@ in T004; source completion is not a qualified release claim.
   observations remain separate. These are unverified before merge. The concrete
   handoff and repaired template, project-image/session, CLI-output and cleanup
   findings are in plan.md.
-  Installed naming qualification also passed same-name/different-root rejection,
+  Earlier installed naming qualification at `8db70aa` also passed
+  same-name/different-root rejection,
   autoUpdate-false launch rejection, actual `<project>-channel` Slack naming,
   unchanged bot identity, simple default container naming, random suffix allocation
   on a proven foreign collision, immutable-container reuse and isolated cleanup.
   The final Controller inventories and project resource selections are empty.
+
+  Installed configurable-name qualification at `71ffb65` passed default naming,
+  actual YAML display-text normalization, same-ID rename and restoration of the
+  default through ordinary registration. The original YAML was restored exactly;
+  Slack API inspection confirmed both names and the unchanged bot/channel IDs.
+  CLI, Hub and Controller are updated and healthy; Controller inventories and
+  project resource selections are empty. No channel history was deleted.

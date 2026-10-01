@@ -943,3 +943,39 @@ missing change-list IDs; after adding them, trusted front-door/workflow-policy,
 coverage, code-linkage, interfaces and drift passed. The base/digest are unchanged
 from the trusted invocation above; GITHUB_BASE_REF was unset for framework tests
 and set to main for checkout interface/drift checks. No enforcement code changed.
+
+At `71ffb656283ba578f659eac754f902b1bfea8da5`,
+`cargo test --workspace --locked -j 2 -- --quiet` passed 1,010 Windows and 1,109
+Linux tests, with zero failures and 20 explicitly ignored cases per platform.
+The same Linux command used the existing Rust 1.94.1 Docker build environment
+and disposable fixture tmpfs. Tests prove closed configuration expansion,
+normalization/bounds before Slack I/O, durable desired-name changes preserving
+routes/work, current Hub setup restart, rename and lost-reply recovery, and
+rejection of foreign/shared/public/wrong-ID channels and occupied targets.
+Formatting, diff checks, focused schema/trace/task/package/readiness checks and
+trace generation pass. Generated views remain untracked.
+
+Installed configurable-name qualification at `71ffb65`: release-built CLI, Hub
+and Controller were installed locally; the CLI payload hash matched and both
+services reported healthy. Ordinary `spacesuit project register` renamed the
+retained private channel to `project-spacesuit` and created no environment.
+Slack `conversations.info` verified the actual name and unchanged channel ID;
+`auth.test` confirmed the bot username remained `spacesuit` and the creator
+matched its immutable user ID.
+
+Temporarily setting `radio.slack.channel_name: "Project Spacesuit Review & QA"`
+in the actual project YAML and running `spacesuit project register` produced
+`project-spacesuit-review-qa` on that same private channel. The original YAML was
+restored byte-for-byte, guarded against intervening edits. A further ordinary
+registration restored `project-spacesuit`; provider API inspection verified the
+actual custom and restored names and unchanged ID. No channel was deleted or
+replaced and no message/history content was captured.
+
+`spacesuit project unregister spacesuit`, `spacesuit project list` and
+`spacesuit list` left no Controller projects or environments. Independent
+owner-label selections found no project compute, networks or volumes. Disposable
+read-only API helpers exited and removed themselves. The unrelated environment
+kept its immutable ID, original start time and zero restarts. The retained Slack
+channel remains available for normal reconnection. The full owner-run Slack task,
+Remote continuation, VS Code UI, Hub recreation and physical Mac observations
+remain unverified; this naming qualification does not complete T004.
