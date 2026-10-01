@@ -643,6 +643,9 @@ pub struct DockerLaunchedEnvironment {
 }
 
 trait DockerLifecycle: Send {
+    fn observe_engine(
+        &mut self,
+    ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure>;
     fn complete_storage_transfer(
         &mut self,
         resources: &DockerResourceSet,
@@ -767,6 +770,12 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn observe_engine(
+        &mut self,
+    ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
+        DockerFoundationProvider::observe_engine(self)
+    }
+
     fn complete_storage_transfer(
         &mut self,
         resources: &DockerResourceSet,
@@ -4076,13 +4085,11 @@ impl DockerRuntimeControllerService {
             .backend
             .inspect(&request, registered.resources.clone())
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        let DockerFoundationResponse::Discovery(discovery) = self
+        let engine = self
             .backend
-            .provider_request(&request, DockerFoundationRequest::Discover)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-        else {
-            return Err(HostControlError::provider_contract_mismatch());
-        };
+            .provider
+            .observe_engine()
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let evidence = ContractRecordReference::new(
             "IFC-BACKEND-DOCKER-PROVIDER-001",
             "4.0.0",
@@ -4094,13 +4101,11 @@ impl DockerRuntimeControllerService {
             )
             .map_err(|_| HostControlError::provider_contract_mismatch())?,
         )?;
-        let mut state = crate::lifecycle::environment_state(
-            &discovery,
+        let mut state = crate::lifecycle::engine_environment_state(
+            &engine,
             &resources,
             self.environment_plan(&capability.profile_id)?,
             evidence,
-            // The Controller cannot assert compatibility with an unselected native client.
-            None,
             current_timestamp(),
         )?;
         state.lifecycle = if resources.running {
@@ -4218,17 +4223,18 @@ impl DockerRuntimeControllerService {
         self.backend
             .inspect(&request, registered.resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        let DockerFoundationResponse::Discovery(discovery) = self
+        let engine = self
             .backend
-            .provider_request(&request, DockerFoundationRequest::Discover)
-            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
-        else {
+            .provider
+            .observe_engine()
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if engine.target != self.backend.state.target {
             return Err(HostControlError::provider_contract_mismatch());
-        };
+        }
         let observed_at = jiff::Timestamp::now();
-        let backend = crate::lifecycle::backend_observations(
+        let backend = crate::lifecycle::engine_backend_observations(
             &applied.project.configuration,
-            &discovery,
+            &engine,
             &observed_at.to_string(),
             &(observed_at + jiff::SignedDuration::from_mins(5)).to_string(),
         )
@@ -6027,6 +6033,7 @@ mod tests {
         environments: BTreeMap<Id, DockerResourceSet>,
         app_servers: BTreeMap<Id, AppServerProcess>,
         fail_next_inspect: bool,
+        fail_engine_observation: bool,
         fail_next_ssh: bool,
         ssh_failures_remaining: usize,
         uncertain_before_next_start: bool,
@@ -6041,6 +6048,29 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn observe_engine(
+            &mut self,
+        ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("observe-engine");
+            if state.fail_engine_observation {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: false,
+                });
+            }
+            Ok(crate::provider::DockerEngineObservation {
+                target: target(),
+                version: "29.8.1".into(),
+                architecture: crate::DockerHostArchitecture::Arm64,
+                engine_api: "1.54".into(),
+                daemon_mode: crate::DockerDaemonMode::Rootful,
+                storage_driver: "overlayfs".into(),
+                snapshotter: Some("io.containerd.snapshotter.v1".into()),
+                nvidia_gpu_support: false,
+            })
+        }
+
         fn complete_storage_transfer(
             &mut self,
             resources: &DockerResourceSet,
@@ -7921,6 +7951,103 @@ mod tests {
             .unwrap();
         fake.lock().unwrap().calls.clear();
         (root, service, fake)
+    }
+
+    // TC-ACC-HOST-CONTROL-002: status observes Controller-owned resources and
+    // engine facts without a native host catalog or a lifecycle mutation.
+    #[test]
+    fn environment_inspection_reports_engine_facts_and_fails_closed() {
+        use spacesuit_core::operations::{
+            CompatibilityVerdict, LifecycleState, TargetArchitecture,
+        };
+
+        let (root, mut service, fake) = recovery_fixture(false);
+        let project = Id::new("project-1").unwrap();
+        let environment = Id::new("env-project-1").unwrap();
+        for running in [false, true] {
+            fake.lock()
+                .unwrap()
+                .environments
+                .get_mut(&environment)
+                .unwrap()
+                .running = running;
+            let state = service.inspect_environment(&project, &environment).unwrap();
+            state.validate().unwrap();
+            assert_eq!(
+                state.lifecycle,
+                if running {
+                    LifecycleState::Ready
+                } else {
+                    LifecycleState::Stopped
+                }
+            );
+            let backend = state.backend.unwrap();
+            assert_eq!(backend.runtime_version, "29.8.1");
+            assert_eq!(backend.target_fingerprint, *target().fingerprint());
+            assert_eq!(backend.verdict, CompatibilityVerdict::Compatible);
+            assert_eq!(state.image.unwrap().architecture, TargetArchitecture::Arm64);
+            assert!(!state.resources.is_empty());
+            assert!(state.codex.is_none());
+            assert!(state.session.is_none());
+        }
+        assert!(
+            fake.lock()
+                .unwrap()
+                .calls
+                .iter()
+                .all(|call| matches!(*call, "inspect" | "observe-engine"))
+        );
+        assert_eq!(
+            service
+                .inspect_environment(&project, &Id::new("absent").unwrap())
+                .unwrap()
+                .lifecycle,
+            LifecycleState::Absent
+        );
+        register_native_project(&mut service, &root);
+        let mut applied = service.prepared_project(&project).unwrap();
+        applied.configuration = spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+            b"schema_version: '1'\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-allow\n",
+        ).unwrap();
+        applied.plan_fingerprint = service
+            .environment_plan(&Id::new("profile-1").unwrap())
+            .unwrap();
+        let configuration_digest = applied.configuration.configuration_digest().clone();
+        let inputs = service.backend.store.root.join("environment-inputs");
+        ensure_private_directory(&inputs).unwrap();
+        crate::project::write(
+            &inputs.join(format!("{environment}.json")),
+            &crate::DockerPreparedLaunch {
+                project: applied,
+                environment_instance: fake.lock().unwrap().environments[&environment]
+                    .environment_instance_id
+                    .clone(),
+                idempotency_key: Id::new("inspected-launch").unwrap(),
+                rebuild: false,
+                cleanup: None,
+                desktop_public_key: Some(public_key(20)),
+                source_ref: None,
+            },
+        )
+        .unwrap();
+        let policy = service.inspect_policy(&project, &environment).unwrap();
+        assert_eq!(policy.configuration_digest, configuration_digest);
+        assert_eq!(policy.project_id, project);
+        assert_eq!(policy.environment_id, environment);
+        fake.lock().unwrap().fail_engine_observation = true;
+        assert!(service.inspect_environment(&project, &environment).is_err());
+        assert!(service.inspect_policy(&project, &environment).is_err());
+        fake.lock().unwrap().fail_engine_observation = false;
+        fake.lock().unwrap().fail_next_inspect = true;
+        assert!(service.inspect_environment(&project, &environment).is_err());
+        fake.lock()
+            .unwrap()
+            .environments
+            .get_mut(&environment)
+            .unwrap()
+            .owner_id = Id::new("foreign-project").unwrap();
+        assert!(service.inspect_environment(&project, &environment).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

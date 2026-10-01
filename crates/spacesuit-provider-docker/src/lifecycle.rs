@@ -918,11 +918,80 @@ pub fn environment_state(
         )
         .map_err(|_| HostControlError::provider_contract_mismatch())?,
     )?;
-    let runtime_name = match discovery.runtime.product {
+    observed_environment_state(
+        backend_compatibility(
+            &discovery.target,
+            &discovery.runtime.version,
+            discovery_evidence,
+        )?,
+        discovery.runtime.host_architecture,
+        resources,
+        plan_fingerprint,
+        resource_evidence,
+        codex,
+        updated_at,
+    )
+}
+
+pub(crate) fn engine_environment_state(
+    engine: &crate::provider::DockerEngineObservation,
+    resources: &DockerResourceSet,
+    plan_fingerprint: Digest,
+    resource_evidence: ContractRecordReference,
+    updated_at: String,
+) -> Result<EnvironmentStateRecord, HostControlError> {
+    let evidence = ContractRecordReference::new(
+        "IFC-BACKEND-DOCKER-PROVIDER-001",
+        "4.0.0",
+        "docker-engine-observation",
+        engine.target.target_id().as_str(),
+        Digest::of_json(&json!(engine))
+            .map_err(|_| HostControlError::provider_contract_mismatch())?,
+    )?;
+    observed_environment_state(
+        backend_compatibility(&engine.target, &engine.version, evidence)?,
+        engine.architecture,
+        resources,
+        plan_fingerprint,
+        resource_evidence,
+        // Engine inspection cannot assert compatibility with an unselected native client.
+        None,
+        updated_at,
+    )
+}
+
+fn backend_compatibility(
+    target: &DockerTarget,
+    version: &str,
+    evidence: ContractRecordReference,
+) -> Result<BackendCompatibility, HostControlError> {
+    let runtime_name = match target.product() {
         DockerProduct::DockerDesktop => "docker-desktop",
         DockerProduct::OrbStack => "orbstack",
     };
-    let architecture = match discovery.runtime.host_architecture {
+    Ok(BackendCompatibility {
+        provider: "docker".to_owned(),
+        runtime_name: Id::new(runtime_name)?,
+        runtime_version: version.to_owned(),
+        target_fingerprint: target.fingerprint().clone(),
+        evidence,
+        verdict: CompatibilityVerdict::Compatible,
+    })
+}
+
+fn observed_environment_state(
+    backend: BackendCompatibility,
+    architecture: DockerHostArchitecture,
+    resources: &DockerResourceSet,
+    plan_fingerprint: Digest,
+    resource_evidence: ContractRecordReference,
+    codex: Option<CodexCompatibility>,
+    updated_at: String,
+) -> Result<EnvironmentStateRecord, HostControlError> {
+    if backend.target_fingerprint != resources.target_fingerprint {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let architecture = match architecture {
         DockerHostArchitecture::Arm64 => TargetArchitecture::Arm64,
         DockerHostArchitecture::Amd64 => TargetArchitecture::Amd64,
     };
@@ -933,14 +1002,7 @@ pub fn environment_state(
         LifecycleState::Ready,
         Some(plan_fingerprint),
         ResolvedSchemaVersions::current(),
-        Some(BackendCompatibility {
-            provider: "docker".to_owned(),
-            runtime_name: Id::new(runtime_name)?,
-            runtime_version: discovery.runtime.version.clone(),
-            target_fingerprint: resources.target_fingerprint.clone(),
-            evidence: discovery_evidence,
-            verdict: CompatibilityVerdict::Compatible,
-        }),
+        Some(backend),
         Some(ImageCompatibility {
             digest: resources.image.digest(),
             architecture,
@@ -960,10 +1022,38 @@ pub fn backend_observations(
     observed_at: &str,
     valid_until: &str,
 ) -> Result<spacesuit_core::configuration::BackendCapabilityInput, ConfigurationError> {
-    let evidence = Digest::of_json(
-        &serde_json::to_value(discovery)
-            .expect("a typed Docker discovery result always serializes"),
-    )?;
+    observed_backend_capabilities(
+        configuration,
+        &json!(discovery),
+        discovery.runtime.nvidia_gpu_support,
+        observed_at,
+        valid_until,
+    )
+}
+
+pub(crate) fn engine_backend_observations(
+    configuration: &ConfigurationDocument,
+    engine: &crate::provider::DockerEngineObservation,
+    observed_at: &str,
+    valid_until: &str,
+) -> Result<spacesuit_core::configuration::BackendCapabilityInput, ConfigurationError> {
+    observed_backend_capabilities(
+        configuration,
+        &json!(engine),
+        engine.nvidia_gpu_support,
+        observed_at,
+        valid_until,
+    )
+}
+
+fn observed_backend_capabilities(
+    configuration: &ConfigurationDocument,
+    discovery: &serde_json::Value,
+    nvidia_gpu_support: bool,
+    observed_at: &str,
+    valid_until: &str,
+) -> Result<spacesuit_core::configuration::BackendCapabilityInput, ConfigurationError> {
+    let evidence = Digest::of_json(discovery)?;
     let host_access = match configuration.host_engine_access() {
         "deny" => HostEngineAccess::Deny,
         "raw" => HostEngineAccess::Raw,
@@ -973,7 +1063,7 @@ pub fn backend_observations(
         configured_gpus(configuration).map_err(|_| invalid_policy_configuration())?;
     let gpu_selection = configured_gpu_selection_kind(&configured_gpus);
     let gpu_support = if configured_gpus.is_empty()
-        || (discovery.runtime.nvidia_gpu_support
+        || (nvidia_gpu_support
             && configured_gpus
                 .iter()
                 .all(|gpu| gpu.vendor == DockerGpuVendor::Nvidia))

@@ -1121,3 +1121,34 @@ native-host discovery, which rejects the Linux Controller process. No discovery
 contract, host-identity assumption or reduced compatibility claim was added here.
 That failure, useful Slack work, Remote continuation, VS Code UI entry/re-entry,
 Hub recreation and physical Mac observations remain open acceptance work.
+
+### Controller inspection repair, 2026-10-01
+
+The owner requested repair before manual validation. At checkout `9606961`,
+selected status reproduces `OPS_BACKEND_FAILURE` while Controller inventory and
+the running environment remain healthy. The Controller's inspection calls native
+Docker discovery, whose host-cell check rejects its Linux process. The same
+discovery call is present in selected policy inspection.
+
+Reuse the validated engine observation independently of native host discovery.
+Controller reads must retain exact resource checks, engine compatibility evidence
+and the existing explicit unverified native-client verdict. Native discovery
+continues to report the native host. This is an implementation repair of T003's
+existing inspection ownership, not a new interface or platform-support claim.
+Expected footprint: `provider.rs`, `lifecycle.rs` and `runtime_control.rs` in the
+Docker provider, their colocated regression tests, and this package's evidence
+and T004 status. No new executable, dependency, persisted format, service or
+store. Qualify Linux and Windows tests plus installed status before handoff;
+preserve the owner's running environment and its immutable compute identity.
+
+Validation at `9606961132f19e4a4ef3665362f6f3d20c8ea7eb` with the repair amendments:
+the full `bin/spec-tools validate --profile agent` sequence used the same pinned
+base and enforcement digest above. All 336 framework tests and all checks other
+than the known interface-baseline invocation passed. Re-running
+`bin/spec-tools validate interfaces --profile agent` with `GITHUB_BASE_REF=main`
+passed against `origin/main`. The unchanged drift checker passed directly with
+`-X utf8 -I -B` through the same explicit tools-directory/runpy loader used by
+the wrapper, resolving its child-process Windows decoding warning. The system
+Python lacked validator dependencies; the existing repository virtual environment
+was used without installing or changing tools. No contract or enforcement source
+was amended. Runtime qualification follows this source repair.

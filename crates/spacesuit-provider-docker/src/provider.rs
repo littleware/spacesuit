@@ -4282,7 +4282,9 @@ done
         }
     }
 
-    fn discover(&mut self) -> Result<Handled, ProviderFailure> {
+    /// Observe the selected engine without identifying the calling process as
+    /// its native host. The Controller runs inside Linux on every host platform.
+    pub(crate) fn observe_engine(&mut self) -> Result<DockerEngineObservation, ProviderFailure> {
         let version_output = self.successful_docker(
             vec![
                 "version".to_owned(),
@@ -4352,24 +4354,41 @@ done
         } else {
             DockerDaemonMode::Rootful
         };
-        let (host_os, host_architecture) = native_host_cell()?;
         let nvidia_gpu_support =
             gpu_runtime_is_supported(&self.target, info.runtimes.keys().map(String::as_str));
+        Ok(DockerEngineObservation {
+            target: self.target.clone(),
+            version: version.version,
+            architecture: docker_host_architecture(&version.architecture)
+                .ok_or_else(provider_contract)?,
+            engine_api: version.api_version,
+            daemon_mode,
+            storage_driver: info.driver,
+            snapshotter,
+            nvidia_gpu_support,
+        })
+    }
+
+    fn discover(&mut self) -> Result<Handled, ProviderFailure> {
+        let engine = self.observe_engine()?;
+        let (host_os, host_architecture) = native_host_cell()?;
+        let nvidia_gpu_support =
+            host_os == DockerHostOperatingSystem::Windows && engine.nvidia_gpu_support;
         self.nvidia_gpu_support = Some(nvidia_gpu_support);
         Handled::success(DockerFoundationResponse::Discovery(DockerDiscovery {
             target: self.target.clone(),
             runtime: DockerRuntimeIdentity {
                 target_fingerprint: self.target.fingerprint().clone(),
                 product: self.target.product(),
-                version: version.version,
+                version: engine.version,
                 host_os,
                 host_architecture,
                 context_id: Id::new(self.target.context()).map_err(|_| provider_contract())?,
-                engine_api: version.api_version,
+                engine_api: engine.engine_api,
                 endpoint_kind: self.target.endpoint_kind(),
-                daemon_mode,
-                storage_driver: info.driver,
-                snapshotter,
+                daemon_mode: engine.daemon_mode,
+                storage_driver: engine.storage_driver,
+                snapshotter: engine.snapshotter,
                 nvidia_gpu_support,
             },
         }))
@@ -12708,8 +12727,7 @@ fn gpu_runtime_is_supported<'a>(
     target: &DockerTarget,
     runtimes: impl IntoIterator<Item = &'a str>,
 ) -> bool {
-    cfg!(target_os = "windows")
-        && target.product() == DockerProduct::DockerDesktop
+    target.product() == DockerProduct::DockerDesktop
         && runtimes
             .into_iter()
             .any(|runtime| runtime.eq_ignore_ascii_case("nvidia"))
@@ -15077,6 +15095,21 @@ fn require_fresh_ownership(
 enum ObservationIssue {
     Failure(ProviderFailure),
     Mismatch,
+}
+
+/// Transient engine facts shared by native discovery and Controller reads.
+/// This is not a wire format or a claim about the native host operating system.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DockerEngineObservation {
+    pub target: DockerTarget,
+    pub version: String,
+    pub architecture: DockerHostArchitecture,
+    pub engine_api: String,
+    pub daemon_mode: DockerDaemonMode,
+    pub storage_driver: String,
+    pub snapshotter: Option<String>,
+    pub nvidia_gpu_support: bool,
 }
 
 #[derive(Deserialize)]
@@ -20610,6 +20643,105 @@ mod tests {
                 if value.code == FoundationRejectionCode::DkrContractMismatch
         ));
         assert!(calls.lock().unwrap().is_empty());
+    }
+
+    // TC-ACC-HOST-CONTROL-002: Controller inspection reads engine facts even
+    // when the calling process is Linux, retaining contradictory-fact failures.
+    #[test]
+    fn engine_observation_is_independent_of_native_host_discovery() {
+        struct EngineRunner {
+            version: serde_json::Value,
+            info: serde_json::Value,
+            fail_info: bool,
+        }
+        impl CommandRunner for EngineRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                let value = match arguments
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice()
+                {
+                    [
+                        "--context",
+                        "default",
+                        "version",
+                        "--format",
+                        "{{json .Server}}",
+                    ] => &self.version,
+                    ["--context", "default", "info", "--format", "{{json .}}"]
+                        if !self.fail_info =>
+                    {
+                        &self.info
+                    }
+                    ["--context", "default", "info", "--format", "{{json .}}"] => return Err(()),
+                    _ => panic!("unexpected engine observation command: {arguments:?}"),
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout: serde_json::to_vec(value).unwrap(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        for case in [
+            "valid-arm64",
+            "valid-amd64",
+            "version",
+            "architecture",
+            "product",
+            "security",
+            "snapshotter",
+            "unavailable",
+        ] {
+            let mut runner = EngineRunner {
+                version: json!({"Platform":{"Name":"Docker Desktop"},"Version":"29.8.1","ApiVersion":"1.54","Os":"linux","Arch":"arm64"}),
+                info: json!({"ServerVersion":"29.8.1","OperatingSystem":"Docker Desktop","OSType":"linux","Architecture":"aarch64","Driver":"overlayfs","DriverStatus":[["driver-type","io.containerd.snapshotter.v1"]],"SecurityOptions":["name=rootless"],"Runtimes":{"runc":{}}}),
+                fail_info: false,
+            };
+            match case {
+                "valid-amd64" => {
+                    runner.version["Arch"] = json!("amd64");
+                    runner.info["Architecture"] = json!("x86_64");
+                }
+                "version" => runner.info["ServerVersion"] = json!("29.7.0"),
+                "architecture" => runner.info["Architecture"] = json!("x86_64"),
+                "product" => {
+                    runner.version["Platform"]["Name"] = json!("Docker Engine - Community")
+                }
+                "security" => runner.info["SecurityOptions"] = serde_json::Value::Null,
+                "snapshotter" => runner.info["DriverStatus"] = serde_json::Value::Null,
+                "unavailable" => runner.fail_info = true,
+                _ => {}
+            }
+            let target = target();
+            let mut provider = DockerFoundationProvider::new_for_mounted_engine(target.clone());
+            provider.runner = Box::new(runner);
+            let observation = provider.observe_engine();
+            if case.starts_with("valid-") {
+                let observation = observation.unwrap();
+                assert_eq!(observation.target, target);
+                assert_eq!(observation.version, "29.8.1");
+                assert_eq!(
+                    observation.architecture,
+                    if case == "valid-arm64" {
+                        DockerHostArchitecture::Arm64
+                    } else {
+                        DockerHostArchitecture::Amd64
+                    }
+                );
+                assert_eq!(observation.daemon_mode, crate::DockerDaemonMode::Rootless);
+                assert_eq!(observation.storage_driver, "overlayfs");
+                assert_eq!(
+                    observation.snapshotter.as_deref(),
+                    Some("io.containerd.snapshotter.v1")
+                );
+                assert!(!observation.nvidia_gpu_support);
+            } else {
+                let failure = observation.err().expect(case);
+                assert!(!failure.may_have_mutated);
+            }
+        }
     }
 
     #[test]
