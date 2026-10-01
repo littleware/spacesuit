@@ -7,13 +7,85 @@ owners: ['@emyhrer']
 created: '2026-09-26'
 updated: '2026-10-01'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
-requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 risk_level: high
 rollout_strategy: staged
 ---
 
 # Implementation plan
+
+## Guided Remote setup amendment, 2026-10-01
+
+The owner approved fleshing out and implementing the proposed per-environment
+CLI/Slack setup flow, explicitly retaining optional auth sharing as configured.
+Baseline checkout: `125660d6a87b849945b1dc9cac797f732292f191`; use this branch and
+preserve the separate owner checkout. Pairing targets the existing app-server;
+registration remains independent of compute. Extend the current launch offer,
+private Slack command, project bootstrap and readiness guidance.
+
+Design: one transient shared Rust flow checks account, enables Remote, reads
+status and paired clients, then reuses the connection or creates a code. Missing
+ChatGPT sign-in and recognized Remote auth/MFA rejections invoke upstream
+`account/login/start` (`chatgptDeviceCode`) once. A matching successful
+`account/login/completed` continues the same request; failures stop visibly.
+CLI holds its existing private proxy connection; the Hub advances the flow in
+its existing nonblocking driver. The app-server owns credential persistence and
+renewal. Current official method reference:
+[Codex app-server authentication](https://learn.chatgpt.com/docs/app-server#auth-endpoints).
+Installed runtime observed read-only before implementation: `codex-cli 0.153.2`;
+documentation and this version observation do not prove live MFA success.
+
+Only explicit owner setup can start login. The URL and code are private owner
+output; completion on OpenAI's page is the user's sign-in decision. Warn before
+completion that configured live sharing writes the selected host auth file.
+Do not parse credentials, broaden mounts, switch sharing mode, create an OAuth
+client or retry an uncertain login. Recheck Slack route authority for each
+output, stop after uncertain private delivery, and cancel only a known pending
+login while its wire is available. Ten-minute login and 30-second RPC bounds,
+one login per setup attempt, and existing per-environment pending admission
+bound resource use. A killed CLI/Hub cannot guarantee upstream cancellation;
+the upstream attempt expires and a fresh owner request is required.
+
+Expected footprint: one core setup module plus edits to existing CLI Remote and
+project renderers, provider proxy transport, Radio driver/Hub/Slack parser and
+Ready text, with focused colocated tests and directly affected documentation.
+Reuse existing dependencies, processes, stores and sessions. No new service,
+listener, scheduler, persistent fields or bulk evidence. Add only bounded
+transient setup state and protected device-login fields; no decomposition or
+new cross-module protocol is needed. Additional-device selection is additive
+CLI/Slack grammar, retaining the existing provider control classification.
+
+Before implementation: amend only the direct FR/design/security/test intent
+and package artifacts, run full trusted validation, and record the entry result.
+Verification: deterministic happy/failure/authentication/expiry/privacy tests;
+existing full Windows and bounded Linux workspace suites; formatting and diff
+review. Exercise the built CLI and matching Hub before installation. Record real
+sign-in, phone grouping and retained restart separately: they require the owner
+to complete OpenAI MFA and observe the phone, so synthetic tests cannot pass
+them. This amendment makes no online renewal or lifetime reliability claim.
+Install only the matching CLI/Hub after validation; retain current environments
+and the existing Controller image. Recovery uses explicit setup again; no
+credential rollback or automatic task replay is introduced.
+
+Entry status: owner approval and full validation are recorded at baseline
+`125660d` with these local amendments. The trusted invocation uses the base and
+enforcement digest recorded below. All 336 framework tests ran; one live-checkout
+task-order smoke test failed because the new T005 preceded its dependencies.
+After placing it last, that exact test and all remaining validation gates pass.
+Readiness also caught angle-bracket links/example placeholders in this direct
+plan; Markdown links and a named example selector resolve them. Schema, traces,
+arbitration, modules, ownership, clarifications, semantics, tasks, readiness,
+sensitive changes, work packages, coverage, linkage, trusted front-door/workflow,
+interfaces (`GITHUB_BASE_REF=main`), UTF-8 drift and trace generation pass.
+No enforcement code or trust anchor changed. Implementation may proceed.
+
+The existing 0.153.2 project image was checked in a disposable offline read-only
+container, limited to one CPU, 256 MiB memory, 64 PIDs and 32 MiB tmpfs. Its
+`codex app-server generate-json-schema --out /tmp/schema` confirms
+`chatgptDeviceCode`, `loginId`, `verificationUrl`, `userCode` and the matching
+completion fields. Generated schemas are discarded with the container. This
+qualifies message shape, not a real account sign-in or phone acceptance.
 
 ## Owner acceptance repair, 2026-10-01
 
@@ -51,7 +123,7 @@ the existing invocation corrections: `GITHUB_BASE_REF=main` with
 UTF-8 Python/runpy entry point. Both direct checks pass; no enforcement code or
 anchor changes. Focused schema, traces, tasks, readiness and code linkage pass.
 Slack's modal contract requires a submit control for input blocks:
-<https://docs.slack.dev/reference/views/modal-views/>. Existing Hub admission
+[Slack modal views](https://docs.slack.dev/reference/views/modal-views/). Existing Hub admission
 continues to reject missing selections and stale or unauthorized targets.
 
 Installed qualification uses source `aca7947`:
@@ -69,7 +141,7 @@ Installed qualification uses source `aca7947`:
   Selecting the project and registered host/template updates the form and shows
   its last registered source. Cancel closes it without creating work.
 - After explicit owner approval, `spacesuit radio detach-project-channel
-  --project-id <obsolete-project-id>` succeeds for each of the two obsolete,
+  --project-id OWNER_SELECTED_PROJECT_ID` succeeds for each of the two obsolete,
   unused registrations. The placeholder denotes those owner-selected IDs, which
   are omitted from retained evidence. `spacesuit radio status --format json`
   reports ready/enabled, panic unlocked, one project and zero environments,

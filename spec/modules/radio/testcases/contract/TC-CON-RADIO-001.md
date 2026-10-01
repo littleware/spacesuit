@@ -36,6 +36,16 @@ automated_by: []
 
 ## Steps
 
+Guided Remote setup amendment: drive both adapters through the shared flow with
+synthetic RPC responses. Verify existing-pair reuse, explicit additional device,
+missing auth and MFA recovery, exact login completion, rejected/unsupported
+device login, failed login, per-step expiry, no second-login loop, malformed URL
+and code rejection, redacted diagnostics, unrelated notification isolation and
+disconnect without replay. Exercise Slack owner/route revalidation, per-environment
+pending admission, replay/history exclusion for both exact command forms and
+private-delivery failure. No credential may enter ordinary Radio events or
+durable output. Check CLI registration/launch instructions and Slack Ready help.
+
 1. Validate all three bundles against JSON Schema Draft 2020-12 and resolve
    every internal reference; prove the Radio bundle cannot change a
    Codex-provided driver type or environment-session identity/operation.

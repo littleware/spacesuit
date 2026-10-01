@@ -38,8 +38,9 @@ app-server inside the primary environment container, supports the official
 native terminal client and Desktop's upstream SSH/proxy flow, supervises discriminated
 protected transport plus bounded cross-platform path-metadata normalization,
 passes through compatible Codex arguments, and records
-interactive and headless session state without owning authentication
-acquisition, a replacement harness, or the model API.
+interactive and headless session state. Guided Remote setup delegates device
+sign-in, credential persistence and renewal to that existing official app-server;
+Spacesuit owns no OAuth client, replacement harness or model API.
 
 Native launch also reuses its existing bounded Remote bootstrap connection to
 ensure the official app-server project catalog contains one sole `/workspace`

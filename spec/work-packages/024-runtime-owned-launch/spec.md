@@ -8,7 +8,7 @@ created: '2026-09-26'
 updated: '2026-10-01'
 modules_touched: [host-control, configuration-policy, projections, workspace, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
-requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 use_cases_impacted: [UC-RUNTIME-LAUNCH-001]
 requires_arb_review: true
 security_sensitive: true
@@ -22,7 +22,9 @@ Move default-allow environment management from the native CLI into the existing
 Runtime Controller. CLI and Slack use the same lifecycle. Once a project is
 registered, Slack can create its first environment without a native client or
 Desktop running. The runtime host, engine and selected live mount sources must
-remain available. Existing Remote pairing and task execution remain unchanged.
+remain available. Task execution remains unchanged. The owner-approved
+2026-10-01 follow-up integrates guided per-environment Remote pairing into CLI
+and Slack while preserving optional Codex auth sharing exactly as configured.
 
 The owner approved the focused architecture on 2026-09-28 and requested a new
 PR based on merged main. This package replaces the proposed WP-024 design and
@@ -39,6 +41,18 @@ not requirements or evidence for this replacement. The approved flows are in
 - TM-HOST-CONTROL-001 records the input/authority boundary being moved.
 
 ## MODIFIED
+
+- Guided Remote pairing: reuse an existing paired environment, explicitly add
+  another device when requested, and complete required Codex-managed device
+  sign-in/MFA before continuing pairing on that same app-server. Registration
+  explains deferred setup without creating compute; launch offers setup and
+  Slack task readiness points to the private owner command. Each environment
+  retains its own Codex project rooted at `/workspace`; reused tasks belong to
+  it, while fresh environments require their own Remote connection. Direct
+  amendments: FR-RADIO-009-CONCURRENT-AGENTS,
+  SPEC-RADIO-003-MISSION-CONTROL, SPEC-CODEX-001-SESSION,
+  TC-CON-RADIO-001, TC-ACC-RADIO-003 and TM-RADIO-001. This approval covers
+  specification and implementation after full contract validation.
 
 - Owner-approved 2026-10-01 removal correction: when `--session` is omitted,
   list the selected project's environments in a keyboard-driven checkbox selector
@@ -139,8 +153,11 @@ The following scope from the superseded proposal is not carried forward:
 No backward compatibility, old-state adoption, migration or rollback code.
 No new service, store, scheduler, public control endpoint, resumable
 upload protocol, periodic launchability probes or parallel launch progress
-machines. No Kubernetes implementation, release/signing/CVE work, mobile test,
-sustained-use campaign, cloud-provider login tests or online token-renewal tests.
+machines. No Kubernetes implementation, release/signing/CVE work, general mobile
+test or sustained-use campaign, cloud-provider login tests or online token-renewal
+tests. The approved Remote amendment includes bounded phone pairing/project/task
+acceptance and Codex device sign-in; it does not change auth sharing or implement
+token refresh. Codex continues to own token persistence and routine renewal.
 Do not modify the owner's existing running environment.
 The requested checkbox interaction permits the CLI-only `dialoguer` dependency
 with default features disabled and its required terminal dependencies; no other

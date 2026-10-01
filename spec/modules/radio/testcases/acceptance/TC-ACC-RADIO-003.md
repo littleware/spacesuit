@@ -310,7 +310,12 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    Verify reconstruction, explicit degraded state, and idempotency.
 8. Pair a phone directly with an environment at launch. With Desktop closed,
    use Codex Remote to send and observe a real turn. Request another pairing
-   code from the authorized owner's existing Slack attachment after launch;
+   code with `/remote pair new` from the authorized owner's existing Slack
+   attachment after launch; ordinary `/remote pair` reuses an existing pairing.
+   Exercise missing auth and Remote MFA rejection through the same app-server's
+   device login, complete sign-in on OpenAI's page and observe automatic pairing
+   continuation. Prove failed/expired login preserves the environment and that
+   another task reusing it appears under the same Codex workspace project;
    verify requester-only delivery, upstream expiry, and no code in agent or
    durable Hub output. Verify an unauthorized user and a replayed pairing
    command cause no upstream pairing request. Restart the environment with its

@@ -290,3 +290,25 @@ This does not complete the remaining owner journeys.
   expansion before normalization, default-template restoration and unchanged
   Slack channel identity. Full Windows/Linux suites pass. Updated CLI/Hub/Controller
   are installed; original YAML and the empty Controller baseline are restored.
+
+### T005 - Complete guided per-environment Remote setup
+
+- Depends on: [T003]
+- Impacts:
+  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS]
+  - Specs: [SPEC-RADIO-003-MISSION-CONTROL, SPEC-CODEX-001-SESSION]
+  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Validate the owner-approved 2026-10-01 bounded amendment before implementation.
+  2. Share transient setup behavior across CLI and Slack: existing-pair reuse,
+     explicit additional device and Codex-managed device login with exact
+     completion, deadlines, private output and no login loop.
+  3. Explain environment/project/task scope at registration and launch/readiness;
+     keep optional auth sharing and existing project bootstrap unchanged.
+  4. Test both adapters, privacy, failure and recovery boundaries; build and
+     install matching CLI/Hub; record real owner sign-in/phone acceptance separately.
+- Definition of done:
+  - CLI and Slack implement the specified flow on the same existing environment;
+    automated evidence and remaining owner-only acceptance are explicit.
+- Status: owner-approved contract and full validation complete at `125660d`
+  with the amendment; implementation in progress. Entry evidence is in plan.md.

@@ -169,6 +169,27 @@ And unauthorized or replayed Slack messages never create pairing codes
 And strong networking admits the required explicit relay and authentication origins while preserving other denials
 ```
 
+```gherkin
+Given CLI or the authorized Slack task owner requests Remote setup for one existing environment
+When its ChatGPT sign-in is missing or Remote requires renewed sign-in or MFA
+Then the same app-server starts its documented device-code login
+And only the requesting owner receives the verified OpenAI URL and temporary user code
+And the owner completes sign-in and MFA on OpenAI's page
+And a matching successful login completion resumes pairing once on the same app-server
+And a failed or expired login preserves workspace threads and configured auth-sharing mode
+And rejected enrollment after that login stops visibly without another login loop
+```
+
+```gherkin
+Given the environment already has a paired Remote device
+When the owner requests setup without selecting another device
+Then the existing connection is enabled and reused without creating another code
+When the owner explicitly requests another device
+Then a fresh temporary pairing code is created for that same environment
+And reused tasks are separate threads under its existing Codex workspace project
+And fresh environments retain separate projects and Remote connections
+```
+
 ### AC-5: Client-neutral continuity within one environment
 
 ```gherkin

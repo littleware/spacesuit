@@ -62,6 +62,19 @@ harmless: the authority separation below limits its immediate blast radius.
 
 ## Trust boundaries
 
+Guided Remote setup (owner-approved 2026-10-01) retains the existing private
+app-server route. A forged device-login URL could exfiltrate a user code; accept
+only the exact official HTTPS device URL and bounded code/login-ID syntax.
+Only an authorized explicit setup request may initiate sign-in; normal work
+never silently switches accounts. Matching login completion, one login per
+attempt, deadlines and current owner/route checks prevent stale completion from
+continuing setup for another environment. Device and pairing codes are private
+ephemeral output, never model input, logs or durable state. Delivery failure
+stops the pending flow. Codex writes only its already selected auth destination;
+the existing live-file authority remains unchanged and is explained before the
+owner completes login. No new credential store, refresh service or host-home
+mount is introduced.
+
 - **Owner client to provider cloud:** messages, files, interactions, presence,
   and notification metadata enter provider-visible plaintext systems. Provider
   authentication is upstream; Spacesuit independently authorizes immutable IDs.

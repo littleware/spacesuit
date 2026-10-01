@@ -217,6 +217,54 @@ before launch. Pairing never widens a running network policy or opens public
 ingress. Later native commands borrow the existing admission rather than
 starting, restarting, or silently changing its controller.
 
+The owner-approved 2026-10-01 guided setup amendment shares one transient Rust
+flow between native CLI and the existing asynchronous Hub driver. It checks
+`account/read`, enables Remote, reads Remote status and checks the bounded
+`remoteControl/client/list` result. Existing clients mean setup is complete;
+`spacesuit remote pair --new-device` and exact Slack
+`@Spacesuit /remote pair new` explicitly request an additional code. A Remote
+connection alone is not proof of pairing. Existing automatic launch offers must
+also work when sign-in is absent. Registration creates no environment and gives
+the later CLI/Slack setup instructions; the Slack Ready reply offers the exact
+private command without automatically enabling Remote or signing in.
+
+Missing ChatGPT authentication or a recognized Remote authentication/MFA
+rejection starts `account/login/start` with `type: chatgptDeviceCode`. Display
+only its bounded user code and exact HTTPS OpenAI device verification URL.
+Explain that completing sign-in changes this environment's Codex credentials
+and also the selected host file when live sharing is configured. Passwords and
+MFA are entered only on OpenAI's page. The app-server persists credentials using
+the unchanged live/copy/unshared configuration and owns routine renewal.
+Never inspect tokens, copy a refreshed credential back, change sharing mode,
+log out preemptively or broaden mounted paths.
+
+Wait for `account/login/completed` with that exact login ID and `success: true`
+before enabling Remote again. Ignore unrelated account/login notifications;
+account presence alone cannot prove this login completed. One setup attempt
+starts at most one login. A second auth failure, unsupported API, unavailable
+device login, denied egress, malformed response or disconnect stops visibly.
+Bound each RPC to 30 seconds and login completion to ten minutes. On timeout or
+private-delivery failure, cancel only this known pending login when the existing
+wire remains usable; never cancel an unknown login or replay uncertain setup.
+The Hub remains responsive during login. Reject duplicate concurrent requests
+for the same environment through existing pending-setup admission.
+
+Login IDs, user codes and pairing codes remain transient, redacted in Debug,
+and excluded from durable Hub records, model events and ordinary messages.
+Recheck current owner/route authority before every private delivery. Failed
+ephemeral delivery reports only a sanitized notice and stops setup. Hub/session
+restart abandons pending setup; a fresh owner request recovers against the same
+environment. Workspace and threads remain untouched. CLI termination may leave
+an upstream login to expire; it never records credentials for later replay.
+
+Pairing belongs to one environment/app-server, not one task or an aggregate of
+all project environments. Existing project bootstrap owns the `/workspace`
+project (`project` for default, `project (session)` for named environments).
+Reuse that environment for multiple separately addressable task threads; keep
+fresh environments separate. Retained Codex state restores pairing through
+normal startup, but credential revocation can require this explicit sign-in
+flow again. A one-time registration check is not a lifetime authentication claim.
+
 1. Local registration maps one immutable provider installation/channel ID to
    one project ID, accepted plan, eligible running environments, an optional
    explicit default environment, owner ACL, and notification policy. Provider

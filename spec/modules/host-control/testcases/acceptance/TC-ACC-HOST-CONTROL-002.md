@@ -42,10 +42,22 @@ a visible conflict and unchanged saved inputs, Hub route and running environment
 repeat through native launch with autoUpdate both enabled and disabled. An update
 from the original root succeeds. A different project name remains independent.
 Mocked sessions do not prove the real Slack/Remote journey. Physical Mac remains
-a separately identified owner-run verification; mobile and Kubernetes are not
-test cells here. No AWS/AKS login, online auth-renewal, repeated endurance quota,
+a separately identified owner-run verification; Kubernetes is not a test cell
+here. The approved Remote amendment includes bounded phone sign-in, pairing and
+project/thread grouping only. No AWS/AKS login, online auth-renewal, repeated endurance quota,
 historical-version or implementation-name absence tests. Link concrete test
 functions only when they exist; this draft makes no automation/completion claim.
+
+Guided Remote setup (2026-10-01): verify zero-environment registration explains
+later setup; launch and Slack Ready offer it. Complete the private OpenAI device
+sign-in from each client with a missing/MFA-required session, then obtain and
+consume the pairing code without a host terminal for the Slack path. Verify an
+already paired environment issues no new code by default, an explicit additional
+device request does, and two tasks reusing that environment appear under its
+existing Codex project. A fresh environment remains separate. Retained restart
+keeps the project/threads/pairing; revoked auth has a visible recovery path.
+Record exact installed Codex version and the real phone observations separately
+from deterministic tests; a successful handshake alone cannot pass this journey.
 
 Owner acceptance corrections (2026-09-30): verify native commands default to
 human output and preserve explicit JSON/JSONL. Use the current unchanged init
