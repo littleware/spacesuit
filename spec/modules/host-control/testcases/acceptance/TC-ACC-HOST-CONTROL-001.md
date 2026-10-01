@@ -93,12 +93,15 @@ automated_by: []
 2. Inject termination before and after each journal boundary, then retry and reconcile from observed receipts.
 3. Stop, restart, reboot the runtime and host, and replace compute while editing acknowledged workspace state.
 4. With default, named and unfinished environments in the selected project,
-   run bare removal and choose one, then multiple entries. Verify the menu
-   excludes other projects, cancellation and invalid input delete nothing, and
+   run bare removal and use arrow keys and Space to check one, then multiple
+   entries, submitting with Enter. Verify entries start unchecked and can be
+   unchecked, the menu excludes other projects, Escape and empty submission
+   cancel without deletion, the terminal is restored, and
    one confirmation follows all selected previews. Verify an empty project is
    a clear no-op, missing explicit sessions have actionable diagnostics, and
    no-TTY omission is refused even with `--yes`. Direct `--session default`
-   still selects only default. Verify each confirmed selection stops and removes
+   still selects only default without a chooser. With `--yes`, explicit selection
+   requires no interaction. Verify each confirmed selection stops and removes
    the exact owned compute, network, workspace, Codex-session, and enabled
    engine resources; reconciles and deregisters its exact Controller
    registration through the independent administration path; and

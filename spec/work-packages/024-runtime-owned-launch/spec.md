@@ -41,8 +41,9 @@ not requirements or evidence for this replacement. The approved flows are in
 ## MODIFIED
 
 - Owner-approved 2026-10-01 removal correction: when `--session` is omitted,
-  list the selected project's environments and let the owner choose one or
-  more before one combined preview/confirmation. Preserve direct single-session
+  list the selected project's environments in a keyboard-driven checkbox selector
+  and let the owner choose one or more before one combined preview/confirmation.
+  Explicit command-line sessions bypass the selector. Preserve direct single-session
   selection, per-environment ownership/generation checks, component retention
   and explicit shared-service commands. Missing sessions have actionable
   diagnostics; noninteractive omission requires an explicit selector.
@@ -136,11 +137,14 @@ Exact ownership validation and interrupted-create reuse remain mandatory.
 The following scope from the superseded proposal is not carried forward:
 
 No backward compatibility, old-state adoption, migration or rollback code.
-No new service, store, scheduler, dependency, public control endpoint, resumable
+No new service, store, scheduler, public control endpoint, resumable
 upload protocol, periodic launchability probes or parallel launch progress
 machines. No Kubernetes implementation, release/signing/CVE work, mobile test,
 sustained-use campaign, cloud-provider login tests or online token-renewal tests.
 Do not modify the owner's existing running environment.
+The requested checkbox interaction permits the CLI-only `dialoguer` dependency
+with default features disabled and its required terminal dependencies; no other
+dependency expansion is included.
 
 ## Acceptance
 

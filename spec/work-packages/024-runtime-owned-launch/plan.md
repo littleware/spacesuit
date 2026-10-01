@@ -75,7 +75,9 @@ running compute remains independent of Controller availability.
 
 ## Footprint control
 
-No new executable, service, crate, dependency or database. At most two cohesive
+No new executable, service, first-party crate or database. The owner-requested
+checkbox selector uses only `dialoguer` with default features disabled and its
+required terminal dependencies. At most two cohesive
 implementation modules should be needed for extracted lifecycle and prepared
 registration; use existing modules where clearer. Core orchestration is moved,
 not duplicated. Small export/schema/caller edits are counted separately from
@@ -113,16 +115,31 @@ intent, then validate before implementation. This amends the current unreleased
 Operations v5 contract; no runtime wire or persistent schema changes are needed.
 
 Keep implementation in the existing CLI removal module: list the existing
-inventory, collect explicit numbered selections, prepare all existing ownership
+inventory, collect explicit checkbox selections, prepare all existing ownership
 previews, confirm once, and invoke the existing native/Controller removal paths.
 Replace duplicated single-environment preview/apply handling as needed. Add no
-crate, dependency, process, store or batch journal. Expected footprint is one
+first-party crate, process, store or batch journal. Expected footprint is one
 Rust module with focused colocated tests, the command reference and directly
 affected specification text. Verify filtering, one/multiple choices, cancellation,
 empty and unavailable inventory, missing explicit sessions, noninteractive
 refusal, component retention and stale-selection rejection. Use task-owned
 disposable environments for destructive qualification; existing owner work is
 read-only unless separately selected by the owner for deletion.
+
+Checkbox amendment: replace the typed-number parser with `dialoguer`'s existing
+multi-select widget, using its plain theme and TTY stderr. Arrows move, Space
+toggles, Enter submits and Escape cancels; nothing starts checked. Require TTY
+stdin/stderr only when selection is missing. Explicit `--session` bypasses the
+widget, and `--yes` also skips confirmation. Document cursor control separately
+from color styling so plain/NO_COLOR rendering and machine stdout remain clear.
+The MIT prompt library and required terminal dependencies are justified by this
+requested interaction; optional editor/password/fuzzy features remain disabled.
+Expected amendment: replace one small function and its parser test, update the
+two existing Cargo manifests/lockfile and these direct contract/docs artifacts.
+No hand-written terminal driver, event loop, helper process or retained state.
+Validate the amended contract before implementation, then check keyboard
+selection/cancellation, paging, direct-argument bypass, stdout/stderr separation
+and terminal restoration with disposable environments and live terminals.
 
 Complete the architecture and obsolete-path removal, then run formatting,
 compilation, relevant existing tests and the six acceptance journeys. Record
@@ -1308,3 +1325,54 @@ exact resources. Bare `spacesuit remove` with blank input cancels. Explicit
 `--session default --dry-run` reports the absent default with selection guidance.
 Final inspection confirms all existing environment and shared-service container
 IDs, start times and restart counts unchanged. No owner environment was deleted.
+
+### Checkbox interaction qualification, 2026-10-01
+
+The subsequent owner request replaces typed numbers with keyboard checkboxes;
+fully specified command-line sessions bypass selection. At checkout
+`9d8172de829e9504989aa03d2eae6101f7f719f9` with these amendments, the trusted full
+specification sequence passed 336 framework tests and all contract checks using
+the same base/digest and the previously recorded direct interface-baseline and
+UTF-8 drift corrections. No enforcement source changed. Traces remain ignored.
+
+The change replaces the existing chooser and its obsolete parser test. It adds
+the CLI-only MIT-licensed `dialoguer` 0.12 prompt with default features disabled;
+the lockfile adds its console, text-width, Unicode and shell-word dependencies
+without updating existing versions. The existing lifecycle paths are unchanged.
+The direct contract distinguishes cursor control on TTY stderr from color styling
+and preserves escape-free redirected output and machine stdout.
+
+Commands and outcomes:
+
+```text
+cargo check -p spacesuit-cli -j 2
+cargo build --locked -p spacesuit-cli --bin spacesuit -j 2
+cargo test --workspace --locked -j 2 -- --quiet
+cargo test --locked -p spacesuit-cli --bin spacesuit removal_checkboxes_select_exact_sessions_across_pages -- --ignored --nocapture --test-threads=1
+cargo tree --locked -p dialoguer --edges features
+cargo fmt --all -- --check
+git diff --check
+```
+
+Full suites pass 1,018 Windows and 1,118 Linux tests, zero failures and 21
+explicitly ignored cases per platform. The replaced number-parser test is removed.
+The new terminal-only case is run separately and passes on both platforms:
+with thirty initially unchecked entries across three pages, Space, Up, Space,
+Enter returns exactly the first and last sessions. Linux uses the same Rust
+1.94.1 harness, with the compiled test binary invoked through `docker exec -it`.
+The cursor is visible again after completion. Optional prompt-library features
+remain disabled; no helper executable or persistent state is introduced.
+
+The disposable `removal-checkbox-check` project has `keep`, `one` and `two`
+prepared environments. Live Windows `remove --project removal-checkbox-check
+--dry-run` shows checkboxes; Down, Space, Down, Space, Enter previews exactly
+`one` and `two`. Checking then unchecking and pressing Enter cancels; checking
+then pressing Escape also cancels. Explicit `--session keep --dry-run --format
+json` bypasses the widget. Without terminal input or with redirected stderr,
+omission is refused with direct-selection guidance, including with `--yes`.
+With NO_COLOR set and JSON stdout redirected, the checkbox selection produces
+one parseable preview for `one,two` with no escape bytes. Confirmed live removal
+of those checked environments succeeds; `keep` retains its exact immutable
+container, start time and zero restart count. Installation and remaining fixture
+cleanup follow this source qualification. The broader manual journeys remain
+unverified, including physical Mac terminal observations.

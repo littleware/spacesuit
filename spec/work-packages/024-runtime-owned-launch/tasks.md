@@ -182,6 +182,14 @@ in T004; source completion is not a qualified release claim.
 
 ### T004 - Verify the finished architecture and prepare review
 
+Owner-requested checkbox amendment (2026-10-01): replace typed numbers with
+keyboard checkbox selection and preserve explicit-session bypass. The amended
+contract is validated and the prompt replacement passes full Windows/Linux
+suites plus explicit paged keyboard checks on both platforms. Live checkbox
+selection, unchecking, cancellation, direct-session bypass, JSON separation and
+selected deletion pass. CLI release installation and final fixture cleanup follow.
+The direct plan records evidence; broader owner journeys remain incomplete.
+
 Owner-approved removal chooser follow-up (2026-10-01): the direct contract is
 validated and project-filtered single/multiple selection is implemented with
 one combined preview and confirmation. Direct `--session` and existing

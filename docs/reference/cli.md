@@ -190,11 +190,13 @@ and caches.
 For `remove`, `--project` is a registered project name shown by `spacesuit
 list`, not a filesystem path. This permits cleanup outside the project tree.
 Without `--session`, the command lists only that project's environments with
-their session names, IDs and states. Enter one or more numbers separated by
-commas, or leave the selection blank to cancel. All selected environments are
+their session names, IDs and states in a checkbox list. Use arrow keys to move,
+Space to check or uncheck an environment, and Enter to continue. All boxes start
+unchecked; Escape or submitting no checked boxes cancels. Selected environments are
 previewed before one confirmation. With no environments, the command reports
 that fact and changes nothing. For scripts, select one explicitly with
-`--session NAME`; use `--session default` to select the default environment.
+`--session NAME` to bypass the list; use `--session default` for the default
+environment. Adding `--yes` also skips the remaining confirmation.
 `--yes` skips confirmation but never selects environments, and `--dry-run`
 shows the chosen previews without removing resources.
 The only selectable environment components are `compute`, `workspace`,

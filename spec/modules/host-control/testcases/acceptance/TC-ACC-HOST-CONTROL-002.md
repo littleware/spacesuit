@@ -63,10 +63,12 @@ existing environment through the same Controller launch path.
 
 Owner removal-selection correction (2026-10-01): without `--session`, list only
 the current or explicitly named project's environments and let the owner choose
-one or more. Preview the full selection before one confirmation. Include
-unfinished launches; blank input cancels, invalid input removes nothing, and an
-empty project reports no environments. Noninteractive omission requires an
-explicit `--session` even with `--yes`. An absent explicit session names its
+one or more using initially unchecked checkboxes: arrows move, Space toggles,
+Enter submits, and Escape or empty submission cancels. Preview the full selection
+before one confirmation. Include unfinished launches; cancellation removes
+nothing, and an empty project reports no environments. Noninteractive omission requires an
+explicit `--session` even with `--yes`. Explicit sessions bypass the chooser;
+adding `--yes` requires no interaction. An absent explicit session names its
 project/session and explains how to list and select an existing one. Prove
 unselected environments and shared services are preserved and each selected
 deletion still uses its existing ownership/generation checks.

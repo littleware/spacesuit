@@ -1155,49 +1155,41 @@ fn choose_removal_sessions(
     project_id: &Id,
     choices: &[RemovalChoice],
 ) -> Result<Vec<EnvironmentInstanceId>, CommandError> {
-    eprintln!("Environments in project '{project_id}':");
-    for (index, choice) in choices.iter().enumerate() {
-        eprintln!(
-            "  {}. {}  [{}]  {}",
-            index + 1,
-            choice.session,
-            choice.state,
-            choice.environment_id
-        );
-    }
-    if !io::stdin().is_terminal() {
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err(HostControlError::invalid(format!(
             "Choose an environment interactively with 'spacesuit remove --project {project_id}', or pass '--session NAME'. --yes skips confirmation, not environment selection."
         )).into());
     }
-    eprint!("Choose environment numbers separated by commas (blank cancels): ");
-    io::stderr()
-        .flush()
-        .map_err(|_| HostControlError::invalid("environment selection output failed"))?;
-    let mut response = String::new();
-    io::stdin()
-        .read_line(&mut response)
-        .map_err(|_| HostControlError::invalid("environment selection input failed"))?;
-    Ok(parse_removal_choices(&response, choices.len())?
+    let items = choices
+        .iter()
+        .map(|choice| {
+            format!(
+                "{}  [{}]  {}",
+                choice.session, choice.state, choice.environment_id
+            )
+        })
+        .collect::<Vec<_>>();
+    eprintln!("Up/Down: move  Space: check/uncheck  Enter: continue  Esc: cancel");
+    let terminal = dialoguer::console::Term::stderr();
+    let selected = dialoguer::MultiSelect::new()
+        .with_prompt(format!("Environments in project '{project_id}'"))
+        .items(&items)
+        .max_length(10)
+        .report(false)
+        .interact_on_opt(&terminal);
+    // The prompt restores the cursor on success; restore it on input/output errors too.
+    let restored = terminal.show_cursor().and_then(|()| terminal.flush());
+    let selected = selected.map_err(|_| {
+        HostControlError::invalid("Environment selection failed; nothing was removed.")
+    })?;
+    restored.map_err(|_| {
+        HostControlError::invalid("Terminal restoration failed; nothing was removed.")
+    })?;
+    Ok(selected
+        .unwrap_or_default()
         .into_iter()
         .map(|index| choices[index].session.clone())
         .collect())
-}
-
-fn parse_removal_choices(response: &str, count: usize) -> Result<Vec<usize>, HostControlError> {
-    let response = response.trim();
-    if response.is_empty() {
-        return Ok(Vec::new());
-    }
-    response.split(',').map(|value| {
-        value.trim().parse::<usize>().ok()
-            .and_then(|number| number.checked_sub(1))
-            .filter(|index| *index < count)
-            .ok_or_else(|| HostControlError::invalid(format!(
-                "Invalid environment selection. Enter numbers from 1 to {count}, separated by commas; nothing was removed."
-            )))
-    }).collect::<Result<BTreeSet<_>, _>>()
-        .map(|indices| indices.into_iter().collect())
 }
 
 fn missing_removal_session(project_id: &Id, session: &EnvironmentInstanceId) -> HostControlError {
@@ -2722,39 +2714,32 @@ mod tests {
 
     use super::super::super::Cli;
     use super::{
-        ALL_REMOVE_COMPONENTS, RemoveComponent, confirmation_is_remove_all, confirmation_is_yes,
-        environment_remove_human_preview, environment_remove_preview, inactive_resources,
-        lock_unchanged_environment, missing_removal_session, parse_removal_choices,
-        radio_cleanup_credential, remove_component_selection, remove_environment,
-        require_stopped_destructive_state, require_unchanged_environment_set,
+        ALL_REMOVE_COMPONENTS, RemovalChoice, RemoveComponent, choose_removal_sessions,
+        confirmation_is_remove_all, confirmation_is_yes, environment_remove_human_preview,
+        environment_remove_preview, inactive_resources, lock_unchanged_environment,
+        missing_removal_session, radio_cleanup_credential, remove_component_selection,
+        remove_environment, require_stopped_destructive_state, require_unchanged_environment_set,
         require_unchanged_remove_state, runtime_removal_choices,
     };
     use crate::commands::CommandError;
 
-    // TC-CON-HOST-CONTROL-001: choices select only displayed entries, never a default/all fallback.
+    // TC-CON-HOST-CONTROL-001: exercise real keyboard selection across terminal pages.
     #[test]
-    fn removal_choices_allow_explicit_multiple_entries_and_blank_cancellation() {
-        assert_eq!(parse_removal_choices("2", 3).unwrap(), vec![1]);
+    #[ignore = "requires a terminal; check session-01 and session-30, then press Enter"]
+    fn removal_checkboxes_select_exact_sessions_across_pages() {
+        let choices = (1..=30)
+            .map(|number| RemovalChoice {
+                session: EnvironmentInstanceId::new(format!("session-{number:02}")).unwrap(),
+                environment_id: Id::new(format!("environment-{number:02}")).unwrap(),
+                state: "running".to_owned(),
+            })
+            .collect::<Vec<_>>();
+        let selected = choose_removal_sessions(&Id::new("checkbox-check").unwrap(), &choices)
+            .expect("terminal selection succeeds");
         assert_eq!(
-            parse_removal_choices(" 3, 1, 3\r\n", 3).unwrap(),
-            vec![0, 2]
+            selected,
+            vec![choices[0].session.clone(), choices[29].session.clone()]
         );
-        assert!(parse_removal_choices(" \r\n", 3).unwrap().is_empty());
-        for value in [
-            "0",
-            "4",
-            "1,4",
-            "-1",
-            "1,",
-            "1,,2",
-            "all",
-            "default",
-            "1 2",
-            "999999999999999999999999",
-        ] {
-            assert!(parse_removal_choices(value, 3).is_err(), "{value}");
-        }
-        assert!(parse_removal_choices("1", 0).is_err());
     }
 
     #[test]

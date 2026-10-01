@@ -59,11 +59,15 @@ automated_by: []
    delegation of `controller-journal`. Verify destructive scope and authority
    only through their separate operation fields.
    Verify bare CLI removal lists the current project's environments and requires
-   explicit interactive selection of one or more entries, then previews them
-   before one confirmation. Cover empty inventory, blank cancellation, invalid
-   indices, duplicate choices, unfinished launches and a different project.
+   checkbox selection of one or more entries, then previews them before one
+   confirmation. Cover initially unchecked entries, arrow navigation, Space
+   toggling including unchecking, Enter submission, Escape/empty cancellation,
+   paging, empty inventory, unfinished launches and a different project.
+   Verify terminal restoration and plain styling under NO_COLOR; cursor controls
+   stay on TTY stderr and JSON stdout remains one parseable result. An explicit
+   `--session` bypasses the chooser; with `--yes` it requires no interaction.
    Refuse absent explicit sessions with project/session and selection guidance;
-   preserve backend failures as such. Without a TTY require `--session`, including
+   preserve backend failures as such. Without TTY stdin/stderr require `--session`, including
    when `--yes` is present. Omitted components select the closed `compute`,
    `workspace`, `codex-session`, and `engine` set without shared services.
    Verify `--project` selects

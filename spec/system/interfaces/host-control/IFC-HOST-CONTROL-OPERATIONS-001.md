@@ -140,12 +140,14 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   `--project` selects an existing project by its registered ID/name rather than
   by filesystem path. Omitted environment sessions normalize to the literal ID
   `default` except for removal: omission lists the selected project's
-  environments for explicit interactive selection of one or more entries.
-  `remove --session NAME` selects one directly. Without a TTY, omission requires
+  environments for explicit checkbox selection of one or more entries. All
+  entries start unchecked; arrows move focus, Space toggles and Enter submits.
+  `remove --session NAME` selects one directly and bypasses the chooser.
+  Without TTY stdin and stderr, omission requires
   an explicit `--session`; `--yes` does not choose environments. Empty inventory
   is a visible no-op; an absent explicit session reports the project/session
-  and selection guidance. Blank selection cancels and invalid choices mutate
-  nothing. Include unfinished launches and preserve all unselected environments.
+  and selection guidance. Escape or empty submission cancels without mutation.
+  Include unfinished launches and preserve all unselected environments.
 - INV-2: Every mutation journals intent before action and a receipt after
   observation; unknown partial state is inspected rather than blindly retried.
 - INV-3: Only immutable recorded ownership proves mutation or cleanup
@@ -195,7 +197,10 @@ selected read/write binding, while copy refresh supplies selected new bytes.
   `--no-color`, presence of `NO_COLOR` even when empty, and every JSON/JSONL
   request to `never`. In `auto`, ANSI is permitted independently only on a
   human stream whose destination is a TTY. A disabled, redirected, or machine
-  stream contains no ANSI bytes; color changes presentation only.
+  stream contains no ANSI styling; color changes presentation only. The
+  interactive removal checkbox selector may use cursor controls on TTY stderr
+  even when styling is disabled. Redirected streams and machine stdout contain
+  no ANSI bytes.
 - INV-5b: `spacesuit --version` is a global, read-only report containing the
   exact Spacesuit product version, build ID, source revision, build target, and
   supported configuration/state/journal/machine-output/host-control contract

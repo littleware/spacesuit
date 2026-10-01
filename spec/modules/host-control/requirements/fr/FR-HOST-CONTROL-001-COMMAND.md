@@ -47,7 +47,8 @@ Then OPS_DESTRUCTIVE_REFUSED is returned and zero mutation occurs
 ```gherkin
 Given human output is selected and --no-color is present or NO_COLOR exists even with an empty value or a destination stream is not a TTY
 When the command renders stdout and diagnostics
-Then the affected stream contains no ANSI escape sequence and its semantic content is identical to the colored human rendering
+Then the affected stream contains no ANSI styling sequence and its semantic content is identical to the colored human rendering
+And only an interactive checkbox selector may use terminal cursor controls on its TTY stderr stream
 ```
 
 ### AC-4: Default interactive front door
@@ -92,7 +93,9 @@ And immutable environment identity and ownership proof rather than the display n
 Given the current initialized project or an explicitly named registered project
 When the developer runs remove without --session in an interactive terminal
 Then Spacesuit lists only that project's current environments including unfinished launches
-And the developer explicitly chooses one or more entries or cancels
+And the developer chooses one or more entries using checkboxes without typing entry numbers
+And arrow keys move focus Space toggles a checkbox Enter submits checked entries and Escape cancels
+And all checkboxes start unchecked and submitting no checked entries cancels
 And Spacesuit previews every selected environment before one removal confirmation
 And only those exact selections may be removed through their existing lifecycle owner
 When no environment exists
@@ -104,9 +107,10 @@ Then Spacesuit reports the selected project and actionable selection guidance wi
 An explicit `remove --session NAME` selects one environment directly, including
 `--session default`. `--yes` skips removal confirmation, never environment
 selection. `--dry-run` shows the selected previews without deleting anything.
-Machine output keeps prompts on stderr and emits one final result. Invalid
-choices, refusal and cancellation perform no deletion. The chooser preserves
-the existing component selection and never selects shared services.
+An explicit session bypasses the checkbox interface, and `--yes` also bypasses
+the remaining confirmation. Machine output keeps prompts on TTY stderr and emits
+one final result on stdout. Refusal and cancellation perform no deletion. The
+chooser preserves the existing component selection and never selects shared services.
 
 ## Data requirements
 

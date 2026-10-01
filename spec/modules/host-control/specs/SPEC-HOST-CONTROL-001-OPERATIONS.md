@@ -172,10 +172,14 @@ scopes must remain intact or the destructive request is rejected.
    existing registered project rather than a filesystem path. Omitted
    environment sessions normalize to the literal ID `default` except for
    removal. Without `--session`, removal lists that project's current
-   environments from their lifecycle owner and prompts for one or more explicit
-   numbered selections. Include unfinished launches; show session, environment
-   ID and state. Blank input cancels; invalid choices delete nothing. No TTY
-   requires `--session NAME`, even with `--yes`. An empty inventory is an
+   environments from their lifecycle owner in a checkbox selector. Include
+   unfinished launches; show session, environment ID and state. All entries
+   start unchecked. Arrow keys move focus, Space toggles, Enter submits checked
+   entries, and Escape cancels. Submitting no checked entries also cancels.
+   Use an unstyled, paged terminal prompt on stderr and restore terminal state
+   on completion or cancellation. An explicit `--session` bypasses this selector.
+   Redirected stdin or stderr requires `--session NAME`, even with `--yes`.
+   An empty inventory is an
    explanatory no-op; an absent explicit session names the project and session
    and directs the caller to `spacesuit list` and `remove --session NAME`.
    Prepare every selected ownership preview before a single confirmation, then
