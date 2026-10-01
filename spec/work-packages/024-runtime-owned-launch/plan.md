@@ -1376,3 +1376,25 @@ of those checked environments succeeds; `keep` retains its exact immutable
 container, start time and zero restart count. Installation and remaining fixture
 cleanup follow this source qualification. The broader manual journeys remain
 unverified, including physical Mac terminal observations.
+
+Release source `45bd192b473f0dfdb0192eb569eedd0b0ae1cbb9` was built with
+`cargo build --release --locked -p spacesuit-cli --bin spacesuit -j 2`, explicit
+source revision and build ID `pr166-45bd192-checkbox`. Installed SHA-256 matches
+`259daaf8bb29f80344b6424248a67a226b81f0879d15fccc51c76ff80cd4a0ff`.
+From the owner's project, installed `spacesuit remove --dry-run` displayed the
+actual named environment as an unchecked box; Space, Enter previewed its exact
+resources. Installed bare removal with NO_COLOR set and Escape cancelled. The
+existing environment and shared-service IDs, start times and restart counts
+remain unchanged. An older running CLI invocation was preserved through atomic
+replacement; new invocations use the updated executable. Its loaded old image
+remains in Windows temporary storage, with a verified backup in ignored task
+scratch, and no installation staging files remain.
+
+`spacesuit remove --project removal-checkbox-check --session keep --yes --format
+json` completed without interaction and returned an empty remaining-resource
+set. Empty-project removal reported no environments, and project unregister
+succeeded. Label-filtered container/network/volume queries are empty. Temporary
+keys, prepared inputs and output captures are removed; only the small ignored
+fixture configuration remains. Final focused specification checks, formatting,
+diff checks and regenerated ignored traces pass. This completes the checkbox
+correction, not the broader owner-run acceptance journeys.

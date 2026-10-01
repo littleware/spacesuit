@@ -187,8 +187,9 @@ keyboard checkbox selection and preserve explicit-session bypass. The amended
 contract is validated and the prompt replacement passes full Windows/Linux
 suites plus explicit paged keyboard checks on both platforms. Live checkbox
 selection, unchecking, cancellation, direct-session bypass, JSON separation and
-selected deletion pass. CLI release installation and final fixture cleanup follow.
-The direct plan records evidence; broader owner journeys remain incomplete.
+selected deletion pass. Release CLI `45bd192` is installed with matching payload
+hash, installed preview/cancellation pass, and disposable resources and keys are
+cleaned. The direct plan records evidence; broader owner journeys remain incomplete.
 
 Owner-approved removal chooser follow-up (2026-10-01): the direct contract is
 validated and project-filtered single/multiple selection is implemented with
