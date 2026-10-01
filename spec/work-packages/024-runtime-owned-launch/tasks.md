@@ -182,6 +182,15 @@ in T004; source completion is not a qualified release claim.
 
 ### T004 - Verify the finished architecture and prepare review
 
+Owner acceptance repair (2026-10-01): registration reconnection and initial
+Slack New task form regressions reproduce and pass after the bounded repair at
+`aca7947`. Full workspace suites pass 1,020 Windows and 1,120 Linux tests, with
+21 existing opt-in cases ignored per platform. The matching Hub image is installed;
+ordinary registration, live Slack form opening/selection and missing-field
+rejection pass. Both owner-approved obsolete registrations are detached; Slack
+shows one project and no work was created. Broader manual journeys remain
+incomplete. Direct plan evidence records commands, validation and installation.
+
 Owner-requested checkbox amendment (2026-10-01): replace typed numbers with
 keyboard checkbox selection and preserve explicit-session bypass. The amended
 contract is validated and the prompt replacement passes full Windows/Linux

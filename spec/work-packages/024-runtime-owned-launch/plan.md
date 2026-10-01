@@ -33,6 +33,60 @@ ordinary registration and real Slack form opening/selection on the installation;
 use synthetic state for replay and authority regressions. Broader file-work,
 Remote and editor acceptance remains pending.
 
+Both regressions failed before the repair: channel reconnection returned
+`Hub state is inconsistent`, and the initial modal lacked its required submit
+control. At `aca7947`, `cargo test --workspace --locked -j 2 -- --quiet` passes
+1,020 Windows and 1,120 Linux tests, with zero failures and 21 existing opt-in
+ignores per platform. Linux uses the existing Rust 1.94.1 build image with two
+CPUs, 6 GiB memory and the existing build/registry caches. The initial Linux run
+omitted `exec` on its temporary filesystem, preventing the native SSH fixture
+from executing; restoring the existing `rw,exec` scratch settings passes the full
+suite without test or production changes. Formatting and diff checks pass.
+
+Trusted full validation at checkout `c714310` with these direct testcase/plan
+amendments passes all 336 framework tests and the contract checks. As in the
+preceding runs, the wrapper's interface baseline and Windows child encoding need
+the existing invocation corrections: `GITHUB_BASE_REF=main` with
+`bin/spec-tools validate interfaces`, and the drift checker invoked through the
+UTF-8 Python/runpy entry point. Both direct checks pass; no enforcement code or
+anchor changes. Focused schema, traces, tasks, readiness and code linkage pass.
+Slack's modal contract requires a submit control for input blocks:
+<https://docs.slack.dev/reference/views/modal-views/>. Existing Hub admission
+continues to reject missing selections and stale or unauthorized targets.
+
+Installed qualification uses source `aca7947`:
+
+- `cargo build --release --locked -p spacesuit-radio --bin spacesuit-radio-hub -j 2`
+  passes in the same bounded Linux build container. The Hub-only image
+  `spacesuit-radio-hub:pr166-aca7947` contains the matching release binary
+  (SHA-256 `32e261cfb49917d1a525f88ef7f748a012f7ac25adb3f71532eb719aadcf761b`).
+- `spacesuit radio ensure --image spacesuit-radio-hub:pr166-aca7947` installs the
+  image. Ordinary `spacesuit project register` succeeds twice; the active route
+  matches the retained setup channel and all 16 prior delivery receipts retain
+  their original digest. No Slack channel or history is deleted.
+- Live Slack Home opens New task with all three registered projects. Submitting
+  without a project displays the required-field error and creates no task.
+  Selecting the project and registered host/template updates the form and shows
+  its last registered source. Cancel closes it without creating work.
+- After explicit owner approval, `spacesuit radio detach-project-channel
+  --project-id <obsolete-project-id>` succeeds for each of the two obsolete,
+  unused registrations. The placeholder denotes those owner-selected IDs, which
+  are omitted from retained evidence. `spacesuit radio status --format json`
+  reports ready/enabled, panic unlocked, one project and zero environments,
+  threads, attachments and outbox items. `spacesuit project list` reports the
+  available project and `spacesuit list` has no environments. Slack Projects
+  visibly contains only the active project; New task opens with its project and
+  registered target selected, Fresh selected and Session name blank.
+- The ordinary ensure/register path recreates the shared Controller instance
+  to apply the selected Hub image, retaining Controller image
+  `spacesuit-runtime-controller:pr166-dd3a0e2`. Unrelated owner containers retain
+  their IDs, start times and restart counts. The temporary build container exits
+  and is removed; only ordinary ignored build artifacts remain.
+
+Registration and task-form opening/selection are proven on the installed build.
+Actual Slack task creation, useful file work and subsequent Remote/editor
+continuation remain owner-run acceptance; this repair does not complete T004.
+
 ## Basis
 
 Start from merged main `0b9e5ad22d036f2b92d5a85b70e021c6bda5c279`.
