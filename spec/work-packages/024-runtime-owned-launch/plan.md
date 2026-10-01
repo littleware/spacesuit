@@ -5,7 +5,7 @@ title: Move lifecycle ownership into the existing Controller
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-29'
+updated: '2026-10-01'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
@@ -1152,3 +1152,60 @@ the wrapper, resolving its child-process Windows decoding warning. The system
 Python lacked validator dependencies; the existing repository virtual environment
 was used without installing or changing tools. No contract or enforcement source
 was amended. Runtime qualification follows this source repair.
+
+Source repair `dd3a0e2e1c62670e6a53268a71e8890f079f8025` keeps one shared engine
+parser/validator and report builders. Native discovery adds its actual host cell;
+Controller status and policy inspection consume engine facts directly. Regression
+coverage exercises both engine architectures, inconsistent or unavailable facts,
+running/stopped/absent selections, failed resource inspection and foreign ownership.
+An initial policy fixture used native strong inputs where a prepared Controller
+launch requires default-allow; correcting the synthetic input made the regression
+pass without weakening production validation.
+
+`cargo test --workspace --locked -j 2 -- --quiet` passed all 1,015 Windows tests,
+with zero failures and 20 explicitly ignored integration/manual cases.
+`cargo fmt --all --check` and `git diff --check` passed. Traces were regenerated
+in this checkout and remain untracked. The failed synthetic test directory was
+moved to ignored build scratch for recoverable cleanup.
+
+The existing Rust 1.94.1 Linux harness release-built the Controller with
+`cargo build --locked --release -p spacesuit-provider-docker --bin spacesuit-runtime-controller -j 2`.
+The source revision and build ID were supplied explicitly. The payload hash matched
+its ignored local image staging copy; the existing runtime base/notice image was
+retained. `spacesuit radio remote-lifecycle enable --image spacesuit-runtime-controller:pr166-dd3a0e2`
+installed it successfully, and Docker reports the new revision and healthy state.
+
+Installed read-only checks used the existing owner's environment:
+
+```text
+spacesuit status --project spacesuit --environment env-284c8a2fe471e70bdd760c1a
+spacesuit status --project spacesuit --environment env-284c8a2fe471e70bdd760c1a --format json
+spacesuit status --project spacesuit --session fresh-ade5fa069195a42b939bd9626a00ff12
+spacesuit doctor inspect --project spacesuit --environment env-284c8a2fe471e70bdd760c1a
+spacesuit policy --project spacesuit --environment env-284c8a2fe471e70bdd760c1a --format json
+spacesuit radio status
+spacesuit list
+```
+
+All succeeded. Human status reports `lifecycle=Ready compatibility=Unverified`.
+JSON status and Doctor carry Compatible backend and image observations; native
+Codex/session compatibility remains explicitly Unverified, not a fabricated pass.
+Selected policy returns a valid report with its existing per-capability verdicts.
+The environment remains generation 2. Exact before/after Docker inspection proves
+both existing environment container IDs, start times and zero restart counts
+unchanged, as well as the Hub container ID/start time. Hub remains healthy with
+one environment and attachment. Bare `spacesuit status` selects the absent default
+session and correctly reports Absent; it does not select the differently named
+existing session. This repair clears the inspection blocker, not the remaining
+real Slack/Remote/editor, Hub recreation or physical Mac acceptance journeys.
+
+The complete Linux workspace suite at `dd3a0e2` passed 1,115 tests with zero
+failures and the same 20 explicitly ignored cases, using
+`cargo test --workspace --locked -j 2 -- --quiet`. The first harness invocation
+mounted cached binaries at a different path from their compiled `/build` path;
+the next lacked the existing projection tests' writable package-local scratch
+directory. Restoring those build-path mounts and an ephemeral scratch mount
+resolved both setup failures. No test or production code changed for either.
+All temporary test/build containers were automatically removed. Final focused
+task, readiness, code-linkage and work-package checks passed. Manual acceptance
+and merge remain pending; the installed inspection failure is resolved.

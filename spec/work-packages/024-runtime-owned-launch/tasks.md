@@ -5,7 +5,7 @@ title: Focused runtime ownership transfer
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-29'
+updated: '2026-10-01'
 plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
 ---
 
@@ -206,8 +206,18 @@ in T004; source completion is not a qualified release claim.
   Installed shared-path default/named creation, exact replay and remote occupied-
   name rejection pass at `545415a`; task-owned fixtures and temporary keys are
   removed. Existing owner environments retain their identity and start times.
-  Real Slack creation/task acceptance remains owner-run. Controller environment
-  inspection still fails with OPS_BACKEND_FAILURE and remains an open T004 issue.
+  Real Slack creation/task acceptance remains owner-run. The Controller inspection
+  failure discovered here was repaired and qualified in the follow-up below.
+- Status inspection repair at `dd3a0e2` separates engine observation from native
+  host discovery within the existing provider. Installed selected status now
+  reports Ready; JSON status and Doctor report Compatible backend/image evidence
+  and retain Unverified native-client/session compatibility. Selected policy
+  inspection succeeds. The owner and unrelated environment retain their immutable
+  IDs, start times and zero restarts; the Hub instance and environment generation
+  are unchanged. Full-workspace tests pass 1,015 Windows and 1,115 Linux cases,
+  with zero failures and 20 explicitly ignored cases per platform. Specification
+  checks pass; exact commands and harness corrections are recorded in plan.md.
+  Owner acceptance remains incomplete.
 - Status: owner-run full-journey acceptance remains incomplete after the approved
   2026-09-30 repairs and naming corrections. Final whole-workspace runs at `c3e3b99`
   passed 1,010 Windows and 1,109 Linux tests, with zero failures and 20 explicitly
