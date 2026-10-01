@@ -8923,13 +8923,13 @@ mod tests {
         assert!(super::slack_project_channel_name("alpha", Some(&"a".repeat(80))).is_ok());
         assert!(super::slack_project_channel_name("alpha", Some(&"a".repeat(81))).is_err());
         assert_eq!(
-            super::slack_project_channel_name(&"a".repeat(73), Some("project-${project.name}"))
+            super::slack_project_channel_name(&"a".repeat(72), Some("project-${project.name}"))
                 .unwrap()
                 .len(),
             80
         );
         assert!(
-            super::slack_project_channel_name(&"a".repeat(74), Some("project-${project.name}"))
+            super::slack_project_channel_name(&"a".repeat(73), Some("project-${project.name}"))
                 .is_err()
         );
         assert!(
