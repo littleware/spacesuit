@@ -160,6 +160,21 @@ configured room operations, mirror-first advisory input and durable uncertainty.
 Existing production wire schemas and gate acceptance are unchanged; required
 interface amendments remain an explicit T001 deliverable.
 
+- HLR-PLATFORM-009, FR-RADIO-012-COLLABORATION and
+  SPEC-RADIO-004-AGENT-COLLABORATION: optional container payloads, exact source
+  binding, separate outcomes, advisory input and bounded lifecycle/recovery.
+- FR-CONFIGURATION-POLICY-007-RADIO: deferred per-project opt-in and revision
+  requirements without adding accepted configuration fields.
+- ADR-021 and ARC-SYS-0001: Controller deployment, one optional Hub child,
+  agent command placement and unchanged Hub authority.
+- UC-AGENT-COLLABORATION-001, TC-ACC-RADIO-004, TC-CON-RADIO-004 and
+  TC-SEC-RADIO-005: mirror-first journeys, useful outcomes and all 18 lifecycle,
+  recovery, authority and footprint acceptance scenarios from issue #91.
+- TM-RADIO-001 and the trust-boundary summary: payload integrity, actual
+  execution identity, current authorization and durable uncertainty guards.
+- Module ownership summaries, SCOPE-024 and G11 acceptance wording: reconcile
+  the container-only direction without changing activation or gate verdicts.
+
 ## REMOVED
 
 - The blanket prohibition on container executables is replaced by the explicit
