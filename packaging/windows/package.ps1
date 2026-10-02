@@ -42,7 +42,11 @@ $name = "spacesuit-$version-windows-x86_64"
 $root = Join-Path $output $name
 $payload = Join-Path $root 'payload'
 New-Item -ItemType Directory -Path $payload | Out-Null
-python (Join-Path $repository 'packaging/collaboration/build_bundle.py') --output (Join-Path $payload 'collaboration.bundle.json')
+$bundleArguments = @('--output', (Join-Path $payload 'collaboration.bundle.json'))
+if ($env:SPACESUIT_COLLABORATION_BUNDLE) {
+    $bundleArguments += @('--source-bundle', $env:SPACESUIT_COLLABORATION_BUNDLE)
+}
+python (Join-Path $repository 'packaging/collaboration/build_bundle.py') @bundleArguments
 if ($LASTEXITCODE -ne 0) { throw 'The fixed Linux collaboration payload build failed.' }
 $notices = Join-Path $root 'THIRD_PARTY_NOTICES.txt'
 cargo about generate --manifest-path (Join-Path $repository 'Cargo.toml') --workspace --all-features --locked --fail `

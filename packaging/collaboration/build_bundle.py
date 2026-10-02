@@ -13,9 +13,92 @@ import subprocess
 import tomllib
 
 
+BUNDLE_LIMIT = 16 * 1024 * 1024
+TARGETS = [("x86-64", "amd64", 62), ("aarch64", "arm64", 183)]
+ARTIFACTS = {
+    "spacesuit-collaboration-worker": (0o500, 3 * 1024 * 1024),
+    "spacesuit-collaborate": (0o555, 2 * 1024 * 1024),
+    "SKILL.md": (0o444, 32 * 1024),
+}
+
+
+def closed_object(value, keys):
+    if not isinstance(value, dict) or set(value) != set(keys):
+        raise ValueError("unexpected bundle fields")
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate bundle field")
+        result[key] = value
+    return result
+
+
+def verify_elf(data, machine):
+    if (len(data) < 64 or data[:6] != b"\x7fELF\x02\x01"
+            or struct.unpack_from("<H", data, 18)[0] != machine):
+        raise ValueError("payload is not the selected Linux ELF architecture")
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    phsize, phcount = struct.unpack_from("<HH", data, 54)
+    if phoff < 64 or phsize < 56 or phcount == 0 or phoff + phsize * phcount > len(data):
+        raise ValueError("invalid ELF program headers")
+    if any(struct.unpack_from("<I", data, phoff + i * phsize)[0] == 3 for i in range(phcount)):
+        raise ValueError("payload requires a dynamic loader")
+
+
+def verify_bundle(bundle, version):
+    closed_object(bundle, ["manifest", "files"])
+    manifest = bundle["manifest"]
+    closed_object(manifest, ["version", "release_version", "targets"])
+    if type(manifest["version"]) is not int or manifest["version"] != 1 or manifest["release_version"] != version:
+        raise ValueError("incompatible bundle version")
+    targets, files = manifest["targets"], bundle["files"]
+    if not isinstance(targets, list) or len(targets) != 2 or not isinstance(files, list) or len(files) != 6:
+        raise ValueError("expected exactly two targets and six files")
+    expected, seen_targets = {}, set()
+    machines = {architecture: machine for architecture, _, machine in TARGETS}
+    for target in targets:
+        closed_object(target, ["architecture", "artifacts"])
+        architecture, artifacts = target["architecture"], target["artifacts"]
+        if not isinstance(architecture, str) or architecture not in machines or architecture in seen_targets:
+            raise ValueError("unknown or duplicate architecture")
+        seen_targets.add(architecture)
+        if not isinstance(artifacts, list) or len(artifacts) != len(ARTIFACTS):
+            raise ValueError("expected exactly three artifacts")
+        for artifact in artifacts:
+            closed_object(artifact, ["name", "sha256", "bytes", "mode"])
+            name = artifact["name"]
+            if not isinstance(name, str) or name not in ARTIFACTS or (architecture, name) in expected:
+                raise ValueError("unknown or duplicate artifact")
+            mode, maximum = ARTIFACTS[name]
+            if (type(artifact["mode"]) is not int or artifact["mode"] != mode
+                    or type(artifact["bytes"]) is not int or not 0 < artifact["bytes"] <= maximum):
+                raise ValueError("invalid artifact mode or size")
+            expected[architecture, name] = artifact
+    for file in files:
+        closed_object(file, ["architecture", "name", "data"])
+        if not isinstance(file["architecture"], str) or not isinstance(file["name"], str):
+            raise ValueError("invalid file identity")
+        artifact = expected.pop((file["architecture"], file["name"]), None)
+        if artifact is None:
+            raise ValueError("unexpected or duplicate file")
+        data = file["data"]
+        if not isinstance(data, str) or len(data) != 4 * ((artifact["bytes"] + 2) // 3):
+            raise ValueError("invalid encoded file size")
+        data = base64.b64decode(data, validate=True)
+        if (base64.b64encode(data).decode("ascii") != file["data"]
+                or len(data) != artifact["bytes"] or hashlib.sha256(data).hexdigest() != artifact["sha256"]):
+            raise ValueError("artifact integrity mismatch")
+        if file["name"] != "SKILL.md":
+            verify_elf(data, machines[file["architecture"]])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--source-bundle", type=Path, help="Verify and use a bundle built from the same release revision")
     args = parser.parse_args()
     repository = Path(__file__).resolve().parents[2]
     def source_fingerprint():
@@ -29,13 +112,22 @@ def main():
         parser.error("the output bundle already exists")
     with (repository / "Cargo.toml").open("rb") as stream:
         version = tomllib.load(stream)["workspace"]["package"]["version"]
+    if args.source_bundle:
+        with args.source_bundle.open("rb") as stream:
+            encoded = stream.read(BUNDLE_LIMIT + 1)
+        if len(encoded) > BUNDLE_LIMIT:
+            raise ValueError("payload bundle exceeds 16 MiB")
+        bundle = json.loads(encoded, object_pairs_hook=unique_object)
+        verify_bundle(bundle, version)
+        write_bundle(bundle, output)
+        return
     with (repository / "rust-toolchain.toml").open("rb") as stream:
         toolchain = tomllib.load(stream)["toolchain"]["channel"]
     cache = repository / "target" / "collaboration"
     registry = cache / "registry"
     registry.mkdir(parents=True, exist_ok=True)
     targets, files = [], []
-    for architecture, platform, machine in [("x86-64", "amd64", 62), ("aarch64", "arm64", 183)]:
+    for architecture, platform, machine in TARGETS:
         build = cache / platform
         build.mkdir(parents=True, exist_ok=True)
         subprocess.run([
@@ -53,38 +145,32 @@ def main():
             "--package", "spacesuit-collaboration", "--bins",
         ], check=True)
         artifacts = []
-        for name, mode, maximum in [
-            ("spacesuit-collaboration-worker", 0o500, 3 * 1024 * 1024),
-            ("spacesuit-collaborate", 0o555, 2 * 1024 * 1024),
-            ("SKILL.md", 0o444, 32 * 1024),
-        ]:
+        for name, (mode, maximum) in ARTIFACTS.items():
             source = (repository / "packaging" / "collaboration" / name
                       if name == "SKILL.md" else build / "release" / name)
             data = source.read_bytes()
             if not 0 < len(data) <= maximum:
                 raise ValueError(f"{architecture}/{name} exceeds its artifact budget")
             if name != "SKILL.md":
-                if data[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", data, 18)[0] != machine:
-                    raise ValueError("payload is not the selected Linux ELF architecture")
-                phoff = struct.unpack_from("<Q", data, 32)[0]
-                phsize, phcount = struct.unpack_from("<HH", data, 54)
-                if phsize < 56 or phoff + phsize * phcount > len(data):
-                    raise ValueError("invalid ELF program headers")
-                if any(struct.unpack_from("<I", data, phoff + i * phsize)[0] == 3 for i in range(phcount)):
-                    raise ValueError("payload requires a dynamic loader")
+                verify_elf(data, machine)
             artifacts.append({"name": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "mode": mode})
             files.append({"architecture": architecture, "name": name, "data": base64.b64encode(data).decode("ascii")})
         targets.append({"architecture": architecture, "artifacts": artifacts})
     bundle = {"manifest": {"version": 1, "release_version": version, "targets": targets}, "files": files}
     if source_fingerprint() != original_source:
         raise ValueError("collaboration source changed during release assembly")
+    verify_bundle(bundle, version)
+    write_bundle(bundle, output)
+
+
+def write_bundle(bundle, output):
     encoded = json.dumps(bundle, separators=(",", ":")).encode("utf-8")
-    if len(encoded) > 16 * 1024 * 1024:
+    if len(encoded) > BUNDLE_LIMIT:
         raise ValueError("payload bundle exceeds 16 MiB")
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as stream:
         stream.write(encoded)
-    print(json.dumps({"bundleBytes": len(encoded), "targets": targets}))
+    print(json.dumps({"bundleBytes": len(encoded), "targets": bundle["manifest"]["targets"]}))
 
 
 if __name__ == "__main__":

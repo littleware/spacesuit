@@ -8,8 +8,12 @@ setup executable embeds the hashes and destinations of the payload it is
 allowed to install, so replacing a payload file makes setup fail before it
 creates an ownership manifest or installs an executable.
 
-Assembly requires Python 3.11+ and Docker Linux amd64/arm64 support to build the
-fixed static collaboration payload for both container architectures. The hashed
+Assembly requires Python 3.11+. Set `SPACESUIT_COLLABORATION_BUNDLE` to a bundle
+built from the same clean release revision to verify and reuse it; otherwise
+Docker Linux amd64/arm64 support is required to build both static targets. Quick
+macOS packaging CI builds the payload on Linux and freezes the same source
+revision for both native Mac jobs. The packager checks the closed manifest,
+versions, target architectures, static ELF files, modes, sizes and digests. The hashed
 `collaboration.bundle.json` is installed as data only. Explicit project opt-in
 materializes its worker, command and communication skill into existing
 containers; default installation creates no collaboration host command or
