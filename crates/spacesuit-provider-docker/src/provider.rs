@@ -6382,7 +6382,7 @@ done
             "--interactive",
             "--user",
             "root",
-            resources.container_name.as_str(),
+            resources.container_ownership.resource_id.as_str(),
             "/bin/sh",
             "-c",
             &script,
