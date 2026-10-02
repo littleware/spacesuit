@@ -324,7 +324,10 @@ This does not complete the remaining owner journeys.
   verified fresh MFA-bearing credentials, while OpenAI's separate account-MFA
   check reports disabled; the owner confirmed account MFA was off. The shared
   diagnostic now directs the owner to enable account MFA instead of assuming
-  another sign-in remedies the rejection. This Remote acceptance attempt is
-  failed; pairing after MFA enablement, phone grouping and retained Remote
-  continuation remain unproved for this run. Exact evidence is in plan.md;
+  another sign-in remedies the rejection. After enabling account MFA, the owner
+  confirmed successful iOS pairing; read-only checks confirm Connected, a paired
+  client, and the correctly named workspace project. The Remote connection
+  still uses the container hostname, and the Slack creation root omits session
+  labels for both default and named environments. Phone task continuation and
+  retained Remote continuation remain unproved. Exact evidence is in plan.md;
   broader T004 remains incomplete.

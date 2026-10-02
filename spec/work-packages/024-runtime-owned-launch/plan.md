@@ -308,6 +308,23 @@ diagnostic-wording amendment in `crates/spacesuit-core/src/codex/remote.rs`:
   amendment changes only shared diagnostic wording and this concise evidence;
   the installed CLI/Controller/Hub versions recorded above are unchanged.
 
+Subsequent owner acceptance on 2026-10-01 (Pacific time): after enabling account
+MFA, the owner retried setup and confirmed successful iOS pairing. Read-only
+`remoteControl/status/read` reports Connected and `remoteControl/client/list`
+returns a paired client. `project/list` confirms the sole `/workspace` project
+is named `spacesuit`. This resolves the enrollment blocker for this run;
+phone task continuation and retained-restart continuation remain unproved.
+
+The owner's naming observations were also reproduced without changing the
+running environment. Remote's `serverName` equals the container's internal
+hostname, distinct from both its Docker resource name and Codex project name;
+upstream Codex 0.160.0 derives it from `gethostname()`. The Slack creation root
+uses the same generic Ready text for default and named environments. Task
+titles derive from Codex task metadata or message content, with no session-name
+prefix. Named sessions affect the Codex project label (`project (session)`),
+but do not currently label either the Remote host or the Slack creation root.
+These are observed presentation limitations, not a failed pairing claim.
+
 The owner also observed that the private setup reply on desktop Slack was
 absent on the phone. Slack ephemeral replies do not persist across clients or
 sessions. The current ephemeral-only contract remains unchanged; persistent
