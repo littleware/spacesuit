@@ -23,9 +23,10 @@ Connection preserves the native configuration home and platform bootstrap
 environment. The first executable on PATH is inspected with a bounded version
 probe; a failed probe is reported separately from an absent executable.
 
-With `agents.codex.auto_update` enabled, launch checks for a newer official
-Codex release and can update a quiescent environment. Otherwise ordinary
-launch uses the installed runtime without a release lookup. Reconnect checks
+With `agents.codex.auto_update` enabled, the Controller prepares a newer official
+stable Codex package in the background. Ordinary launch performs no release
+lookup. Configurable activation consumes that cached package at a qualified
+boundary; an unsupported live drain is visibly deferred. Reconnect checks
 the active runtime directly; it does not scan workspace changes or require
 the original image's Codex version. Native clients stay current through their
 normal platform update channel. Neither path hot-swaps active work.

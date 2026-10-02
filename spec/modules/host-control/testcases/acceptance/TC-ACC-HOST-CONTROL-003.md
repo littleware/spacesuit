@@ -12,7 +12,10 @@ updated: '2026-10-02'
 verifies: [HLR-PLATFORM-002, HLR-PLATFORM-010, FR-HOST-CONTROL-011-CODEX-UPDATES, FR-CODEX-001-PAIR, FR-ENVIRONMENT-001-IMAGES, FR-CONFIGURATION-POLICY-001-CONFIG, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-002]
 spec_refs: [SPEC-HOST-CONTROL-011-CODEX-UPDATES]
 use_case_refs: [UC-RUNTIME-LAUNCH-001]
-automated_by: []
+automated_by:
+  - crates/spacesuit-provider-docker/src/codex_preparation.rs::tests::worker_coalesces_checks_reuses_verified_bytes_and_rejects_corruption
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_on_start_recovers_publication_and_obeys_disable_before_publication
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_between_turns_leaves_the_serving_process_untouched
 ---
 
 # Update journeys

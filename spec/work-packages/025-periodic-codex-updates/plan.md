@@ -5,7 +5,7 @@ title: Controller-owned periodic Codex updates
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-01'
-updated: '2026-10-01'
+updated: '2026-10-02'
 spec_ref: spec/work-packages/025-periodic-codex-updates/spec.md
 ---
 
@@ -19,7 +19,7 @@ based on `0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4`; unrelated local amendments
 in the original checkout are preserved. Read the specification alongside that
 code. PR #166's open Remote/phone acceptance does not become evidence here.
 
-## Why the current path cannot meet the issue
+## Why the baseline path could not meet the issue
 
 1. `configuration/project.rs` expands omitted `auto_update` to false.
 2. The shared updater's `prepare` looks up a release during launch/maintenance,
@@ -99,7 +99,7 @@ cannot preserve all admitted work. It is not successful live-update acceptance.
 ## Optional image-builder boundary
 
 The owner's follow-up requires image rebuilding to be decoupled from the rest
-of Spacesuit. The proposed boundary is an independently runnable, one-shot Rust
+of Spacesuit. The boundary is an independently runnable, one-shot Rust
 command packaged in an optional container. It has no Controller imports or
 runtime lifecycle entry points; it reuses only package verification and image
 adapter code from the existing Docker provider crate. The Controller may request
@@ -123,7 +123,7 @@ launch still consumes an immutable image ID and never builds. Existing container
 keep their image and retained data; the Controller's independent live updater
 handles their installed Codex package. No running-container snapshot is used.
 
-For local unpublished project images, the simplest proposed worker connects to
+For local unpublished project images, the worker connects to
 the existing Docker engine. This gives another trusted process engine authority:
 a container with that socket is not a host-security isolation boundary. The job
 must receive no Controller state mount, project workspace, Codex home, auth,
@@ -131,8 +131,7 @@ Remote enrollment, Hub secret or lifecycle socket. Its intended operations are
 only inspect/build/tag and ownership-proven removal of unused builder artifacts;
 the engine credential itself is broader than those application restrictions.
 The owner explicitly approved this existing-engine boundary on 2026-10-01.
-Record that decision in the directly affected architecture/security contracts
-before implementation. No further engine-authority approval is pending.
+ADR-026 and the direct architecture/security contracts record that decision. No further engine-authority approval is pending.
 
 Using a separate build engine with no host-engine credential would instead need
 transfer/export of locally unpublished parent images and import of its results.
@@ -219,56 +218,38 @@ Hub/Remote route; process start or a mocked handshake is not that evidence.
 Phone/account-dependent and physical Mac checks remain explicitly unverified
 unless actually performed. Retain commands and concise outcomes only.
 
-## Validation record
+## Validation and implementation evidence
 
-On the recorded checkout plus this draft package, the existing isolated
-validation interpreter ran these commands successfully:
+### Canonical entry
 
-```text
-python -I -B bin/spec-tools validate schema
-python -I -B bin/spec-tools validate traces
-python -I -B bin/spec-tools validate tasks
-python -I -B bin/spec-tools validate semantics
-python -I -B bin/spec-tools validate coverage
-python -I -B bin/spec-tools validate work-packages
-git diff --check
-```
-
-Schema, traces, tasks, semantics and coverage passed. The package checker found
-three delta headings at the wrong level; those headings were corrected before
-its passing rerun. The Python dependencies came from the existing authoring
-environment; no dependency was installed.
-
-The ignored tools copied into this checkout contained two local interface-checker
-amendments inconsistent with the current trust anchor. The original checkout was
-preserved. Only this task's copied checker and test were restored from the
-documented approved repository revision `2ec37f5`; all 166 ignored tool files
-then matched that revision. The base-extracted bootstrap accepted the unchanged
-enforcement root
+Before Rust edits, the reconciled contract at
+`5e90d06019a530c198f03b95ab44d7512b88903b` passed all full-suite steps:
+336 tooling tests and every schema, trace, architecture, task, readiness,
+front-door, workflow, coverage, code-linkage, drift and interface gate. An early
+all-in-one invocation had a mistyped base argument; the complete gate set was
+rerun with the correct immutable base. It is not reported as one passing command.
+The original checkout's local amendments were preserved. Only two mismatched
+files in this task's ignored tooling copy were restored from approved revision
+`2ec37f5`; all 166 tool files then matched it. The unchanged trusted root was
 `sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
 
-Full trusted validation of `21e786f6fe0d97fe3d799b74a833c6897c46ff66`
-against the recorded #166 base returned **failed**, exit 1 after 362644 ms.
-The bootstrap suppresses individual validator output; the independently observed
-heading failures above must not be assumed to be its only failure. That initial run did not establish implementation entry. The later passing
-rerun and bounded runtime qualification are recorded below.
-
-### Follow-up validation and bounded restart qualification
-
-Full trusted specification validation passed at
-`4d78e8b1fe66dc648f263a3f233ecac7098bebd5` against the same #166 base and
-unchanged enforcement root. The exact command was:
+The exact corrected gate invocation was:
 
 ```text
-python -I -B bin/spec-tools validate --profile agent --base-ref 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --head-ref 4d78e8b1fe66dc648f263a3f233ecac7098bebd5 --expected-base-commit 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+python -I -B bin/spec-tools validate --profile agent --base-ref 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --head-ref 5e90d06019a530c198f03b95ab44d7512b88903b --expected-base-commit 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e <gate>
+python -I -B bin/spec-tools traces generate
 ```
 
-All steps passed, including 336 tooling tests. The Windows default-encoding
-warning on unchanged OPS-004 was cleared by rerunning the same drift checker
-with Python `-X utf8` and its existing `runpy` entry point; no tooling changed.
+`<gate>` was each of schema, traces, arbitrations, modules, codeowners,
+clarifications, semantics, tasks, work-package-readiness, sensitive-changes,
+work-packages, work-package-front-door, workflow-policy, coverage, code-linkage,
+drift and interfaces. The unchanged OPS-004 Windows default-encoding warning
+was cleared with the same drift checker through Python `-X utf8` and `runpy`.
+No enforcement tool or trust anchor was changed.
 
-The owner challenged the inference that restarting prevents continuation. A
-disposable offline container using existing image
+### Actual across-version continuation and drain counterexample
+
+A disposable offline container using existing image
 `sha256:8f927adb9a10cce962d2b1999d75bc56fc05c94554e22015137e54e44ae79238`
 then exercised the actual update from Codex 0.157.0 to 0.160.0. The official
 0.160.0 amd64 package was 160727443 bytes with SHA-256
@@ -305,11 +286,78 @@ driver, archive and synthetic transcripts are not repository evidence or product
 deliverables. Source confirmation uses official commit
 `a956835d020762cb2b570053af06f643a11c0ecc` (`rust-v0.160.0`).
 
-### Canonical reconciliation
+### Implemented scope
 
-Direct amendments define the selected policy, immutable baseline/active-package
-distinction and optional existing-engine builder in ADR-026 and
-FR/SPEC-HOST-CONTROL-011. The dedicated acceptance testcase retains all five
-issue journeys. Preparation and builder entry are independent of live shutdown;
-an unqualified drain defers without a signal and leaves live acceptance open.
-Full trusted validation of this amended contract is required before Rust edits.
+The Rust Controller now persists the due time before one background package
+worker starts. It shares verified stable archives, keeps two retained archives
+and one partial download, and recovers interrupted preparation without a restart
+retry loop. Engine observation and release/download I/O run off the lifecycle
+loop. Cached activation uses existing lifecycle intent and provider locks;
+`on-start` reconciles exact installed identity after publication, including cache
+loss or a subsequent explicit disable. Connection-time release discovery is
+removed. `between-turns` defers without signaling until complete upstream drain
+coverage is qualified.
+
+The separate `spacesuit-codex-image-builder` binary and Dockerfile target accept
+the closed package/parent job. No new crate, library, resident service, database
+or raw evidence store was added. The Controller dispatches at most one optional
+image job, records deterministic provenance before selection, retains uncertain
+cleanup leases, and recovers a completed output after a lost response. Image
+records and attempts are bounded at 128; package and image capacity failures are
+visible. Fresh launch selection is durable before effects. Existing containers,
+custom/pinned images and explicit false values retain their selected behavior.
+
+Adjacent tests cover cadence/disablement, coalescing, verified reuse, corrupt
+cache replacement, interrupted preparation, retained package protection, every
+image key field, closed job inputs, serving-process preservation and interrupted
+on-start activation with policy changes. The implementation adds two modules and
+one binary in the existing Docker provider crate, focused CLI/configuration
+changes, the optional image target/wiring, and direct documentation. Dockerfile
+LF checkout is enforced because CRLF broke its existing Linux heredoc on Windows.
+
+### Implementation validation
+
+```text
+cargo fmt --all -- --check
+cargo test -p spacesuit-provider-docker --lib codex_
+cargo test -p spacesuit-core codex_update_policy
+cargo test --workspace --quiet
+cargo clippy --workspace --all-targets
+```
+
+The 17 focused Codex tests and the policy test passed. Workspace tests passed:
+1,041 passed and 21 pre-existing manual/environment tests stayed ignored. Clippy
+completed with eight warnings in unchanged base code (enum size, nested condition,
+argument count, boolean expression, conversions and a test expectation). Strict
+`cargo clippy --workspace --all-targets -- -D warnings` fails on those warnings;
+it is not claimed clean. No unrelated warning cleanup was added.
+
+The standalone Linux builder was built with:
+
+```text
+docker build --file images/runtime-controller/Dockerfile --target codex-image-builder --label dev.spacesuit.wp025-test=builder-20261002 --tag spacesuit-wp025-builder:validation-20261002 .
+python image_probe.py <inspected-immutable-builder-id> container
+```
+
+The temporary Python driver supplied only the existing engine socket and stdin
+job to a read-only, no-network builder container with capabilities dropped. It
+used a unique synthetic parent over the existing verified 0.157.0 image, adding
+one dependency sentinel and environment value. A new container from the output
+reported Codex 0.160.0 and preserved both. Repeating the same request returned
+the identical immutable image. Corrupt package input was rejected before output.
+All three checks passed without a Controller, Hub, project runtime, account or
+user-content mount. Probe containers and image tags were removed only after
+exact task-label/identity checks. Ordinary build caches remain disposable.
+
+### Remaining acceptance
+
+Issue journey 2 remains blocked: the real direct-command drain counterexample
+prevents qualified live replacement. Model streaming, pending approvals/input,
+concurrent independent-client races, actual Controller-to-Hub/Remote continuation,
+phone pairing, strong-network native admission and physical arm64/Mac behavior
+are not established by these unit tests or standalone probes. Controller-driven
+fresh image selection has contract/unit coverage; the standalone image result
+is real, but the complete multi-environment user journey remains unverified.
+These are visible draft limitations, not waived acceptance or completed issue
+journeys. No update-triggered signal, protocol proxy, modified Codex package or
+release verdict is introduced.

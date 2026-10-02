@@ -348,6 +348,8 @@ struct PendingDockerMutation {
     resources: Option<DockerResourceSet>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recovery_only: bool,
+    #[serde(default)]
+    codex_update: Option<crate::codex_update::PreparedCodexUpdate>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -358,6 +360,8 @@ struct DockerRuntimeBackendState {
     realizations: BTreeMap<Digest, DockerRuntimeRealization>,
     environments: BTreeMap<Id, DockerEnvironmentState>,
     pending: Option<PendingDockerMutation>,
+    #[serde(default)]
+    codex_preparation: crate::codex_preparation::PreparationState,
 }
 
 impl DockerRuntimeBackendState {
@@ -368,10 +372,12 @@ impl DockerRuntimeBackendState {
             realizations: BTreeMap::new(),
             environments: BTreeMap::new(),
             pending: None,
+            codex_preparation: crate::codex_preparation::PreparationState::default(),
         }
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
+        self.codex_preparation.validate()?;
         if self.contract_version != BACKEND_STATE_VERSION
             || self.realizations.len() > MAX_REALIZATIONS
             || self.environments.len() > MAX_ENVIRONMENTS
@@ -659,6 +665,7 @@ trait DockerLifecycle: Send {
         resources: &DockerResourceSet,
         request: &RuntimeControllerRequest,
         prepared: crate::codex_update::PreparedCodexUpdate,
+        archive: Option<Vec<u8>>,
     ) -> Result<
         (
             crate::CodexRuntimeIdentity,
@@ -705,6 +712,7 @@ trait DockerLifecycle: Send {
         environment: &Id,
         generation: u64,
     ) -> Result<(), HostControlError>;
+    #[allow(clippy::too_many_arguments)] // Existing launch boundary plus one immutable cached package.
     fn launch(
         &mut self,
         project: &DockerPreparedProject,
@@ -713,6 +721,7 @@ trait DockerLifecycle: Send {
         prior: Option<&DockerEnvironmentState>,
         applied_inputs: Option<&DockerPreparedProject>,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
+        cached: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
     ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError>;
     fn discover_app_server(
         &mut self,
@@ -802,13 +811,19 @@ impl DockerLifecycle for DockerFoundationProvider {
             DockerFoundationResponse::CodexRuntime(current) => current,
             _ => return Err(HostControlError::provider_contract_mismatch()),
         };
-        crate::codex_update::prepare(self, resources, &current, true)
+        Ok(crate::codex_update::PreparedCodexUpdate::Retained {
+            result: crate::codex_update::CodexUpdateResult::retained(&current, Some(
+                "preparation requested; live activation is deferred because upstream direct commands cannot be drained safely".to_owned(),
+            )),
+            current,
+        })
     }
     fn apply_codex_update(
         &mut self,
         resources: &DockerResourceSet,
         request: &RuntimeControllerRequest,
         prepared: crate::codex_update::PreparedCodexUpdate,
+        archive: Option<Vec<u8>>,
     ) -> Result<
         (
             crate::CodexRuntimeIdentity,
@@ -816,10 +831,11 @@ impl DockerLifecycle for DockerFoundationProvider {
         ),
         HostControlError,
     > {
-        crate::codex_update::apply_with(
+        crate::codex_update::apply_prepared_with(
             self,
             resources,
             prepared,
+            archive,
             |provider, kind, intent_digest, payload| {
                 let (operation_id, idempotency_key) =
                     crate::lifecycle::effect_identity(&request.idempotency_key, kind)?;
@@ -898,6 +914,7 @@ impl DockerLifecycle for DockerFoundationProvider {
         prior: Option<&DockerEnvironmentState>,
         applied_inputs: Option<&DockerPreparedProject>,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
+        cached: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
     ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
         use crate::lifecycle::{at_step, effect_failure, invoke_effect, prepare_runtime_workspace};
         // Workspace credentials and source resolution belong to this launch,
@@ -991,19 +1008,33 @@ impl DockerLifecycle for DockerFoundationProvider {
             return Err(HostControlError::provider_contract_mismatch());
         };
         let mut last_launch_codex_update = None;
-        if project.configuration.codex_auto_update_enabled() {
-            let (updated_runtime, result) = crate::codex_update::update_with(
-                &mut provider,
-                &resources,
-                runtime,
-                false,
-                |provider, kind, _intent, payload| {
-                    crate::lifecycle::invoke_effect_response(provider, operation, kind, payload)
-                },
-            )
-            .map_err(|error| at_step("update-codex", error))?;
-            runtime = updated_runtime;
-            last_launch_codex_update = Some(result);
+        if let Some((release, archive)) = cached {
+            if crate::codex_update::is_newer(&release.release, &runtime.release) == Some(true)
+                && provider
+                    .codex_runtime_is_quiescent(&resources)
+                    .map_err(effect_failure)?
+            {
+                let prepared = crate::codex_update::PreparedCodexUpdate::Package {
+                    current: runtime.clone(),
+                    release,
+                    explicit: false,
+                };
+                let (updated, result) = crate::codex_update::apply_prepared_with(
+                    &mut provider,
+                    &resources,
+                    prepared,
+                    Some(archive),
+                    |provider, kind, _intent, payload| {
+                        crate::lifecycle::invoke_effect_response(provider, operation, kind, payload)
+                    },
+                )?;
+                runtime = updated;
+                last_launch_codex_update = Some(result);
+            } else {
+                last_launch_codex_update = Some(crate::codex_update::CodexUpdateResult::retained(&runtime,
+                    (crate::codex_update::is_newer(&release.release, &runtime.release) != Some(false))
+                        .then(|| "the cached update is deferred while Codex work is active or its version cannot be compared".to_owned())));
+            }
         }
         let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
         let mut existing_process = provider
@@ -1588,6 +1619,7 @@ impl DockerRuntimeBackend {
         let realization_digest = environment.realization_digest.clone();
         let mut next = self.state.clone();
         next.environments.remove(environment_id);
+        next.codex_preparation.launches.remove(environment_id);
         if !next
             .environments
             .values()
@@ -1641,6 +1673,7 @@ impl DockerRuntimeBackend {
     fn clear_pending(&mut self) -> Result<(), RuntimeBackendFailure> {
         let mut next = self.state.clone();
         next.pending = None;
+        next.codex_preparation.working = None;
         self.store.save(&next).map_err(|_| unavailable_failure())?;
         self.state = next;
         Ok(())
@@ -1687,6 +1720,7 @@ impl DockerRuntimeBackend {
         next.environments
             .insert(pending.request.environment_id, environment.clone());
         next.pending = None;
+        next.codex_preparation.working = None;
         self.store.save(&next).map_err(|_| uncertain_failure())?;
         self.state = next;
         Ok(observation(&environment, app_server_process_generation))
@@ -1847,6 +1881,115 @@ impl DockerRuntimeBackend {
             .map_err(|_| uncertain_failure())
     }
 
+    /// Select and persist an exact cached update only after an admitted start
+    /// has made the container available and proved its app-server absent.
+    fn prepare_codex_on_start(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        resources: &DockerResourceSet,
+        mut readiness: DockerEnvironmentReadinessRegistration,
+    ) -> Result<DockerEnvironmentReadinessRegistration, RuntimeBackendFailure> {
+        use crate::codex_update::{CodexUpdateResult, PreparedCodexUpdate};
+        let policy = self
+            .prepared_project(&request.runtime_id, &resources.owner_id)
+            .ok();
+        let enabled = policy.as_ref().is_some_and(|project| {
+            project.configuration.codex_auto_update_enabled()
+                && project.configuration.codex_update_on_start()
+        });
+        let mut pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
+        if pending.codex_update.is_none() {
+            let Some(release) = self
+                .state
+                .codex_preparation
+                .candidate
+                .clone()
+                .filter(|_| enabled)
+            else {
+                return Ok(readiness);
+            };
+            if self
+                .discover_registered_app_server(resources, &readiness)?
+                .is_some()
+            {
+                return Ok(readiness);
+            }
+            let PreparedCodexUpdate::Retained { current, .. } = self
+                .provider
+                .prepare_codex_update(resources)
+                .map_err(|_| unavailable_failure())?
+            else {
+                return Err(definitive_failure());
+            };
+            if crate::codex_update::is_newer(&release.release, &current.release) != Some(true)
+                || release.architecture != current.architecture
+            {
+                return Ok(readiness);
+            }
+            self.state.codex_preparation.working = Some(release.package_digest.clone());
+            pending.codex_update = Some(PreparedCodexUpdate::Package {
+                current,
+                release,
+                explicit: false,
+            });
+            self.save_pending(pending.clone())?;
+        }
+        let prepared = pending.codex_update.ok_or_else(definitive_failure)?;
+        let PreparedCodexUpdate::Package {
+            current, release, ..
+        } = &prepared
+        else {
+            return Err(definitive_failure());
+        };
+        let archive = if enabled {
+            crate::codex_preparation::read_archive(
+                &crate::codex_preparation::cache_root(&self.store.root),
+                release,
+            )
+            .ok()
+        } else {
+            None
+        };
+        // Even when subsequently disabled, reconcile an already installed exact
+        // package. Inspection never grants permission for a new replacement.
+        let prepared = if !enabled {
+            let PreparedCodexUpdate::Retained {
+                current: observed, ..
+            } = self
+                .provider
+                .prepare_codex_update(resources)
+                .map_err(|_| unavailable_failure())?
+            else {
+                return Err(definitive_failure());
+            };
+            if observed != *current
+                && (observed.release != release.release
+                    || observed.runtime_digest != release.package_digest
+                    || observed.architecture != release.architecture)
+            {
+                return Err(uncertain_failure());
+            }
+            PreparedCodexUpdate::Retained {
+                result: CodexUpdateResult::retained(
+                    &observed,
+                    Some("automatic activation is disabled by the current registration".to_owned()),
+                ),
+                current: observed,
+            }
+        } else {
+            prepared
+        };
+        let (runtime, result) = self
+            .provider
+            .apply_codex_update(resources, request, prepared, archive)
+            .map_err(|_| uncertain_failure())?;
+        readiness.app_server_runtime_digest = runtime.runtime_digest;
+        if let Some(environment) = self.state.environments.get_mut(&request.environment_id) {
+            environment.last_launch_codex_update = Some(result);
+        }
+        Ok(readiness)
+    }
+
     fn start_or_restart(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -1930,6 +2073,7 @@ impl DockerRuntimeBackend {
             resources: (recovery_only || starting).then(|| prior.clone()),
             prior,
             recovery_only,
+            codex_update: None,
         })?;
         match self.reconcile_pending_restart(profile) {
             Ok(observation) => Ok(observation),
@@ -1947,7 +2091,7 @@ impl DockerRuntimeBackend {
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
         let realization = self.realization(profile)?;
-        let readiness = self
+        let mut readiness = self
             .state
             .environments
             .get(&pending.request.environment_id)
@@ -2000,6 +2144,7 @@ impl DockerRuntimeBackend {
             self.save_pending(updated)
                 .map_err(|_| uncertain_failure())?;
         }
+        readiness = self.prepare_codex_on_start(&pending.request, &resources, readiness)?;
         let readiness = self
             .restore_registered_readiness(
                 &pending.request,
@@ -2553,7 +2698,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
             }
             let (runtime, result) = self
                 .provider
-                .apply_codex_update(&resources, request, prepared.clone())
+                .apply_codex_update(&resources, request, prepared.clone(), None)
                 .map_err(|error| RuntimeBackendFailure {
                     retryable: error.retryable,
                     may_have_mutated: error.code
@@ -3035,9 +3180,363 @@ pub struct DockerRuntimeControllerService {
     // Derived public metadata only. Keep credential-bearing project files out
     // of frequent health publication reads.
     projects: BTreeMap<Id, RuntimeProjectCapability>,
+    package_worker: crate::codex_preparation::PackageWorker,
 }
 
 impl DockerRuntimeControllerService {
+    /// The worker can discover and download, but only this owner publishes a
+    /// candidate. It has no handle to a serving environment or lifecycle lock.
+    pub fn tick_codex_preparation(&mut self, now: u64) -> Result<(), HostControlError> {
+        use crate::codex_preparation::{self, CodexUpdatePhase, PreparationEvent};
+        let root = codex_preparation::cache_root(&self.backend.store.root);
+        if let Some(retired) = self.backend.state.codex_preparation.retired.clone() {
+            codex_preparation::remove_archive(&root, &retired)?;
+            self.backend.state.codex_preparation.retired = None;
+            self.backend.store.save(&self.backend.state)?;
+        }
+        if let Some(event) = self.package_worker.poll() {
+            match event {
+                PreparationEvent::Available(release) => {
+                    self.backend.state.codex_preparation.available = Some(release);
+                    self.backend.state.codex_preparation.phase = CodexUpdatePhase::Available;
+                }
+                PreparationEvent::Downloading => {
+                    self.backend.state.codex_preparation.phase = CodexUpdatePhase::Downloading;
+                }
+                PreparationEvent::Ready {
+                    release,
+                    downloaded,
+                } => {
+                    let discarded = match self.backend.state.codex_preparation.reserve(&release) {
+                        Ok(discarded) => discarded,
+                        Err(_) => {
+                            codex_preparation::remove_partial(&root)?;
+                            self.backend.state.codex_preparation.phase = CodexUpdatePhase::Deferred;
+                            self.backend.state.codex_preparation.reason = Some("package retention capacity is full while admitted work still requires both retained packages".to_owned());
+                            self.backend.store.save(&self.backend.state)?;
+                            return Ok(());
+                        }
+                    };
+                    self.backend.store.save(&self.backend.state)?;
+                    if let Some(discarded) = discarded {
+                        codex_preparation::remove_archive(&root, &discarded)?;
+                        self.backend.state.codex_preparation.retired = None;
+                    }
+                    if downloaded {
+                        codex_preparation::publish_archive(&root, &release)?;
+                    }
+                    self.backend.state.codex_preparation.staged(release);
+                }
+                PreparationEvent::Failed(reason) => {
+                    codex_preparation::remove_partial(&root)?;
+                    self.backend.state.codex_preparation.fail(reason);
+                }
+            }
+            self.backend.store.save(&self.backend.state)?;
+        }
+        if !self.package_worker.busy()
+            && self
+                .backend
+                .state
+                .codex_preparation
+                .due(now, self.package_worker.interval())
+        {
+            self.backend.state.codex_preparation.begin(now);
+            self.backend.store.save(&self.backend.state)?;
+            let started = (|| {
+                ensure_private_directory(&root)?;
+                codex_preparation::remove_partial(&root)?;
+                self.package_worker.start(
+                    root.clone(),
+                    self.backend.state.target.clone(),
+                    self.backend.state.codex_preparation.retained.clone(),
+                )
+            })();
+            if started.is_err() {
+                self.backend.state.codex_preparation.fail(
+                    "package preparation could not start; inspect the engine and available storage",
+                );
+                self.backend.store.save(&self.backend.state)?;
+            }
+        }
+        self.tick_codex_images(&root)?;
+        Ok(())
+    }
+
+    fn tick_codex_images(&mut self, root: &Path) -> Result<(), HostControlError> {
+        use crate::codex_image_job::CodexImageJob;
+        if let Some(event) = self.package_worker.poll_image() {
+            match event.result {
+                Ok(Some(result))
+                    if self.backend.state.codex_preparation.image_pending.as_ref()
+                        == Some(&result.input) =>
+                {
+                    self.backend.state.codex_preparation.images.push(result);
+                    self.backend.state.codex_preparation.image_reason = None;
+                }
+                Ok(None) if self.backend.state.codex_preparation.image_cleanup.is_some() => {
+                    let removed = self
+                        .backend
+                        .state
+                        .codex_preparation
+                        .image_cleanup
+                        .as_ref()
+                        .expect("checked cleanup");
+                    let image = removed.image.clone();
+                    self.backend
+                        .state
+                        .codex_preparation
+                        .images
+                        .retain(|result| result.image != image);
+                    self.backend.state.codex_preparation.image_reason = None;
+                }
+                Ok(_) => {
+                    self.backend.state.codex_preparation.image_reason =
+                        Some("optional builder returned a different input identity".to_owned())
+                }
+                Err(reason) => {
+                    self.backend.state.codex_preparation.image_reason = Some(reason.to_owned())
+                }
+            }
+            if event.cleanup_complete {
+                self.backend.state.codex_preparation.image_pending = None;
+                self.backend.state.codex_preparation.image_cleanup = None;
+            }
+            self.backend.store.save(&self.backend.state)?;
+        }
+        // A lost engine response keeps its lease. Retry recovery at most once
+        // per admitted check, including a manual check, even if builds are disabled.
+        if !self.package_worker.image_busy() {
+            if let Some(pending) = self.backend.state.codex_preparation.image_pending.clone() {
+                let identity = pending.identity()?;
+                let state = &mut self.backend.state.codex_preparation;
+                if state.image_attempts.len() < 128 && state.image_attempts.insert(identity) {
+                    self.backend.store.save(&self.backend.state)?;
+                    self.package_worker.recover_image(pending)?;
+                }
+            } else if let Some(cleanup) = self.backend.state.codex_preparation.image_cleanup.clone()
+            {
+                let state = &mut self.backend.state.codex_preparation;
+                if state.image_cleanup_attempts.len() < 128
+                    && state.image_cleanup_attempts.insert(cleanup.image.clone())
+                {
+                    self.backend.store.save(&self.backend.state)?;
+                    self.package_worker.cleanup_image(cleanup)?;
+                }
+            }
+        }
+        if self.package_worker.builder.is_none()
+            || self.package_worker.image_busy()
+            || self.package_worker.busy()
+            || self.backend.state.codex_preparation.image_pending.is_some()
+            || self.backend.state.codex_preparation.image_cleanup.is_some()
+            || self.package_worker.policies.is_empty()
+        {
+            return Ok(());
+        }
+        let Some(release) = self.backend.state.codex_preparation.candidate.clone() else {
+            return Ok(());
+        };
+        let state = &self.backend.state.codex_preparation;
+        let mut selected = None;
+        for parent in self.package_worker.image_parents.values() {
+            let request = CodexImageJob {
+                parent: parent.digest(),
+                release: release.release.clone(),
+                architecture: release.architecture,
+                package_digest: release.package_digest.clone(),
+                recipe_version: 1,
+            };
+            if !state.image_attempts.contains(&request.identity()?)
+                && !state.images.iter().any(|result| result.input == request)
+            {
+                selected = Some(request);
+                break;
+            }
+        }
+        if let Some(request) =
+            selected.filter(|_| state.images.len() < 128 && state.image_attempts.len() < 128)
+        {
+            self.backend
+                .state
+                .codex_preparation
+                .image_attempts
+                .insert(request.identity()?);
+            self.backend.state.codex_preparation.image_pending = Some(request.clone());
+            self.backend.store.save(&self.backend.state)?;
+            if self
+                .package_worker
+                .start_image(root.to_path_buf(), release, request)
+                .is_err()
+            {
+                self.backend.state.codex_preparation.image_pending = None;
+                self.backend.state.codex_preparation.image_reason =
+                    Some("optional image preparation could not start".to_owned());
+                self.backend.store.save(&self.backend.state)?;
+            }
+        } else {
+            let protected = self
+                .package_worker
+                .baselines
+                .values()
+                .cloned()
+                .chain(
+                    self.backend
+                        .state
+                        .environments
+                        .values()
+                        .map(|environment| environment.resources.image.digest()),
+                )
+                .chain(
+                    state
+                        .launches
+                        .values()
+                        .map(|selected| selected.image.digest()),
+                )
+                .collect::<std::collections::BTreeSet<_>>();
+            let obsolete = state
+                .images
+                .iter()
+                .find(|result| {
+                    let needed_for_creation = self
+                        .package_worker
+                        .baselines
+                        .values()
+                        .any(|parent| parent == &result.input.parent)
+                        && result.input.package_digest == release.package_digest;
+                    !protected.contains(&result.image)
+                        && !state.image_cleanup_attempts.contains(&result.image)
+                        && !needed_for_creation
+                })
+                .cloned();
+            if let Some(obsolete) = obsolete.filter(|_| state.image_cleanup_attempts.len() < 128) {
+                self.backend
+                    .state
+                    .codex_preparation
+                    .image_cleanup_attempts
+                    .insert(obsolete.image.clone());
+                self.backend.state.codex_preparation.image_cleanup = Some(obsolete.clone());
+                self.backend.store.save(&self.backend.state)?;
+                if self.package_worker.cleanup_image(obsolete).is_err() {
+                    self.backend.state.codex_preparation.image_cleanup = None;
+                    self.backend.state.codex_preparation.image_reason =
+                        Some("optional image cleanup could not start".to_owned());
+                    self.backend.store.save(&self.backend.state)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn codex_update_status(
+        &mut self,
+        project_id: &Id,
+        environment_id: &Id,
+    ) -> Result<crate::CodexUpdateStatus, HostControlError> {
+        use crate::codex_preparation::CodexUpdatePhase;
+        let project = self.prepared_project(project_id)?;
+        let current_release = self
+            .environment_connection(project_id, environment_id)
+            .ok()
+            .map(|environment| environment.runtime.release)
+            .or_else(|| {
+                self.backend
+                    .state
+                    .environments
+                    .get(environment_id)
+                    .filter(|entry| &entry.resources.owner_id == project_id)
+                    .and_then(|entry| {
+                        entry
+                            .last_launch_codex_update
+                            .as_ref()
+                            .map(|result| result.release.clone())
+                    })
+            });
+        let state = &self.backend.state.codex_preparation;
+        let enabled = project.configuration.codex_auto_update_enabled();
+        let staged = state.candidate.is_some()
+            && matches!(
+                state.phase,
+                CodexUpdatePhase::Staged | CodexUpdatePhase::Deferred
+            );
+        let current = current_release
+            .as_ref()
+            .zip(state.available.as_ref().or(state.candidate.as_ref()))
+            .is_some_and(|(current, candidate)| {
+                crate::codex_update::is_newer(&candidate.release, current) == Some(false)
+            });
+        let applied = current
+            && self
+                .backend
+                .state
+                .environments
+                .get(environment_id)
+                .filter(|entry| &entry.resources.owner_id == project_id)
+                .and_then(|entry| entry.last_launch_codex_update.as_ref())
+                .is_some_and(|result| {
+                    result.disposition == crate::codex_update::CodexUpdateDisposition::Updated
+                        && Some(&result.release) == current_release.as_ref()
+                });
+        let reason = if staged && !enabled {
+            Some("automatic updates are disabled for this project".to_owned())
+        } else if state.reason.is_some() {
+            state.reason.clone()
+        } else if staged && current {
+            None
+        } else if staged && project.configuration.codex_update_on_start() {
+            Some("a verified package is staged for the next admitted start".to_owned())
+        } else if staged {
+            Some(
+                "live activation is deferred: upstream direct commands cannot be drained safely"
+                    .to_owned(),
+            )
+        } else {
+            state.reason.clone()
+        };
+        Ok(crate::CodexUpdateStatus {
+            phase: if staged && applied {
+                CodexUpdatePhase::Applied
+            } else if staged && current {
+                CodexUpdatePhase::Current
+            } else if staged {
+                CodexUpdatePhase::Deferred
+            } else {
+                state.phase
+            },
+            current_release,
+            available_release: state
+                .available
+                .as_ref()
+                .or(state.candidate.as_ref())
+                .map(|release| release.release.clone()),
+            reason,
+            next_check_unix: if enabled {
+                state.last_check.map(|last| {
+                    last.saturating_add(project.configuration.codex_update_interval_hours() * 3600)
+                })
+            } else {
+                None
+            },
+            image: if self.package_worker.builder.is_none() {
+                "optional builder is not configured".to_owned()
+            } else if !enabled {
+                "automatic image refresh is disabled for this project".to_owned()
+            } else if !project.codex_image_refresh_allowed {
+                "the configured image is fixed; automatic image refresh is not eligible".to_owned()
+            } else if let Some(reason) = &state.image_reason {
+                reason.clone()
+            } else if state.image_pending.is_some() {
+                "preparing an immutable image".to_owned()
+            } else if state.image_cleanup.is_some() {
+                "removing an unused owned image".to_owned()
+            } else if state.images.len() >= 128 {
+                "image retention capacity is full; unused owned images require cleanup".to_owned()
+            } else {
+                format!("{} verified image variants available", state.images.len())
+            },
+        })
+    }
+
     pub fn check_project_name(
         &self,
         project_id: &Id,
@@ -3065,6 +3564,22 @@ impl DockerRuntimeControllerService {
         Ok(())
     }
 
+    fn check_image_cleanup(&self, image: &crate::ContainerImage) -> Result<(), HostControlError> {
+        if self
+            .backend
+            .state
+            .codex_preparation
+            .image_cleanup
+            .as_ref()
+            .is_some_and(|cleanup| cleanup.image == image.digest())
+        {
+            return Err(HostControlError::backend_rejected(
+                "that unused image is being removed; resolve the project image again before retrying",
+            ));
+        }
+        Ok(())
+    }
+
     /// Registration owns a single complete definition. Replacing it never
     /// mutates an existing environment or its retained prepared inputs.
     pub fn register_project(
@@ -3073,6 +3588,7 @@ impl DockerRuntimeControllerService {
     ) -> Result<FreshTemplateCapability, HostControlError> {
         let runtime = self.controller.capability_snapshot()?.runtime_id;
         project.validate(&runtime, &self.backend.state.target)?;
+        self.check_image_cleanup(&project.image)?;
         self.check_project_name(
             &Id::new(project.configuration.project_id())?,
             &project.dev_container_attach,
@@ -3095,6 +3611,7 @@ impl DockerRuntimeControllerService {
             ));
         }
         crate::project::write(&path, &project)?;
+        self.package_worker.register(&project)?;
         self.projects
             .insert(capability.project_id.clone(), project.runtime_capability()?);
         Ok(capability)
@@ -3128,6 +3645,7 @@ impl DockerRuntimeControllerService {
     ) -> Result<FreshReceipt, HostControlError> {
         let runtime = self.controller.capability_snapshot()?.runtime_id;
         launch.validate(&runtime, &self.backend.state.target)?;
+        self.check_image_cleanup(&launch.project.image)?;
         self.check_project_name(
             &Id::new(launch.project.configuration.project_id())?,
             &launch.project.dev_container_attach,
@@ -3416,10 +3934,10 @@ impl DockerRuntimeControllerService {
                     "registered project capacity is full",
                 ));
             }
-            self.projects.insert(
-                id.clone(),
-                self.prepared_project(&id)?.runtime_capability()?,
-            );
+            let project = self.prepared_project(&id)?;
+            self.package_worker.register(&project)?;
+            self.projects
+                .insert(id.clone(), project.runtime_capability()?);
         }
         Ok(())
     }
@@ -3434,6 +3952,9 @@ impl DockerRuntimeControllerService {
             sync_directory(&root)?;
         }
         self.projects.remove(project_id);
+        self.package_worker.policies.remove(project_id);
+        self.package_worker.image_parents.remove(project_id);
+        self.package_worker.baselines.remove(project_id);
         Ok(())
     }
 
@@ -3449,10 +3970,49 @@ impl DockerRuntimeControllerService {
             controller: RuntimeController::open(root.join("controller"), runtime_id, quota)?,
             backend: DockerRuntimeBackend::open_mounted_engine(root.join("docker"), target)?,
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
         };
         service.load_project_capabilities()?;
+        service.package_worker.builder = std::env::var(crate::codex_preparation::BUILDER_IMAGE_ENV)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .map(crate::ContainerImage::new)
+            .transpose()?;
         service.discard_unadmitted_launch_inputs()?;
         service.cleanup_maintenance_inputs()?;
+        let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+        match ensure_private_directory(&cache)
+            .and_then(|()| service.backend.state.codex_preparation.recover(&cache))
+        {
+            Ok(false) => {}
+            Ok(true) => service.backend.store.save(&service.backend.state)?,
+            Err(_) => {
+                service.backend.state.codex_preparation.fail("package preparation storage is unavailable or unsafe; serving remains unchanged");
+                service.backend.store.save(&service.backend.state)?;
+            }
+        }
+        if let Some(pending) = service
+            .backend
+            .state
+            .codex_preparation
+            .image_pending
+            .clone()
+        {
+            if service.package_worker.recover_image(pending).is_err() {
+                service.backend.state.codex_preparation.image_reason =
+                    Some("optional image job cleanup could not start".to_owned());
+            }
+        } else if let Some(cleanup) = service
+            .backend
+            .state
+            .codex_preparation
+            .image_cleanup
+            .clone()
+            && service.package_worker.cleanup_image(cleanup).is_err()
+        {
+            service.backend.state.codex_preparation.image_reason =
+                Some("optional image cleanup could not resume".to_owned());
+        }
         Ok(service)
     }
 
@@ -4368,6 +4928,8 @@ impl DockerRuntimeControllerService {
                 .get(&selected.environment_id)
                 .ok_or_else(HostControlError::provider_contract_mismatch)?;
             let resources = environment.resources.clone();
+            self.backend.state.codex_preparation.manual_check = !self.package_worker.busy();
+            self.backend.store.save(&self.backend.state)?;
             DockerMaintenanceInput::CodexUpdate(
                 self.backend.provider.prepare_codex_update(&resources)?,
             )
@@ -4644,6 +5206,30 @@ impl DockerRuntimeControllerService {
             }
         }?;
         self.discard_unadmitted_launch_inputs()?;
+        if matches!(
+            receipt.outcome,
+            spacesuit_core::runtime_control::FreshOutcome::Created
+                | spacesuit_core::runtime_control::FreshOutcome::Failed
+        ) {
+            if let Some(selection) = self
+                .backend
+                .state
+                .codex_preparation
+                .launches
+                .get_mut(&environment_id)
+            {
+                selection.package = None;
+            }
+            self.backend.state.codex_preparation.working = None;
+            if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Failed {
+                self.backend
+                    .state
+                    .codex_preparation
+                    .launches
+                    .remove(&environment_id);
+            }
+            self.backend.store.save(&self.backend.state)?;
+        }
         Ok(Some(receipt))
     }
 
@@ -4713,6 +5299,94 @@ impl DockerRuntimeControllerService {
         }
         crate::project::write(&input_path, &launch)?;
         let project = &launch.project;
+        let latest_policy = self.prepared_project(&request.project_id)?;
+        let automatic = latest_policy.configuration.codex_auto_update_enabled();
+        let existing = self
+            .backend
+            .state
+            .codex_preparation
+            .launches
+            .get(environment_id)
+            .cloned();
+        let mut selection = if let Some(selected) = existing.filter(|selected| {
+            selected.parent == project.image.digest()
+                && (selected.operation == request.idempotency_key || !launch.rebuild)
+        }) {
+            selected
+        } else {
+            let image = if automatic && project.codex_image_refresh_allowed {
+                self.backend
+                    .state
+                    .codex_preparation
+                    .matching_image(&project.image.digest())
+                    .unwrap_or_else(|| project.image.clone())
+            } else {
+                project.image.clone()
+            };
+            crate::codex_preparation::LaunchSelection {
+                operation: request.idempotency_key.clone(),
+                parent: project.image.digest(),
+                image,
+                package: (automatic && latest_policy.configuration.codex_update_on_start())
+                    .then(|| self.backend.state.codex_preparation.candidate.clone())
+                    .flatten(),
+            }
+        };
+        if !launch.rebuild
+            && let Some(prior) = self.backend.state.environments.get(environment_id)
+            && (prior.resources.image == project.image
+                || applied
+                    .as_ref()
+                    .is_some_and(|applied| applied.project.image == project.image))
+        {
+            selection.image = prior.resources.image.clone();
+            if selection.operation != request.idempotency_key {
+                selection.package = (automatic
+                    && latest_policy.configuration.codex_update_on_start())
+                .then(|| self.backend.state.codex_preparation.candidate.clone())
+                .flatten();
+                selection.operation = request.idempotency_key.clone();
+            }
+        }
+        // A changed policy cannot authorize a new automatic effect on replay.
+        // Uncertain creations retain their exact image until explicitly reconciled.
+        if !automatic
+            && selection.image != project.image
+            && !self.backend.state.environments.contains_key(environment_id)
+        {
+            return Err(HostControlError::invalid(
+                "automatic image selection was disabled during an admitted creation; reconcile that creation before retrying",
+            ));
+        }
+        self.backend
+            .state
+            .codex_preparation
+            .launches
+            .insert(environment_id.clone(), selection.clone());
+        self.backend.state.codex_preparation.working = selection
+            .package
+            .as_ref()
+            .map(|release| release.package_digest.clone());
+        self.backend.store.save(&self.backend.state)?;
+        let cached = if automatic && latest_policy.configuration.codex_update_on_start() {
+            selection.package.as_ref().and_then(|release| {
+                crate::codex_preparation::read_archive(
+                    &crate::codex_preparation::cache_root(&self.backend.store.root),
+                    release,
+                )
+                .ok()
+                .map(|archive| (release.clone(), archive))
+            })
+        } else {
+            None
+        };
+        if automatic && selection.package.is_some() && cached.is_none() {
+            self.backend.state.codex_preparation.phase = crate::CodexUpdatePhase::Deferred;
+            self.backend.state.codex_preparation.reason = Some(
+                "the verified package cache is unavailable; request preparation again".to_owned(),
+            );
+            self.backend.store.save(&self.backend.state)?;
+        }
         let prior = self.backend.state.environments.get(environment_id);
         if launch.rebuild
             && let Some(prior) = prior
@@ -4725,13 +5399,22 @@ impl DockerRuntimeControllerService {
                 &request.idempotency_key,
             )?;
         }
-        let ensure = project.workspace_request(
+        let mut ensure = project.workspace_request(
             &self.backend.state.target,
             instance,
             request.source_ref.as_ref(),
             prior.map(|entry| &entry.resources),
             launch.rebuild,
         )?;
+        ensure.image = if !launch.rebuild
+            && prior.is_some_and(|prior| {
+                prior.resources.image == selection.image
+                    && selection.parent == project.image.digest()
+            }) {
+            prior.expect("prior was checked").resources.image.clone()
+        } else {
+            selection.image
+        };
         let operation = ProviderRequest {
             operation_id: crate::lifecycle::launch_operation_id(request)?,
             idempotency_key: request.idempotency_key.clone(),
@@ -4754,6 +5437,7 @@ impl DockerRuntimeControllerService {
             prior,
             applied.as_ref().map(|applied| &applied.project),
             launch.cleanup.as_ref(),
+            cached,
         )?;
         let readiness = DockerEnvironmentReadinessRegistration::for_clients(
             &launched.process,
@@ -5253,6 +5937,10 @@ pub struct DockerEnvironmentSummary {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    CodexUpdateStatus {
+        project_id: Id,
+        environment_id: Id,
+    },
     UpdateCodex {
         request: RuntimeControllerRequest,
     },
@@ -5444,6 +6132,9 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    CodexUpdateStatus {
+        status: crate::CodexUpdateStatus,
+    },
     CodexUpdate {
         receipt: RuntimeControllerReceipt,
         result: Option<crate::codex_update::CodexUpdateResult>,
@@ -6041,6 +6732,9 @@ mod tests {
         fresh_absence_error: bool,
         fresh_partial_resources: BTreeSet<&'static str>,
         fresh_absence_requests: Vec<(Id, Id)>,
+        codex_runtime: Option<crate::CodexRuntimeIdentity>,
+        fail_codex_before_publish: bool,
+        fail_codex_after_publish: bool,
     }
 
     struct FakeDockerLifecycle {
@@ -6092,13 +6786,20 @@ mod tests {
             &mut self,
             _: &DockerResourceSet,
         ) -> Result<crate::codex_update::PreparedCodexUpdate, HostControlError> {
-            panic!("this fixture does not perform Codex package maintenance")
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("inspect-codex");
+            let current = state.codex_runtime.clone().expect("explicit Codex fixture");
+            Ok(crate::codex_update::PreparedCodexUpdate::Retained {
+                result: crate::codex_update::CodexUpdateResult::retained(&current, None),
+                current,
+            })
         }
         fn apply_codex_update(
             &mut self,
-            _: &DockerResourceSet,
+            resources: &DockerResourceSet,
             _: &RuntimeControllerRequest,
-            _: crate::codex_update::PreparedCodexUpdate,
+            prepared: crate::codex_update::PreparedCodexUpdate,
+            archive: Option<Vec<u8>>,
         ) -> Result<
             (
                 crate::CodexRuntimeIdentity,
@@ -6106,7 +6807,73 @@ mod tests {
             ),
             HostControlError,
         > {
-            panic!("this fixture does not perform Codex package maintenance")
+            use crate::codex_update::{
+                CodexUpdateDisposition, CodexUpdateResult, PreparedCodexUpdate,
+            };
+            let mut state = self.state.lock().unwrap();
+            match prepared {
+                PreparedCodexUpdate::Retained { current, result } => {
+                    assert_eq!(state.codex_runtime.as_ref(), Some(&current));
+                    Ok((current, result))
+                }
+                PreparedCodexUpdate::Package {
+                    current, release, ..
+                } => {
+                    let observed = state.codex_runtime.clone().expect("explicit Codex fixture");
+                    if observed.runtime_digest == release.package_digest
+                        && observed.release == release.release
+                    {
+                        if state.fail_codex_after_publish {
+                            return Err(HostControlError::partial_state());
+                        }
+                        state.calls.push("confirm-codex");
+                        return Ok((
+                            observed,
+                            CodexUpdateResult {
+                                disposition: CodexUpdateDisposition::Updated,
+                                previous_release: current.release,
+                                release: release.release,
+                                reason: None,
+                            },
+                        ));
+                    }
+                    assert!(!state.app_servers.contains_key(&resources.environment_id));
+                    assert_eq!(observed, current);
+                    if state.fail_codex_before_publish {
+                        return Err(HostControlError::partial_state());
+                    }
+                    let Some(archive) = archive else {
+                        return Ok((
+                            current.clone(),
+                            CodexUpdateResult::retained(
+                                &current,
+                                Some("package unavailable".into()),
+                            ),
+                        ));
+                    };
+                    assert_eq!(Digest::of_bytes(&archive), release.package_digest);
+                    state.calls.push("publish-codex");
+                    let updated = crate::CodexRuntimeIdentity {
+                        release: release.release.clone(),
+                        runtime_digest: release.package_digest,
+                        architecture: release.architecture,
+                        ..current.clone()
+                    };
+                    state.codex_runtime = Some(updated.clone());
+                    if state.fail_codex_after_publish {
+                        return Err(HostControlError::partial_state());
+                    }
+                    Ok((
+                        updated,
+                        CodexUpdateResult {
+                            disposition: CodexUpdateDisposition::Updated,
+                            previous_release: current.release,
+                            release: release.release,
+                            reason: None,
+                        },
+                    ))
+                }
+            }
         }
 
         fn authentication_matches(
@@ -6173,6 +6940,7 @@ mod tests {
             _: Option<&DockerEnvironmentState>,
             _: Option<&DockerPreparedProject>,
             _: Option<&spacesuit_core::operations::DestructivePreview>,
+            _: Option<(crate::codex_update::OfficialCodexRelease, Vec<u8>)>,
         ) -> Result<(DockerLaunchedEnvironment, Option<String>), HostControlError> {
             panic!("unexpected runtime launch in a retained-environment fixture")
         }
@@ -6437,6 +7205,7 @@ mod tests {
             b"schema_version: \"1\"\nproject:\n  name: project-1\nworkspace:\n  mode: local-only\ncontainer:\n  engine:\n    host: deny\nnetwork:\n  mode: default-deny\n"
         ).unwrap();
         let project = DockerPreparedProject {
+            codex_image_refresh_allowed: false,
             runtime_id: Id::new("runtime-1").unwrap(),
             target_fingerprint: target().fingerprint().clone(), configuration,
             plan_fingerprint: Digest::of_text("prepared-plan"),
@@ -6624,6 +7393,7 @@ mod tests {
             let host = Id::new("host-1").unwrap();
             let mut service = DockerRuntimeControllerService {
                 projects: BTreeMap::new(),
+                package_worker: crate::codex_preparation::PackageWorker::default(),
                 controller: RuntimeController::open(
                     root.join("controller"),
                     runtime.clone(),
@@ -6690,6 +7460,7 @@ mod tests {
             .unwrap();
             self.service = DockerRuntimeControllerService {
                 projects: BTreeMap::new(),
+                package_worker: crate::codex_preparation::PackageWorker::default(),
                 controller: RuntimeController::open(
                     self.root.join("controller"),
                     Id::new("runtime-1").unwrap(),
@@ -7897,6 +8668,7 @@ mod tests {
     ) -> DockerRuntimeControllerService {
         DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -7951,6 +8723,184 @@ mod tests {
             .unwrap();
         fake.lock().unwrap().calls.clear();
         (root, service, fake)
+    }
+
+    fn codex_policy(service: &mut DockerRuntimeControllerService, enabled: bool, activation: &str) {
+        let mut project = service
+            .prepared_project(&Id::new("project-1").unwrap())
+            .unwrap();
+        let value = serde_json::json!({
+            "schema_version":"1", "project":{"name":"project-1"},
+            "workspace":{"mode":"local-only"}, "container":{"engine":{"host":"deny"}},
+            "network":{"mode":"default-allow"},
+            "agents":{"codex":{"auto_update":enabled,"update_activation":activation}}
+        });
+        project.configuration =
+            spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(
+                &serde_json::to_vec(&value).unwrap(),
+            )
+            .unwrap();
+        service.register_project(project).unwrap();
+    }
+
+    fn stage_codex_test_package(
+        service: &mut DockerRuntimeControllerService,
+        fake: &Arc<Mutex<FakeDockerState>>,
+    ) -> crate::codex_update::OfficialCodexRelease {
+        let release = crate::codex_preparation::test_release("1.2.3", b"package");
+        let root = crate::codex_preparation::cache_root(&service.backend.store.root);
+        ensure_private_directory(&root).unwrap();
+        write_new_file(&root.join("package.part"), b"package").unwrap();
+        service
+            .backend
+            .state
+            .codex_preparation
+            .reserve(&release)
+            .unwrap();
+        service.backend.store.save(&service.backend.state).unwrap();
+        crate::codex_preparation::publish_archive(&root, &release).unwrap();
+        service
+            .backend
+            .state
+            .codex_preparation
+            .staged(release.clone());
+        service.backend.store.save(&service.backend.state).unwrap();
+        let environment = service.backend.state.environments.values().next().unwrap();
+        fake.lock().unwrap().codex_runtime = Some(crate::CodexRuntimeIdentity {
+            primary_container_id: environment
+                .resources
+                .container_ownership
+                .resource_id
+                .clone(),
+            installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+            release: "1.0.0".to_owned(),
+            architecture: crate::DockerHostArchitecture::Amd64,
+            runtime_digest: environment.readiness.app_server_runtime_digest.clone(),
+        });
+        release
+    }
+
+    // TC-ACC-HOST-CONTROL-003: recovery confirms a published package even after
+    // cache loss; a policy disabled before publication cannot authorize a swap.
+    #[test]
+    fn codex_on_start_recovers_publication_and_obeys_disable_before_publication() {
+        for published in [false, true] {
+            let (root, mut service, fake) = recovery_fixture(false);
+            register_native_project(&mut service, &root);
+            codex_policy(&mut service, true, "on-start");
+            let release = stage_codex_test_package(&mut service, &fake);
+            {
+                let mut state = fake.lock().unwrap();
+                state.fail_codex_before_publish = !published;
+                state.fail_codex_after_publish = published;
+            }
+            let start = request(
+                RuntimeControllerOperation::StartEnvironment,
+                "codex-start",
+                Some(1),
+            );
+            let receipt = service.handle(start.clone()).unwrap();
+            assert_eq!(
+                receipt.error_code,
+                Some(RuntimeControllerErrorCode::Uncertain),
+                "{receipt:?}; {:?}",
+                fake.lock().unwrap().calls
+            );
+            assert!(
+                service
+                    .backend
+                    .state
+                    .pending
+                    .as_ref()
+                    .unwrap()
+                    .codex_update
+                    .is_some()
+            );
+            if !published {
+                codex_policy(&mut service, false, "on-start");
+            }
+            crate::codex_preparation::remove_archive(
+                &crate::codex_preparation::cache_root(&service.backend.store.root),
+                &release,
+            )
+            .unwrap();
+            drop(service);
+            fake.lock().unwrap().fail_codex_after_publish = false;
+            let mut service = open_recovery_service(&root, &fake);
+            let receipt = service.handle(start).unwrap();
+            assert_eq!(receipt.error_code, None);
+            assert!(service.backend.state.pending.is_none());
+            assert!(service.backend.state.codex_preparation.working.is_none());
+            let state = fake.lock().unwrap();
+            let expected = if published {
+                release.package_digest.clone()
+            } else {
+                Digest::of_text("codex-runtime-1")
+            };
+            assert_eq!(
+                state.codex_runtime.as_ref().unwrap().runtime_digest,
+                expected
+            );
+            assert_eq!(
+                state.app_servers.values().next().unwrap().runtime_digest,
+                expected
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "publish-codex")
+                    .count(),
+                usize::from(published)
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "start-app")
+                    .count(),
+                1
+            );
+            assert!(!state.calls.contains(&"stop"));
+            drop(state);
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn codex_between_turns_leaves_the_serving_process_untouched() {
+        let (root, mut service, fake) = recovery_fixture(false);
+        register_native_project(&mut service, &root);
+        codex_policy(&mut service, true, "between-turns");
+        stage_codex_test_package(&mut service, &fake);
+        service
+            .handle(request(
+                RuntimeControllerOperation::StartEnvironment,
+                "start-serving",
+                Some(1),
+            ))
+            .unwrap();
+        let process = fake.lock().unwrap().app_servers.clone();
+        fake.lock().unwrap().calls.clear();
+        service
+            .handle(request(
+                RuntimeControllerOperation::StartEnvironment,
+                "attach-serving",
+                Some(1),
+            ))
+            .unwrap();
+        let state = fake.lock().unwrap();
+        assert_eq!(state.app_servers, process);
+        assert!(
+            !state
+                .calls
+                .iter()
+                .any(|call| matches!(*call, "publish-codex" | "stop" | "start-app"))
+        );
+        drop(state);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
     }
 
     // TC-ACC-HOST-CONTROL-002: status observes Controller-owned resources and
@@ -8446,6 +9396,7 @@ mod tests {
         }));
         let reopen = || DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8706,6 +9657,7 @@ mod tests {
         .unwrap();
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8826,6 +9778,7 @@ mod tests {
         .unwrap();
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8948,6 +9901,7 @@ mod tests {
         .unwrap();
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -9192,6 +10146,7 @@ mod tests {
         .unwrap();
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -9311,6 +10266,7 @@ mod tests {
         .unwrap();
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -9460,6 +10416,7 @@ mod tests {
         .unwrap();
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
+            package_worker: crate::codex_preparation::PackageWorker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),

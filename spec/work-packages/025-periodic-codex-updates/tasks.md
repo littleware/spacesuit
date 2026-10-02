@@ -5,7 +5,7 @@ title: Controller-owned periodic Codex updates
 status: draft
 owners: ['@emyhrer']
 created: '2026-10-01'
-updated: '2026-10-01'
+updated: '2026-10-02'
 plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 ---
 
@@ -30,10 +30,11 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 - Definition of done:
   - The contract is coherent, independent preparation/builder entry is explicit,
     and full validation passes without accepting WP-024 or other gates.
-- Status: live policy and builder authority selected; full draft validation and
-  across-version synthetic task continuation passed. Direct canonical amendments
-  are authored; full validation of those amendments is pending. Live safety stays
-  unqualified and must defer without an update-driven stop.
+- Status: complete for independent implementation entry. Canonical amendments at
+  5e90d06019a530c198f03b95ab44d7512b88903b passed all full-suite gates and 336
+  tooling tests, with the corrected base command recorded in plan.md. Preparation,
+  configuration and optional builder implementation are eligible. Live safety
+  remains unqualified and must defer without an update-driven stop.
 
 ### T002 - Implement background preparation and image reuse
 
@@ -54,6 +55,10 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - Running work remains usable and fresh environments reuse the verified image
     without reinstalling the same Codex package; pins and dependencies survive.
 
+- Status: implemented with passing adjacent tests and a real standalone Linux
+  builder/image-reuse canary. Complete Controller-driven conversation/fresh-image
+  acceptance remains unverified; see plan.md.
+
 ### T003 - Integrate serialized activation and recovery
 
 - Depends on: [T002]
@@ -72,6 +77,11 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - Races and interruption preserve owned state without forced swaps, uncertain
     effect replay, unrelated cleanup or unbounded retries.
 
+- Status: cached on-start activation, durable recovery and explicit live deferral
+  are implemented. Interruption, cache-loss and disable-before-publication tests
+  pass. Complete live drain and Hub/Remote continuation remain blocked by the
+  documented upstream direct-command counterexample.
+
 ### T004 - Validate and open the implementation draft
 
 - Depends on: [T003]
@@ -89,3 +99,8 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 - Definition of done:
   - The draft distinguishes implementation, passing evidence, failed checks and
     remaining manual qualification without claiming an unfinished journey passed.
+
+- Status: draft implementation validation is in progress. Workspace and focused
+  tests and the standalone builder canary pass. The draft must retain the failed
+  live qualification and unverified manual journeys; this task does not certify
+  overall issue completion.

@@ -376,7 +376,7 @@ exit 0
 "#;
 // Both publication and interrupted-update confirmation use this inspection
 // while holding the same package lock. No unprivileged process can rewrite it.
-const CODEX_PACKAGE_INSPECTION_SCRIPT: &str = r#"
+pub(crate) const CODEX_PACKAGE_INSPECTION_SCRIPT: &str = r#"
 inspect_active_codex() {
     inspect_release=$1
     inspect_arch=$2
@@ -407,7 +407,7 @@ inspect_active_codex() {
     test "$("$active/bin/codex" --version)" = "codex-cli $inspect_release"
 }
 "#;
-const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
+pub(crate) const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
 release=$1
 target_triple=$2
 architecture=$3
@@ -434,6 +434,7 @@ if inspect_active_codex "$release" "$architecture" "sha256:$expected_digest" "$t
     exit 0
 fi
 if ! inspect_active_codex "$previous_release" "$architecture" "$previous_digest" "$target_triple"; then cat >/dev/null; exit 76; fi
+previous_target=$(readlink "$active")
 if ! /bin/sh -c "$quiescence"; then cat >/dev/null; exit 75; fi
 
 publication_started=false
@@ -547,6 +548,14 @@ if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
 fi
 
 /bin/sh -c "$quiescence"
+for old in "$root"/codex-package-runtime-*; do
+    test "$old" = "$target" && continue
+    test "$old" = "$root/$previous_target" && continue
+    test ! -L "$old"
+    test -d "$old" || continue
+    chmod -R u+w -- "$old"
+    rm -rf -- "$old"
+done
 publication_started=true
 if test -e "$target" || test -L "$target"; then
     test ! -L "$target"
@@ -559,13 +568,6 @@ mv -T -- "$stage" "$target"
 ln -s -- "$target_name" "$link"
 mv -Tf -- "$link" "$active"
 
-for old in "$root"/codex-package-runtime-*; do
-    test "$old" = "$target" && continue
-    test ! -L "$old"
-    test -d "$old" || continue
-    chmod -R u+w -- "$old"
-    rm -rf -- "$old"
-done
 "#;
 const PROJECTION_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1

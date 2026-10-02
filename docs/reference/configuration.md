@@ -145,10 +145,24 @@ These are defaults for the container's Codex runtime. Existing threads retain
 their own permission choices, and the outer environment remains the authority
 boundary.
 
-`agents.codex.auto_update` defaults to false. When enabled, it authorizes a
-managed connection-time check for the latest verified official standalone
-Codex release; it does not refresh an image and cannot select an arbitrary
-version. Optional `agents.codex.commit_attribution` is one nonblank,
+`agents.codex.auto_update` defaults to true. An explicit false, including one
+written by an older initializer, stays false. Enabled projects share the
+Controller's background preparation of the latest verified official stable
+Codex package. `agents.codex.update_interval_hours` accepts 1 through 168 and
+defaults to 24; the shortest enabled registered cadence determines the shared
+check. Launch and connection do not discover or download releases.
+
+`agents.codex.update_activation` defaults to `between-turns`; `on-start` consumes
+only an already cached package during an admitted start with no active Codex
+process. Live activation requires a qualified drain covering both assistant
+turns and direct commands. Codex 0.160.0 does not provide that complete drain,
+so `between-turns` currently reports deferred and preserves the serving process.
+Use `spacesuit codex status` to inspect the selected session and `spacesuit codex
+update` to request preparation immediately, including when automatic updates
+are disabled. See [update and rollback](../operations/update-and-rollback.md)
+for the independently optional image builder.
+
+Optional `agents.codex.commit_attribution` is one nonblank,
 control-free Git identity such as `Example Name <commits@example.com>`. When
 present, Spacesuit manages a root-owned Codex requirement and synchronous
 pre-tool check requiring `Co-authored-by: <configured identity>` on direct Git
@@ -163,14 +177,15 @@ or Remote.
 `enabled` and ordered `items` shape. Slack renders only values available in the
 non-secret handshake and omits unavailable dynamic terminal-only fields.
 
-The selected image owns its Codex app-server release. `spacesuit launch
+The selected image supplies the Codex baseline; a verified managed package may
+advance the installed runtime independently. `spacesuit launch
 --connect` reads the small versioned behavior contract from the immutable
 selected image and uses a compatible official native Windows or macOS client
 already installed through the user's normal platform channel. It uses that
 installed client directly and accepts compatible native/container pairs
 without requiring equal release strings. Controller and image releases are
 independent; launch performs no remote version lookup when the selected image
-already exists locally and `agents.codex.auto_update` is false.
+already exists locally.
 
 ## Project inputs
 
