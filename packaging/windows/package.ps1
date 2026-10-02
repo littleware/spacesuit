@@ -46,7 +46,7 @@ $bundleArguments = @('--output', (Join-Path $payload 'collaboration.bundle.json'
 if ($env:SPACESUIT_COLLABORATION_BUNDLE) {
     $bundleArguments += @('--source-bundle', $env:SPACESUIT_COLLABORATION_BUNDLE)
 }
-python (Join-Path $repository 'packaging/collaboration/build_bundle.py') @bundleArguments
+python (Join-Path $repository 'packaging/collaboration/build_bundle.py') @bundleArguments | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The fixed Linux collaboration payload build failed.' }
 $notices = Join-Path $root 'THIRD_PARTY_NOTICES.txt'
 cargo about generate --manifest-path (Join-Path $repository 'Cargo.toml') --workspace --all-features --locked --fail `

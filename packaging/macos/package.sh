@@ -102,7 +102,7 @@ bundle_arguments=(--output "$payload/collaboration.bundle.json")
 if [[ -n ${SPACESUIT_COLLABORATION_BUNDLE:-} ]]; then
   bundle_arguments+=(--source-bundle "$SPACESUIT_COLLABORATION_BUNDLE")
 fi
-python3 "$repository/packaging/collaboration/build_bundle.py" "${bundle_arguments[@]}"
+python3 "$repository/packaging/collaboration/build_bundle.py" "${bundle_arguments[@]}" >&2
 chmod 0644 "$payload/collaboration.bundle.json"
 
 cargo about generate --manifest-path "$repository/Cargo.toml" --workspace --all-features --locked --fail \

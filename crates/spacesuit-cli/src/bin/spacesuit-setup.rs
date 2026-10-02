@@ -614,7 +614,12 @@ mod setup {
         recover_transaction(root, &canonical_root, user_path)?;
         let Some(manifest) = read_manifest(root)? else {
             if recovering {
-                for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
+                for directory in [
+                    root.join("completions"),
+                    root.join("bin"),
+                    root.join("share"),
+                    root.to_owned(),
+                ] {
                     let _ = fs::remove_dir(directory);
                 }
                 return Ok(());
@@ -634,7 +639,12 @@ mod setup {
             },
         )?;
         recover_transaction(root, &canonical_root, user_path)?;
-        for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
+        for directory in [
+            root.join("completions"),
+            root.join("bin"),
+            root.join("share"),
+            root.to_owned(),
+        ] {
             let _ = fs::remove_dir(directory);
         }
         Ok(())
@@ -1543,6 +1553,36 @@ mod setup {
         }
 
         #[test]
+        fn uninstall_collects_owned_payload_directories_after_normal_or_interrupted_removal() {
+            // TC-CON-RADIO-004: the installed data bundle adds no residue after
+            // owned removal; resumed uninstall has the same cleanup behavior.
+            for interrupted in [false, true] {
+                let directory = TestDirectory::new("payload-uninstall");
+                let package = package(&directory, b"binary", b"completion");
+                let root = directory.0.join("installed");
+                let mut user_path = TestUserPath::default();
+                install_with_user_path(&package, &root, &mut user_path).unwrap();
+                if interrupted {
+                    write_transaction(
+                        &root,
+                        &SetupTransaction {
+                            schema: TRANSACTION_SCHEMA.to_owned(),
+                            operation: SetupOperation::Uninstall,
+                            canonical_root: fs::canonicalize(&root).unwrap(),
+                            prior: read_manifest(&root).unwrap(),
+                            next: None,
+                        },
+                    )
+                    .unwrap();
+                    let target = root.join(binary().target);
+                    fs::rename(&target, sibling(&target, REMOVING_SUFFIX).unwrap()).unwrap();
+                }
+                uninstall_with_user_path(&root, &mut user_path).unwrap();
+                assert!(!root.exists());
+            }
+        }
+
+        #[test]
         fn install_update_and_uninstall_preserve_foreign_files() {
             let directory = TestDirectory::new("lifecycle");
             let package = package(&directory, b"binary-one", b"completion-one");
@@ -1578,6 +1618,7 @@ mod setup {
                 }
             }
             fs::write(root.join("foreign.txt"), b"preserve").unwrap();
+            fs::write(root.join("share/foreign.txt"), b"preserve").unwrap();
             fs::write(package.join(binary().source), b"binary-two").unwrap();
             install_with_user_path(&package, &root, &mut user_path).unwrap();
             #[cfg(windows)]
@@ -1587,6 +1628,10 @@ mod setup {
             #[cfg(windows)]
             assert_eq!(user_path.value, r"C:\Tools;C:\Other");
             assert_eq!(fs::read(root.join("foreign.txt")).unwrap(), b"preserve");
+            assert_eq!(
+                fs::read(root.join("share/foreign.txt")).unwrap(),
+                b"preserve"
+            );
             for file in OWNED_FILES {
                 assert!(!root.join(file.target).exists());
             }
