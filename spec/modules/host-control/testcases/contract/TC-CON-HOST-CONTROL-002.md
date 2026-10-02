@@ -8,7 +8,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-29'
+updated: '2026-10-01'
 verifies: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -59,6 +59,10 @@ compute and a native strong-mode project. Use synthetic secret canaries only.
    existing service recovery restores only services and preserves SSH identity,
    workspace/history and compute identity. Healthy services are reused. Stopped,
    absent, foreign and restricted compute are never started/replaced by recovery.
+   Observe the existing five-second quiet interval and one-environment selection;
+   queued owner work takes priority, while health/quota reads remain independent.
+   Compare idle Docker command counts with retained launch latency without
+   introducing a readiness cache or weakening the requested-operation checks.
 7. Inspect redacted public receipts and logs for absence of synthetic secret
    bytes/private paths. Private selected inputs stay in owned restrictive storage;
    Hub session/provider credentials stay outside the Controller.

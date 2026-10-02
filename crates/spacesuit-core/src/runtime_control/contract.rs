@@ -34,7 +34,7 @@ impl RuntimeControllerRemoteRequest {
 #[serde(untagged)]
 pub enum RuntimeControllerRemoteReceipt {
     Retained(RuntimeControllerReceipt),
-    Fresh(FreshReceipt),
+    Fresh(Box<FreshReceipt>),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

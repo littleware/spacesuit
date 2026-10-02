@@ -374,6 +374,25 @@ $processes
 PROCESSES
 exit 0
 "#;
+const CODEX_RUNTIME_FACTS_SCRIPT: &str = r#"set -eu
+cat -- "$1"
+printf '\0'
+cat -- "$2"
+printf '\0'
+readlink -- "$3"
+printf '\0'
+cat -- "$4"
+printf '\0'
+shift 4
+stat --dereference --format=%u:%a -- "$@"
+"#;
+
+const CODEX_RUNTIME_USER_CHECK_SCRIPT: &str = r#"set -eu
+stat --dereference --format=%u:%a -- "$1" "$2"
+printf '\0'
+exec "$3" --version
+"#;
+
 // Both publication and interrupted-update confirmation use this inspection
 // while holding the same package lock. No unprivileged process can rewrite it.
 pub(crate) const CODEX_PACKAGE_INSPECTION_SCRIPT: &str = r#"
@@ -797,7 +816,12 @@ struct DockerResultFileStat {
 trait CommandRunner: Send {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()>;
 
-    fn transfer_archive(&mut self, _source: &[String], _destination: &[String]) -> Result<(), ()> {
+    fn transfer_archive(
+        &mut self,
+        _source: &[String],
+        _destination: &[String],
+        _excluded: &[PathBuf],
+    ) -> Result<(), ()> {
         Err(())
     }
 
@@ -837,6 +861,102 @@ trait CommandRunner: Send {
 
 struct NativeDockerRunner;
 
+fn copy_storage_archive(
+    mut input: impl Read,
+    mut output: impl Write,
+    excluded: &[PathBuf],
+) -> io::Result<()> {
+    if !excluded.is_empty() {
+        let mut archive = tar::Archive::new(&mut input);
+        let mut builder = tar::Builder::new(&mut output);
+        for entry in archive.entries()? {
+            let mut entry = entry?;
+            let path = entry.path()?.into_owned();
+            if excluded.iter().any(|excluded| path.starts_with(excluded)) {
+                continue;
+            }
+            let mut header = entry.header().clone();
+            // A global extension is itself archive data. Local extensions are
+            // consumed by the reader and must precede the retained member.
+            if !header.entry_type().is_pax_global_extensions()
+                && let Some(extensions) = entry.pax_extensions()?
+            {
+                let extensions = extensions
+                    .map(|extension| {
+                        let extension = extension?;
+                        Ok((
+                            extension
+                                .key()
+                                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                                .to_owned(),
+                            extension.value_bytes().to_vec(),
+                        ))
+                    })
+                    .collect::<io::Result<Vec<_>>>()?;
+                builder.append_pax_extensions(
+                    extensions
+                        .iter()
+                        .map(|(key, value)| (key.as_str(), value.as_slice())),
+                )?;
+            }
+            if header.entry_type().is_symlink() || header.entry_type().is_hard_link() {
+                let target = entry.link_name()?.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "archive link target is missing")
+                })?;
+                builder.append_link(&mut header, path, target)?;
+            } else {
+                // The reader expands GNU sparse members into their content.
+                if header.entry_type().is_gnu_sparse() {
+                    header.set_entry_type(tar::EntryType::Regular);
+                }
+                header.set_size(entry.size());
+                builder.append_data(&mut header, path, &mut entry)?;
+            }
+        }
+        builder.finish()?;
+        drop(builder);
+        // Docker may append padding after the tar terminator. Drain it so the
+        // source process can finish, without forwarding a second archive.
+        let mut buffer = Zeroizing::new([0_u8; 64 * 1024]);
+        while input.read(&mut buffer[..])? != 0 {}
+        return Ok(());
+    }
+    let mut buffer = Zeroizing::new([0_u8; 64 * 1024]);
+    loop {
+        let count = input.read(&mut buffer[..])?;
+        if count == 0 {
+            return Ok(());
+        }
+        output.write_all(&buffer[..count])?;
+    }
+}
+
+fn storage_archive_exclusions(
+    source_root: &str,
+    destination_root: &str,
+    source_mounts: &[DockerProjectionMountRecord],
+    destination_mounts: &[ProjectionMount],
+) -> Vec<PathBuf> {
+    source_mounts
+        .iter()
+        .map(|mount| (source_root, mount.target_path.as_str()))
+        .chain(
+            destination_mounts
+                .iter()
+                .map(|mount| (destination_root, mount.target_path())),
+        )
+        .filter_map(|(root, target)| {
+            let root = Path::new(root);
+            let relative = if root.starts_with(target) {
+                Path::new("")
+            } else {
+                Path::new(target).strip_prefix(root).ok()?
+            };
+            Some(PathBuf::from(root.file_name()?).join(relative))
+        })
+        .collect()
+}
+
 pub struct DockerProxyConnection {
     child: Child,
 }
@@ -871,7 +991,12 @@ impl Drop for DockerProxyConnection {
 }
 
 impl CommandRunner for NativeDockerRunner {
-    fn transfer_archive(&mut self, source: &[String], destination: &[String]) -> Result<(), ()> {
+    fn transfer_archive(
+        &mut self,
+        source: &[String],
+        destination: &[String],
+        excluded: &[PathBuf],
+    ) -> Result<(), ()> {
         let mut source = DockerProxyConnection {
             child: native_docker_command(source)?
                 .spawn_piped()
@@ -883,21 +1008,13 @@ impl CommandRunner for NativeDockerRunner {
                 .map_err(|_| ())?,
         };
         drop(source.take_stdin());
-        let mut input = source.take_stdout().ok_or(())?;
-        let mut output = destination.take_stdin().ok_or(())?;
+        let input = source.take_stdout().ok_or(())?;
+        let output = destination.take_stdin().ok_or(())?;
         let source_errors = drain_admission_output(source.take_stderr().ok_or(())?);
         let destination_errors = drain_admission_output(destination.take_stderr().ok_or(())?);
         let destination_output = drain_admission_output(destination.take_stdout().ok_or(())?);
-        let copied = thread::spawn(move || {
-            let mut buffer = Zeroizing::new([0_u8; 64 * 1024]);
-            loop {
-                let count = input.read(&mut buffer[..])?;
-                if count == 0 {
-                    return Ok::<_, io::Error>(());
-                }
-                output.write_all(&buffer[..count])?;
-            }
-        });
+        let excluded = excluded.to_vec();
+        let copied = thread::spawn(move || copy_storage_archive(input, output, &excluded));
         let deadline = Instant::now() + Duration::from_secs(30 * 60);
         let succeeded = loop {
             match (source.try_wait(), destination.try_wait()) {
@@ -6248,25 +6365,72 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         resources: &DockerResourceSet,
     ) -> Result<Option<CodexRuntimeIdentity>, ProviderFailure> {
         let image_architecture = self.container_image_architecture(&resources.image)?;
-        let Some(bytes) =
-            self.container_read_file(resources, IMAGE_CONTRACT_PATH, "root", 64 * 1024)?
-        else {
+        let root_paths = [
+            (CODEX_PACKAGE_PATH, "0:555"),
+            ("/opt/spacesuit/codex-package/bin", "0:555"),
+            ("/opt/spacesuit/codex-package/codex-path", "0:555"),
+            ("/opt/spacesuit/codex-package/codex-resources", "0:555"),
+            (CODEX_INSTALL_PATH, "0:555"),
+            (
+                "/opt/spacesuit/codex-package/bin/codex-code-mode-host",
+                "0:555",
+            ),
+            ("/opt/spacesuit/codex-package/codex-path/rg", "0:555"),
+            (
+                "/opt/spacesuit/codex-package/codex-resources/bwrap",
+                "0:555",
+            ),
+            (
+                "/opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh",
+                "0:555",
+            ),
+            (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
+            (CODEX_RUNTIME_CONTRACT_PATH, "0:444"),
+            (IMAGE_CONTRACT_PATH, "0:444"),
+            (AGENT_SESSION_PATH, "0:555"),
+        ];
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            "root",
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            CODEX_RUNTIME_FACTS_SCRIPT,
+            "spacesuit-runtime-inspection",
+            IMAGE_CONTRACT_PATH,
+            CODEX_RUNTIME_CONTRACT_PATH,
+            CODEX_PACKAGE_PATH,
+            CODEX_PACKAGE_MANIFEST_PATH,
+        ]);
+        arguments.extend(root_paths.iter().map(|(path, _)| (*path).to_owned()));
+        let mut outcome = self.docker(arguments)?;
+        let valid_output = outcome.exit_code == Some(0) && outcome.stderr.is_empty();
+        outcome.stderr.zeroize();
+        let facts = zeroize::Zeroizing::new(outcome.stdout);
+        if !valid_output {
+            return Ok(None);
+        }
+        // Fixed NUL framing keeps JSON and newlines separate without a parser
+        // in the container. Reject extra fields and retain each file's bound.
+        let fields = facts.split(|byte| *byte == 0).take(6).collect::<Vec<_>>();
+        let [image, runtime, target, manifest, modes] = fields.as_slice() else {
             return Ok(None);
         };
-        let Ok(contract) = ImageContract::parse(&bytes, image_architecture) else {
+        if image.len() > 64 * 1024 || runtime.len() > 4096 || manifest.len() > 4096 {
+            return Ok(None);
+        }
+        let (Ok(contract), Ok(runtime), Ok(manifest), Ok(active_target), Ok(modes)) = (
+            ImageContract::parse(image, image_architecture),
+            CodexRuntimeContract::parse(runtime, image_architecture),
+            serde_json::from_slice::<CodexPackageManifest>(manifest),
+            std::str::from_utf8(target),
+            std::str::from_utf8(modes),
+        ) else {
             return Ok(None);
         };
-        let Some(bytes) =
-            self.container_read_file(resources, CODEX_RUNTIME_CONTRACT_PATH, "root", 4096)?
-        else {
-            return Ok(None);
-        };
-        let Ok(runtime) = CodexRuntimeContract::parse(&bytes, image_architecture) else {
-            return Ok(None);
-        };
-        let Some(active_target) = self.active_codex_package_target(resources)? else {
-            return Ok(None);
-        };
+        let active_target = active_target.trim();
         let target_matches = if active_target == CODEX_IMAGE_PACKAGE_NAME {
             runtime.release == contract.release
         } else {
@@ -6280,11 +6444,40 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 .zip(digest_suffix)
                 .is_some_and(|(target, expected)| target == expected)
         };
-        if !target_matches || !self.codex_image_is_protected(resources)? {
+        if !target_matches
+            || !modes.lines().eq(root_paths.iter().map(|(_, mode)| *mode))
+            || !manifest.matches_runtime(&runtime)
+        {
             return Ok(None);
         }
-        if !self.codex_package_manifest_matches(resources, &runtime)?
-            || !self.codex_runtime_reports_release(resources, &runtime.release)?
+        let mut outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            CODEX_RUNTIME_USER_CHECK_SCRIPT,
+            "spacesuit-runtime-user-inspection",
+            "/run/spacesuit/radio/inbox",
+            "/run/spacesuit/radio/outbox",
+            CODEX_INSTALL_PATH,
+        ]))?;
+        let valid_output = outcome.exit_code == Some(0) && outcome.stderr.is_empty();
+        outcome.stderr.zeroize();
+        let checks = zeroize::Zeroizing::new(outcome.stdout);
+        let Some((modes, version)) = std::str::from_utf8(&checks)
+            .ok()
+            .and_then(|value| value.split_once('\0'))
+        else {
+            return Ok(None);
+        };
+        if !valid_output
+            || !modes.lines().eq(["1000:700", "1000:700"])
+            || version.trim() != format!("codex-cli {}", runtime.release)
         {
             return Ok(None);
         }
@@ -6319,151 +6512,6 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         outcome.stdout.zeroize();
         outcome.stderr.zeroize();
         architecture.ok_or_else(provider_contract)
-    }
-
-    fn active_codex_package_target(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<Option<String>, ProviderFailure> {
-        let mut outcome = self.container_exec_slice(
-            resources,
-            "root",
-            &["readlink", "--", CODEX_PACKAGE_PATH],
-            false,
-        )?;
-        let target = if outcome.exit_code == Some(0) && outcome.stderr.is_empty() {
-            std::str::from_utf8(&outcome.stdout)
-                .ok()
-                .map(str::trim)
-                .filter(|target| {
-                    *target == CODEX_IMAGE_PACKAGE_NAME
-                        || target
-                            .strip_prefix(CODEX_RUNTIME_PACKAGE_PREFIX)
-                            .is_some_and(|suffix| valid_lower_hex(suffix, 24))
-                })
-                .map(str::to_owned)
-        } else {
-            None
-        };
-        outcome.stdout.zeroize();
-        outcome.stderr.zeroize();
-        Ok(target)
-    }
-
-    fn codex_image_is_protected(
-        &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<bool, ProviderFailure> {
-        let root_paths = [
-            (CODEX_PACKAGE_PATH, "0:555"),
-            ("/opt/spacesuit/codex-package/bin", "0:555"),
-            ("/opt/spacesuit/codex-package/codex-path", "0:555"),
-            ("/opt/spacesuit/codex-package/codex-resources", "0:555"),
-            (CODEX_INSTALL_PATH, "0:555"),
-            (
-                "/opt/spacesuit/codex-package/bin/codex-code-mode-host",
-                "0:555",
-            ),
-            ("/opt/spacesuit/codex-package/codex-path/rg", "0:555"),
-            (
-                "/opt/spacesuit/codex-package/codex-resources/bwrap",
-                "0:555",
-            ),
-            (
-                "/opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh",
-                "0:555",
-            ),
-            (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
-            (CODEX_RUNTIME_CONTRACT_PATH, "0:444"),
-            (IMAGE_CONTRACT_PATH, "0:444"),
-            (AGENT_SESSION_PATH, "0:555"),
-        ];
-        let runtime_paths = [
-            ("/run/spacesuit/radio/inbox", "1000:700"),
-            ("/run/spacesuit/radio/outbox", "1000:700"),
-        ];
-        Ok(
-            self.container_paths_have_modes(resources, "root", &root_paths)?
-                && self.container_paths_have_modes(
-                    resources,
-                    resources.runtime_user.as_str(),
-                    &runtime_paths,
-                )?,
-        )
-    }
-
-    fn container_paths_have_modes(
-        &mut self,
-        resources: &DockerResourceSet,
-        user: &str,
-        paths: &[(&str, &str)],
-    ) -> Result<bool, ProviderFailure> {
-        let mut arguments = strings([
-            "container",
-            "exec",
-            "--user",
-            user,
-            resources.container_name.as_str(),
-            "stat",
-            "--dereference",
-            "--format=%u:%a",
-        ]);
-        arguments.extend(paths.iter().map(|(path, _)| (*path).to_owned()));
-        let mut outcome = self.docker(arguments)?;
-        if outcome.exit_code != Some(0) {
-            outcome.stdout.zeroize();
-            outcome.stderr.zeroize();
-            return Ok(false);
-        }
-        let observed = std::str::from_utf8(&outcome.stdout)
-            .ok()
-            .map(str::lines)
-            .map(|lines| lines.collect::<Vec<_>>());
-        let expected = paths
-            .iter()
-            .map(|(_, expected)| *expected)
-            .collect::<Vec<_>>();
-        let matches = observed.as_ref() == Some(&expected);
-        outcome.stdout.zeroize();
-        outcome.stderr.zeroize();
-        Ok(matches)
-    }
-
-    fn codex_package_manifest_matches(
-        &mut self,
-        resources: &DockerResourceSet,
-        contract: &CodexRuntimeContract,
-    ) -> Result<bool, ProviderFailure> {
-        let Some(bytes) =
-            self.container_read_file(resources, CODEX_PACKAGE_MANIFEST_PATH, "root", 4096)?
-        else {
-            return Ok(false);
-        };
-        let Ok(manifest) = serde_json::from_slice::<CodexPackageManifest>(&bytes) else {
-            return Ok(false);
-        };
-        Ok(manifest.matches_runtime(contract))
-    }
-
-    fn codex_runtime_reports_release(
-        &mut self,
-        resources: &DockerResourceSet,
-        release: &str,
-    ) -> Result<bool, ProviderFailure> {
-        let mut outcome = self.container_exec_slice(
-            resources,
-            resources.runtime_user.as_str(),
-            &[CODEX_INSTALL_PATH, "--version"],
-            false,
-        )?;
-        let expected = format!("codex-cli {release}");
-        let matches = outcome.exit_code == Some(0)
-            && std::str::from_utf8(&outcome.stdout)
-                .ok()
-                .is_some_and(|value| value.trim() == expected);
-        outcome.stdout.zeroize();
-        outcome.stderr.zeroize();
-        Ok(matches)
     }
 
     fn start_app_server(&mut self, request: AppServerRequest) -> Result<Handled, ProviderFailure> {
@@ -6577,19 +6625,30 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         instance_id: &Id,
         runtime_digest: &Digest,
     ) -> Result<Option<AppServerProcess>, ProviderFailure> {
+        let (runtime, process) = self.inspect_app_server_runtime(recorded, instance_id)?;
+        if runtime.runtime_digest != *runtime_digest {
+            return Err(provider_contract());
+        }
+        Ok(process)
+    }
+
+    /// Observe the package and its listener together. This result belongs only
+    /// to this read-only inspection; callers reobserve after package mutation.
+    pub(crate) fn inspect_app_server_runtime(
+        &mut self,
+        recorded: &DockerResourceSet,
+        instance_id: &Id,
+    ) -> Result<(CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure> {
         let resources = match self.owned_running_resources(recorded, "app-server discovery")? {
             Ok(resources) => resources,
             Err(_) => return Err(provider_contract()),
         };
-        if self
+        let runtime = self
             .current_codex_runtime(&resources)?
-            .is_none_or(|runtime| runtime.runtime_digest != *runtime_digest)
-        {
-            return Err(provider_contract());
-        }
+            .ok_or_else(provider_contract)?;
         let processes = self.observe_codex_processes(&resources)?;
         let process = match processes.as_slice() {
-            [] => return Ok(None),
+            [] => return Ok((runtime, None)),
             [process] => process,
             _ => return Err(provider_contract()),
         };
@@ -6598,15 +6657,16 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         if !self.container_socket_exists(&resources, &process.socket_path)? {
             return Err(provider_contract());
         }
-        Ok(Some(AppServerProcess {
+        let process = AppServerProcess {
             app_server_instance_id: instance_id.clone(),
             process_generation: generation,
             primary_container_id: resources.container_ownership.resource_id.clone(),
             socket_path: process.socket_path.clone(),
             pid: Some(process.pid),
             running: true,
-            runtime_digest: runtime_digest.clone(),
-        }))
+            runtime_digest: runtime.runtime_digest.clone(),
+        };
+        Ok((runtime, Some(process)))
     }
 
     fn inspect_app_server(
@@ -9640,6 +9700,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         path: &str,
         destination: &str,
         parent: &str,
+        excluded: &[PathBuf],
     ) -> Result<(), ProviderFailure> {
         let mut read = strings([
             "--context",
@@ -9661,7 +9722,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         ]);
         write.push(format!("{destination}:{parent}"));
         self.runner
-            .transfer_archive(&read, &write)
+            .transfer_archive(&read, &write, excluded)
             .map_err(|_| uncertain())
     }
 
@@ -9752,6 +9813,12 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 WORKSPACE_PATH,
                 &destination.id,
                 "/",
+                &storage_archive_exclusions(
+                    WORKSPACE_PATH,
+                    WORKSPACE_PATH,
+                    predecessor.map_or(&[], |prior| &prior.projection_mounts),
+                    &expected.projection_mounts,
+                ),
             )?;
         }
         let codex_copy = match predecessor {
@@ -9774,6 +9841,12 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 &path,
                 &destination.id,
                 &parent,
+                &storage_archive_exclusions(
+                    &path,
+                    &codex_home_path(&expected.runtime_user),
+                    predecessor.map_or(&[], |prior| &prior.projection_mounts),
+                    &expected.projection_mounts,
+                ),
             )?;
         }
         if staging_workspace || staging_codex {
@@ -9879,6 +9952,8 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             "never",
             "--name",
             expected.container_name.as_str(),
+            "--hostname",
+            &expected.hostname(),
         ]);
         if expected.strong_network_control() {
             let network = expected.network.as_ref().ok_or_else(provider_contract)?;
@@ -10814,18 +10889,28 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         &mut self,
         name: &str,
     ) -> Result<Option<VolumeObservation>, ObservationIssue> {
-        if !self
-            .volume_exists(name)
-            .map_err(ObservationIssue::Failure)?
-        {
-            return Ok(None);
-        }
         let outcome = self
-            .successful_docker(
-                strings(["volume", "inspect", "--format", "{{json .}}", name]),
-                false,
-            )
+            .docker(strings([
+                "volume",
+                "inspect",
+                "--format",
+                "{{json .}}",
+                name,
+            ]))
             .map_err(ObservationIssue::Failure)?;
+        if outcome.exit_code != Some(0) {
+            if outcome.exit_code.is_some()
+                && !self
+                    .volume_exists(name)
+                    .map_err(ObservationIssue::Failure)?
+            {
+                return Ok(None);
+            }
+            return Err(ObservationIssue::Failure(ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }));
+        }
         let observed = serde_json::from_slice(&outcome.stdout)
             .map_err(|_| ObservationIssue::Failure(provider_contract()))?;
         Ok(Some(observed))
@@ -10835,18 +10920,28 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         &mut self,
         name: &str,
     ) -> Result<Option<NetworkObservation>, ObservationIssue> {
-        if !self
-            .network_exists(name)
-            .map_err(ObservationIssue::Failure)?
-        {
-            return Ok(None);
-        }
         let outcome = self
-            .successful_docker(
-                strings(["network", "inspect", "--format", "{{json .}}", name]),
-                false,
-            )
+            .docker(strings([
+                "network",
+                "inspect",
+                "--format",
+                "{{json .}}",
+                name,
+            ]))
             .map_err(ObservationIssue::Failure)?;
+        if outcome.exit_code != Some(0) {
+            if outcome.exit_code.is_some()
+                && !self
+                    .network_exists(name)
+                    .map_err(ObservationIssue::Failure)?
+            {
+                return Ok(None);
+            }
+            return Err(ObservationIssue::Failure(ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }));
+        }
         let observed = serde_json::from_slice(&outcome.stdout)
             .map_err(|_| ObservationIssue::Failure(provider_contract()))?;
         Ok(Some(observed))
@@ -10856,18 +10951,28 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         &mut self,
         name: &str,
     ) -> Result<Option<ContainerObservation>, ObservationIssue> {
-        if !self
-            .container_exists(name)
-            .map_err(ObservationIssue::Failure)?
-        {
-            return Ok(None);
-        }
         let outcome = self
-            .successful_docker(
-                strings(["container", "inspect", "--format", "{{json .}}", name]),
-                false,
-            )
+            .docker(strings([
+                "container",
+                "inspect",
+                "--format",
+                "{{json .}}",
+                name,
+            ]))
             .map_err(ObservationIssue::Failure)?;
+        if outcome.exit_code != Some(0) {
+            if outcome.exit_code.is_some()
+                && !self
+                    .container_exists(name)
+                    .map_err(ObservationIssue::Failure)?
+            {
+                return Ok(None);
+            }
+            return Err(ObservationIssue::Failure(ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }));
+        }
         let observed = serde_json::from_slice(&outcome.stdout)
             .map_err(|_| ObservationIssue::Failure(provider_contract()))?;
         Ok(Some(observed))
@@ -11847,6 +11952,10 @@ struct ExpectedPrivateEngine {
 }
 
 impl ExpectedWorkspace {
+    fn hostname(&self) -> String {
+        format!("{}-{}", self.owner_id, self.environment_instance_id)
+    }
+
     fn workspace_volume(&self) -> Option<&str> {
         (self.storage.workspace == StorageMode::Volume).then_some(self.volume_name.as_str())
     }
@@ -12200,6 +12309,7 @@ impl ExpectedWorkspace {
         };
         let id_matches = Id::new(observed.id.clone()).is_ok();
         let name_matches = observed.name.trim_start_matches('/') == self.container_name;
+        let hostname_matches = observed.config.hostname == self.hostname();
         let image_matches = observed.config.image == self.image.as_str();
         let runtime_resources_match = observed
             .host_config
@@ -12233,6 +12343,7 @@ impl ExpectedWorkspace {
         );
         id_matches
             && name_matches
+            && hostname_matches
             && image_matches
             && network_matches
             && runtime_resources_match
@@ -15192,6 +15303,8 @@ struct ContainerObservation {
 struct ContainerConfig {
     image: String,
     user: String,
+    #[serde(default)]
+    hostname: String,
     #[serde(default, deserialize_with = "null_default")]
     env: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
@@ -15890,6 +16003,188 @@ mod tests {
         same_engine_platform, target_product_matches,
     };
 
+    // TC-ACC-HOST-CONTROL-002: surrounding state survives live projection binds.
+    #[test]
+    fn storage_archive_omits_mounts_and_preserves_content_links_and_metadata() {
+        use std::{io::Read as _, path::PathBuf};
+
+        let mut source = tar::Builder::new(Vec::new());
+        let long_path = format!(".codex/{}/history", "long".repeat(40));
+        for (path, contents) in [
+            (".codex/auth.json", "mounted auth"),
+            (".codex/cache", "mounted directory"),
+            (".codex/cache/item", "mounted item"),
+            (".codex/cache-backup", "ordinary neighbor"),
+            (long_path.as_str(), "retained history"),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_uid(1001);
+            header.set_gid(1002);
+            header.set_mode(0o640);
+            header.set_mtime(123456789);
+            header.set_size(contents.len() as u64);
+            source
+                .append_pax_extensions([
+                    ("SCHILY.xattr.user.spacesuit", b"retained".as_slice()),
+                    ("mtime", b"123456789.25".as_slice()),
+                ])
+                .unwrap();
+            source
+                .append_data(&mut header, path, contents.as_bytes())
+                .unwrap();
+        }
+        for (path, kind) in [
+            (".codex/symlink", tar::EntryType::Symlink),
+            (".codex/hardlink", tar::EntryType::Link),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_size(0);
+            header.set_mode(0o777);
+            source.append_link(&mut header, path, &long_path).unwrap();
+        }
+        let source = source.into_inner().unwrap();
+        let mut output = Vec::new();
+        super::copy_storage_archive(
+            source.as_slice(),
+            &mut output,
+            &[
+                PathBuf::from(".codex/auth.json"),
+                PathBuf::from(".codex/cache"),
+            ],
+        )
+        .unwrap();
+        let mut archive = tar::Archive::new(output.as_slice());
+        let mut paths = Vec::new();
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().into_owned();
+            paths.push(path.clone());
+            if entry.header().entry_type().is_file() {
+                assert_eq!(entry.header().uid().unwrap(), 1001);
+                assert_eq!(entry.header().gid().unwrap(), 1002);
+                assert_eq!(entry.header().mode().unwrap(), 0o640);
+                assert_eq!(entry.header().mtime().unwrap(), 123456789);
+                let extensions = entry
+                    .pax_extensions()
+                    .unwrap()
+                    .unwrap()
+                    .map(|extension| {
+                        let extension = extension.unwrap();
+                        (
+                            extension.key().unwrap().to_owned(),
+                            extension.value_bytes().to_vec(),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                assert_eq!(extensions["SCHILY.xattr.user.spacesuit"], b"retained");
+                assert_eq!(extensions["mtime"], b"123456789.25");
+                let mut contents = String::new();
+                entry.read_to_string(&mut contents).unwrap();
+                assert_eq!(
+                    contents,
+                    if path == std::path::Path::new(&long_path) {
+                        "retained history"
+                    } else {
+                        "ordinary neighbor"
+                    }
+                );
+            } else {
+                assert_eq!(
+                    entry.link_name().unwrap().unwrap(),
+                    PathBuf::from(&long_path)
+                );
+            }
+        }
+        assert_eq!(
+            paths,
+            [
+                ".codex/cache-backup",
+                &long_path,
+                ".codex/symlink",
+                ".codex/hardlink"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn storage_archive_maps_both_mount_sets_and_scope_roots() {
+        use std::path::PathBuf;
+
+        let mount = |target: &str| {
+            serde_json::from_value::<spacesuit_core::projections::ProjectionMount>(json!({
+                "projectionId": "synthetic-bind",
+                "targetClaimIdDigest": Digest::of_text(target),
+                "sourcePath": "/synthetic/source",
+                "sourcePathDigest": Digest::of_text("synthetic source"),
+                "targetPath": target,
+                "writable": false
+            }))
+            .unwrap()
+        };
+        let source = [crate::DockerProjectionMountRecord::from(&mount(
+            "/home/old/.codex/auth.json",
+        ))];
+        let destination = [
+            mount("/home/new/.codex/cache"),
+            mount("/workspace/outside"),
+            mount("/home/new/.codex-neighbor"),
+        ];
+        assert_eq!(
+            super::storage_archive_exclusions(
+                "/home/old/.codex",
+                "/home/new/.codex",
+                &source,
+                &destination
+            ),
+            [".codex/auth.json", ".codex/cache"].map(PathBuf::from)
+        );
+        assert_eq!(
+            super::storage_archive_exclusions("/workspace", "/workspace", &source, &destination),
+            [PathBuf::from("workspace/outside")]
+        );
+        for target in ["/home/new/.codex", "/home/new"] {
+            assert_eq!(
+                super::storage_archive_exclusions(
+                    "/home/old/.codex",
+                    "/home/new/.codex",
+                    &[],
+                    &[mount(target)]
+                ),
+                [PathBuf::from(".codex")]
+            );
+        }
+    }
+
+    #[test]
+    fn storage_archive_rejects_truncation_and_output_failure() {
+        use std::{io, path::PathBuf};
+
+        let mut source = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(8);
+        source
+            .append_data(&mut header, ".codex/history", b"retained".as_slice())
+            .unwrap();
+        let source = source.into_inner().unwrap();
+        let excluded = [PathBuf::from(".codex/auth.json")];
+        assert!(super::copy_storage_archive(&source[..514], Vec::new(), &excluded).is_err());
+        struct FailedWriter;
+        impl io::Write for FailedWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("injected write failure"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(super::copy_storage_archive(source.as_slice(), FailedWriter, &excluded).is_err());
+        let mut output = Vec::new();
+        super::copy_storage_archive(source.as_slice(), &mut output, &[]).unwrap();
+        assert_eq!(output, source);
+    }
+
     // TC-CON-CODEX-001: active Codex vetoes updates without cross-UID exe reads.
     #[cfg(unix)]
     #[test]
@@ -16066,63 +16361,100 @@ mod tests {
     }
 
     #[test]
-    fn codex_runtime_inspection_accepts_image_and_updated_packages() {
+    fn codex_runtime_inspection_validates_packages_and_permissions_in_three_commands() {
+        // TC-ACC-HOST-CONTROL-002: bounded observations preserve integrity checks.
         struct RuntimeRunner {
             release: &'static str,
             reported_release: &'static str,
             active_target: String,
+            corrupt: Option<&'static str>,
+            calls: Arc<Mutex<usize>>,
         }
 
         impl CommandRunner for RuntimeRunner {
             fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                *self.calls.lock().unwrap() += 1;
+                let mut exit_code = Some(0);
                 let stdout = if arguments[2..4] == ["image", "inspect"] {
                     br#"["linux","amd64"]"#.to_vec()
-                } else if arguments.iter().any(|arg| arg == "cat") {
-                    let value = match arguments.last().unwrap().as_str() {
-                        super::IMAGE_CONTRACT_PATH => json!({
-                            "kind": "spacesuit-image-contract", "contractVersion": 1,
-                            "release": "0.153.2", "environmentPlatform": "linux",
-                            "architecture": "amd64",
-                            "features": ["app-server", "network-control", "radio-session", "ssh"]
-                        }),
-                        super::CODEX_RUNTIME_CONTRACT_PATH => json!({
-                            "kind": "spacesuit-codex-runtime", "contractVersion": 1,
-                            "release": self.release, "architecture": "amd64",
-                            "packageDigest": format!("sha256:{}", "a".repeat(64))
-                        }),
-                        super::CODEX_PACKAGE_MANIFEST_PATH => json!({
-                            "layoutVersion": 1, "version": self.release,
-                            "target": "x86_64-unknown-linux-musl", "variant": "codex",
-                            "entrypoint": "bin/codex", "resourcesDir": "codex-resources",
-                            "pathDir": "codex-path"
-                        }),
-                        _ => return Err(()),
-                    };
-                    serde_json::to_vec(&value).unwrap()
-                } else if arguments.iter().any(|arg| arg == "readlink") {
-                    format!("{}\n", self.active_target).into_bytes()
-                } else if let Some(index) = arguments.iter().position(|arg| arg == "--format=%u:%a")
+                } else if arguments
+                    .iter()
+                    .any(|arg| arg == super::CODEX_RUNTIME_FACTS_SCRIPT)
                 {
-                    arguments[index + 1..]
-                        .iter()
-                        .map(|path| {
-                            if path.starts_with("/run/spacesuit/radio/") {
-                                "1000:700\n"
-                            } else if path.ends_with(".json") {
-                                "0:444\n"
-                            } else {
-                                "0:555\n"
-                            }
-                        })
-                        .collect::<String>()
+                    assert!(arguments.windows(2).any(|pair| pair == ["--user", "root"]));
+                    let image = json!({
+                        "kind": "spacesuit-image-contract", "contractVersion": 1,
+                        "release": "0.153.2", "environmentPlatform": "linux",
+                        "architecture": "amd64",
+                        "features": ["app-server", "network-control", "radio-session", "ssh"]
+                    });
+                    let runtime = json!({
+                        "kind": "spacesuit-codex-runtime", "contractVersion": 1,
+                        "release": self.release, "architecture": "amd64",
+                        "packageDigest": format!("sha256:{}", "a".repeat(64))
+                    });
+                    let mut manifest = json!({
+                        "layoutVersion": 1, "version": self.release,
+                        "target": "x86_64-unknown-linux-musl", "variant": "codex",
+                        "entrypoint": "bin/codex", "resourcesDir": "codex-resources",
+                        "pathDir": "codex-path"
+                    });
+                    if self.corrupt == Some("manifest") {
+                        manifest["version"] = json!("9.9.9");
+                    }
+                    let mut modes =
+                        format!("{}{}0:555\n", "0:555\n".repeat(9), "0:444\n".repeat(3));
+                    if self.corrupt == Some("root-mode") {
+                        modes = modes.replacen("0:555", "1000:755", 1);
+                    }
+                    let mut image = serde_json::to_vec(&image).unwrap();
+                    if self.corrupt == Some("oversized-image") {
+                        image.resize(64 * 1024 + 1, b' ');
+                    }
+                    let mut stdout = Vec::new();
+                    for field in [
+                        image,
+                        serde_json::to_vec(&runtime).unwrap(),
+                        format!("{}\n", self.active_target).into_bytes(),
+                        serde_json::to_vec(&manifest).unwrap(),
+                        modes.into_bytes(),
+                    ] {
+                        if !stdout.is_empty() {
+                            stdout.push(0);
+                        }
+                        stdout.extend(field);
+                    }
+                    if self.corrupt == Some("extra-field") {
+                        stdout.extend(b"\0extra");
+                    }
+                    if self.corrupt == Some("failed-root") {
+                        exit_code = Some(1);
+                    }
+                    stdout
+                } else if arguments
+                    .iter()
+                    .any(|arg| arg == super::CODEX_RUNTIME_USER_CHECK_SCRIPT)
+                {
+                    assert!(
+                        arguments
+                            .windows(2)
+                            .any(|pair| pair == ["--user", "developer"])
+                    );
+                    let mode = if self.corrupt == Some("user-mode") {
+                        "1000:755"
+                    } else {
+                        "1000:700"
+                    };
+                    if self.corrupt == Some("failed-user") {
+                        exit_code = Some(1);
+                    }
+                    format!("{mode}\n1000:700\n\0codex-cli {}\n", self.reported_release)
                         .into_bytes()
-                } else if arguments.last().is_some_and(|arg| arg == "--version") {
-                    format!("codex-cli {}\n", self.reported_release).into_bytes()
                 } else {
                     return Err(());
                 };
                 Ok(CommandOutput {
-                    exit_code: Some(0),
+                    exit_code,
                     stdout,
                     stderr: Vec::new(),
                 })
@@ -16130,24 +16462,84 @@ mod tests {
         }
 
         let updated = format!("{}{}", super::CODEX_RUNTIME_PACKAGE_PREFIX, "a".repeat(24));
-        for (active_target, release, reported_release, accepted) in [
-            (super::CODEX_IMAGE_PACKAGE_NAME, "0.153.2", "0.153.2", true),
-            (updated.as_str(), "0.154.0", "0.154.0", true),
-            (updated.as_str(), "0.155.0", "0.155.0", true),
-            (updated.as_str(), "0.154.0", "0.153.2", false),
+        for (active_target, release, reported_release, corrupt, accepted) in [
+            (
+                super::CODEX_IMAGE_PACKAGE_NAME,
+                "0.153.2",
+                "0.153.2",
+                None,
+                true,
+            ),
+            (updated.as_str(), "0.154.0", "0.154.0", None, true),
+            (updated.as_str(), "0.155.0", "0.155.0", None, true),
+            (updated.as_str(), "0.154.0", "0.153.2", None, false),
+            ("unverified-package", "0.154.0", "0.154.0", None, false),
+            (
+                updated.as_str(),
+                "0.154.0",
+                "0.154.0",
+                Some("manifest"),
+                false,
+            ),
+            (
+                updated.as_str(),
+                "0.154.0",
+                "0.154.0",
+                Some("root-mode"),
+                false,
+            ),
+            (
+                updated.as_str(),
+                "0.154.0",
+                "0.154.0",
+                Some("user-mode"),
+                false,
+            ),
+            (
+                updated.as_str(),
+                "0.154.0",
+                "0.154.0",
+                Some("extra-field"),
+                false,
+            ),
+            (
+                updated.as_str(),
+                "0.154.0",
+                "0.154.0",
+                Some("oversized-image"),
+                false,
+            ),
+            (
+                updated.as_str(),
+                "0.154.0",
+                "0.154.0",
+                Some("failed-root"),
+                false,
+            ),
+            (
+                updated.as_str(),
+                "0.154.0",
+                "0.154.0",
+                Some("failed-user"),
+                false,
+            ),
         ] {
+            let calls = Arc::new(Mutex::new(0));
             let mut provider = DockerFoundationProvider::with_runner(
                 target(),
                 Box::new(RuntimeRunner {
                     release,
                     reported_release,
                     active_target: active_target.to_owned(),
+                    corrupt,
+                    calls: Arc::clone(&calls),
                 }),
             );
             let runtime = provider
                 .current_codex_runtime(&recorded_resources().0)
                 .unwrap();
-            assert_eq!(runtime.is_some(), accepted);
+            assert_eq!(runtime.is_some(), accepted, "{corrupt:?}");
+            assert!(*calls.lock().unwrap() <= 3);
             if let Some(runtime) = runtime {
                 assert_eq!(runtime.release, release);
                 assert_eq!(runtime.architecture, DockerHostArchitecture::Amd64);
@@ -16397,6 +16789,41 @@ mod tests {
     impl CommandRunner for CleanupRunner {
         fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
             self.calls.lock().unwrap().push(arguments.to_vec());
+            let inspection_present = if arguments
+                .windows(2)
+                .any(|pair| pair == ["volume", "inspect"])
+            {
+                Some(
+                    self.volume_present
+                        && if arguments
+                            .last()
+                            .is_some_and(|name| name.contains("codex-session"))
+                        {
+                            !self.codex_session_volume_output.is_empty()
+                        } else {
+                            !self.volume_output.is_empty()
+                        },
+                )
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["container", "inspect"])
+            {
+                Some(self.container_present)
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["network", "inspect"])
+            {
+                Some(self.network_present)
+            } else {
+                None
+            };
+            if inspection_present == Some(false) {
+                return Ok(CommandOutput {
+                    exit_code: Some(1),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                });
+            }
             let name = || {
                 arguments.iter().find_map(|argument| {
                     argument
@@ -16804,6 +17231,13 @@ mod tests {
                 });
                 let stdout = if args.iter().any(|arg| arg == "inspect") {
                     let name = args.last().unwrap();
+                    if !self.containers.contains_key(name) && !self.fill_suffixes {
+                        return Ok(CommandOutput {
+                            exit_code: Some(1),
+                            stdout: vec![],
+                            stderr: vec![],
+                        });
+                    }
                     let mut value = self.containers.get(name).unwrap_or(&self.foreign).clone();
                     value["Name"] = json!(format!("/{name}"));
                     serde_json::to_vec(&value).unwrap()
@@ -16955,10 +17389,93 @@ mod tests {
                 assert_eq!(
                     calls
                         .iter()
-                        .filter(|args| args.iter().any(|arg| arg.starts_with("name=^/")))
+                        .filter(|args| args.iter().any(|arg| arg == "inspect"))
                         .count(),
                     9
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn resource_inspection_requires_a_separate_successful_absence_proof_after_failure() {
+        // TC-ACC-HOST-CONTROL-002: fast present-resource reads cannot turn
+        // unavailable, incomplete or malformed inspection into absence.
+        struct Responses {
+            outputs: std::collections::VecDeque<Result<CommandOutput, ()>>,
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for Responses {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(arguments.to_vec());
+                self.outputs.pop_front().expect("bounded inspection")
+            }
+        }
+        let (_, volume, _, container, network) = recorded_resources();
+        for (kind, bytes) in [
+            ("volume", volume),
+            ("container", container),
+            ("network", network),
+        ] {
+            for (case, expected, command_count) in [
+                ("present", Some(true), 1),
+                ("absent", Some(false), 2),
+                ("still-present", None, 2),
+                ("failed-listing", None, 2),
+                ("malformed-listing", None, 2),
+                ("failed-transport", None, 1),
+                ("incomplete-inspection", None, 1),
+                ("malformed-inspection", None, 1),
+            ] {
+                let output = |exit_code, stdout| {
+                    Ok(CommandOutput {
+                        exit_code,
+                        stdout,
+                        stderr: Vec::new(),
+                    })
+                };
+                let mut outputs = std::collections::VecDeque::new();
+                outputs.push_back(match case {
+                    "present" => output(Some(0), bytes.clone()),
+                    "failed-transport" => Err(()),
+                    "incomplete-inspection" => output(None, Vec::new()),
+                    "malformed-inspection" => output(Some(0), b"invalid".to_vec()),
+                    _ => output(Some(1), Vec::new()),
+                });
+                if command_count == 2 {
+                    outputs.push_back(match case {
+                        "absent" => output(Some(0), Vec::new()),
+                        "still-present" => output(Some(0), br#""inspection-target""#.to_vec()),
+                        "malformed-listing" => output(Some(0), b"invalid".to_vec()),
+                        _ => output(Some(1), Vec::new()),
+                    });
+                }
+                let calls = Arc::new(Mutex::new(Vec::new()));
+                let mut provider = DockerFoundationProvider::with_runner(
+                    target(),
+                    Box::new(Responses {
+                        outputs,
+                        calls: Arc::clone(&calls),
+                    }),
+                );
+                let observed = match kind {
+                    "volume" => provider
+                        .observe_volume("inspection-target")
+                        .map(|value| value.is_some()),
+                    "network" => provider
+                        .observe_network("inspection-target")
+                        .map(|value| value.is_some()),
+                    _ => provider
+                        .observe_container("inspection-target")
+                        .map(|value| value.is_some()),
+                };
+                assert_eq!(observed.ok(), expected, "{kind}: {case}");
+                let calls = calls.lock().unwrap();
+                assert_eq!(calls.len(), command_count, "{kind}: {case}");
+                assert_eq!(calls[0][2..4], [kind, "inspect"]);
+                if command_count == 2 {
+                    assert_eq!(calls[1][2..4], [kind, "ls"]);
+                }
             }
         }
     }
@@ -17120,6 +17637,73 @@ mod tests {
         }
     }
 
+    // TC-ACC-HOST-CONTROL-001: recognizable Remote names are immutable
+    // primary-container settings, independent of resource-name allocation.
+    #[test]
+    fn primary_hostname_uses_exact_project_and_session_without_collision_suffix() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        for (project, session) in [
+            ("project-1", "default"),
+            ("project-1", "review"),
+            ("Acme.Tools_One", "review.one"),
+        ] {
+            let mut request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+            request.owner_id = Id::new(project).unwrap();
+            request.environment_instance_id = EnvironmentInstanceId::new(session).unwrap();
+            let mut expected = ExpectedWorkspace::new(
+                &target(),
+                &metadata(),
+                &request,
+                Id::new(plan.workspace_id()).unwrap(),
+                super::digest_json(&plan).unwrap(),
+            )
+            .unwrap();
+            expected.container_name.push_str("-a1b2c3");
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(RecordingRunner(Arc::clone(&calls))),
+            );
+            assert!(provider.create_primary_container(&expected).is_err());
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            let hostname = format!("{project}-{session}");
+            assert!(
+                calls[0]
+                    .windows(2)
+                    .any(|pair| pair == ["--hostname", &hostname])
+            );
+            assert!(
+                calls[0]
+                    .windows(2)
+                    .any(|pair| pair == ["--name", &expected.container_name])
+            );
+        }
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        let (_, _, _, container, _) = recorded_resources();
+        let mut observed: ContainerObservation = serde_json::from_slice(&container).unwrap();
+        assert!(expected.container_matches(&observed, false));
+        observed.config.hostname = "another-project-default".to_owned();
+        assert!(!expected.container_matches(&observed, false));
+        observed.config.hostname = expected.hostname();
+        assert!(expected.container_matches(&observed, false));
+    }
+
     fn metadata() -> RequestMetadata {
         RequestMetadata {
             operation_id: Id::new("operation-1").unwrap(),
@@ -17164,6 +17748,7 @@ mod tests {
             config: ContainerConfig {
                 image: expected.image.as_str().to_owned(),
                 user: expected.runtime_user.to_string(),
+                hostname: expected.hostname(),
                 labels: expected.container_labels.clone(),
                 ..ContainerConfig::default()
             },
@@ -17267,6 +17852,7 @@ mod tests {
             "Config": {
                 "Image": container.config.image,
                 "User": container.config.user,
+                "Hostname": container.config.hostname,
                 "Labels": container.config.labels,
             },
             "HostConfig": {
@@ -19067,6 +19653,13 @@ mod tests {
                 } else {
                     Some(&self.volume)
                 };
+                if observed.is_none() && arguments.iter().any(|argument| argument == "inspect") {
+                    return Ok(CommandOutput {
+                        exit_code: Some(1),
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                    });
+                }
                 let stdout = if arguments.iter().any(|argument| argument == "ls") {
                     match observed {
                         Some(_) => {
@@ -19207,6 +19800,13 @@ mod tests {
         impl CommandRunner for Resolver {
             fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
                 self.0.lock().unwrap().push(arguments.to_vec());
+                if arguments.iter().any(|argument| argument == "inspect") {
+                    return Ok(CommandOutput {
+                        exit_code: Some(1),
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                    });
+                }
                 let stdout = if arguments.iter().any(|arg| arg == "ls-remote") {
                     let reference = arguments.last().unwrap();
                     let resolutions = self

@@ -5,15 +5,385 @@ title: Move lifecycle ownership into the existing Controller
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-01'
+updated: '2026-10-02'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
-requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-001-COMMAND, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 risk_level: high
 rollout_strategy: staged
 ---
 
 # Implementation plan
+
+## Launch latency investigation and editor preload request, 2026-10-01
+
+At checkout `02b269919fe754d0c2be0c5eba6b711c51655bf3`, the owner requests
+deep analysis and repair of the long ordinary launch delay, plus preinstallation
+of VS Code Server. An installed warm launch reproduces 24.751 seconds. Profile
+the existing path before choosing a repair; preserve current ownership,
+registration, configuration, readiness and failure checks.
+
+Diagnostic footprint: temporary timing statements in three existing CLI source
+files and the existing Docker runtime-control source, using the existing release
+build caches and ordinary launch. One temporary local Controller image replaces
+only its executable for measurement; restore the prior image after the probe.
+Print only
+fixed phase names and elapsed times, with no arguments, paths, credentials or
+request contents. Remove the timing statements after analysis; retain only a
+concise timing summary here. No new runtime process, dependency or metric store
+is proposed.
+
+Three timed retained launches reproduce 23.331-24.762 seconds. The Controller
+wait is 16.0-16.2 seconds, Hub enrollment about 3.65 seconds, and local preparation,
+registration and attachment account for the remainder. Compute and app-server
+generations remain unchanged. An idle 15-second window contains 41 container
+execs; launch windows contain 65, so not every observed exec belongs to launch.
+The shared current-runtime inspection performs seven container execs, and both
+launch and connection lookup repeat it during immediate app-server discovery.
+Docker resource observation also lists every object before inspecting it.
+
+Bounded repair: change the existing provider and runtime-control Rust files
+to batch fixed package facts, share the current runtime observation inside one
+read-only discovery, and inspect present Docker resources without a preceding
+list. Failed inspection still requires an exact successful listing to prove
+absence. Preserve every current integrity, ownership, process, socket and
+credential boundary; add no readiness cache, dependencies, service or store.
+The existing launch specification and acceptance testcase record this scope.
+Before implementation run full specification validation; then run targeted
+provider/Controller tests, strict Windows/Linux Clippy and workspace tests,
+formatting and contract validation. Compare ordinary launch on the same runtime,
+remove diagnostics, and retain concise outcomes. Existing build caches and one
+temporary image are the only additional disposable artifacts.
+
+Implementation entry: at `02b2699` with these local contract amendments, trusted
+full validation passes all 336 framework tests and gates through code linkage.
+The known Windows child-encoding and implicit interface-baseline issues recur;
+direct UTF-8 drift validation and interface validation with `GITHUB_BASE_REF=main`
+both pass. Commands use the same base commit and enforcement digest recorded in
+the qualification section below, with `--head-ref` set to this checkout revision.
+No enforcement source or policy is changed. The temporary Controller confirms
+11.8 seconds in launch effects and final registration, followed by 4.2 seconds
+in completed-result inspection. The prior Controller image is restored healthy.
+
+The first optimized Controller passes 199 Windows and 201 Linux provider tests
+(one opt-in test ignored per platform). The existing opt-in live app-server
+discovery test also passes against the retained process, including real thread
+listing and crossed instance/digest/ownership rejection. Its temporary private
+fixture is removed immediately. Warm launches improve to 19.463 and 18.230
+seconds: launch effects/registration about 8.0 seconds and completed-result
+inspection 1.17 seconds. Ready, compute identity, environment generation 2 and
+app-server generation 5 are preserved.
+
+The remaining timing variation includes recovery blocking name checking and
+admission between successive native calls. Tune the existing server loop's quiet
+interval from one second to five seconds, retaining one-environment selection,
+request priority and every recovery/operation check. The current reliability
+contract sets no tighter recovery deadline. This adds only the existing server
+source plus its direct Controller specification/test intent; no scheduler,
+readiness cache, process or storage is added. Full validation precedes this
+parameter change, followed by idle-count and launch measurements and the complete
+Windows/Linux checks. This remains the same launch-latency repair.
+
+Qualification at `02b2699` with the amended contract and final local source:
+
+```text
+cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings
+cargo test --workspace --locked -j 2 -- --quiet
+cargo fmt --all -- --check
+git diff --check
+cargo test --locked -p spacesuit-provider-docker --lib mounted_engine_discovers_the_existing_process_without_runtime_registration -j 2 -- --ignored --exact provider::tests::mounted_engine_discovers_the_existing_process_without_runtime_registration
+```
+
+Strict Clippy passes without warnings on Windows and Linux. Workspace tests pass
+1,038 Windows and 1,138 Linux cases, with zero failures and 21 existing ignored
+cases per platform. The opt-in live discovery case passes separately. Linux uses
+the existing two-CPU, 6-GiB Rust 1.94.1 fixture; restoring executable scratch fixes
+the initial fixture-only SSH failure. No test or product behavior changes for it.
+All temporary timing statements are removed. The five-second quiet interval is
+implemented in the existing Controller server.
+
+Trusted full validation passes 336 framework tests and all gates through code
+linkage, using the trusted validation command in the Clippy qualification below
+with `02b269919fe754d0c2be0c5eba6b711c51655bf3` as the checkout revision and the
+same trusted base/digest. The known wrapper
+encoding and interface-baseline issues require the recorded direct invocations;
+UTF-8 drift and interfaces with `GITHUB_BASE_REF=main` both pass. Front-door and
+workflow-policy checks also pass against implementation commit `a1b92ea`.
+
+Installed qualification, 2026-10-02: CLI and Controller both use source
+`a1b92ea13a6b6b9879e132dddf9b247ce99da15e`, build
+`pr166-a1b92ea-launch-latency`. Release builds and installed binary hashes match.
+The Controller image is `spacesuit-runtime-controller:pr166-a1b92ea`; it is
+healthy. The Hub remains on its preceding qualified build.
+
+```text
+cargo build --release --locked -p spacesuit-cli --bin spacesuit -j 2
+cargo build --release --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller -j 2
+spacesuit radio remote-lifecycle enable --image spacesuit-runtime-controller:pr166-a1b92ea
+spacesuit launch --project <existing-owner-project> --format json
+spacesuit exec --project <existing-owner-project> -- /bin/pwd
+```
+
+Both builds explicitly set the source revision and build ID above. Measure launch
+with a monotonic stopwatch, after compilation has finished. Inspect Docker events
+only in memory; retain fixed operation categories/counts and timings here.
+
+| Observation | Before | Installed repair |
+| --- | --- | --- |
+| Ordinary retained launch | 23.331-24.762 s | 20.188 s, 18.968 s, 17.826 s |
+| Completed execs during a 15-second idle window | 41 | 10 |
+| Execs in the primary container during launch | 65 in the profiled baseline | 39 in each of the first two final runs |
+
+Every final launch returns Ready, environment generation 2, app-server generation
+5 and Codex 0.160.0. The same primary compute remains running with zero restarts;
+the terminal command reaches `/workspace`. Temporary instrumentation is absent
+from source and installed releases. The final Docker-event trace places roughly
+10 seconds in Controller effects plus completed-result inspection. The remainder
+is local preparation, Hub enrollment and attachment. This is a measured reduction,
+not an instant-launch claim: full workspace/projection and SSH reconciliation,
+current package/process checks, and Slack setup verification remain serialized.
+No current check is bypassed to reduce the timing.
+
+Cleanup removes the unused diagnostic Controller image and its build staging.
+The previous native binary remains recoverable in the ordinary ignored backup
+cache. One ignored 20-MB installed-binary verification copy remains: automatic
+approval review rejected its deletion with only `blocked by policy`. No raw
+event corpus, credential material or new runtime service is retained.
+
+Microsoft's Remote Development license permits private development-device
+installation but excludes redistribution as part of a public offering. The
+owner is choosing whether to preload a private image; public image packaging
+is unresolved. Source: the [Remote Development FAQ](https://code.visualstudio.com/docs/remote/faq#_can-i-repackage-or-reuse-vs-code-server-in-my-own-public-service-offering)
+and the license shipped with the installed server. Launch profiling proceeds
+independently of that choice.
+
+## Clippy cleanup and owner acceptance update, 2026-10-01
+
+At checkout `b0f62a92c7473f86073b06aba2fcfeba0f4959e6`, the owner confirms
+the useful Slack work and phone continuation journeys have been exercised.
+Reopen in Container opens the correct workspace; Attach also connects but
+opens the home directory. Both feel slow. These are owner-reported results.
+Hub recreation and physical Mac observations remain unverified.
+
+The owner requests the strict Clippy warnings be fixed: eight on Windows and
+two additional Unix-only Hub warnings found during Linux validation. Preserve
+behavior and serialized contracts: box large enum payloads, group the
+private Docker import parameters, simplify equivalent conditions and remove
+redundant result conversions. Expected footprint is nine existing Rust files,
+this plan, tasks and the Dev Containers guide. No dependencies, persistent
+stores or runtime processes are added. Existing tests cover receipt persistence,
+import ownership, launch errors and Slack selection boundaries; run the full
+Windows/Linux workspace suites and strict Clippy, formatting and contract checks.
+
+Read-only editor logs show Attach resolved in 17.1 seconds, including 12.6 seconds
+installing the editor-version-specific server. Reopen resolved in 37.7 seconds,
+including 31.2 seconds in the existing launch initializer; it reused the server.
+The current image's VS Code attach configuration lacks `workspaceFolder`, while
+Docker already declares `/workspace`. Correct only that local image setting and
+document standard attachment behavior. No launch performance change or editor
+server packaging is included in this cleanup.
+
+Qualification at the same checkout with these local amendments:
+
+```text
+cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings
+cargo test --workspace --locked -j 2 -- --quiet
+cargo fmt --all -- --check
+git diff --check
+```
+
+Strict Clippy passes with zero warnings on Windows and Linux. The full workspace
+suites pass 1,037 Windows and 1,137 Linux tests, zero failures and 21 explicitly
+ignored cases per platform. Linux uses the existing Rust 1.94.1 fixture with
+two CPUs, 6 GiB memory, read-only source and disposable scratch; its missing
+Clippy component was installed only inside the disposable test container.
+The two extra Unix-only warnings are fixed in the existing Hub file.
+
+The trusted full specification command below passes all 336 framework tests
+and the contract gates through coverage and code linkage. The wrapper's known
+Windows child-encoding and interface-baseline issues recur. Direct UTF-8 drift
+validation and the interface command with the actual PR base both pass, then
+ignored traces regenerate. No enforcement source or policy changes. In the
+commands below, `python` denotes the existing validation virtual environment's
+interpreter.
+
+```powershell
+python -X utf8 -I -B bin/spec-tools validate --profile agent --base-ref 0b9e5ad22d036f2b92d5a85b70e021c6bda5c279 --head-ref b0f62a92c7473f86073b06aba2fcfeba0f4959e6 --expected-base-commit 0b9e5ad22d036f2b92d5a85b70e021c6bda5c279 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+$env:GITHUB_BASE_REF='main'
+python -X utf8 -I -B bin/spec-tools validate interfaces --profile agent
+python -X utf8 -I -B -c 'import pathlib,runpy,sys; tools=pathlib.Path("spec-tools/specs/tools").resolve(); sys.path.insert(0,str(tools)); sys.argv=[str(tools/"check_spec_as_source_drift.py"),"--repo-root",".","--profile","agent"]; runpy.run_path(sys.argv[0],run_name="__main__")'
+python -X utf8 -I -B bin/spec-tools traces generate
+```
+
+Changed files are CLI `commands/mod.rs` and `commands/runtime.rs`; core
+`runtime_control/contract.rs`, `controller.rs` and `store.rs`; Docker provider
+`runtime_control.rs`; Radio `hub.rs`, `hub_state.rs` and `slack_transport.rs`;
+`docs/guides/dev-containers-and-vscode.md`; and this package's plan and tasks.
+The current image's local VS Code attach setting now contains `/workspace`,
+with its previous extension list preserved. UI reconnection remains unverified.
+The owner environment and installed services were not rebuilt or restarted.
+
+## Project/session hostname and Slack root labels, 2026-10-01
+
+At checkout `0ed0d74`, the owner requested the Docker hostname use the project
+and session names after successful iOS pairing exposed the random internal
+hostname as Remote's connection name. Set `<project>-<session>` exactly,
+including `default`, in the existing primary-container creation arguments.
+Observe the hostname as an immutable expected container setting. A mismatch
+uses the existing owned replacement and storage-transfer path; no in-place
+hostname mutation, new migration path or broader recreate scope is introduced.
+Codex remains responsible for its enrollment and pairing state and host-name
+publication. The owner's follow-up also labels Slack creation roots with the
+project name and selected session, including `default`, in every progress state.
+Fresh uses the admitted selection; Reuse uses the registered environment name.
+Keep Codex task titles independent. Pass the existing validated session identity
+through native and Controller environment registration into the existing Hub
+route as optional presentation metadata. Missing metadata is explicitly
+unavailable until ordinary registration refresh; never infer it from opaque IDs.
+This is an additive field on the existing private registration, with no new
+interface or routing authority. Refresh the selected existing bot-owned root
+after verifying its attachment and bot ownership; no automatic history rewrite.
+
+Expected footprint: existing Docker provider and Controller registration,
+native launch/Radio registration, Hub state/registration/presentation and
+colocated tests (six source files), these three WP-024 artifacts and direct
+host-control/Radio requirement, design, interface and testcase amendments.
+One optional session-name field joins the existing Hub route; no dependencies,
+persistent stores or processes are added. Reuse ordinary build/test caches and the existing bounded
+Linux fixture; retain only concise evidence. The selected live environment has
+approximately 19 MiB of workspace and 65 MiB of Codex state for the existing
+transfer, not a new retained evidence corpus.
+
+Validate the amended contract with the trusted full agent profile before
+implementation. Verify default/named/exact-character hostname arguments,
+independence from the resource-name collision suffix, immutable observation,
+and owned replacement preserving both storage scopes. Run Windows/Linux
+workspace acceptance and existing formatting/lint checks; install matching
+CLI/Controller/Hub only after they pass. Verify default/named Fresh and Reuse
+Slack root labels in initial, Ready, unavailable and failed states, literal text
+rendering and unchanged attachment identity. Apply through normal launch after proving
+the owner task idle, using invocation-only Codex update if replacement starts
+from the older image baseline. Preserve the saved update policy. Verify the
+new actual hostname and Remote server name, retained project/task/enrollment,
+paired-client presence and Hub route. Report owner-only phone continuation
+separately; a Connected status does not establish that behavior.
+
+Implementation entry at `0ed0d74` with these local amendments: all 336 framework
+tests pass, and all agent-profile gates pass using the trusted base/digest below.
+The full invocation's interface comparison used a different default base;
+rerunning that gate with `GITHUB_BASE_REF=main` passes. The Windows drift child
+hit its existing default-encoding warning; the explicit UTF-8 invocation passes
+without warnings. Trace generation and diff checks pass. No enforcement source
+or anchor changed. The owner-approved amendment is eligible for implementation.
+
+Implementation source `03e27c5` changes six existing files:
+`crates/spacesuit-provider-docker/src/provider.rs` sets/observes the hostname;
+`crates/spacesuit-provider-docker/src/runtime_control.rs` supplies session names
+on launch and recovery registration; native registration is updated in
+`crates/spacesuit-cli/src/commands/radio.rs` and
+`crates/spacesuit-cli/src/commands/foundation/launch.rs`;
+`crates/spacesuit-radio/src/hub_state.rs` retains validated display metadata;
+`crates/spacesuit-radio/src/hub.rs` labels Fresh/Reuse roots throughout progress.
+Colocated tests exercise exact default/named/case-preserving hostname arguments,
+collision independence, immutable mismatch, validated registration round trips,
+unchanged attachments, Fresh/Reuse labels and literal Slack rendering.
+
+`cargo test --workspace --locked -j 2 -- --quiet` passes 1,034 Windows and
+1,134 Linux tests, with zero failures and 21 existing opt-in ignores on each
+platform. Linux uses the existing Rust 1.94.1 fixture with two CPUs, 6 GiB memory,
+read-only source and disposable scratch, reusing the ordinary build caches.
+`cargo fmt --all -- --check` and `git diff --check` pass. Full workspace Clippy
+completed with the eight pre-existing warnings and one new needless borrow;
+the latter was removed, and the provider all-targets/all-features Clippy check
+passes with only its existing warnings. Strict warning-free lint remains an
+unmet pre-existing gate, not a claim of this amendment.
+
+Before installation, read-only app-server checks show one idle loaded task,
+one project, one task, Connected Remote and one paired client. In-memory hashes
+record workspace file content and project/task/enrollment/client identities for
+the retained replacement check. The selected Slack attachment resolves to one
+verified bot-owned plain-text Ready root with ten replies and no creation job;
+its existing text is eligible for a prefix that preserves the original instructions.
+The installation, transfer repair and final live results are recorded below.
+
+Live application at `03e27c5` exposed an existing transfer defect. Matching CLI,
+Controller and Hub were installed and their binary hashes verified. After
+proving the task idle and its queues empty, retained stop succeeded. Ordinary
+launch created the correctly named replacement but failed while copying Codex
+state over the retained live `auth.json` bind. The original stopped container
+remains the owned transfer predecessor. A disposable synthetic archive and
+single stopped fixture reproduced Docker's mounted-file replacement rejection;
+the synthetic bound source remained unchanged and the fixture was removed.
+
+Correct the existing archive stream to exclude projection mount targets in the
+source and destination, including their descendants, while preserving ordinary
+workspace/Codex files, ownership, modes, links and extended metadata. Live binds
+remain authoritative; transfer is not credential snapshot publication. Use the
+existing `tar` dependency and existing transfer worker; retain no archive and
+add no service, migration path or dependency. Expected repair footprint is the
+provider file, its unit tests, the existing opt-in Docker storage testcase and
+direct specification/evidence amendments. Add synthetic mount-exclusion and
+metadata tests, then prove storage replacement against a disposable live-bind
+fixture before rebuilding and retrying the selected retained launch.
+
+The repair's full framework invocation ran all 336 tests. Six interface fixtures
+failed because the invocation supplied `GITHUB_BASE_REF=main` to their synthetic
+repositories; the isolated 23-test interface suite passes with that variable
+removed. All contract gates pass with the actual-checkout interface comparison
+against main and the explicit UTF-8 drift check. The rerun's generated Python
+cache was moved into the existing ignored target cache before trusted validation;
+no enforcement source or digest changed. Trace generation and diff checks pass.
+
+The archive tests pass for exact targets/subtrees, both mount sets, differing
+home roots, mounts covering a whole scope, neighboring files, content, ownership,
+modes, long names, symbolic/hard links, PAX metadata, truncated input and failed
+output. Full workspace suites pass 1,037 Windows and 1,137 Linux tests, with zero
+failures and 21 existing ignores per platform. Final focused checks cover the
+whole-scope boundary and lint adjustments. Provider Clippy has only its three
+pre-existing warnings across core/provider; strict lint remains unqualified.
+The live-bind fixture initially supplied a Windows source-path digest without
+the required drive-letter normalization and was correctly rejected at Start.
+Correcting that synthetic registration input permits the actual transfer test;
+no product ownership check was relaxed.
+
+Final installed repair: CLI and Controller use source `ef07d44`, build
+`pr166-ef07d44-live-mount-transfer`; the unchanged Hub uses `03e27c5` with the
+session-label implementation. Installed binary hashes match their release
+builds. The Controller image is `spacesuit-runtime-controller:pr166-ef07d44`;
+the CLI replacement retains its previous binary in the ignored recovery cache.
+The final Linux provider suite passes 209 tests. The opt-in storage command
+below passes all four storage combinations, retained replacement, live RW auth,
+RO directory binding, copy-failure retry and scope deletion in 286.15 seconds.
+All owned fixture containers, volumes, networks and synthetic temporary inputs
+were removed. No additional service, dependency or evidence archive remains.
+
+```text
+cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_storage_scopes_preserve_reconfiguration_and_control_deletion -j 2 -- --ignored --exact --nocapture
+spacesuit radio remote-lifecycle enable --image spacesuit-runtime-controller:pr166-ef07d44
+spacesuit launch --session default --set agents.codex.auto_update=true --set project.registration.autoUpdate=false --format json
+spacesuit launch --session default --format json
+```
+
+The fixture selected the existing project image and `desktop-linux` through
+the testcase's explicit environment variables. The repaired ordinary owner
+launch succeeds with environment generation 2, app-server generation 5 and
+verified Codex 0.160.0. It retires the exact predecessor after committing the
+replacement. The next ordinary launch reuses that same compute and generation.
+Docker's hostname and Remote's advertised `serverName` are `spacesuit-default`;
+Remote is Connected and the retained task is loaded and idle. Before/after
+in-memory hashes match for all 826 workspace files, Codex project/thread
+identities, Remote enrollment and the paired-client identity. The saved project
+document and all five unrelated running containers are unchanged. Hub and
+lifecycle routes are Ready, with one thread/attachment and no pending output.
+
+The refreshed Hub route identifies session `default`. After verifying the exact
+attachment, root timestamp and bot/application ownership, the selected existing
+Slack root was edited to add `spacesuit · default`. Read-back confirms the exact
+plain-text block, unchanged original Ready instructions and ten retained replies.
+Slack normalizes line breaks in its fallback text; the visible block preserves
+the two-line separation. Future Fresh/Reuse labels use the tested shared Hub
+presentation. Real phone display refresh and task continuation remain owner-run
+and unproved; Connected state and preserved pairing do not claim those actions.
 
 ## Guided Remote setup amendment, 2026-10-01
 

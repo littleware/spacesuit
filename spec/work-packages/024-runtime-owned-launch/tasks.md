@@ -5,7 +5,7 @@ title: Focused runtime ownership transfer
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-01'
+updated: '2026-10-02'
 plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
 ---
 
@@ -182,6 +182,18 @@ in T004; source completion is not a qualified release claim.
 
 ### T004 - Verify the finished architecture and prepare review
 
+Owner-requested launch latency repair (2026-10-01): baseline profiling and the
+bounded contract amendment pass implementation-entry validation at `02b2699`.
+Provider batching, current-inspection reuse and the existing recovery loop's
+five-second quiet interval pass 1,038 Windows and 1,138 Linux workspace tests,
+strict Clippy and the full specification checks. Live app-server discovery also
+passes. Installed source `a1b92ea` measures 17.826-20.188 seconds for retained
+launch versus 23.331-24.762 seconds before, while a 15-second idle window drops
+from 41 to 10 container execs. Ready, compute identity and generations are
+preserved. Full reconciliation still costs seconds; no instant-launch claim is
+made. Editor-server packaging remains pending the owner's private-image choice.
+Direct evidence and the blocked temporary-copy cleanup are in plan.md.
+
 Owner acceptance repair (2026-10-01): registration reconnection and initial
 Slack New task form regressions reproduce and pass after the bounded repair at
 `aca7947`. Full workspace suites pass 1,020 Windows and 1,120 Linux tests, with
@@ -267,9 +279,11 @@ This does not complete the remaining owner journeys.
   and exact container reuse. Project channel creation/reconnection, the current
   session protocol and app-server initialization, and installed CLI removal
   including Windows SSH cleanup pass. The Controller is left with no registered
-  projects or environments. Remaining full journeys require useful Slack work,
-  Remote continuation, VS Code UI entry/re-entry and Hub recreation; physical Mac
-  observations remain separate. These are unverified before merge. The concrete
+  projects or environments. At that checkpoint, useful Slack work, Remote
+  continuation, VS Code UI entry/re-entry and Hub recreation remained unverified.
+  The owner's 2026-10-01 confirmation below now covers Slack work, phone
+  continuation and VS Code entry. Hub recreation and physical Mac observations
+  remain unverified before merge. The concrete
   handoff and repaired template, project-image/session, CLI-output and cleanup
   findings are in plan.md.
   Earlier installed naming qualification at `8db70aa` also passed
@@ -295,9 +309,10 @@ This does not complete the remaining owner journeys.
 
 - Depends on: [T003]
 - Impacts:
-  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS]
-  - Specs: [SPEC-RADIO-003-MISSION-CONTROL, SPEC-CODEX-001-SESSION]
-  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003, TC-ACC-HOST-CONTROL-002]
+  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS, FR-HOST-CONTROL-001-COMMAND]
+  - Interfaces: [IFC-RADIO-PROVIDER-001]
+  - Specs: [SPEC-RADIO-003-MISSION-CONTROL, SPEC-CODEX-001-SESSION, SPEC-HOST-CONTROL-001-OPERATIONS]
+  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003, TC-ACC-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-002]
 - Steps:
   1. Validate the owner-approved 2026-10-01 bounded amendment before implementation.
   2. Share transient setup behavior across CLI and Slack: existing-pair reuse,
@@ -306,14 +321,19 @@ This does not complete the remaining owner journeys.
   3. Explain environment/project/task scope at registration and launch/readiness;
      keep optional auth sharing and project bootstrap behavior unchanged; assign
      new Radio threads explicitly to that environment's workspace project.
-  4. Test both adapters, privacy, failure and recovery boundaries; build and
+  4. Apply the owner-approved project/session hostname through shared Docker
+     creation and immutable observation; preserve workspace/Codex state during
+     the existing owned replacement and verify retained Remote identity.
+     Label Fresh/Reuse Slack roots with the project and selected session via
+     existing environment registration, and verify the selected existing root.
+  5. Test both adapters, privacy, failure and recovery boundaries; build and
      install matching CLI/Hub; record real owner sign-in/phone acceptance separately.
 - Definition of done:
   - CLI and Slack implement the specified flow on the same existing environment;
     automated evidence and remaining owner-only acceptance are explicit.
 - Status: implementation and matching CLI/Hub installation complete at source
-  `7d6915c`. Windows/Linux suites and contract gates pass; strict Clippy remains
-  failed on pre-existing warnings. The owner-run sign-in completed MFA but
+  `7d6915c`. Windows/Linux suites and contract gates pass; strict Clippy at that
+  checkpoint failed on eight warnings. The owner-run sign-in completed MFA but
   Remote enrollment still failed with HTTP 403/MFA required, including after a
   managed credential refresh. Live host/container auth files and reported
   account identities match. The bounded updater confirmation repair at
@@ -327,7 +347,23 @@ This does not complete the remaining owner journeys.
   another sign-in remedies the rejection. After enabling account MFA, the owner
   confirmed successful iOS pairing; read-only checks confirm Connected, a paired
   client, and the correctly named workspace project. The Remote connection
-  still uses the container hostname, and the Slack creation root omits session
-  labels for both default and named environments. Phone task continuation and
-  retained Remote continuation remain unproved. Exact evidence is in plan.md;
+  hostname and Slack-root corrections are implemented and installed: CLI and
+  Controller source `ef07d44`, Hub source `03e27c5`. The live retained replacement
+  exposed and repaired archive copying over live projection binds. All four
+  disposable storage combinations, live mounts and copy-failure retry pass;
+  Windows/Linux workspace suites pass 1,037/1,137 tests. Ordinary owner launch
+  is Ready and reuses the repaired compute on its next invocation. Docker and
+  Remote report `spacesuit-default`; the existing Slack root displays
+  `spacesuit · default` with its instructions and ten replies preserved.
+  Workspace, project/thread, enrollment and paired-client hashes match before
+  and after replacement; saved configuration and unrelated containers are unchanged.
+  The owner subsequently confirms the useful Slack-work and phone-continuation
+  journeys are complete, and reports successful VS Code Reopen at `/workspace`
+  and successful Attach with a home-directory default. These are owner-reported
+  acceptance results. Editor startup remains slow; Hub recreation and physical
+  Mac observations remain unproved. The requested Clippy cleanup now passes
+  strict all-target/all-feature linting on Windows and Linux with zero warnings.
+  Full suites retain 1,037/1,137 passing tests, and specification gates pass.
+  The current image's local Attach setting is corrected to `/workspace`;
+  reconnecting through the editor remains unverified. Exact evidence is in plan.md;
   broader T004 remains incomplete.

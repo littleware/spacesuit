@@ -8,6 +8,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::{Digest, canonical_json_bytes},
+    environment::EnvironmentInstanceId,
     host_control::Id as HostControlId,
     runtime_control::{
         CreateFreshRequest, FreshOutcome, RuntimeControllerEnvironmentCapability,
@@ -165,6 +166,9 @@ pub struct HubEnvironmentSessionRoute {
 pub struct HubEnvironmentRoute {
     pub project_id: RadioId,
     pub environment_id: RadioId,
+    /// Validated display metadata; route authority remains the opaque IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<EnvironmentInstanceId>,
     pub route_generation: u64,
     pub environment_generation: u64,
     pub app_server_instance_id: RadioId,
@@ -4963,7 +4967,9 @@ mod tests {
                     .record_creation_result(
                         &job.job_id,
                         &request,
-                        RuntimeControllerRemoteReceipt::Fresh(fresh_result(&request, outcome)),
+                        RuntimeControllerRemoteReceipt::Fresh(Box::new(fresh_result(
+                            &request, outcome,
+                        ))),
                     )
                     .unwrap(),
                 Err(failure) => state
@@ -5037,7 +5043,7 @@ mod tests {
                     .record_creation_result(
                         &job.job_id,
                         &request,
-                        RuntimeControllerRemoteReceipt::Fresh(crossed)
+                        RuntimeControllerRemoteReceipt::Fresh(Box::new(crossed))
                     )
                     .is_err()
             );
@@ -5047,7 +5053,7 @@ mod tests {
             .record_creation_result(
                 &job.job_id,
                 &request,
-                RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+                RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone())),
             )
             .unwrap();
         assert_eq!(
@@ -5110,7 +5116,7 @@ mod tests {
                 .record_creation_result(
                     &job.job_id,
                     &request,
-                    RuntimeControllerRemoteReceipt::Fresh(receipt),
+                    RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt)),
                 )
                 .unwrap();
             let route = environment("p1", "fresh-environment", 1);
@@ -5153,7 +5159,7 @@ mod tests {
             if let Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) =
                 unsettled.creation_jobs[0].receipt.as_deref_mut()
             {
-                *receipt = fresh_result(&request, FreshOutcome::Uncertain);
+                **receipt = fresh_result(&request, FreshOutcome::Uncertain);
             }
             assert!(
                 unsettled
@@ -5416,6 +5422,7 @@ mod tests {
         HubEnvironmentRoute {
             project_id: id(project),
             environment_id: id(environment),
+            session_name: Some(EnvironmentInstanceId::default()),
             route_generation: generation,
             environment_generation: generation,
             app_server_instance_id: id(format!("app-{environment}")),
@@ -5749,6 +5756,45 @@ mod tests {
                 .unwrap();
         }
         state
+    }
+
+    #[test]
+    // TC-CON-RADIO-001: session display metadata is validated without replacing
+    // the exact registered environment identity or its attachment coordinates.
+    fn environment_session_names_round_trip_and_refresh_on_the_same_route() {
+        let mut state = populated();
+        let attachments = state.provider_attachments().cloned().collect::<Vec<_>>();
+        let mut route = state.environment(&id("environment-p1")).unwrap().clone();
+        for name in ["default", "review.one"] {
+            let previous = route.route_generation;
+            route.route_generation += 1;
+            route.session_name = Some(EnvironmentInstanceId::new(name).unwrap());
+            state
+                .bind_environment(Some(previous), route.clone())
+                .unwrap();
+            let value = serde_json::to_value(&route).unwrap();
+            assert_eq!(value["sessionName"], name);
+            assert_eq!(
+                serde_json::from_value::<HubEnvironmentRoute>(value).unwrap(),
+                route
+            );
+            for attachment in &attachments {
+                assert_eq!(
+                    state.provider_attachment(&attachment.provider_attachment_id),
+                    Some(attachment)
+                );
+            }
+        }
+        let mut value = serde_json::to_value(&route).unwrap();
+        value.as_object_mut().unwrap().remove("sessionName");
+        assert!(
+            serde_json::from_value::<HubEnvironmentRoute>(value.clone())
+                .unwrap()
+                .session_name
+                .is_none()
+        );
+        value["sessionName"] = serde_json::json!("../other-session");
+        assert!(serde_json::from_value::<HubEnvironmentRoute>(value).is_err());
     }
 
     #[test]

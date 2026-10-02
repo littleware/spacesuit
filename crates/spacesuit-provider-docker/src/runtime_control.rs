@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
+    environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
     projections::{
@@ -730,6 +731,12 @@ trait DockerLifecycle: Send {
         runtime_digest: &Digest,
     ) -> Result<Option<AppServerProcess>, ProviderFailure>;
 
+    fn inspect_app_server_runtime(
+        &mut self,
+        resources: &DockerResourceSet,
+        instance_id: &Id,
+    ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure>;
+
     fn observe_cleanup_resources(
         &mut self,
         resources: &DockerResourceSet,
@@ -998,18 +1005,14 @@ impl DockerLifecycle for DockerFoundationProvider {
             None
         };
 
-        let response = invoke_effect(
-            &mut provider,
-            operation,
-            "inspect-codex",
-            DockerFoundationRequest::InspectCodex(resources.clone()),
-        )?;
-        let DockerFoundationResponse::CodexRuntime(mut runtime) = response.payload else {
-            return Err(HostControlError::provider_contract_mismatch());
-        };
+        let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
+        let (mut runtime, mut existing_process) = provider
+            .inspect_app_server_runtime(&resources, &instance)
+            .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
         let mut last_launch_codex_update = None;
         if let Some((release, archive)) = cached {
             if crate::codex_update::is_newer(&release.release, &runtime.release) == Some(true)
+                && release.architecture == runtime.architecture
                 && provider
                     .codex_runtime_is_quiescent(&resources)
                     .map_err(effect_failure)?
@@ -1030,16 +1033,17 @@ impl DockerLifecycle for DockerFoundationProvider {
                 )?;
                 runtime = updated;
                 last_launch_codex_update = Some(result);
+                // Reobserve across the package mutation boundary; ordinary
+                // launches retain the combined inspection from the base.
+                existing_process = provider
+                    .discover_app_server(&resources, &instance, &runtime.runtime_digest)
+                    .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
             } else {
                 last_launch_codex_update = Some(crate::codex_update::CodexUpdateResult::retained(&runtime,
                     (crate::codex_update::is_newer(&release.release, &runtime.release) != Some(false))
-                        .then(|| "the cached update is deferred while Codex work is active or its version cannot be compared".to_owned())));
+                        .then(|| "the cached update is deferred: inspect active work, target architecture and release compatibility".to_owned())));
             }
         }
-        let instance = Id::new(format!("app-server-{}", resources.environment_id))?;
-        let mut existing_process = provider
-            .discover_app_server(&resources, &instance, &runtime.runtime_digest)
-            .map_err(|failure| at_step("inspect-app-server", effect_failure(failure)))?;
         let next_process_generation = existing_process
             .as_ref()
             .map(|process| process.process_generation)
@@ -1160,6 +1164,14 @@ impl DockerLifecycle for DockerFoundationProvider {
         DockerFoundationProvider::discover_app_server(self, resources, instance_id, runtime_digest)
     }
 
+    fn inspect_app_server_runtime(
+        &mut self,
+        resources: &DockerResourceSet,
+        instance_id: &Id,
+    ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure> {
+        DockerFoundationProvider::inspect_app_server_runtime(self, resources, instance_id)
+    }
+
     fn observe_cleanup_resources(
         &mut self,
         resources: &DockerResourceSet,
@@ -1229,6 +1241,15 @@ impl DockerLifecycle for DockerFoundationProvider {
             &readiness.ssh_host_public_key,
         )
     }
+}
+
+struct DockerEnvironmentImport {
+    realization: DockerRuntimeRealization,
+    environment_generation: u64,
+    readiness: DockerEnvironmentReadinessRegistration,
+    resources: DockerResourceSet,
+    authentication_source_version: Option<SourceVersion>,
+    last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
 }
 
 /// Docker realization of the provider-neutral RuntimeBackend port. Only the
@@ -1318,12 +1339,14 @@ impl DockerRuntimeBackend {
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         self.import_with_cleanup(
             profile,
-            realization,
-            environment_generation,
-            readiness,
-            resources,
-            authentication_source_version,
-            None,
+            DockerEnvironmentImport {
+                realization,
+                environment_generation,
+                readiness,
+                resources,
+                authentication_source_version,
+                last_launch_codex_update: None,
+            },
             None,
         )
     }
@@ -1331,14 +1354,17 @@ impl DockerRuntimeBackend {
     fn import_with_cleanup(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
-        realization: DockerRuntimeRealization,
-        environment_generation: u64,
-        readiness: DockerEnvironmentReadinessRegistration,
-        resources: DockerResourceSet,
-        authentication_source_version: Option<SourceVersion>,
-        last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
+        import: DockerEnvironmentImport,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
+        let DockerEnvironmentImport {
+            realization,
+            environment_generation,
+            readiness,
+            resources,
+            authentication_source_version,
+            last_launch_codex_update,
+        } = import;
         self.validate_import(
             profile,
             &realization,
@@ -3121,13 +3147,16 @@ fn refresh_hub_environment(
     if process > readiness.app_server_process_generation {
         return Err(HostControlError::provider_contract_mismatch());
     }
-    if process != readiness.app_server_process_generation {
+    if process != readiness.app_server_process_generation
+        || route["sessionName"].as_str() != Some(resources.environment_instance_id.as_str())
+    {
         route["routeGeneration"] = previous
             .checked_add(1)
             .ok_or_else(HostControlError::provider_contract_mismatch)?
             .into();
         route["appServerProcessGeneration"] = readiness.app_server_process_generation.into();
     }
+    route["sessionName"] = serde_json::json!(resources.environment_instance_id);
     let result = hub_admin(
         "register-environment",
         &serde_json::json!({"expectedRouteGeneration": previous, "route": route}),
@@ -3145,13 +3174,13 @@ fn refresh_hub_environment(
 
 fn register_launch_in_hub(
     receipt: &FreshReceipt,
-    set_default: bool,
+    session_name: &EnvironmentInstanceId,
 ) -> Result<(), HostControlError> {
     let mut requests = vec![(
         "register-environment",
-        serde_json::json!({"receipt": receipt}),
+        serde_json::json!({"receipt": receipt, "sessionName": session_name}),
     )];
-    if set_default {
+    if session_name.is_default() {
         requests.push((
             "set-default-environment",
             serde_json::json!({
@@ -3689,7 +3718,7 @@ impl DockerRuntimeControllerService {
         let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt? else {
             return Err(HostControlError::provider_contract_mismatch());
         };
-        Ok(receipt)
+        Ok(*receipt)
     }
 
     pub fn recreate_environment(
@@ -3850,31 +3879,13 @@ impl DockerRuntimeControllerService {
                 "selected environment is stopped; run spacesuit launch",
             ));
         }
-        let response = self
-            .backend
-            .provider
-            .invoke(ProviderRequest {
-                operation_id: Id::new("query-launch-codex")?,
-                idempotency_key: environment_id.clone(),
-                intent_digest: environment.realization_digest,
-                payload: DockerFoundationRequest::InspectCodex(resources.clone()),
-            })
-            .map_err(crate::lifecycle::effect_failure)?;
-        let DockerFoundationResponse::CodexRuntime(runtime) =
-            crate::lifecycle::accept_foundation_response(response)?.payload
-        else {
-            return Err(HostControlError::provider_contract_mismatch());
-        };
         let readiness = environment.readiness;
-        let process = self
+        let (runtime, process) = self
             .backend
             .provider
-            .discover_app_server(
-                &resources,
-                &readiness.app_server_instance_id,
-                &runtime.runtime_digest,
-            )
-            .map_err(crate::lifecycle::effect_failure)?
+            .inspect_app_server_runtime(&resources, &readiness.app_server_instance_id)
+            .map_err(crate::lifecycle::effect_failure)?;
+        let process = process
             .ok_or_else(|| HostControlError::invalid("launched app-server is unavailable"))?;
         let radio_endpoint = readiness
             .radio_authorized_public_key
@@ -5491,12 +5502,14 @@ impl DockerRuntimeControllerService {
         };
         let environment = self.backend.import_with_cleanup(
             &profile,
-            realization,
-            environment_generation,
-            readiness,
-            launched.resources,
-            authentication_source_version,
-            launched.last_launch_codex_update,
+            DockerEnvironmentImport {
+                realization,
+                environment_generation,
+                readiness,
+                resources: launched.resources,
+                authentication_source_version,
+                last_launch_codex_update: launched.last_launch_codex_update,
+            },
             launch.cleanup.as_ref(),
         )?;
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;
@@ -5508,7 +5521,7 @@ impl DockerRuntimeControllerService {
                 &environment,
                 connection.clone(),
             )?;
-            register_launch_in_hub(&receipt, instance.is_default())
+            register_launch_in_hub(&receipt, instance)
                 .map_err(|error| crate::lifecycle::at_step("register-hub-environment", error))?;
         }
         self.controller.finish_runtime_launch(
@@ -6996,6 +7009,35 @@ mod tests {
                 });
             }
             Ok(process.filter(|process| process.running))
+        }
+
+        fn inspect_app_server_runtime(
+            &mut self,
+            resources: &DockerResourceSet,
+            instance_id: &Id,
+        ) -> Result<(crate::CodexRuntimeIdentity, Option<AppServerProcess>), ProviderFailure>
+        {
+            let process = self
+                .state
+                .lock()
+                .unwrap()
+                .app_servers
+                .get(&resources.environment_id)
+                .cloned()
+                .ok_or(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                })?;
+            let runtime = crate::CodexRuntimeIdentity {
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+                release: "0.153.2".to_owned(),
+                architecture: crate::DockerHostArchitecture::Arm64,
+                runtime_digest: process.runtime_digest,
+            };
+            let process =
+                self.discover_app_server(resources, instance_id, &runtime.runtime_digest)?;
+            Ok((runtime, process))
         }
 
         fn observe_cleanup_resources(

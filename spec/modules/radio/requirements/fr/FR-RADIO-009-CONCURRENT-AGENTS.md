@@ -46,6 +46,12 @@ delivery replay SHALL retain the original operation and result.
 
 Cross-agent orchestration remains outside this requirement.
 
+Fresh and Reuse provider roots SHALL visibly identify the configured project
+name and selected session, including literal `default`, during startup, Ready,
+unavailability and failure. These labels SHALL use validated selection or
+registration metadata, never inferred opaque identities. They SHALL remain
+independent of Codex task titles and SHALL grant no routing authority.
+
 Creation SHALL take no prompt. Fresh prepares the environment and its blank
 provider conversation; Reuse prepares a blank conversation for the exact ready
 selected environment and states "Shares files with existing tasks". Becoming

@@ -969,6 +969,7 @@ pub(super) fn activate_environment_clients(
                 &credential,
                 &project,
                 &active.resources.environment_id,
+                active.environment_instance_id(),
                 active.environment_generation(),
                 active.plan_fingerprint(),
                 runtime,

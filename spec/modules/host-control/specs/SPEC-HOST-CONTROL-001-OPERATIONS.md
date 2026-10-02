@@ -65,6 +65,16 @@ Try at most eight suffix candidates; refuse uncertainty, multiple owned matches,
 exhaustion or names exceeding the existing 63-character limit without truncation.
 Persist the selected name in existing resource facts and reuse it on later work.
 
+The primary Docker hostname is exactly `<project>-<session>`, preserving the
+accepted project/session characters and literal `default`. Pass it explicitly
+when creating the container, and include Docker's observed `Config.Hostname`
+in the immutable launch comparison. The existing container-name limit also
+bounds this shorter hostname. Product prefixes and collision suffixes belong
+only to the Docker resource name; they do not alter the hostname. Codex Remote
+uses the container hostname for its advertised host name. An owned mismatch
+uses the existing immutable-setting replacement and workspace/Codex-state
+transfer below, preserving the Codex project, threads and pairing state.
+
 The owner-approved deletion/reconnect amendment in `ADR-024` adds explicit
 `storage.workspace` and `storage.codex_home` choices. Each managed connection
 loads the current project document and eligible sources. Native-client model,
@@ -74,6 +84,11 @@ configuration is staged and activated before readiness. A changed immutable
 container setting uses exact owned replacement with workspace/Codex-state
 transfer; a copied/generated projection is re-materialized at this connection
 boundary. A changed acquisition selector does not reset an existing checkout.
+Storage transfer excludes source and destination projection bind targets and
+their descendants from the archive stream. Those live bindings retain their
+configured sources and access modes; copying surrounding workspace/Codex state
+must not replace a mounted file or publish a snapshot of its credentials.
+Preserve ordinary file content, ownership, modes, links and extended metadata.
 Strong-controller reuse performs refresh even when only source contents changed.
 Codex's own configuration target is mutable runtime state: with unchanged
 authored sources, its content edits do not trigger restart. Verify its exact

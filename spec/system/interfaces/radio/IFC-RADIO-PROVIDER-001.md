@@ -55,6 +55,15 @@ identities; neither selects a Hub route or Codex target.
 
 ## Local project setup naming
 
+The existing private environment registration accepts `sessionName` using the
+validated project-local session identifier. Native route registration carries
+it on the route; Controller receipt registration carries it beside `receipt`.
+The Hub retains it as optional presentation metadata on that exact environment
+route. Producers supply the selected session including `default`; retained
+absence means unknown, never default. Normal fenced registration refreshes the
+metadata. Provider creation progress remains text and includes project/session
+labels without changing routing identities, Codex task titles or Ready receipts.
+
 The existing private `ensure-project-setup` request accepts optional `channelName`
 (1–256 characters) beside projectId, credentialRef and ownerUserId. Omission uses
 the template `project-${project.name}`, with projectId supplying project.name.

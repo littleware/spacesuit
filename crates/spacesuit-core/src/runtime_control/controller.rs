@@ -1053,14 +1053,18 @@ impl RuntimeController {
         next.fresh_pending = Some(create.idempotency_key.clone());
         next.fresh_creations
             .insert(create.idempotency_key, creation);
-        self.store_fresh_reply(next, digest, RuntimeControllerRemoteReceipt::Fresh(receipt))
+        self.store_fresh_reply(
+            next,
+            digest,
+            RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt)),
+        )
     }
 
     fn fresh_rejection(
         request: &CreateFreshRequest,
         code: RuntimeControllerErrorCode,
     ) -> RuntimeControllerRemoteReceipt {
-        RuntimeControllerRemoteReceipt::Fresh(FreshReceipt {
+        RuntimeControllerRemoteReceipt::Fresh(Box::new(FreshReceipt {
             diagnostic: None,
             contract_version: request.contract_version.clone(),
             operation: FreshReceiptOperation::Create,
@@ -1079,7 +1083,7 @@ impl RuntimeController {
             connection: None,
             error_code: Some(code),
             retryable: Some(code == RuntimeControllerErrorCode::Quota),
-        })
+        }))
     }
 
     fn save_fresh_state(&mut self, next: DurableControllerState) -> Result<(), HostControlError> {
@@ -1473,7 +1477,7 @@ impl RuntimeController {
             self.store_fresh_reply(
                 self.state.clone(),
                 creation.digest()?,
-                RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+                RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone())),
             )?;
             Ok(receipt)
         } else {
@@ -1514,7 +1518,7 @@ impl RuntimeController {
         self.store_fresh_reply(
             next,
             digest,
-            RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+            RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone())),
         )?;
         Ok(receipt)
     }
@@ -3535,7 +3539,7 @@ mod tests {
                 RuntimeControllerRemoteReceipt::Fresh(receipt.clone())
                     .validate_for_request(&request)
                     .unwrap();
-                receipt
+                *receipt
             }
             _ => panic!("expected Fresh receipt"),
         }
@@ -3960,7 +3964,7 @@ mod tests {
             let mut controller = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
             assert_eq!(
                 controller.handle_remote(remote, &mut backend).unwrap(),
-                RuntimeControllerRemoteReceipt::Fresh(created)
+                RuntimeControllerRemoteReceipt::Fresh(Box::new(created))
             );
             occupied("after-created", &mut controller, &mut backend);
             assert_eq!(controller.state.environments.len(), 1);
