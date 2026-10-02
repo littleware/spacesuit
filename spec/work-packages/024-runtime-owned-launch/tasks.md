@@ -5,7 +5,7 @@ title: Focused runtime ownership transfer
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-01'
+updated: '2026-10-02'
 plan_ref: spec/work-packages/024-runtime-owned-launch/plan.md
 ---
 
@@ -187,8 +187,12 @@ bounded contract amendment pass implementation-entry validation at `02b2699`.
 Provider batching, current-inspection reuse and the existing recovery loop's
 five-second quiet interval pass 1,038 Windows and 1,138 Linux workspace tests,
 strict Clippy and the full specification checks. Live app-server discovery also
-passes. Final installed launch/idle measurement is pending; the editor-server
-packaging choice is still pending. Direct evidence is in plan.md.
+passes. Installed source `a1b92ea` measures 17.826-20.188 seconds for retained
+launch versus 23.331-24.762 seconds before, while a 15-second idle window drops
+from 41 to 10 container execs. Ready, compute identity and generations are
+preserved. Full reconciliation still costs seconds; no instant-launch claim is
+made. Editor-server packaging remains pending the owner's private-image choice.
+Direct evidence and the blocked temporary-copy cleanup are in plan.md.
 
 Owner acceptance repair (2026-10-01): registration reconnection and initial
 Slack New task form regressions reproduce and pass after the bounded repair at

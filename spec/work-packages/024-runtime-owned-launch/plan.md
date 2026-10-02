@@ -5,7 +5,7 @@ title: Move lifecycle ownership into the existing Controller
 status: review
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-10-01'
+updated: '2026-10-02'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
 requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-001-COMMAND, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
@@ -107,8 +107,48 @@ linkage, using the trusted validation command in the Clippy qualification below
 with `02b269919fe754d0c2be0c5eba6b711c51655bf3` as the checkout revision and the
 same trusted base/digest. The known wrapper
 encoding and interface-baseline issues require the recorded direct invocations;
-UTF-8 drift and interfaces with `GITHUB_BASE_REF=main` both pass. Final installed
-launch/idle measurements and cleanup remain to be recorded below.
+UTF-8 drift and interfaces with `GITHUB_BASE_REF=main` both pass. Front-door and
+workflow-policy checks also pass against implementation commit `a1b92ea`.
+
+Installed qualification, 2026-10-02: CLI and Controller both use source
+`a1b92ea13a6b6b9879e132dddf9b247ce99da15e`, build
+`pr166-a1b92ea-launch-latency`. Release builds and installed binary hashes match.
+The Controller image is `spacesuit-runtime-controller:pr166-a1b92ea`; it is
+healthy. The Hub remains on its preceding qualified build.
+
+```text
+cargo build --release --locked -p spacesuit-cli --bin spacesuit -j 2
+cargo build --release --locked -p spacesuit-provider-docker --bin spacesuit-runtime-controller -j 2
+spacesuit radio remote-lifecycle enable --image spacesuit-runtime-controller:pr166-a1b92ea
+spacesuit launch --project <existing-owner-project> --format json
+spacesuit exec --project <existing-owner-project> -- /bin/pwd
+```
+
+Both builds explicitly set the source revision and build ID above. Measure launch
+with a monotonic stopwatch, after compilation has finished. Inspect Docker events
+only in memory; retain fixed operation categories/counts and timings here.
+
+| Observation | Before | Installed repair |
+| --- | --- | --- |
+| Ordinary retained launch | 23.331-24.762 s | 20.188 s, 18.968 s, 17.826 s |
+| Completed execs during a 15-second idle window | 41 | 10 |
+| Execs in the primary container during launch | 65 in the profiled baseline | 39 in each of the first two final runs |
+
+Every final launch returns Ready, environment generation 2, app-server generation
+5 and Codex 0.160.0. The same primary compute remains running with zero restarts;
+the terminal command reaches `/workspace`. Temporary instrumentation is absent
+from source and installed releases. The final Docker-event trace places roughly
+10 seconds in Controller effects plus completed-result inspection. The remainder
+is local preparation, Hub enrollment and attachment. This is a measured reduction,
+not an instant-launch claim: full workspace/projection and SSH reconciliation,
+current package/process checks, and Slack setup verification remain serialized.
+No current check is bypassed to reduce the timing.
+
+Cleanup removes the unused diagnostic Controller image and its build staging.
+The previous native binary remains recoverable in the ordinary ignored backup
+cache. One ignored 20-MB installed-binary verification copy remains: automatic
+approval review rejected its deletion with only `blocked by policy`. No raw
+event corpus, credential material or new runtime service is retained.
 
 Microsoft's Remote Development license permits private development-device
 installation but excludes redistribution as part of a public offering. The
