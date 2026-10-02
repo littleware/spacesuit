@@ -15,6 +15,57 @@ rollout_strategy: staged
 
 # Implementation plan
 
+## Merge scope and manual acceptance checkpoint, 2026-10-02
+
+The owner explicitly sets aside the subsequent launch optimization to prioritize
+merging PR #166. Preserve commits `e3a3e93`, `e915024` and `f74ecf3` on
+`codex/launch-performance-follow-up`; the branch is pushed at
+`f74ecf3ee6bb5a4f44ebdfb57c92aea7166c3e16`. Follow-up
+[issue #170](https://github.com/littleware/spacesuit/issues/170) owns the prepared
+two-to-three-second target, asynchronous workspace completion experiments and
+editor-server prebuilding investigation. These are deferred from this PR, not
+passed acceptance. The local PR branch returns to its published checkpoint
+`8df98124fe656260c7f9730e8d98f39193e644d0`; its previously qualified bounded
+launch improvements remain. No performance experiment is pushed into this PR.
+
+This checkpoint changes only this plan and tasks.md. Product code and the
+published completion contract remain unchanged. Existing evidence below is
+retained; the current disposition of the last manual checks is:
+
+| Manual check | Current result |
+| --- | --- |
+| Slack creation and useful workspace work | Owner-reported pass. Installed registration, shared inventory and actual task/project assignment have the recorded supporting evidence. |
+| Remote pairing and continuation on the phone | Owner-reported pass after account MFA was enabled. The earlier HTTP 403/MFA failure is resolved; paired-client and retained identity checks are recorded below. |
+| VS Code Reopen in Container | Owner-reported pass at `/workspace`. The existing Dev Containers CLI checks also passed real workspace execution and exact compute reuse. |
+| VS Code Attach | Connection passed, but the owner observed the home directory instead of `/workspace`. The local attach setting was corrected; UI reconnection remains unverified. |
+| Hub recreation | Unverified. On a disposable installation, recreate the Hub and prove running and stopped environments regain management, stopped compute stays stopped, and existing work is preserved. |
+| Physical Mac observations | Unverified owner-run checks; Windows/Linux evidence does not establish this cell. |
+
+Slow editor/initializer startup is retained as evidence for issue #170. Do not
+repeat already accepted owner journeys solely because the performance branch was
+separated. T004 remains open for the listed gaps and final review. This source
+separation does not reinstall shared services: the installed CLI still reports
+the experimental revision, and the Controller image has changed through other
+work. Further PR qualification must use matching reviewed candidate builds in
+an isolated installation; do not overwrite unrelated runtime work.
+
+At `8df9812` with this two-file documentation amendment, `python -X utf8 -I -B
+bin/spec-tools validate <check> --profile agent` passes for each of `schema`,
+`traces`, `tasks` and `work-packages`; `git diff --check` also passes. No product
+code changes or new runtime acceptance results are claimed by this checkpoint.
+
+Owner merge decision, 2026-10-02: after reviewing the checkpoint at `092710c`,
+the owner explicitly accepts the PR as sufficient and directs its merge.
+The remaining Attach reconnection and Hub-recreation observations are accepted
+as known unverified gaps for this merge, not recorded as passes. The owner will
+perform physical Mac testing separately and open a follow-up PR if needed.
+This decision supersedes the earlier pre-merge hold; it does not establish
+unperformed acceptance results or change broader release-gate verdicts. Launch
+optimization remains separate in issue #170. Shared installed services are not
+replaced as part of the merge.
+The same four focused validation commands and `git diff --check` pass at
+`092710c` with this owner-decision documentation amendment.
+
 ## Launch latency investigation and editor preload request, 2026-10-01
 
 At checkout `02b269919fe754d0c2be0c5eba6b711c51655bf3`, the owner requests
