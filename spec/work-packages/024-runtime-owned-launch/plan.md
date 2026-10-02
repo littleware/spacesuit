@@ -95,8 +95,8 @@ one project, one task, Connected Remote and one paired client. In-memory hashes
 record workspace file content and project/task/enrollment/client identities for
 the retained replacement check. The selected Slack attachment resolves to one
 verified bot-owned plain-text Ready root with ten replies and no creation job;
-its existing text will be prefixed, preserving the original instructions.
-Release installation and live hostname/Slack verification are pending.
+its existing text is eligible for a prefix that preserves the original instructions.
+The installation, transfer repair and final live results are recorded below.
 
 Live application at `03e27c5` exposed an existing transfer defect. Matching CLI,
 Controller and Hub were installed and their binary hashes verified. After
@@ -137,6 +137,45 @@ The live-bind fixture initially supplied a Windows source-path digest without
 the required drive-letter normalization and was correctly rejected at Start.
 Correcting that synthetic registration input permits the actual transfer test;
 no product ownership check was relaxed.
+
+Final installed repair: CLI and Controller use source `ef07d44`, build
+`pr166-ef07d44-live-mount-transfer`; the unchanged Hub uses `03e27c5` with the
+session-label implementation. Installed binary hashes match their release
+builds. The Controller image is `spacesuit-runtime-controller:pr166-ef07d44`;
+the CLI replacement retains its previous binary in the ignored recovery cache.
+The final Linux provider suite passes 209 tests. The opt-in storage command
+below passes all four storage combinations, retained replacement, live RW auth,
+RO directory binding, copy-failure retry and scope deletion in 286.15 seconds.
+All owned fixture containers, volumes, networks and synthetic temporary inputs
+were removed. No additional service, dependency or evidence archive remains.
+
+```text
+cargo test --locked -p spacesuit-provider-docker --test docker_foundation_smoke native_storage_scopes_preserve_reconfiguration_and_control_deletion -j 2 -- --ignored --exact --nocapture
+spacesuit radio remote-lifecycle enable --image spacesuit-runtime-controller:pr166-ef07d44
+spacesuit launch --session default --set agents.codex.auto_update=true --set project.registration.autoUpdate=false --format json
+spacesuit launch --session default --format json
+```
+
+The fixture selected the existing project image and `desktop-linux` through
+the testcase's explicit environment variables. The repaired ordinary owner
+launch succeeds with environment generation 2, app-server generation 5 and
+verified Codex 0.160.0. It retires the exact predecessor after committing the
+replacement. The next ordinary launch reuses that same compute and generation.
+Docker's hostname and Remote's advertised `serverName` are `spacesuit-default`;
+Remote is Connected and the retained task is loaded and idle. Before/after
+in-memory hashes match for all 826 workspace files, Codex project/thread
+identities, Remote enrollment and the paired-client identity. The saved project
+document and all five unrelated running containers are unchanged. Hub and
+lifecycle routes are Ready, with one thread/attachment and no pending output.
+
+The refreshed Hub route identifies session `default`. After verifying the exact
+attachment, root timestamp and bot/application ownership, the selected existing
+Slack root was edited to add `spacesuit · default`. Read-back confirms the exact
+plain-text block, unchanged original Ready instructions and ten retained replies.
+Slack normalizes line breaks in its fallback text; the visible block preserves
+the two-line separation. Future Fresh/Reuse labels use the tested shared Hub
+presentation. Real phone display refresh and task continuation remain owner-run
+and unproved; Connected state and preserved pairing do not claim those actions.
 
 ## Guided Remote setup amendment, 2026-10-01
 

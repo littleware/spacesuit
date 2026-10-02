@@ -333,8 +333,16 @@ This does not complete the remaining owner journeys.
   another sign-in remedies the rejection. After enabling account MFA, the owner
   confirmed successful iOS pairing; read-only checks confirm Connected, a paired
   client, and the correctly named workspace project. The Remote connection
-  still uses the container hostname, and the Slack creation root omits session
-  labels for both default and named environments. The owner-approved hostname
-  and Slack-root corrections are being validated before implementation. Phone task continuation and
-  retained Remote continuation remain unproved. Exact evidence is in plan.md;
+  hostname and Slack-root corrections are implemented and installed: CLI and
+  Controller source `ef07d44`, Hub source `03e27c5`. The live retained replacement
+  exposed and repaired archive copying over live projection binds. All four
+  disposable storage combinations, live mounts and copy-failure retry pass;
+  Windows/Linux workspace suites pass 1,037/1,137 tests. Ordinary owner launch
+  is Ready and reuses the repaired compute on its next invocation. Docker and
+  Remote report `spacesuit-default`; the existing Slack root displays
+  `spacesuit · default` with its instructions and ten replies preserved.
+  Workspace, project/thread, enrollment and paired-client hashes match before
+  and after replacement; saved configuration and unrelated containers are unchanged.
+  Phone display refresh, task continuation and retained Remote continuation remain
+  unproved. Exact evidence is in plan.md;
   broader T004 remains incomplete.
