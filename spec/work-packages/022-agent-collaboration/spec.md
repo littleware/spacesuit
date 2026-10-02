@@ -147,10 +147,20 @@ runtime. A room thread has only its containing channel's privacy boundary.
 
 ## Spec delta
 
-### MODIFIED
+## ADDED
+
+- Concise source analysis in research.md, including PR #166 integration and
+  limits of the historical D5 feasibility evidence.
+
+## MODIFIED
 
 WP-022 and its direct HLR, FR, SPEC, ADR, journey, test intents and architecture/
 security/gate summaries now describe optional container payloads, explicit
 configured room operations, mirror-first advisory input and durable uncertainty.
 Existing production wire schemas and gate acceptance are unchanged; required
 interface amendments remain an explicit T001 deliverable.
+
+## REMOVED
+
+- The blanket prohibition on container executables is replaced by the explicit
+  host-executable restriction and bounded optional container payloads.

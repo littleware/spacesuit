@@ -11,7 +11,7 @@ plan_ref: spec/work-packages/022-agent-collaboration/plan.md
 
 # Tasks: Logical agent rooms with private Slack mirrors
 
-## T001 - Freeze the logical-room message path
+### T001 - Freeze the logical-room message path
 
 - Depends on: []
 - Impacts:
@@ -31,12 +31,13 @@ plan_ref: spec/work-packages/022-agent-collaboration/plan.md
      per-recipient ordering/uncertainty and unrestricted supported-client access.
   4. Keep cross-project rooms default-deny and outside WP-022 activation.
   5. Exclude any agent, Codex thread, workspace, or environment migration.
-- Done when: the entry conditions are evidenced; every D1-D6 decision has
-  exact reviewed schemas, numeric bounds and qualification outcomes; direct
-  interface consumers and testcase intent agree; full specification validation
-  passes. T001 remains incomplete until then.
+- Definition of done:
+  - The entry conditions are evidenced; every D1-D6 decision has
+    exact reviewed schemas, numeric bounds and qualification outcomes; direct
+    interface consumers and testcase intent agree; full specification validation
+    passes. T001 remains incomplete until then.
 
-## T002 - Implement Hub rooms and Slack mirrors
+### T002 - Implement Hub rooms and Slack mirrors
 
 - Depends on: [T001]
 - Impacts:
@@ -63,13 +64,14 @@ plan_ref: spec/work-packages/022-agent-collaboration/plan.md
      environment lifecycle reconciliation and ownership-proven final cleanup.
      Remove terminal/expired content while retaining required non-content
      delivery guards in existing Radio state.
-- Done when: exact direct and group members exchange ordinary messages with no
-  crossed project, non-member or duplicate destination input, credential
-  projection or provider-owned routing identity. Only the declared optional
-  container child and bounded agent command invocations are added; no host
-  executable, new container/service/store or client-access barrier exists.
+- Definition of done:
+  - Exact direct and group members exchange ordinary messages with no
+    crossed project, non-member or duplicate destination input, credential
+    projection or provider-owned routing identity. Only the declared optional
+    container child and bounded agent command invocations are added; no host
+    executable, new container/service/store or client-access barrier exists.
 
-## T003 - Qualify and submit G11
+### T003 - Qualify and submit G11
 
 - Depends on: [T002]
 - Impacts:
@@ -87,4 +89,5 @@ plan_ref: spec/work-packages/022-agent-collaboration/plan.md
      mirrors, preserving pending approvals and ordinary Radio/client journeys.
   3. Publish one concise G11 contribution with exact commands, outcomes and
      unsupported cells, without user content, secrets or bulk probe artifacts.
-- Done when: G11 has reviewable evidence for communication only.
+- Definition of done:
+  - G11 has reviewable evidence for communication only.
