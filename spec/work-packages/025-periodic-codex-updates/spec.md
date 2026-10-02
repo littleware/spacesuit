@@ -171,11 +171,10 @@ terminates their active sessions. Consequently its non-forcing SIGHUP alone
 cannot satisfy this contract. The plan records the exact source paths; no live
 qualification, substitute proxy, upstream fork or reduced guarantee is approved.
 
-The separate local-image builder proposal needs the existing Docker engine to
-read unpublished project images and publish their updated variants. Giving that
-optional job engine access adds another trusted engine client. The proposed
-permission and cleanup bounds are explicit in the plan and require owner
-direction before the production architecture and security contracts change.
+The owner approved using the existing Docker engine for the optional builder
+on 2026-10-01. It is another trusted engine client, with the closed inputs,
+excluded runtime mounts and cleanup bounds in the plan. Record that approved
+authority in the directly affected architecture and security contracts.
 
 ## Spec delta
 

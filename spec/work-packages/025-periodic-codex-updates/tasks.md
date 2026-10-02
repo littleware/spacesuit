@@ -24,14 +24,15 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
      managed-package identities in the directly affected canonical artifacts.
   2. Qualify upstream drain coverage for all required work; resolve the direct
      command/process gap in plan.md without assuming SIGHUP proves safety.
-  3. Obtain direction on optional builder engine authority, then author its
-     closed contract and direct architecture, security and testcase amendments.
+  3. Record the owner's approved existing-engine builder authority, then author
+     its closed contract and direct architecture, security and test amendments.
   4. Run full trusted `./bin/spec-tools validate` in this checkout before Rust edits.
 - Definition of done:
   - The contract is coherent, the safety boundary is qualified, validation passes
     and implementation eligibility is recorded without accepting WP-024 or gates.
-- Status: live policy selected; blocked on upstream drain coverage, builder
-  authority and canonical/full validation.
+- Status: live policy and builder authority selected; full draft validation and
+  across-version synthetic task continuation passed. Canonical reconciliation
+  and protection of independent background/direct commands remain outstanding.
 
 ### T002 - Implement background preparation and image reuse
 

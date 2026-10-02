@@ -55,8 +55,10 @@ and admission counts reach zero. A live direct command with no assistant turn
 therefore defeats the proposed safety argument. An idle or process precheck
 cannot serialize a command arriving after that check.
 
-The owner-selected live behavior remains required. SIGHUP alone must not be
-implemented as if this gap were solved. A source-qualified upstream mechanism
+The owner-selected live behavior remains required. Replacing the server and
+resuming its existing task is possible and was demonstrated below. SIGHUP alone
+must not be implemented as if it also protects independent background work. A
+source-qualified upstream mechanism
 covering all required work, followed by race and continuation acceptance, is an
 entry condition for live activation. A new protocol proxy, patched Codex build,
 forced timeout or reduced guarantee would require separate owner direction.
@@ -128,8 +130,9 @@ must receive no Controller state mount, project workspace, Codex home, auth,
 Remote enrollment, Hub secret or lifecycle socket. Its intended operations are
 only inspect/build/tag and ownership-proven removal of unused builder artifacts;
 the engine credential itself is broader than those application restrictions.
-This precise authority expansion requires owner direction under AGENTS.md before
-changing the canonical architecture/security contracts or implementing it.
+The owner explicitly approved this existing-engine boundary on 2026-10-01.
+Record that decision in the directly affected architecture/security contracts
+before implementation. No further engine-authority approval is pending.
 
 Using a separate build engine with no host-engine credential would instead need
 transfer/export of locally unpublished parent images and import of its results.
@@ -190,7 +193,7 @@ credential store, project-source watcher or resident Spacesuit builder daemon.
   `CTRL-SEC-002` and `TM-HOST-CONTROL-001` only where update authority,
   immutable identity, cache verification and cleanup need explicit amendments.
 - Builder boundary: directly affected existing environment/backend architecture,
-  provider interface and security contracts, after the explicit engine-authority
+  provider interface and security contracts, following the owner's existing-engine
   decision. A search match alone does not authorize wider edits.
 - No unrelated WP-024 Remote repair, Hub presentation redesign, package-manager
   updater, release publication, project-source rebuild or WP-023 activation.
@@ -251,3 +254,55 @@ heading failures above must not be assumed to be its only failure. Full trusted
 validation has not passed. This draft does not establish implementation entry
 or product acceptance, and no runtime tests were run for these documentation
 changes.
+
+### Follow-up validation and bounded restart qualification
+
+Full trusted specification validation passed at
+`4d78e8b1fe66dc648f263a3f233ecac7098bebd5` against the same #166 base and
+unchanged enforcement root. The exact command was:
+
+```text
+python -I -B bin/spec-tools validate --profile agent --base-ref 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --head-ref 4d78e8b1fe66dc648f263a3f233ecac7098bebd5 --expected-base-commit 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+```
+
+All steps passed, including 336 tooling tests. The Windows default-encoding
+warning on unchanged OPS-004 was cleared by rerunning the same drift checker
+with Python `-X utf8` and its existing `runpy` entry point; no tooling changed.
+
+The owner challenged the inference that restarting prevents continuation. A
+disposable offline container using existing image
+`sha256:8f927adb9a10cce962d2b1999d75bc56fc05c94554e22015137e54e44ae79238`
+then exercised the actual update from Codex 0.157.0 to 0.160.0. The official
+0.160.0 amd64 package was 160727443 bytes with SHA-256
+`4fcc47ab57f52ff75363951a8761146cd10c8288bd86fed45487dbb204a16b71`.
+No account, credential or user workspace was mounted or copied.
+
+The bounded temporary Node driver used the existing official app-server Unix
+socket and `codex app-server proxy`, and extracted the repository's unchanged
+package inspection/update/quiescence scripts rather than reimplementing them.
+Its command was `node reconnect.mjs <provider.rs> <verified-package.tar.gz>`.
+Exact exercised operations were:
+
+1. `initialize`, `thread/start`, and `thread/shellCommand` wrote a synthetic file;
+   `thread/read` verified that the completed shell turn was in durable history.
+2. `kill -HUP <owned-pid>` stopped the server without force. After all Codex
+   processes exited, the existing update script installed the verified package.
+3. Restart with the same container and Codex home; `thread/resume` returned the
+   same thread and earlier history. A new shell turn checked and extended the
+   original workspace file. **Passed.** This is genuine across-version task
+   continuation, not a handshake-only check; it does not prove model or Remote
+   account/phone acceptance.
+4. During a three-second `thread/shellCommand`, SIGHUP waited for the command's
+   completion marker before server exit. **Passed.**
+5. During an independent four-second `command/exec` with no assistant turn,
+   SIGHUP exited the server and the completion marker remained absent after
+   the command's expected completion time. **Counterexample confirmed.**
+
+Initial driver attempts failed from transport framing, missing test-home
+creation, CRLF script extraction and waiting for proxy exit. Those setup errors
+were corrected; the final complete run exited 0 and reproduced both positive
+continuation and the negative direct-command result. Each test container was
+removed only after its task-specific ownership label was verified. The temporary
+driver, archive and synthetic transcripts are not repository evidence or product
+deliverables. Source confirmation uses official commit
+`a956835d020762cb2b570053af06f643a11c0ecc` (`rust-v0.160.0`).
