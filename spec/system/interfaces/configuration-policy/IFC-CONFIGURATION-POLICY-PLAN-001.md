@@ -8,11 +8,11 @@ module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-09-28'
-version: 6.1.0
+version: 7.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '5.x'
+breaking_change_from: '6.x'
 deprecation_date: null
 ---
 
@@ -162,9 +162,12 @@ on an absent native host. Running environments keep their applied inputs.
   optional objects are omitted; explicit values override these defaults.
   The outer environment remains the authority boundary. Model and effort values
   must be present in the pinned app-server's live supported model/config data.
-  `agents.codex.auto_update` is an optional boolean defaulting false. It
-  authorizes a managed connection-time latest-official-release check but
-  cannot carry a version. `agents.codex.statusline` is retained only for a
+  `agents.codex.auto_update` is an optional boolean defaulting true; explicit
+  false is preserved. `update_interval_hours` is integer 1 through 168, default
+  24; `update_activation` is `between-turns` (default) or `on-start`. They expand
+  to private `codex.autoUpdate`, `updateIntervalHours` and `updateActivation`.
+  They govern periodic preparation and safe activation, without a version
+  selector or connection-time lookup. `agents.codex.statusline` is retained only for a
   Spacesuit-launched native CLI and Slack's derived presentation; it conveys
   no Desktop or Remote rendering guarantee.
 - INV-5a: `spacesuit_context.injection` is closed and optional. Its `enabled`

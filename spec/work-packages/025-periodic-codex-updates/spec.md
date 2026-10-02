@@ -31,10 +31,11 @@ activation is no longer the recommended default. This draft incorporates those
 decisions and separates the remaining upstream safety and builder-authority
 questions from that settled direction.
 
-Implementation entry still requires coherent canonical amendments and full
-validation. The current upstream drain does not cover all required work; see
-the concrete counterexample in the plan. No existing gate is accepted,
-bypassed, or relabeled by this draft.
+Direct canonical amendments now define preparation, activation and the optional
+builder. Trusted full validation of these amendments is required before Rust
+implementation. Preparation and the builder do not depend on live shutdown.
+The current upstream drain fails the live boundary; retain a visible deferred
+result until that requirement is met. No existing gate is accepted or waived.
 
 ## Proposed behavior
 
@@ -146,50 +147,41 @@ Then it neither interrupts admitted work nor replays an uncertain mutation
 And retained artifacts remain bounded and failures remain actionable
 ```
 
-## Contract reconciliation required before implementation
+## Contract reconciliation
 
-`IFC-CODEX-SESSION-001` INV-1, INV-3, and INV-5 require immutable image metadata
-as the sole runtime identity and a fixed image-baked runtime. In contrast,
-`FR-CODEX-001-PAIR` and `SPEC-CODEX-001-SESSION` explicitly allow a verified
-standalone update and inspection of the active package. These cannot both govern
-an updated environment as written. Proposed resolution: distinguish immutable
-baseline identity from verified installed-package identity; neither a client
-version nor an arbitrary user version selects the candidate.
+IFC-CODEX-SESSION-001 version 8 distinguishes immutable baseline identity from
+the inspected active verified package, resolving its conflict with the existing
+Codex FR/SPEC. Configuration IFC version 7 defines periodic default-on policy,
+bounded cadence and activation selection. FR/SPEC-HOST-CONTROL-011 and
+TC-ACC-HOST-CONTROL-003 own behavior and acceptance. ADR-026, ARC-SYS-0001,
+the Docker provider IFC/job schema and direct security amendments define the
+owner-approved optional builder. The image FR permits its Codex-only layer.
 
-Reconcile the default-off connection-time clauses in the configuration FR,
-SPEC, IFC and initializer with the proposed Controller policy. Reconcile the
-image FR's single project layer and native preparation clauses with the narrowly
-owned background Codex layer. Preserve existing strong-network admission; this
-package does not activate WP-023 or authorize remote strong-mode restart.
+## Outstanding live qualification
 
-## Outstanding implementation entry conditions
+The selected live boundary must protect independent direct/background commands.
+The actual 0.157.0 to 0.160.0 probe preserves the same thread/history and workspace,
+but SIGHUP terminates an independent command. An idle sample cannot close that
+race. Current releases therefore defer without signaling. This remains failed
+live acceptance, not an approved reduced guarantee, substitute proxy or fork.
 
-The selected live boundary requires upstream drain coverage of direct commands
-and background processes as well as turns. Codex `rust-v0.160.0` admits
-`command/exec` and `process/spawn` outside its turn drain, and connection cleanup
-terminates their active sessions. Consequently its non-forcing SIGHUP alone
-cannot satisfy this contract. The plan records the exact source paths; no live
-qualification, substitute proxy, upstream fork or reduced guarantee is approved.
-
-The owner approved using the existing Docker engine for the optional builder
-on 2026-10-01. It is another trusted engine client, with the closed inputs,
-excluded runtime mounts and cleanup bounds in the plan. Record that approved
-authority in the directly affected architecture and security contracts.
+The owner approved existing-engine access for the optional builder on
+2026-10-01. No engine-authority decision is pending. The original implementation
+request authorizes independent preparation and builder work after canonical
+validation; their completion does not complete the live-update requirement.
 
 ## Spec delta
 
 ## ADDED
 
-This dedicated package and its analysis/implementation plan, including the
-selected configurable live boundary and proposed optional builder seam. Direct
-production artifacts remain pending the implementation entry conditions above.
+FR/SPEC-HOST-CONTROL-011, TC-ACC-HOST-CONTROL-003, ADR-026 and the closed
+optional image-job schema.
 
 ## MODIFIED
 
-No existing canonical contract has yet been changed. The plan identifies the
-exact reconciliation and verification surfaces for the selected design.
+Direct Codex, configuration, image, runtime/provider, architecture, security and
+contract-test artifacts now define the selected policy and component boundaries.
 
 ## REMOVED
 
-None at this planning stage. The selected implementation will remove ordinary
-connection-time update discovery rather than keep a second policy owner.
+Connection-time release discovery is replaced by Controller preparation.

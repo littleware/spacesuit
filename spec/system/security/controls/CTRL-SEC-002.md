@@ -30,6 +30,9 @@ allowing writes beyond an explicitly selected live read/write binding.
   the final environment location.
 - Gate initial delivery and refresh on readiness, realized-state inspection,
   and all required uncredentialed negative probes.
+- The optional Codex builder receives no runtime-data or credential mount;
+  its only additional authority is the owner-approved existing engine credential.
+  Preparation and activation preserve selected authentication sharing.
 - Copy refresh is atomic and one-way. Selected live Codex auth binds only its
   exact file read/write. Preserve read-only denial on RO mounts and host sources
   on cleanup. Neither mode infers a network grant or exposes adjacent files.

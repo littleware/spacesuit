@@ -250,10 +250,8 @@ enforcement root
 Full trusted validation of `21e786f6fe0d97fe3d799b74a833c6897c46ff66`
 against the recorded #166 base returned **failed**, exit 1 after 362644 ms.
 The bootstrap suppresses individual validator output; the independently observed
-heading failures above must not be assumed to be its only failure. Full trusted
-validation has not passed. This draft does not establish implementation entry
-or product acceptance, and no runtime tests were run for these documentation
-changes.
+heading failures above must not be assumed to be its only failure. That initial run did not establish implementation entry. The later passing
+rerun and bounded runtime qualification are recorded below.
 
 ### Follow-up validation and bounded restart qualification
 
@@ -306,3 +304,12 @@ removed only after its task-specific ownership label was verified. The temporary
 driver, archive and synthetic transcripts are not repository evidence or product
 deliverables. Source confirmation uses official commit
 `a956835d020762cb2b570053af06f643a11c0ecc` (`rust-v0.160.0`).
+
+### Canonical reconciliation
+
+Direct amendments define the selected policy, immutable baseline/active-package
+distinction and optional existing-engine builder in ADR-026 and
+FR/SPEC-HOST-CONTROL-011. The dedicated acceptance testcase retains all five
+issue journeys. Preparation and builder entry are independent of live shutdown;
+an unqualified drain defers without a signal and leaves live acceptance open.
+Full trusted validation of this amended contract is required before Rust edits.

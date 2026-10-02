@@ -8,17 +8,21 @@ module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-09-01'
-version: 7.0.0
+version: 8.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-001-SESSION
-breaking_change_from: 6.x
+breaking_change_from: 7.x
 deprecation_date: null
 ---
 
 # IFC-CODEX-SESSION-001: Image-owned runtime, compatible clients, session, and transport
 
 ## Associated contract files
+
+Version 8 changes runtime-identity semantics without changing serialized fields.
+The existing version-7 provider-root schema and independent Radio driver subset
+remain unchanged; no Radio wire-version or behavior change is required.
 
 - The Codex provider-root `schema.json` is the versioned Codex contract bundle.
   The definitions listed below belong to this interface. The same provider
@@ -49,10 +53,12 @@ fingerprint and requires all affected interface reviews.
 
 ### Invariants
 
-- INV-1: Verified immutable image metadata is the sole source of the concrete
-  Linux release, digest, environment platform, architecture, and protocol and
-  configuration-schema identities. Project configuration, invocation
-  arguments, and connecting clients cannot select or restate it.
+- INV-1: Verified immutable image metadata supplies the initial Linux release,
+  digest, platform, architecture and protocol/configuration-schema identities.
+  After a managed update, the inspected verified official standalone package
+  supplies runtime identity. The original image identity remains immutable.
+  Project configuration, invocation versions and connecting clients cannot
+  select or restate a release.
 - INV-2: A compatibility-pair key is exactly one required host cell: native
   macOS on arm64 or amd64, or native Windows 10 on amd64, with one Linux
   environment runtime of the same architecture. It records native and
@@ -63,9 +69,9 @@ fingerprint and requires all affected interface reviews.
   certifies and one version-and-digest `ScenarioCorpusKey`. A session launch
   contains that accepted evidence rather than independent pair and evidence
   references, so detached or cross-corpus launch evidence cannot be
-  represented. The image runtime identity remains fixed for the environment
-  and session. Native client discovery is local and never changes the
-  image-owned release.
+  represented. Runtime identity remains fixed for each process generation.
+  Managed updates use the boundary in SPEC-HOST-CONTROL-011-CODEX-UPDATES.
+  Native client discovery is local and never changes the release.
 - INV-4: Spacesuit neither mutates a global Codex installation nor implements
   a replacement harness, model API, terminal UI, general protocol proxy, or
   arbitrary wire-rewriting layer. Its native Rust Radio Hub client may consume
@@ -82,7 +88,7 @@ fingerprint and requires all affected interface reviews.
   difference alone is not an activation gate. One pinned official `codex app-server` process inside the primary
   environment container owns the Codex thread, direct tools, hooks, skills,
   MCP, shell, Git, and subagent execution. Its exact binary and version are
-  baked into and verified against the selected image.
+  verified against either the image baseline or the managed installed package.
 - INV-6: Radio reaches the existing app-server only through the selected
   environment's private authenticated generation-fenced session. That endpoint
   exposes documented app-server frames and bounded attachment/result
@@ -179,6 +185,9 @@ incompatible pre-release test state and deploy the current components together;
 do not add migration adapters or compatibility code.
 
 ## Known consumers
+
+- `SPEC-HOST-CONTROL-011-CODEX-UPDATES`
+- `SPEC-NETWORK-CONTROL-001-ENFORCEMENT`
 
 - `SPEC-HOST-CONTROL-001-OPERATIONS`
 - `SPEC-PROJECTIONS-001-MATERIALIZATION`

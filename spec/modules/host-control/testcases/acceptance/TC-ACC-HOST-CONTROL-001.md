@@ -63,7 +63,7 @@ automated_by: []
    environment identity, official app-server launch, and terminal outcome;
    prove `spacesuit launch -c` changes only native-client attachment. In an
    empty project, preview and run `spacesuit init`; verify the dedicated
-   `InitOperation` selects `spacesuit-default/10`, returns an
+   `InitOperation` selects `spacesuit-default/11`, returns an
    `InitializationOperationResult`, and renders the ordered UTF-8
    `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`,
    `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`,

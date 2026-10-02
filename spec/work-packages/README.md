@@ -35,7 +35,7 @@ Dev Containers, and self-host outcomes now made explicit. G3 and G4 were
 withdrawn by that amendment and are now reaccepted from the corrected package
 results. G7 and G8 are now reaccepted from their corrected package replays.
 G1 and G1R feasibility remain accepted and are not rerun.
-WP-000 through WP-024 have canonical `spec.md`,
+WP-000 through WP-025 have canonical `spec.md`,
 `plan.md`, and dependency-ordered `tasks.md` bundles. WP-018 is inactive,
 optional, and outside the required v1 graph; WP-019 and WP-020 are required
 Radio feasibility and production packages. WP-021 is owner-activated now: it
@@ -47,6 +47,14 @@ it owns remote restart with fresh admission for default-deny environments and
 is not a dependency of G9 or v1.
 
 ## Dependency and gate semantics
+
+WP-025 is the owner-requested issue-167 update package, stacked on the selected
+WP-024 implementation revision without accepting WP-024's remaining journeys.
+Its canonical reconciliation and trusted full validation precede implementation.
+Preparation and the optional builder can be implemented independently of live
+drain qualification. Live activation remains blocked for upstream releases that
+cannot fence/drain all admitted work; this is not package completion or a waived
+gate. See the exact evidence and remaining acceptance in its plan.
 
 WP-024 is the owner-approved 2026-09-28 focused replacement of PR #165, starting
 from merged main. It reuses the existing implementation baseline without changing
@@ -188,6 +196,8 @@ after their own complete front doors are satisfied.
 | [WP-022](022-agent-collaboration/spec.md): post-WP-021 bounded same-project Hub direct/group rooms with private owner-visible Slack mirrors and optional owner participation, with no cross-project activation, orchestration semantics, migration, or collaboration transcript store | `WP-021` | `G10` | `G11` | `G11` |
 | [WP-023](023-strong-network-remote-restart/spec.md): post-v1 remote restart of an exact retained default-deny environment through a fresh externally verified admission epoch, without remote creation or policy overrides | `WP-010`, `WP-011`, `WP-016`, `WP-021` | `G10` plus separate owner activation | Assigned on activation | Assigned on activation |
 | [WP-024](024-runtime-owned-launch/spec.md): Controller-owned default-allow registration and lifecycle, thin CLI and Slack clients, native strong enforcement preserved | Existing merged implementation baseline | Owner-approved approach; T001 contract validation before implementation | Focused package acceptance; no changed release verdict | WP-024 package result |
+
+| [WP-025](025-periodic-codex-updates/spec.md): background Codex preparation, qualified activation and optional immutable image refresh | Owner-selected WP-024 implementation baseline | Canonical reconciliation and full trusted validation | Focused acceptance; no changed release verdict | WP-025 package result |
 
 ### Composite TESTCASE ownership
 

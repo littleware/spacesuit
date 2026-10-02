@@ -106,9 +106,12 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    configured value and unrelated upstream key; native Codex remains the
    validator of upstream values. These defaults do not grant authority beyond
    the outer environment or rewrite an existing thread's permission choices.
-   Retain `agents.codex.auto_update` only as a boolean connection-time policy:
-   when enabled it may advance the environment to a verified official
-   standalone release without npm, but it cannot name an arbitrary version.
+   Expand omitted `agents.codex.auto_update` to true, preserving explicit false.
+   Expand `update_interval_hours` (integer 1 through 168, default 24) to private
+   `codex.updateIntervalHours`; expand `update_activation` (`between-turns` or
+   `on-start`, default `between-turns`) to `codex.updateActivation`. Reject invalid
+   values before registration. The Controller owns periodic preparation and safe
+   activation; launch does not query or download releases. No version is authored.
    Retain `agents.codex.statusline` only for a Spacesuit-launched native CLI and
    Radio presentation; do not claim that Desktop or Remote will render it.
    Retain a configured nonblank control-free

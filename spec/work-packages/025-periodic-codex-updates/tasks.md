@@ -22,17 +22,18 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 - Steps:
   1. Record the selected configurable live policy and reconcile fixed-image and
      managed-package identities in the directly affected canonical artifacts.
-  2. Qualify upstream drain coverage for all required work; resolve the direct
-     command/process gap in plan.md without assuming SIGHUP proves safety.
+  2. Record the tested direct-command drain failure and require visible deferral;
+     retain full live qualification as T003 acceptance.
   3. Record the owner's approved existing-engine builder authority, then author
      its closed contract and direct architecture, security and test amendments.
   4. Run full trusted `./bin/spec-tools validate` in this checkout before Rust edits.
 - Definition of done:
-  - The contract is coherent, the safety boundary is qualified, validation passes
-    and implementation eligibility is recorded without accepting WP-024 or gates.
+  - The contract is coherent, independent preparation/builder entry is explicit,
+    and full validation passes without accepting WP-024 or other gates.
 - Status: live policy and builder authority selected; full draft validation and
-  across-version synthetic task continuation passed. Canonical reconciliation
-  and protection of independent background/direct commands remain outstanding.
+  across-version synthetic task continuation passed. Direct canonical amendments
+  are authored; full validation of those amendments is pending. Live safety stays
+  unqualified and must defer without an update-driven stop.
 
 ### T002 - Implement background preparation and image reuse
 
@@ -61,7 +62,9 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - Specs: [SPEC-CODEX-001-SESSION, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
   - Tests: [TC-CON-CODEX-001, TC-ACC-HOST-CONTROL-002]
 - Steps:
-  1. Reuse lifecycle admission, durable intent and exact provider checks.
+  1. Reuse lifecycle admission, durable intent and exact provider checks. Qualify
+     complete upstream drain coverage before enabling live process replacement;
+     an unsupported boundary must return deferred without a signal.
   2. Implement configurable activation, manual preparation/status, service/route
      recovery, retained packages, bounded cleanup and actionable failures.
   3. Test new-work races, pending interactions and interrupted activation.

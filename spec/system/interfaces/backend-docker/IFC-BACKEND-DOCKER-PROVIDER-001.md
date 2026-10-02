@@ -8,7 +8,7 @@ module: backend-docker
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-09-28'
-version: 4.0.0
+version: 4.1.0
 provided_by:
   module: backend-docker
   spec: SPEC-BACKEND-DOCKER-001-PROVIDER
@@ -27,6 +27,27 @@ deprecation_date: null
   and receipts.
 
 ## Contract definition
+
+### Optional Codex image job
+
+The separate one-shot Rust builder accepts the closed request in
+`codex-image-job.schema.json` followed by the verified package bytes in a bounded
+stdin tar containing exactly `request.json` and `package.tar.gz`. No arbitrary
+recipe, command, mount, output tag or environment identity is accepted. Parent
+is an immutable local image ID; recipe version is 1. Result binds that parent,
+official release/package digest, architecture, recipe and output image ID.
+Failure is a nonzero exit with a bounded classified diagnostic and no successful
+result. The input archive is limited to 256 MiB plus 64 KiB framing/metadata.
+
+The owner separately enables an immutable builder image for the installation.
+At most one ephemeral job receives the existing engine socket and package input;
+no Controller state, workspace, Codex home, authentication, Remote identity or
+lifecycle mounts. This is trusted engine authority, not a host security sandbox.
+The fixed recipe adds only the official package/notices, preserves parent
+configuration, verifies the image contract/runtime and publishes only an owned
+derived tag/labels. Reuse binds all input identities. Cleanup removes only proven
+owned unused artifacts without force or global prune. Runtime serving and launch
+do not wait for, or require, a builder. TC-ACC-HOST-CONTROL-003 verifies this seam.
 
 The provider contract pairs an identical local copy of
 `ProviderRequestEnvelope` or `ProviderResponseEnvelope` with

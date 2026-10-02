@@ -40,10 +40,9 @@ effect is implemented and tested; accepting then dropping it is an error.
 
 The Codex version SHALL NOT be authored in project configuration or supplied as
 an invocation override. The selected image supplies the verified baseline
-official app-server release. `agents.codex.auto_update` is only a boolean
-connection policy: when enabled, a Spacesuit-managed connection may install a
-newer verified official standalone release without npm before app-server
-handoff; it cannot select an arbitrary version. `connect` uses the installed
+official app-server release. `agents.codex.auto_update` controls periodic
+Controller preparation and safe activation under FR-HOST-CONTROL-011-CODEX-UPDATES;
+it cannot select an arbitrary version. `connect` uses the installed
 official native client and evaluates actual handshake and required-operation
 compatibility; a version difference alone is not a configuration error.
 
@@ -194,8 +193,11 @@ And an unknown field or storage value is rejected before provider mutation
   identity such as `Example Name <commits@example.com>`. It is a separate
   Spacesuit-owned setting; omission leaves native backend attribution
   untouched.
-- `agents.codex.auto_update` is a boolean that defaults false and describes a
-  connection-time update check, not mutable image refresh. `statusline` applies
+- `agents.codex.auto_update` defaults true when omitted; explicit false survives.
+  `update_interval_hours` is integer 1 through 168, default 24. `update_activation`
+  is `between-turns` (default) or `on-start`. The optional image builder is enabled
+  independently at installation level. Project policy supplies no version or
+  builder image. `statusline` applies
   only to native CLI launches owned by Spacesuit and to Slack's derived status
   presentation.
 - `spacesuit_context.injection.files` is an optional ordered list of unique

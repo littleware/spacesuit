@@ -164,9 +164,11 @@
       "properties": {
         "auto_update": {
           "type": "boolean",
-          "default": false,
-          "description": "Permit a managed connection-time check for the latest verified official Codex release; cannot select a version."
+          "default": true,
+          "description": "Enable periodic verified official Codex updates; explicit false disables automatic preparation and activation."
         },
+        "update_interval_hours": { "type": "integer", "minimum": 1, "maximum": 168, "default": 24 },
+        "update_activation": { "enum": ["between-turns", "on-start"], "default": "between-turns" },
         "model": { "$ref": "#/$defs/non_empty" },
         "reasoning_effort": { "$ref": "#/$defs/non_empty" },
         "reasoning_summary": { "$ref": "#/$defs/non_empty" },
