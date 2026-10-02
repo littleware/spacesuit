@@ -272,9 +272,41 @@ Repair and update evidence at source
   `remoteControl/enable` still returns HTTP 403/MFA required and status remains
   Disabled. Repeating after successful managed `account/read` with
   `refreshToken: true` has the same outcome. The version update is successful;
-  it has not resolved Remote enrollment. A fresh owner-completed device login
-  from the updated runtime is a separate pending observation, not an assumed
-  remedy. Phone grouping and retained Remote continuation remain unproved.
+  it has not resolved Remote enrollment. The owner subsequently completed a
+  fresh device login on the updated runtime; enrollment still failed. Phone
+  grouping and retained Remote continuation remain unproved.
+
+Root-cause diagnosis on 2026-10-02 at checkout `b8e88eb`, with the bounded
+diagnostic-wording amendment in `crates/spacesuit-core/src/codex/remote.rs`:
+
+- The latest owner-completed login persisted fresh credentials. Read-only,
+  in-memory comparisons confirmed matching host/container auth bytes, token
+  subjects, users and selected accounts. `account/read` reports the expected
+  owner account. Both tokens record MFA in authentication-method claims; no
+  credentials, identifiers or raw claims were retained or printed.
+- Existing-server `remoteControl/enable` still receives HTTP 403 with
+  `Multi-factor authentication required`. The same credentials, used only
+  inside the environment for two read-only checks also used by the official
+  desktop app, received HTTP 200 from `GET /wham/remote/control/mfa_requirement`
+  with `requirement: required`, and `GET /accounts/mfa_info` with both
+  `mfa_enabled` and `mfa_enabled_v2` false. These checks are diagnosis only;
+  they introduce no product API dependency or credential handling.
+- The owner then confirmed that account MFA was off. This reconciles the
+  upstream rejection: successful MFA during sign-in did not establish the
+  separate enabled-account-MFA condition required by Remote. The live mount,
+  expected account and updated version are verified; another device login
+  alone is not the remedy. Correct the shared error to direct the owner to
+  enable account MFA in ChatGPT Security and request pairing again.
+- The Slack message supplied a Codex device sign-in code from
+  `account/login/start`, for OpenAI's sign-in page. The intended iOS Connections
+  code comes later from `remoteControl/pairing/start`; the failed attempt did
+  not reach that step. Enabling account MFA and successful phone pairing remain
+  owner-run acceptance, with no successful Remote claim yet.
+- `cargo test --locked -p spacesuit-core codex::remote -- --quiet`: 11 passed.
+  `cargo fmt --all --check`, `git diff --check`, and focused `bin/spec-tools
+  validate` checks for schema, traces, tasks and work-packages pass. This
+  amendment changes only shared diagnostic wording and this concise evidence;
+  the installed CLI/Controller/Hub versions recorded above are unchanged.
 
 The owner also observed that the private setup reply on desktop Slack was
 absent on the phone. Slack ephemeral replies do not persist across clients or

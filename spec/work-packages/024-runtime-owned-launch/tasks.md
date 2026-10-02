@@ -320,7 +320,11 @@ This does not complete the remaining owner journeys.
   `2abe91f` passes Windows/Linux suites and contract checks; matching CLI and
   Controller builds are installed. The retained environment successfully
   updated to Codex `0.160.0`, but enrollment still fails after managed token
-  refresh. A fresh device login on that runtime remains owner-run. This Remote
-  acceptance attempt is failed; phone grouping and retained Remote continuation
-  remain unproved for this run. Exact evidence and file list are in plan.md;
+  refresh and a fresh owner-completed device login. Diagnosis at `b8e88eb`
+  verified fresh MFA-bearing credentials, while OpenAI's separate account-MFA
+  check reports disabled; the owner confirmed account MFA was off. The shared
+  diagnostic now directs the owner to enable account MFA instead of assuming
+  another sign-in remedies the rejection. This Remote acceptance attempt is
+  failed; pairing after MFA enablement, phone grouping and retained Remote
+  continuation remain unproved for this run. Exact evidence is in plan.md;
   broader T004 remains incomplete.
