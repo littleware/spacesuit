@@ -12,6 +12,11 @@ repaired at `5cb9935e49de04dc04e0a5a8ecd074be7e89e30b`. That repair changes only
 installer and native packaging scripts; payload source and Linux runtime code
 are identical. The following documentation amendment adds this evidence, the
 private wire record inventory, measured ceilings and the current base reference.
+The recovery amendment `9b9880562203d0ec873f10c285900c489bd82569` additionally
+exercises child faults and Controller restart boundaries. Its real release-worker
+test exposed deadlines from the exited worker delaying successor recovery. Startup
+now schedules recovery of every committed project immediately, before new effects.
+Payload and native packaging sources are unchanged by that amendment.
 All measurements are from 2026-10-02 unless stated otherwise.
 
 ## Implemented behavior
@@ -43,13 +48,20 @@ model loop or client-access restriction is introduced.
 | Command or check | Observed outcome and scope |
 | --- | --- |
 | `cargo fmt --all -- --check` | Pass. |
-| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | Pass on Linux; final hosted Windows, Apple Silicon and Intel Rust checks also pass at `5cb9935`. |
-| `cargo test --locked --workspace --all-features` | Final hosted Windows: 1,068 passed / 21 existing opt-in ignores; Apple Silicon and Intel: 1,180 passed / 22 ignores each. Linux: 1,170 passed / 22 ignores before the mirror-repair amendment, supplemented by the final policy, mirror and real release-worker checks below. |
+| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | Pass on Linux at `9b98805`; hosted Apple Silicon/Intel strict workspace checks also pass there. Hosted Windows passed at `5cb9935`, supplemented by the current provider checks below. |
+| `cargo test --locked --workspace --all-features` | At `9b98805`: Linux 1,181 passed / 22 opt-in ignores; Apple Silicon and Intel 1,188 passed / 22 ignores each. Hosted Windows at `5cb9935`: 1,068 passed / 21 ignores. |
+| `cargo test --locked -p spacesuit-radio --lib collaboration_worker::tests` | Five Linux tests pass using the actual child transport: one outstanding request, exact/stale replies, malformed/oversized output, closed pipe, exited/hung child, deadline/reaping, and altered/linked executable rejection. |
+| `cargo test --locked -p spacesuit-provider-docker --lib` | Windows at the recovery amendment: 202 passed / one existing ignore, plus strict all-target/all-feature Clippy. Three new tests exercise durable activation intent, lost Hub acknowledgement, compatible release switch, unavailable-environment readiness and final cleanup through Controller restart. The same tests pass in the Linux workspace run. |
 | `cargo test --locked -p spacesuit-collaboration` | All 17 policy tests pass with mirror repair, exact direct/group fanout, mirror-first delivery, replay/conflict, membership revocation, cross-project/incarnation denial, owner attribution, bounded retries/traffic/receipts and unknown-hold retention/settlement. |
 | `cargo test --locked -p spacesuit-radio mirror_repair` | Exact owner repair checks and proposal-authority checks pass on Windows/Linux; changed room/member generations and stale attachments are rejected. |
 | `cargo test --locked -p spacesuit-cli --bin spacesuit-setup` | All 10 tests pass after `5cb9935`, including clean and interrupted payload removal and preservation of foreign files under `share`. Strict installer Clippy also passes. |
 | `python -B packaging/collaboration/test_build_bundle.py` | Three release trust-boundary tests pass, including duplicate/unknown entries and dynamic-loader rejection. |
 | `cargo tree --locked -p spacesuit-cli -p spacesuit-radio -p spacesuit-provider-docker` | The exclusive `spacesuit-collaboration` policy crate is absent from all three default dependency closures. |
+
+[The recovery amendment's Apple Silicon/Intel run]([historical workflow run])
+passed formatting, strict Clippy and all ordinary workspace tests, including all
+eight new worker/Controller fault tests. This run exercised Rust checks only;
+the unchanged packaging paths retain their separate results below.
 
 [The first hosted run]([historical workflow run])
 passed all bounded Rust checks on Apple Silicon and Intel, then exposed a native
@@ -106,9 +118,13 @@ cargo test --locked -p spacesuit-radio --lib release_worker_is_shared_and_final_
 ```
 
 Two enabled projects shared one child. Disabling one preserved the other's
-operation. Final parent-Radio revocation reaped the child and removed transient
-content/key material in 61 ms (5-second ceiling) with the provider absent. One
-required non-content unknown-delivery guard remained durable.
+operation. At `9b98805`, three child failures exhausted the restart budget;
+an explicit refresh restored availability without changing permissions.
+A compatible release then replaced the reaped worker, with the existing
+unknown-delivery guard preserved throughout. Final parent-Radio revocation
+reaped the child and removed transient content/key material in 60 ms
+(5-second ceiling) with the provider absent. Two required non-content
+unknown-delivery guards remained durable.
 
 The resource probe used the final payload inside a disposable hardened Linux
 container, with a private executable state tmpfs and no network. It sent 20
@@ -136,14 +152,16 @@ Default binaries were compared with an exact disposable source export of the
 PR 166 base above, using Rust 1.94.1 and the same ordinary `--locked --release`
 profile. Linux builds selected `spacesuit-radio-hub` and
 `spacesuit-runtime-controller`; Windows builds selected the existing CLI/setup
-bins. The source export was 161 files / 8,038,659 bytes in the ignored build cache;
+bins. The Hub measurement was refreshed at `9b98805`; other binary measurements
+remain from `5cb9935`. The source export was 161 files / 8,038,659 bytes in the
+ignored build cache;
 it is not an authored second specification or evidence corpus.
 
 | Binary and target | Base bytes | Implemented bytes | Growth | Qualification ceiling |
 | --- | ---: | ---: | ---: | ---: |
 | Windows x86-64 CLI | 20,431,872 | 20,571,136 | 139,264 | 256 KiB |
 | Windows x86-64 setup | 945,664 | 949,248 | 3,584 | 16 KiB |
-| Linux x86-64 Hub | 12,136,256 | 13,754,040 | 1,617,784 | 2 MiB |
+| Linux x86-64 Hub | 12,136,256 | 13,754,768 | 1,618,512 | 2 MiB |
 | Linux x86-64 Controller | 20,211,976 | 20,591,552 | 379,576 | 512 KiB |
 
 These deltas include generic serialization, ownership and lifecycle integration;
@@ -201,6 +219,10 @@ UTF-8 run of `check_spec_as_source_drift.py` against the exact base passed witho
 that warning. No policy, validator, anchor, status or gate was weakened to obtain
 these results. The full specification result remains failed until the inherited
 readiness issue is resolved and the trusted full run passes.
+
+At `9b98805` with this report amendment, focused schema, traces, tasks,
+work-package, code-linkage, trusted front-door, workflow-policy, interface and
+isolated UTF-8 drift checks pass against the same base and enforcement root.
 
 ## Acceptance still required
 
