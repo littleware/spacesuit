@@ -100,7 +100,8 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - The draft distinguishes implementation, passing evidence, failed checks and
     remaining manual qualification without claiming an unfinished journey passed.
 
-- Status: draft implementation validation is in progress. Workspace and focused
-  tests and the standalone builder canary pass. The draft must retain the failed
-  live qualification and unverified manual journeys; this task does not certify
-  overall issue completion.
+- Status: draft implementation and evidence are ready for review. Workspace and
+  focused tests, strict Clippy and the standalone Linux builder canary pass.
+  Full specification validation is blocked by two inherited WP-024 plan
+  placeholders; the other 16 gates pass. Live qualification and manual journeys
+  remain unproven as recorded in plan.md. This is not overall issue completion.

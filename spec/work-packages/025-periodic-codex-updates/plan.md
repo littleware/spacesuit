@@ -322,15 +322,18 @@ cargo fmt --all -- --check
 cargo test -p spacesuit-provider-docker --lib codex_
 cargo test -p spacesuit-core codex_update_policy
 cargo test --workspace --quiet
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 The 17 focused Codex tests and the policy test passed. Workspace tests passed:
-1,041 passed and 21 pre-existing manual/environment tests stayed ignored. Clippy
-completed with eight warnings in unchanged base code (enum size, nested condition,
-argument count, boolean expression, conversions and a test expectation). Strict
-`cargo clippy --workspace --all-targets -- -D warnings` fails on those warnings;
-it is not claimed clean. No unrelated warning cleanup was added.
+1,047 passed and 21 pre-existing manual/environment tests stayed ignored after
+refreshing the stack to PR #166 revision
+`8df98124fe656260c7f9730e8d98f39193e644d0`. Strict
+`cargo clippy --workspace --all-targets -- -D warnings` passed. The earlier
+baseline had eight Clippy warnings; their fixes came from the dependency.
+The merge retains its combined launch inspection and adds only cached activation.
+The final status correction reports the actual shortest shared check cadence;
+its regression test also verifies that disabled projects report no next check.
 
 The standalone Linux builder was built with:
 
@@ -361,3 +364,40 @@ is real, but the complete multi-environment user journey remains unverified.
 These are visible draft limitations, not waived acceptance or completed issue
 journeys. No update-triggered signal, protocol proxy, modified Codex package or
 release verdict is introduced.
+
+### Final draft gate result
+
+The refreshed implementation is based on PR #166 at
+`8df98124fe656260c7f9730e8d98f39193e644d0`; the merged code revision is
+`20e460072245d52ddc57288cb4a3337c7ce9d0e4`, with the status correction at
+`baa31b676f1609bd3c30a147988a35295edfb67d`.
+The full trusted command was:
+
+```powershell
+$env:GITHUB_BASE_REF = 'codex/runtime-launch-minimal'
+python -I -B -X utf8 bin/spec-tools validate --profile agent --base-ref 8df98124fe656260c7f9730e8d98f39193e644d0 --head-ref 20e460072245d52ddc57288cb4a3337c7ce9d0e4 --expected-base-commit 8df98124fe656260c7f9730e8d98f39193e644d0 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+```
+
+The 336 tooling tests passed in 394.497 seconds. Full validation **failed** at
+work-package readiness because the dependency's review-status WP-024 plan has
+`<existing-owner-project>` placeholders on lines 123 and 124. That file is
+unchanged from the selected #166 base and is outside WP-025's scope.
+All 17 gates were then run individually, using the same command with head
+`baa31b676f1609bd3c30a147988a35295edfb67d` and each gate name after the options.
+Sixteen passed; work-package readiness reproduced only those two failures.
+This is a blocked full-suite result, not a passing release or package gate.
+
+The explicit PR-base environment is required by the existing interface checker.
+An earlier run without it selected an unrelated history comparison for the
+unchanged projections interface and failed; the correctly based interface check
+passed without an interface amendment or tooling change. The recurring Windows
+OPS-004 encoding warning was checked separately using the existing UTF-8 drift
+command. No validator, trust anchor or failure override was changed.
+
+The merged revision's Linux image build and standalone container canary passed
+again, including dependency preservation, identical image reuse and corrupt-input
+rejection. The actual version-swap continuation/drain probe also passed its
+positive checks and reproduced the direct-command counterexample. Every retained
+builder/probe image and container was removed by exact identity/label checks;
+ordinary build caches remain disposable. The draft remains blocked on full live
+qualification, manual journeys above and the inherited WP-024 readiness error.
