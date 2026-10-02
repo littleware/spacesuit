@@ -6,6 +6,8 @@
 
 mod attachment;
 mod codex_command_catalog;
+#[cfg(unix)]
+mod collaboration_worker;
 mod contract;
 mod controller;
 mod driver;
@@ -13,9 +15,14 @@ mod driver_contract;
 mod environment_session;
 mod error;
 mod hub;
+mod hub_collaboration_state;
 #[cfg(unix)]
 mod hub_ssh;
 mod hub_state;
+pub use hub_collaboration_state::{
+    CollaborationEnvironment, CollaborationMirror, CollaborationProject, CollaborationRegistration,
+    HubCollaborationState,
+};
 mod lifecycle;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod mission_control;
@@ -64,15 +71,15 @@ pub use driver::{
 };
 pub use driver_contract::{
     AcceptedAppServerTransports, AcceptedDriverCapabilities, AcceptedDriverCompatibility,
-    DRIVER_CONTRACT_VERSION, DriverArchitecture, DriverAttachmentInput, DriverBinding,
-    DriverCommand, DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
-    DriverModelOption, DriverModelServiceTier, DriverOperationState, DriverPreflightErrorCode,
-    DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
-    DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome,
-    DriverThreadOperation, DriverThreadRecord, DriverThreadState, ExistingDriverThreadBinding,
-    InnerApprovalCapability, InteractiveQuestion, NewDriverThreadBinding,
-    PendingDriverRouteBinding, QuestionResponseMode, RequestUserInputCapability, TurnTarget,
-    accepted_driver_compatibility,
+    AdvisoryInput, AdvisoryInputOutcome, DRIVER_CONTRACT_VERSION, DriverArchitecture,
+    DriverAttachmentInput, DriverBinding, DriverCommand, DriverCommandEnvelope, DriverControlState,
+    DriverEvent, DriverEventEnvelope, DriverModelOption, DriverModelServiceTier,
+    DriverOperationState, DriverPreflightErrorCode, DriverPreflightRejection, DriverQuestionAnswer,
+    DriverRouteBinding, DriverSelectionKind, DriverServerRequestState, DriverTerminalErrorCode,
+    DriverTerminalOutcome, DriverThreadOperation, DriverThreadRecord, DriverThreadState,
+    ExistingDriverThreadBinding, InnerApprovalCapability, InteractiveQuestion,
+    NativeCommandCompletion, NewDriverThreadBinding, PendingDriverRouteBinding,
+    QuestionResponseMode, RequestUserInputCapability, TurnTarget, accepted_driver_compatibility,
 };
 pub use environment_session::{EnvironmentAppServerPoll, EnvironmentSession};
 pub use error::{RadioError, RadioErrorCode};

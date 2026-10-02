@@ -310,6 +310,21 @@ impl ConfigurationDocument {
         normalize_declaration_order(&mut value);
         schema::validate_internal_configuration(&value)?;
         semantics::validate_configuration(&value)?;
+        if let Some(value) = value.pointer("/capabilities/radio/collaboration") {
+            let collaboration: spacesuit_collaboration_protocol::Configuration =
+                serde_json::from_value(value.clone()).map_err(|_| {
+                    ConfigurationError::schema(
+                        "/radio/collaboration",
+                        "collaboration configuration is invalid",
+                    )
+                })?;
+            collaboration.validate().map_err(|_| {
+                ConfigurationError::schema(
+                    "/radio/collaboration",
+                    "collaboration configuration exceeds its bound",
+                )
+            })?;
+        }
 
         let configuration_digest = Digest::of_bytes(&canonical_json_bytes(&authored_value)?);
         let mut resolved_value = value.clone();
@@ -445,6 +460,21 @@ impl ConfigurationDocument {
     pub fn radio_enabled(&self) -> bool {
         self.resolved_value["capabilities"]["enabled"].as_bool() == Some(true)
             && self.resolved_value["capabilities"]["radio"]["enabled"].as_bool() == Some(true)
+    }
+
+    /// Effective project opt-in. Parent disablement always suppresses it.
+    #[must_use]
+    pub fn collaboration(&self) -> spacesuit_collaboration_protocol::Configuration {
+        if !self.radio_enabled() {
+            return spacesuit_collaboration_protocol::Configuration::default();
+        }
+        self.resolved_value
+            .pointer("/capabilities/radio/collaboration")
+            .map(|value| {
+                serde_json::from_value(value.clone())
+                    .expect("validated collaboration configuration")
+            })
+            .unwrap_or_default()
     }
 
     /// Configured Slack token sources, retained only in the private parsed document.

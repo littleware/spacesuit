@@ -3,6 +3,8 @@ members = [
     "crates/spacesuit-agent-session",
     "crates/spacesuit-core",
     "crates/spacesuit-cli",
+    "crates/spacesuit-collaboration-protocol",
+    "crates/spacesuit-collaboration",
     "crates/spacesuit-provider-docker",
     "crates/spacesuit-radio",
 ]

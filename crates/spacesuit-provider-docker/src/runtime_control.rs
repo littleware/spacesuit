@@ -42,6 +42,8 @@ const BACKEND_STATE_VERSION: &str = "2.0.0";
 const MAX_BACKEND_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENVIRONMENTS: usize = 4_096;
 const MAX_REALIZATIONS: usize = MAX_ENVIRONMENTS;
+#[path = "runtime_collaboration.rs"]
+mod collaboration;
 // Reserved at both public entry points. The journal preserves this identity
 // even if the Controller dies before the backend writes its pending record.
 const SERVICE_RECOVERY_PREFIX: &str = "service-recovery-";
@@ -359,6 +361,8 @@ struct DockerRuntimeBackendState {
     realizations: BTreeMap<Digest, DockerRuntimeRealization>,
     environments: BTreeMap<Id, DockerEnvironmentState>,
     pending: Option<PendingDockerMutation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    collaboration: Option<collaboration::DeploymentState>,
 }
 
 impl DockerRuntimeBackendState {
@@ -369,10 +373,14 @@ impl DockerRuntimeBackendState {
             realizations: BTreeMap::new(),
             environments: BTreeMap::new(),
             pending: None,
+            collaboration: None,
         }
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
+        if let Some(collaboration) = &self.collaboration {
+            collaboration.validate()?;
+        }
         if self.contract_version != BACKEND_STATE_VERSION
             || self.realizations.len() > MAX_REALIZATIONS
             || self.environments.len() > MAX_ENVIRONMENTS
@@ -644,6 +652,25 @@ pub struct DockerLaunchedEnvironment {
 }
 
 trait DockerLifecycle: Send {
+    fn collaboration_payload(
+        &mut self,
+        _resources: Option<&DockerResourceSet>,
+        _bundle: &spacesuit_collaboration_protocol::payload::Bundle,
+        _configuration: &spacesuit_collaboration_protocol::Configuration,
+        _generation: u64,
+    ) -> Result<spacesuit_collaboration_protocol::payload::Descriptor, ProviderFailure> {
+        Err(ProviderFailure {
+            retryable: false,
+            may_have_mutated: false,
+        })
+    }
+    fn collaboration_hub(
+        &mut self,
+        _action: &str,
+        _body: serde_json::Value,
+    ) -> Result<serde_json::Value, HostControlError> {
+        Err(HostControlError::backend_failure(false))
+    }
     fn observe_engine(
         &mut self,
     ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure>;
@@ -777,6 +804,28 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn collaboration_payload(
+        &mut self,
+        resources: Option<&DockerResourceSet>,
+        bundle: &spacesuit_collaboration_protocol::payload::Bundle,
+        configuration: &spacesuit_collaboration_protocol::Configuration,
+        generation: u64,
+    ) -> Result<spacesuit_collaboration_protocol::payload::Descriptor, ProviderFailure> {
+        DockerFoundationProvider::collaboration_payload(
+            self,
+            resources,
+            bundle,
+            configuration,
+            generation,
+        )
+    }
+    fn collaboration_hub(
+        &mut self,
+        action: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, HostControlError> {
+        DockerFoundationProvider::collaboration_hub(self, action, body)
+    }
     fn observe_engine(
         &mut self,
     ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
@@ -4848,6 +4897,7 @@ impl DockerRuntimeControllerService {
             )?;
             register_launch_in_hub(&receipt, instance)
                 .map_err(|error| crate::lifecycle::at_step("register-hub-environment", error))?;
+            self.reconcile_collaboration_environment(&environment.environment_id)?;
         }
         self.controller.finish_runtime_launch(
             &request.idempotency_key,
@@ -4865,6 +4915,7 @@ impl DockerRuntimeControllerService {
         &mut self,
         after: &mut Option<Id>,
     ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        let _ = self.reconcile_collaboration();
         if let Some(pending) = &self.backend.state.pending {
             return if pending.recovery_only {
                 self.controller
@@ -5275,6 +5326,12 @@ pub struct DockerEnvironmentSummary {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    ConfigureCollaboration {
+        project_id: Id,
+        configuration_digest: Digest,
+        configuration: spacesuit_collaboration_protocol::Configuration,
+        bundle: Option<Box<spacesuit_collaboration_protocol::payload::Bundle>>,
+    },
     UpdateCodex {
         request: RuntimeControllerRequest,
     },
@@ -5466,6 +5523,12 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    CollaborationConfigured {
+        enabled: bool,
+        generation: u64,
+        ready_environments: usize,
+        cleanup_pending: usize,
+    },
     CodexUpdate {
         receipt: RuntimeControllerReceipt,
         result: Option<crate::codex_update::CodexUpdateResult>,

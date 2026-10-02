@@ -794,6 +794,49 @@ pub enum DriverCommand {
     },
 }
 
+/// A separate input operation: it never becomes an owner Radio job or control.
+/// The caller durably records `attempt_id` before calling the driver.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryInput {
+    pub attempt_id: RadioId,
+    pub binding: ExistingDriverThreadBinding,
+    pub text: BoundedText,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum AdvisoryInputOutcome {
+    Accepted { turn: TurnTarget },
+    DefinitelyUnsubmitted,
+    Unknown,
+}
+
+/// An observation from the authenticated stock app-server, never parsed from
+/// arbitrary assistant text or user-shell output. Capture is explicitly enabled
+/// only for one currently deployed executable. The Hub still authenticates its
+/// complete current route and validates the operation/frame before admission.
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeCommandCompletion {
+    pub route: DriverRouteBinding,
+    pub thread_ref: OpaqueRef,
+    pub target: TurnTarget,
+    pub item_ref: RadioId,
+    pub command: String,
+    pub output: String,
+}
+
+impl std::fmt::Debug for NativeCommandCompletion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NativeCommandCompletion")
+            .field("command_bytes", &self.command.len())
+            .field("output_bytes", &self.output.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl DriverCommand {
     pub fn start(
         text: Option<BoundedText>,

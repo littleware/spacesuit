@@ -32,9 +32,12 @@ and access to the same task from supported clients.
 This draft reconciles issue #91 with the owner clarification on 2026-10-01:
 no additional **host** executables. The existing Runtime Controller deploys
 the payload; one optional worker runs inside the Hub container; a small
-command runs inside eligible agent containers. It does not activate WP-022,
-accept G10, close T001, or authorize production implementation. Accepted
-WP-021/G10, separate owner activation and the contract freeze remain required.
+command runs inside eligible agent containers. On 2026-10-01 the owner explicitly
+instructed full implementation of PR #169 without waiting for the planning or
+G10 gates. That direction authorizes WP-022 implementation; it does not assert
+G10/G11 acceptance or waive functional, security, reliability or footprint
+requirements. The concrete contract is frozen in contracts/collaboration.md;
+qualification remains an implementation deliverable.
 
 ## Required behavior
 
@@ -124,8 +127,9 @@ to deploy/remove the fixed first-party payload into existing containers.
 Room, message, participant and activation lifetimes differ. Content expires
 under existing Radio limits; bounded non-content safety metadata may outlive
 content to prevent duplicate or out-of-order delivery. Numeric limits, target
-compatibility, exact schemas and state transitions remain T001 decisions;
-unknown values are blockers, never unlimited defaults.
+compatibility, exact schemas and state transitions are defined in
+contracts/collaboration.md. Qualification must report actual results and cannot
+substitute an unlimited fallback.
 
 Cross-project/cross-provider communication, agent provisioning, task graphs,
 assignment, scheduling, built-in roles, voting, review/QA workflows, artifact
@@ -137,11 +141,12 @@ runtime. A room thread has only its containing channel's privacy boundary.
 
 ## Dependencies and acceptance
 
-- Entry: accepted WP-021/G10 and separate owner activation; T001 must close
-  before production implementation.
+- Entry: explicit owner implementation direction on 2026-10-01 overrides the
+  earlier G10 and T001 sequencing prerequisites. Acceptance remains unclaimed.
 - Contribution: G11, with TC-ACC-RADIO-004, TC-CON-RADIO-004 and TC-SEC-RADIO-005.
-- Integration: refresh against PR #166/WP-024 when merged; reuse its Controller
-  lifecycle ownership instead of duplicating launch or configuration machinery.
+- Integration: implementation is stacked on PR #166/WP-024 at
+  `02b269919fe754d0c2be0c5eba6b711c51655bf3`; reuse its Controller lifecycle
+  ownership and refresh the base before final submission.
 - Evidence: plan.md owns D1-D6 status; research.md records the source analysis
   and its limits. Schema validation alone establishes no runtime feasibility.
 

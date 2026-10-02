@@ -40,9 +40,12 @@ placement keeps future backend realization separate; Kubernetes remains deferred
 
 ## Design decision status
 
-This is the WP-022 decision-status list. Owner agreement on container placement
-does not close D1 or activate implementation. D5 has historical mechanism-level
-evidence; no installed collaboration feature or G11 acceptance is claimed.
+The owner explicitly authorized full implementation of PR #169 on 2026-10-01
+without waiting for the previous gates. This overrides G10 and T001 sequencing,
+not acceptance or security requirements. The implementation contract in
+contracts/collaboration.md resolves the choices below; measured qualification
+remains outstanding until recorded in this package. D5 historical evidence
+does not establish installed-product acceptance.
 
 | ID | Status | Required T001 closure |
 | --- | --- | --- |

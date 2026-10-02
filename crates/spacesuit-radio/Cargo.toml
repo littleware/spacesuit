@@ -15,6 +15,7 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+spacesuit-collaboration-protocol = { path = "../spacesuit-collaboration-protocol" }
 spacesuit-core = { path = "../spacesuit-core" }
 spacesuit-agent-session = { path = "../spacesuit-agent-session" }
 tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }

@@ -107,6 +107,10 @@ use crate::{
 use crate::{HubEnvironmentRoute, HubProjectSetup, RadioError, RadioId};
 
 #[cfg(unix)]
+#[path = "hub_collaboration.rs"]
+mod collaboration;
+
+#[cfg(unix)]
 const MAX_ADMIN_HEADER_BYTES: usize = 512;
 pub const MAX_HUB_ADMIN_BODY_BYTES: usize = 16 * 1024;
 #[cfg(unix)]
@@ -228,6 +232,20 @@ pub enum HubAdminResult {
     ProjectSetup {
         setup: Option<Box<HubProjectSetup>>,
     },
+    Collaboration {
+        #[serde(rename = "radioEnabled")]
+        radio_enabled: bool,
+        generation: u64,
+        enabled: bool,
+        #[serde(rename = "readyEnvironments")]
+        ready_environments: usize,
+        #[serde(rename = "cleanupPending")]
+        cleanup_pending: usize,
+        #[serde(rename = "pendingContent")]
+        pending_content: usize,
+        #[serde(rename = "workerRunning")]
+        worker_running: bool,
+    },
     Status {
         status: HubStatus,
     },
@@ -312,6 +330,10 @@ enum AdminAction {
     EnsureProjectSetup,
     GetProjectSetup,
     SetProjectNotificationPolicy,
+    ConfigureCollaboration,
+    SetCollaborationPayload,
+    RegisterCollaborationEnvironment,
+    GetCollaboration,
     DetachProjectChannel,
     RegisterEnvironment,
     SetDefaultEnvironment,
@@ -339,6 +361,10 @@ impl AdminAction {
             "ensure-project-setup" => Ok(Self::EnsureProjectSetup),
             "get-project-setup" => Ok(Self::GetProjectSetup),
             "set-project-notification-policy" => Ok(Self::SetProjectNotificationPolicy),
+            "configure-collaboration" => Ok(Self::ConfigureCollaboration),
+            "set-collaboration-payload" => Ok(Self::SetCollaborationPayload),
+            "register-collaboration-environment" => Ok(Self::RegisterCollaborationEnvironment),
+            "get-collaboration" => Ok(Self::GetCollaboration),
             "detach-project-channel" => Ok(Self::DetachProjectChannel),
             "register-environment" => Ok(Self::RegisterEnvironment),
             "set-default-environment" => Ok(Self::SetDefaultEnvironment),
@@ -369,6 +395,10 @@ impl AdminAction {
             Self::EnsureProjectSetup => "ensure-project-setup",
             Self::GetProjectSetup => "get-project-setup",
             Self::SetProjectNotificationPolicy => "set-project-notification-policy",
+            Self::ConfigureCollaboration => "configure-collaboration",
+            Self::SetCollaborationPayload => "set-collaboration-payload",
+            Self::RegisterCollaborationEnvironment => "register-collaboration-environment",
+            Self::GetCollaboration => "get-collaboration",
             Self::DetachProjectChannel => "detach-project-channel",
             Self::RegisterEnvironment => "register-environment",
             Self::SetDefaultEnvironment => "set-default-environment",
@@ -390,6 +420,10 @@ impl AdminAction {
                 | Self::EnsureProjectSetup
                 | Self::GetProjectSetup
                 | Self::SetProjectNotificationPolicy
+                | Self::ConfigureCollaboration
+                | Self::SetCollaborationPayload
+                | Self::RegisterCollaborationEnvironment
+                | Self::GetCollaboration
                 | Self::DetachProjectChannel
                 | Self::RegisterEnvironment
                 | Self::SetDefaultEnvironment
@@ -406,6 +440,7 @@ impl AdminAction {
                 | Self::GetEnvironment
                 | Self::RetireEnvironmentCredential
                 | Self::GetProjectSetup
+                | Self::GetCollaboration
         )
     }
 }
@@ -603,6 +638,7 @@ struct HubSlackShared {
     connection: SlackConnection,
     queues: BTreeMap<RadioId, VecDeque<ProviderPoll>>,
     claimed_routes: BTreeSet<RadioId>,
+    collaboration_incoming: VecDeque<collaboration::OwnerMessage>,
 }
 
 /// One ingress reader and output transport shared by every route belonging to
@@ -621,6 +657,7 @@ impl HubSlackRouter {
                 connection,
                 queues: BTreeMap::new(),
                 claimed_routes: BTreeSet::new(),
+                collaboration_incoming: VecDeque::new(),
             })),
         }
     }
@@ -915,6 +952,67 @@ impl HubSlackRouter {
             }
             Err(error) => return Err(error),
         };
+        if let Some(mirror) = state
+            .collaboration()
+            .and_then(|m| {
+                m.mirrors.values().find(|mirror| {
+                    mirror.provider_registration_id == project.provider_registration_id
+                        && mirror.conversation_id == routed.candidate().conversation_id
+                        && mirror.provider_thread_id == routed.candidate().provider_thread_id
+                })
+            })
+            .cloned()
+        {
+            let owner = state
+                .provider(&project.provider_registration_id)
+                .map(|p| &p.owner_user_id);
+            let enabled = state.mode().enabled()
+                && !state.mode().panic_locked()
+                && state
+                    .collaboration()
+                    .and_then(|m| m.projects.get(&project.project_id))
+                    .is_some_and(|p| {
+                        p.configuration.enabled && p.configuration.allow_owner_messages
+                    });
+            let message = routed.collaboration_message();
+            if !enabled || owner != Some(&routed.candidate().owner_user_id) || message.is_err() {
+                self.acknowledge(&delivery_id)?;
+                return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+            }
+            let (event_id, text) = message?;
+            let expiry = routed
+                .input_timestamp()?
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Authority,
+                        false,
+                        "room input timestamp is missing",
+                    )
+                })?
+                .instant()
+                .as_second()
+                .max(0) as u64;
+            let expiry = expiry.saturating_add(spacesuit_collaboration_protocol::MAX_TTL);
+            if expiry <= jiff::Timestamp::now().as_second().max(0) as u64 {
+                self.acknowledge(&delivery_id)?;
+                return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+            }
+            let mut shared = self.shared.borrow_mut();
+            if shared.collaboration_incoming.len() < 32 {
+                shared
+                    .collaboration_incoming
+                    .push_back(collaboration::OwnerMessage {
+                        project: project.project_id,
+                        room: mirror.room,
+                        event_id,
+                        delivery_id,
+                        text,
+                        expires_at: expiry,
+                    });
+            }
+            // Acknowledge only after the collaboration state commits admission.
+            return Ok(HubSlackPumpStep::Idle);
+        }
         if let Some(job) = state.creation_for_root(
             &project.provider_registration_id,
             &routed.candidate().conversation_id,
@@ -11012,8 +11110,69 @@ impl HubRuntime {
                 true,
             ));
         }
+        if matches!(
+            action,
+            AdminAction::ConfigureCollaboration | AdminAction::GetCollaboration
+        ) {
+            let project_id = if matches!(action, AdminAction::ConfigureCollaboration) {
+                let request: crate::CollaborationRegistration = decode_body(body)?;
+                let project_id = request.project_id.clone();
+                let mut next = self.state.clone();
+                next.configure_collaboration(request)?;
+                self.commit(next)?;
+                project_id
+            } else {
+                decode_body::<ProjectIdBody>(body)?.project_id
+            };
+            let metadata = self.state.collaboration();
+            let project = metadata.and_then(|m| m.projects.get(&project_id));
+            let enabled = self.state.mode().enabled()
+                && self.state.project(&project_id).is_some()
+                && project.is_some_and(|p| p.configuration.enabled);
+            let generation = project.map_or(0, |p| p.generation);
+            let ready_environments = metadata.map_or(0, |m| {
+                m.environments
+                    .values()
+                    .filter(|e| {
+                        e.project_id == project_id
+                            && e.ready
+                            && e.configuration_generation == generation
+                            && enabled
+                            && self.state.environment_ready(&e.environment_id)
+                    })
+                    .count()
+            });
+            let cleanup_pending = metadata.map_or(0, |m| {
+                m.environments
+                    .values()
+                    .filter(|e| e.project_id == project_id && e.cleanup_pending)
+                    .count()
+            }) + usize::from(project.is_some_and(|p| p.cleanup_pending));
+            return Ok((
+                HubAdminResult::Collaboration {
+                    radio_enabled: self.state.mode().enabled(),
+                    generation,
+                    enabled,
+                    ready_environments,
+                    cleanup_pending,
+                    pending_content: metadata.map_or(0, |m| {
+                        m.policy
+                            .projects
+                            .values()
+                            .map(|p| p.messages.iter().filter(|m| !m.body_removed).count())
+                            .sum()
+                    }),
+                    worker_running: metadata.is_some_and(|m| m.worker_release.is_some()),
+                },
+                false,
+                false,
+            ));
+        }
         let mut next = self.state.clone();
         match action {
+            AdminAction::SetCollaborationPayload => {
+                next.set_collaboration_payload(decode_body(body)?)?;
+            }
             AdminAction::Enable => next.local_enable(),
             AdminAction::EnableForLaunch => next.enable_for_launch()?,
             AdminAction::Disable => next.local_disable(),
@@ -11045,6 +11204,9 @@ impl HubRuntime {
             AdminAction::SetProjectNotificationPolicy => {
                 let request: ProjectNotificationPolicyBody = decode_body(body)?;
                 next.set_notification_policy(&request.project_id, request.policy)?;
+            }
+            AdminAction::RegisterCollaborationEnvironment => {
+                next.register_collaboration_environment(decode_body(body)?)?;
             }
             AdminAction::DetachProjectChannel => {
                 let request: ProjectIdBody = decode_body(body)?;
@@ -11113,6 +11275,8 @@ impl HubRuntime {
             | AdminAction::GetEnvironment
             | AdminAction::EnsureProjectSetup
             | AdminAction::GetProjectSetup
+            | AdminAction::ConfigureCollaboration
+            | AdminAction::GetCollaboration
             | AdminAction::UnregisterEnvironment => {
                 unreachable!("handled above")
             }
@@ -11856,6 +12020,7 @@ fn run_live_worker(
     let mut observed_state_revision = 0;
     let mut observed_configuration_revision = 0;
     let mut live = None::<HubLiveSlack>;
+    let mut collaboration = collaboration::Collaboration::default();
     let mut next_live_retry = Instant::now();
     while !stopping.load(Ordering::SeqCst) {
         if provider_connection_dirty.swap(false, Ordering::SeqCst) {
@@ -11914,15 +12079,25 @@ fn run_live_worker(
         } else {
             live = None;
         }
+        let _ = collaboration.step(&mut runtime, live.as_mut(), &config);
         let connection_required = slack_connection_required(&runtime.state);
         if !connection_required {
             live = None;
         }
         if live.is_none() {
             if connection_required {
-                thread::park_timeout(next_live_retry.saturating_duration_since(Instant::now()));
+                let wait = next_live_retry.saturating_duration_since(Instant::now());
+                thread::park_timeout(
+                    collaboration
+                        .wait_bound()
+                        .map_or(wait, |bound| wait.min(bound)),
+                );
             } else {
-                thread::park();
+                if let Some(wait) = collaboration.wait_bound() {
+                    thread::park_timeout(wait);
+                } else {
+                    thread::park();
+                }
             }
         }
     }

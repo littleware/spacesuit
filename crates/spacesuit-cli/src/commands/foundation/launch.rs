@@ -706,6 +706,7 @@ pub(crate) fn activate_prepared_project_locked(
     if let Some(fresh) = &prepared.fresh {
         prepared = fresh.prepare()?;
     }
+    let collaboration_configuration = prepared.configuration.clone();
     let radio_configuration = prepared
         .configuration
         .radio_enabled()
@@ -740,6 +741,17 @@ pub(crate) fn activate_prepared_project_locked(
     };
     if launched.active.fresh_registration().is_some() {
         let _ = launched.retry_fresh_registration_locked()?;
+    }
+    let system = radio::radio_system()?;
+    if system.runtime_controller_status()?
+        == spacesuit_provider_docker::DockerRadioHubStatus::Healthy
+    {
+        crate::commands::collaboration::configure(&system, &collaboration_configuration)?;
+    } else if collaboration_configuration.collaboration().enabled {
+        return Err(HostControlError::backend_rejected(
+            "collaboration requires the registered runtime Controller",
+        )
+        .into());
     }
     Ok(launched)
 }

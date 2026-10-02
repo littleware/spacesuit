@@ -1581,11 +1581,31 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2",
+ "spacesuit-collaboration-protocol",
  "spacesuit-core",
  "spacesuit-provider-docker",
  "spacesuit-radio",
  "winreg",
  "zeroize",
+]
+
+[[package]]
+name = "spacesuit-collaboration"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "serde_json",
+ "spacesuit-collaboration-protocol",
+]
+
+[[package]]
+name = "spacesuit-collaboration-protocol"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1602,6 +1622,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2",
+ "spacesuit-collaboration-protocol",
  "tar",
  "unicode-normalization",
  "url",
@@ -1621,6 +1642,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2",
  "spacesuit-agent-session",
+ "spacesuit-collaboration-protocol",
  "spacesuit-core",
  "tar",
  "tungstenite",
@@ -1645,6 +1667,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "spacesuit-agent-session",
+ "spacesuit-collaboration-protocol",
  "spacesuit-core",
  "tungstenite",
  "ureq",

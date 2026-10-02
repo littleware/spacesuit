@@ -89,6 +89,9 @@ use crate::{
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
+
+#[path = "provider_collaboration.rs"]
+mod collaboration;
 const CODEX_PACKAGE_PATH: &str = "/opt/spacesuit/codex-package";
 const CODEX_IMAGE_PACKAGE_NAME: &str = "codex-package-image";
 const CODEX_RUNTIME_PACKAGE_PREFIX: &str = "codex-package-runtime-";

@@ -357,6 +357,22 @@ fn admin_response(
             Ok(()) => DockerControllerAdminResponse::ProjectNameAvailable,
             Err(error) => project_admin_failure(&error),
         },
+        DockerControllerAdminRequest::ConfigureCollaboration {
+            project_id,
+            configuration_digest,
+            configuration,
+            bundle,
+        } => {
+            match service.configure_collaboration(
+                &project_id,
+                &configuration_digest,
+                &configuration,
+                bundle.as_deref(),
+            ) {
+                Ok(response) => response,
+                Err(error) => project_admin_failure(&error),
+            }
+        }
         DockerControllerAdminRequest::RegisterProject { project } => {
             match service.register_project(*project) {
                 Ok(project) => DockerControllerAdminResponse::ProjectRegistered { project },

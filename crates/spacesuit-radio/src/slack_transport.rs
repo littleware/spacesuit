@@ -773,6 +773,41 @@ impl SlackMissionControlAgentControl {
 
 impl SlackRoutableDelivery {
     #[cfg(unix)]
+    pub(crate) fn collaboration_message(&self) -> Result<(String, String), RadioError> {
+        let event = self
+            .delivery
+            .payload
+            .get("event")
+            .ok_or_else(|| malformed_provider("room message is missing"))?;
+        if self.delivery.kind != SlackSocketPayloadKind::EventsApi
+            || event.get("type").and_then(Value::as_str) != Some("message")
+            || event.get("subtype").is_some()
+            || event.get("bot_id").is_some()
+            || event.get("files").is_some()
+            || event.get("user").and_then(Value::as_str)
+                != Some(self.candidate.owner_user_id.as_str())
+        {
+            return Err(malformed_provider("room input must be ordinary owner text"));
+        }
+        let text = event
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| malformed_provider("room text is missing"))?;
+        spacesuit_collaboration_protocol::validate_text(text)
+            .map_err(|_| malformed_provider("room text exceeds its bound"))?;
+        let timestamp = json_id(event, "/ts")?;
+        Ok((
+            spacesuit_collaboration_protocol::digest(
+                format!(
+                    "{}:{}:{}",
+                    self.candidate.conversation_id, self.candidate.provider_thread_id, timestamp
+                )
+                .as_bytes(),
+            ),
+            text.to_owned(),
+        ))
+    }
+    #[cfg(unix)]
     pub(crate) fn input_timestamp(&self) -> Result<Option<RadioTimestamp>, RadioError> {
         if self.delivery.kind != SlackSocketPayloadKind::EventsApi {
             return Ok(None);
@@ -1400,6 +1435,16 @@ impl SlackTransport {
         token: &str,
         body: &Value,
     ) -> Result<SlackApiResponse, RadioError> {
+        self.call_raw_with_timeout(method, token, body, None)
+    }
+
+    fn call_raw_with_timeout(
+        &self,
+        method: &'static str,
+        token: &str,
+        body: &Value,
+        timeout: Option<Duration>,
+    ) -> Result<SlackApiResponse, RadioError> {
         let authorization = Zeroizing::new(format!("Bearer {token}"));
         let url = format!("{SLACK_API_ROOT}/{method}");
         #[cfg(test)]
@@ -1428,11 +1473,15 @@ impl SlackTransport {
             }
             request.call()
         } else {
-            self.agent
+            let mut request = self
+                .agent
                 .post(&url)
                 .header("Authorization", authorization.as_str())
-                .header("Content-Type", "application/json; charset=utf-8")
-                .send_json(body)
+                .header("Content-Type", "application/json; charset=utf-8");
+            if let Some(timeout) = timeout {
+                request = request.config().timeout_global(Some(timeout)).build();
+            }
+            request.send_json(body)
         }
         .map_err(map_http_error)?;
         validate_http_status(&response)?;
@@ -2996,6 +3045,53 @@ impl SlackConnection {
         let root = json_id(&response.value, "/ts")?;
         validate_permalink_coordinates(conversation_id, &root)?;
         Ok(root)
+    }
+
+    /// Ordinary room text has no provider controls, mentions, or routing syntax.
+    #[cfg(unix)]
+    pub(crate) fn post_collaboration(
+        &self,
+        conversation: &RadioId,
+        root: Option<&RadioId>,
+        request: &RadioId,
+        text: &str,
+    ) -> Result<RadioId, RadioError> {
+        if text.len() > 8 * 1024 {
+            return Err(malformed_provider("room mirror exceeds its bound"));
+        }
+        let mut body = json!({"channel": conversation, "text": text, "mrkdwn": false, "parse": "none",
+            "link_names": false, "unfurl_links": false, "unfurl_media": false,
+            "client_msg_id": deterministic_client_message_id(request, 0)});
+        if let Some(root) = root {
+            body["thread_ts"] = json!(root);
+        }
+        let mut response = self.transport.call_raw_with_timeout(
+            "chat.postMessage",
+            &self.transport.credentials.bot_token,
+            &body,
+            Some(Duration::from_secs(2)),
+        )?;
+        response.value = validate_api_response(
+            "chat.postMessage",
+            response.value,
+            response.retry_after_seconds,
+        )?;
+        if json_id(&response.value, "/channel")? != *conversation
+            || root.is_some_and(|root| {
+                response
+                    .value
+                    .pointer("/message/thread_ts")
+                    .and_then(Value::as_str)
+                    != Some(root.as_str())
+            })
+        {
+            return Err(malformed_provider(
+                "room mirror receipt has crossed coordinates",
+            ));
+        }
+        let posted = json_id(&response.value, "/ts")?;
+        validate_permalink_coordinates(conversation, &posted)?;
+        Ok(posted)
     }
 
     #[cfg(unix)]

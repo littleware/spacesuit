@@ -39,6 +39,9 @@ const MAX_PENDING_DISPLAY_BYTES: usize = 262_144;
 const MAX_HUB_PENDING_DISPLAY_BYTES: usize = 16_777_216;
 const PENDING_DISPLAY_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
+#[path = "driver_advisory.rs"]
+mod advisory;
+
 /// Inert normalized content; eligibility always comes from current request authority.
 pub(crate) enum PendingRequestDisplay {
     Approval(BoundedText),
@@ -936,6 +939,8 @@ pub struct NativeCodexDriver {
     attached_thread: Option<(OpaqueRef, u64)>,
     model_catalog: BTreeMap<RadioId, DriverModelOption>,
     thread_generations: BTreeMap<OpaqueRef, u64>,
+    completed_command_executable: Option<String>,
+    completed_commands: VecDeque<crate::NativeCommandCompletion>,
     #[cfg(test)]
     test_result_root: Option<PathBuf>,
 }
@@ -1784,6 +1789,8 @@ impl NativeCodexDriver {
             attached_thread: None,
             model_catalog: BTreeMap::new(),
             thread_generations: BTreeMap::new(),
+            completed_command_executable: None,
+            completed_commands: VecDeque::new(),
             #[cfg(test)]
             test_result_root: None,
         };
@@ -3559,6 +3566,10 @@ impl NativeCodexDriver {
         };
         let params = value.get("params").cloned().unwrap_or(Value::Null);
         match method {
+            "item/completed" => {
+                self.observe_completed_command(&params)?;
+                Ok(None)
+            }
             "thread/settings/updated" => self.process_thread_settings_updated(&params),
             "turn/started" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
@@ -4561,13 +4572,22 @@ impl NativeCodexDriver {
     }
 
     fn request(&mut self, method: &'static str, params: Value) -> Result<Value, RadioError> {
+        self.request_with_timeout(method, params, RESPONSE_TIMEOUT)
+    }
+
+    fn request_with_timeout(
+        &mut self,
+        method: &'static str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RadioError> {
         let id = self.next_wire_request_id()?;
         self.wire.send(&json!({
             "id": id,
             "method": method,
             "params": params
         }))?;
-        let deadline = Instant::now() + RESPONSE_TIMEOUT;
+        let deadline = Instant::now() + timeout;
         loop {
             match self.wire.poll()? {
                 WirePoll::Idle if Instant::now() < deadline => {
@@ -4689,6 +4709,8 @@ impl NativeCodexDriver {
             model_catalog: BTreeMap::new(),
             thread_generations: BTreeMap::new(),
             test_result_root: Some(test_result_root),
+            completed_command_executable: None,
+            completed_commands: VecDeque::new(),
         }
     }
 }
@@ -5248,6 +5270,129 @@ mod tests {
             Box::<MappedAttachmentResolver>::default() as Box<dyn StagedAttachmentResolver>,
         );
         (driver, state, binding)
+    }
+
+    // TC-CON-RADIO-004 / TC-SEC-RADIO-005: advice never takes the owner job or approvals.
+    #[test]
+    fn advisory_input_preserves_active_job_approval_and_settings() {
+        let turn = OpaqueRef::new("native-active-turn").unwrap();
+        let (mut driver, wire, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1", "result":{"turn":{"id":turn}}}),
+        ]);
+        let binding = existing_binding(&driver.compatibility);
+        let target = TurnTarget::new(turn, binding.thread_generation).unwrap();
+        driver.attached_thread = Some((binding.thread_ref.clone(), binding.thread_generation));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: id("owner-job"),
+            radio_owned: true,
+            thread_ref: binding.thread_ref.clone(),
+            thread_generation: binding.thread_generation,
+            target: target.clone(),
+            next_event_sequence: 7,
+        });
+        driver.pending.insert(
+            OpaqueRef::new("approval-request-1").unwrap(),
+            PendingRequest {
+                upstream_id: json!(44),
+                kind: PendingRequestKind::CommandApproval,
+                target: target.clone(),
+                content_digest: digest("approval"),
+                display: None,
+            },
+        );
+        let outcome = driver.advisory_input(&crate::AdvisoryInput {
+            attempt_id: id("attempt"),
+            binding,
+            text: BoundedText::new("Peer advice: check the boundary.").unwrap(),
+        });
+        assert_eq!(
+            outcome,
+            crate::AdvisoryInputOutcome::Accepted {
+                turn: target.clone()
+            }
+        );
+        let active = driver.active.as_ref().unwrap();
+        assert_eq!(active.command_id, id("owner-job"));
+        assert!(active.radio_owned);
+        assert_eq!(active.next_event_sequence, 7);
+        assert_eq!(driver.pending.len(), 1);
+        assert_eq!(driver.pending.values().next().unwrap().target, target);
+        let wire = wire.lock().unwrap();
+        assert_eq!(wire.outbound.len(), 1);
+        assert_eq!(wire.outbound[0]["method"], "turn/start");
+        let params = &wire.outbound[0]["params"];
+        assert!(
+            params.get("model").is_none()
+                && params.get("effort").is_none()
+                && params.get("approvalPolicy").is_none()
+        );
+    }
+
+    #[test]
+    fn advisory_input_distinguishes_preflight_failure_from_possible_submission() {
+        let (mut driver, wire, _) = driver(vec![]);
+        let binding = existing_binding(&driver.compatibility);
+        let input = crate::AdvisoryInput {
+            attempt_id: id("attempt"),
+            binding: binding.clone(),
+            text: BoundedText::new("advice").unwrap(),
+        };
+        assert_eq!(
+            driver.advisory_input(&input),
+            crate::AdvisoryInputOutcome::DefinitelyUnsubmitted
+        );
+        assert!(wire.lock().unwrap().outbound.is_empty());
+        driver.attached_thread = Some((binding.thread_ref, binding.thread_generation));
+        wire.lock().unwrap().closed = true;
+        assert_eq!(
+            driver.advisory_input(&input),
+            crate::AdvisoryInputOutcome::Unknown
+        );
+        assert_eq!(wire.lock().unwrap().outbound.len(), 1);
+    }
+
+    #[test]
+    fn completed_command_observation_is_opt_in_and_runtime_source_bound() {
+        let (mut driver, _, _) = driver(vec![]);
+        let binding = existing_binding(&driver.compatibility);
+        let target = TurnTarget::new(OpaqueRef::new("active-turn-00001").unwrap(), 1).unwrap();
+        driver.active = Some(ActiveDriverTurn {
+            command_id: id("owner-job"),
+            radio_owned: true,
+            thread_ref: binding.thread_ref.clone(),
+            thread_generation: 1,
+            target: target.clone(),
+            next_event_sequence: 0,
+        });
+        let executable = "/opt/spacesuit/collaboration/qualified/spacesuit-collaborate";
+        let params = json!({"threadId":binding.thread_ref, "turnId":target.turn_ref, "item":{"id":"item-1", "type":"commandExecution", "source":"unifiedExecStartup", "status":"completed", "exitCode":0, "command":format!("/bin/bash -lc '{executable} request data'"), "aggregatedOutput":"request-frame\n"}});
+        driver.observe_completed_command(&params).unwrap();
+        assert!(driver.take_completed_command().is_none());
+        driver.observe_executable(Some(executable.into())).unwrap();
+        for (pointer, value) in [
+            ("/item/source", json!("userShell")),
+            ("/item/exitCode", json!(1)),
+            ("/item/status", json!("inProgress")),
+            ("/threadId", json!("other-thread")),
+            ("/turnId", json!("other-turn")),
+            ("/item/command", json!("echo request-frame")),
+        ] {
+            let mut forged = params.clone();
+            *forged.pointer_mut(pointer).unwrap() = value;
+            driver.observe_completed_command(&forged).unwrap();
+            assert!(driver.take_completed_command().is_none());
+        }
+        driver.observe_completed_command(&params).unwrap();
+        driver.observe_completed_command(&params).unwrap();
+        let observed = driver.take_completed_command().unwrap();
+        assert_eq!(observed.route, driver.route);
+        assert_eq!(observed.target, target);
+        assert_eq!(observed.item_ref.as_str(), "item-1");
+        assert!(driver.take_completed_command().is_none());
+        assert!(!format!("{observed:?}").contains("request-frame"));
+        driver.observe_completed_command(&params).unwrap();
+        driver.observe_executable(None).unwrap();
+        assert!(driver.take_completed_command().is_none());
     }
 
     // TC-INT-RADIO-001 / FR-RADIO-004-AGENT-DRIVER: only an exact valid

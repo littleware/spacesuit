@@ -1,0 +1,307 @@
+//! Optional records within the existing Hub state, never a separate store.
+//! Implements SPEC-RADIO-004-AGENT-COLLABORATION / TC-CON-RADIO-004.
+use crate::{HubState, RadioError, RadioErrorCode, RadioId};
+use serde::{Deserialize, Serialize};
+use spacesuit_collaboration_protocol::{self as wire, payload::Descriptor};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollaborationRegistration {
+    pub project_id: RadioId,
+    pub configuration: wire::Configuration,
+    pub descriptor: Option<Descriptor>,
+}
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollaborationProject {
+    pub configuration: wire::Configuration,
+    pub generation: u64,
+    pub descriptor: Option<Descriptor>,
+    pub cleanup_pending: bool,
+    pub refresh: u64,
+}
+impl CollaborationProject {
+    fn revoke(&mut self) {
+        if self.configuration.enabled {
+            self.configuration.enabled = false;
+            // A saturated counter stays disabled: explicit re-enable checks
+            // addition and rejects exhaustion before granting new authority.
+            self.generation = self.generation.saturating_add(1);
+            self.refresh = self.refresh.saturating_add(1);
+            self.cleanup_pending = true;
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollaborationEnvironment {
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub environment_generation: u64,
+    pub configuration_generation: u64,
+    pub descriptor: Descriptor,
+    pub ready: bool,
+    pub cleanup_pending: bool,
+}
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollaborationMirror {
+    pub project_id: RadioId,
+    pub room: String,
+    pub provider_registration_id: RadioId,
+    pub conversation_id: RadioId,
+    pub provider_thread_id: RadioId,
+}
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubCollaborationState {
+    pub projects: BTreeMap<RadioId, CollaborationProject>,
+    pub environments: BTreeMap<RadioId, CollaborationEnvironment>,
+    pub mirrors: BTreeMap<String, CollaborationMirror>,
+    pub policy: wire::State,
+    pub worker_release: Option<String>,
+}
+impl HubCollaborationState {
+    pub(crate) fn validate(&self) -> Result<(), RadioError> {
+        if self.projects.len() > wire::MAX_PROJECTS
+            || self.environments.len() > 256
+            || self.mirrors.len() > wire::MAX_PROJECTS * wire::MAX_ROOMS
+            || self.projects.values().any(|p| {
+                p.generation == 0
+                    || p.refresh == 0
+                    || p.configuration.validate().is_err()
+                    || (p.configuration.enabled && p.descriptor.is_none())
+                    || p.descriptor.as_ref().is_some_and(|d| d.validate().is_err())
+            })
+            || self.environments.iter().any(|(id, e)| {
+                id != &e.environment_id
+                    || e.environment_generation == 0
+                    || e.configuration_generation == 0
+                    || e.descriptor.validate().is_err()
+                    || !self.projects.contains_key(&e.project_id)
+            })
+            || self.mirrors.iter().any(|(id, m)| {
+                id != &m.room || !wire::identifier(id) || !self.projects.contains_key(&m.project_id)
+            })
+            || self.policy.validate_bounds().is_err()
+        {
+            return Err(invalid("collaboration metadata is invalid"));
+        }
+        Ok(())
+    }
+}
+fn invalid(message: &'static str) -> RadioError {
+    RadioError::new(RadioErrorCode::InvalidState, false, message)
+}
+
+impl HubState {
+    pub(crate) fn revoke_collaboration_project(&mut self, project_id: &RadioId) {
+        let Some(metadata) = self.collaboration.as_mut() else {
+            return;
+        };
+        if let Some(project) = metadata.projects.get_mut(project_id) {
+            project.revoke();
+        }
+        for environment in metadata
+            .environments
+            .values_mut()
+            .filter(|e| &e.project_id == project_id)
+        {
+            environment.ready = false;
+            environment.cleanup_pending = true;
+        }
+    }
+
+    /// Parent revocation is durable. Enabling Radio later cannot reactivate a
+    /// previous collaboration generation without an explicit project refresh.
+    pub(crate) fn revoke_collaboration(&mut self) {
+        let Some(metadata) = self.collaboration.as_mut() else {
+            return;
+        };
+        for project in metadata.projects.values_mut() {
+            project.revoke();
+        }
+        for environment in metadata.environments.values_mut() {
+            environment.ready = false;
+            environment.cleanup_pending = true;
+        }
+    }
+
+    #[must_use]
+    pub fn collaboration(&self) -> Option<&HubCollaborationState> {
+        self.collaboration.as_ref()
+    }
+
+    pub fn configure_collaboration(
+        &mut self,
+        request: CollaborationRegistration,
+    ) -> Result<u64, RadioError> {
+        request
+            .configuration
+            .validate()
+            .map_err(|_| invalid("collaboration configuration is invalid"))?;
+        if request.configuration.enabled
+            && (!self.mode().enabled()
+                || self.project(&request.project_id).is_none()
+                || request.descriptor.is_none())
+        {
+            return Err(invalid(
+                "collaboration requires a ready registered Radio project and payload",
+            ));
+        }
+        if let Some(descriptor) = &request.descriptor {
+            descriptor
+                .validate()
+                .map_err(|_| invalid("collaboration payload descriptor is invalid"))?;
+        }
+        if !request.configuration.enabled && self.collaboration.is_none() {
+            return Ok(0);
+        }
+        let metadata = self
+            .collaboration
+            .get_or_insert_with(HubCollaborationState::default);
+        let existing = metadata.projects.get(&request.project_id);
+        if !request.configuration.enabled && existing.is_none() {
+            return Ok(0);
+        }
+        if existing.is_none() && metadata.projects.len() >= wire::MAX_PROJECTS {
+            return Err(invalid("collaboration project capacity is full"));
+        }
+        if request.configuration.enabled
+            && metadata.projects.iter().any(|(id, p)| {
+                id != &request.project_id
+                    && p.configuration.enabled
+                    && p.descriptor
+                        .as_ref()
+                        .zip(request.descriptor.as_ref())
+                        .is_some_and(|(a, b)| a.release != b.release)
+            })
+        {
+            return Err(invalid(
+                "collaboration projects require one installed release",
+            ));
+        }
+        let changed = existing.is_none_or(|p| p.configuration != request.configuration);
+        let refresh = existing.map_or(Ok(1), |p| {
+            p.refresh
+                .checked_add(1)
+                .ok_or_else(|| invalid("collaboration refresh is exhausted"))
+        })?;
+        let generation = match existing {
+            Some(p) if changed => p
+                .generation
+                .checked_add(1)
+                .ok_or_else(|| invalid("collaboration generation is exhausted"))?,
+            Some(p) => p.generation,
+            None => 1,
+        };
+        let cleanup_pending = !request.configuration.enabled;
+        metadata.projects.insert(
+            request.project_id.clone(),
+            CollaborationProject {
+                configuration: request.configuration,
+                generation,
+                descriptor: request.descriptor,
+                cleanup_pending,
+                refresh,
+            },
+        );
+        if changed {
+            for environment in metadata
+                .environments
+                .values_mut()
+                .filter(|e| e.project_id == request.project_id)
+            {
+                environment.ready = false;
+                environment.cleanup_pending = cleanup_pending;
+            }
+        }
+        Ok(generation)
+    }
+
+    pub fn register_collaboration_environment(
+        &mut self,
+        environment: CollaborationEnvironment,
+    ) -> Result<(), RadioError> {
+        let route = self
+            .environment(&environment.environment_id)
+            .ok_or_else(|| invalid("collaboration environment is not registered"))?;
+        if route.project_id != environment.project_id
+            || route.environment_generation != environment.environment_generation
+        {
+            return Err(invalid("collaboration environment generation changed"));
+        }
+        let metadata = self
+            .collaboration
+            .as_mut()
+            .ok_or_else(|| invalid("collaboration is not configured"))?;
+        let project = metadata
+            .projects
+            .get(&environment.project_id)
+            .ok_or_else(|| invalid("collaboration project is not configured"))?;
+        if project.generation != environment.configuration_generation
+            || project.descriptor.as_ref().is_none_or(|d| {
+                d.release != environment.descriptor.release
+                    || d.version != environment.descriptor.version
+            })
+            || (environment.ready
+                && (!project.configuration.enabled || environment.cleanup_pending))
+        {
+            return Err(invalid("collaboration deployment is stale"));
+        }
+        environment
+            .descriptor
+            .validate()
+            .map_err(|_| invalid("collaboration payload descriptor is invalid"))?;
+        if !metadata
+            .environments
+            .contains_key(&environment.environment_id)
+            && metadata.environments.len() >= 256
+        {
+            return Err(invalid("collaboration environment capacity is full"));
+        }
+        metadata
+            .environments
+            .insert(environment.environment_id.clone(), environment);
+        Ok(())
+    }
+
+    pub fn set_collaboration_payload(&mut self, descriptor: Descriptor) -> Result<(), RadioError> {
+        descriptor
+            .validate()
+            .map_err(|_| invalid("collaboration payload is invalid"))?;
+        let metadata = self
+            .collaboration
+            .get_or_insert_with(HubCollaborationState::default);
+        for project in metadata.projects.values_mut() {
+            if project
+                .descriptor
+                .as_ref()
+                .is_none_or(|d| d.release != descriptor.release)
+            {
+                project.descriptor = Some(descriptor.clone());
+                project.refresh = project
+                    .refresh
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("collaboration refresh is exhausted"))?;
+            }
+        }
+        for environment in metadata.environments.values_mut() {
+            if environment.descriptor.release != descriptor.release {
+                environment.ready = false;
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn replace_collaboration(
+        &mut self,
+        metadata: HubCollaborationState,
+    ) -> Result<(), RadioError> {
+        metadata.validate()?;
+        self.collaboration = Some(metadata);
+        Ok(())
+    }
+}
