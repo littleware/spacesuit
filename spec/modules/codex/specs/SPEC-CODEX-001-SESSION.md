@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-24'
+updated: '2026-09-29'
 implements:
 - FR-CODEX-001-PAIR
 - FR-CODEX-002-REMOTE
@@ -38,8 +38,9 @@ app-server inside the primary environment container, supports the official
 native terminal client and Desktop's upstream SSH/proxy flow, supervises discriminated
 protected transport plus bounded cross-platform path-metadata normalization,
 passes through compatible Codex arguments, and records
-interactive and headless session state without owning authentication
-acquisition, a replacement harness, or the model API.
+interactive and headless session state. Guided Remote setup delegates device
+sign-in, credential persistence and renewal to that existing official app-server;
+Spacesuit owns no OAuth client, replacement harness or model API.
 
 Native launch also reuses its existing bounded Remote bootstrap connection to
 ensure the official app-server project catalog contains one sole `/workspace`
@@ -215,12 +216,14 @@ project data of record.
   metadata, target and reported version before atomic publication. An observed
   rejection before publication leaves the valid current package authoritative;
   automatic updates report deferral. Uncertain publication remains visible.
-- A retry may finalize a prior interrupted update only when the complete
-  recorded intent matches the retry and fresh ownership-checked inspection
-  proves the unchanged previous package is active and quiescent. A later exact
-  owned-container stop receipt must also prove no abandoned updater can still
-  publish. Append the
-  resulting failure to the existing journal; never discard other uncertainty.
+- Every managed updater holds the same exclusive package lock through fresh
+  ownership-checked package inspection and publication. Recheck quiescence under
+  that lock; active Codex work still defers replacement. An interrupted update
+  resumes only against its complete recorded intent: verify an already published
+  exact requested package, or retry from the verified unchanged previous package.
+  Conflicting or unverifiable contents remain an explicit error. Reuse the
+  existing journal and installed `flock`; no container stop is required solely
+  to prove the previous updater cannot publish after the lock is acquired.
   Configuration refresh discovers the current single owned app-server before
   stopping it instead of treating a saved generation as current authority.
 

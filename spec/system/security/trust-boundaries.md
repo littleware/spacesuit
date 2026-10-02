@@ -22,9 +22,9 @@ receiving or relaying content sent to it.
 | Zone | Contents | Trust disposition |
 | --- | --- | --- |
 | `Z0 owner` | The developer, explicit destructive confirmations, and owner-authored `spacesuit.yaml`. | Trusted to declare authority and destructive intent. |
-| `Z1 host control` | The installed native Rust Spacesuit launcher, opt-in registered Fresh launch worker, default-deny per-environment admission controller, private state, artifact cache, journal, ownership graph, redaction code, and policy-aware DNS and pass-through gateway. | Trusted product computing base. Compromise invalidates Spacesuit enforcement claims. The command-facing launcher exits; opted-in strong environments keep their private native policy controller. The separate ordinary-user Fresh worker uses common launch and fixed private claim/completion operations, with no provider relay or new listener. |
+| `Z1 host control` | Native input/image preparation, private administration and required strong-network admission/enforcement. | Trusted product computing base. Default-allow command invocations exit; only selected strong enforcement retains native residency. |
 | `Z1H Radio Hub` | One installation-scoped unprivileged Rust Hub workload, its provider-neutral routing and authorization logic, notifications, fenced per-thread Radio-local cores, bounded delivery state, and provider credentials supplied only through restrictive Hub-only mounted files. | Trusted Radio computing base. It may reach configured providers and authenticated agent sessions, but has no container-engine socket, runtime-management credential, project workspace mount, or public listener while Slack Socket Mode is used. Compromise invalidates Radio authorization and provider confidentiality but does not directly grant runtime-engine authority. |
-| `Z1C Runtime Controller` | The separately provisioned optional Rust Runtime Controller, its closed lifecycle interface, exact native-launch environment and Fresh host/template registrations, and one selected Docker-compatible engine endpoint. | Trusted only when remote environment lifecycle was explicitly enabled in advance. It may observe or retained-stop an exact registered retained environment, restart only default-allow environments, and admit registered Fresh creation through the opted-in native worker. It has no provider credential, provider listener, project mount, general command API, replacement-repository selection or arbitrary runtime mutation surface. |
+| `Z1C Runtime Controller` | Existing Rust Controller, private prepared project inputs, authoritative environment inventory/journal and selected engine endpoint. | Trusted default-allow lifecycle owner for CLI and Hub. Hub requests select registered identities only; no provider/session private credential, arbitrary remote engine payload or workload access to private Controller state. |
 | `Z2 host resources` | Host files, authentication source, container engine, sockets, devices, services, network, and unrelated runtime resources. | Protected assets unless explicitly granted. Host administrators remain trusted outside the product boundary. |
 | `Z3 selected enforcement` | Required Docker-compatible runtime, provider network boundary, namespace-scoped kernel guard installed externally, pinned short-lived setup helper during closed admission, and inspection APIs. The Z1 policy DNS and gateway participate in the same enforcement boundary. | Trusted only for the exact enforcement facts recorded for the selected cell. Physical placement in a workload network namespace does not grant workload authority: the admitted workload lacks every capability, operation, device, raw endpoint, writable state, and inherited handle that could administer the kernel guard. Unsupported or unverifiable controls block a restricted plan. |
 | `Z4 managed environment` | One persistent primary environment container containing the official Codex app-server/runtime, optional upstream SSH service for Desktop, tools, project bytes, tool output, hooks, builds, services, subagents, and shells, plus any explicitly configured governed service, private-engine, registry, build, or external-target origins. | Codex and every process it causes to execute may be adversarial outside effective grants, including root inside its own container or namespace. Every process able to originate an action is a governed workload origin when an outer denial is claimed. No Z4 process may modify, replace, bypass, or attach around Z3 enforcement for a verified policy-containment plan. |
@@ -141,8 +141,9 @@ flowchart LR
   Session -->|"documented app-server frames"| AppServer
   Session -->|"bounded attachment/result operations"| Env
   Hub -->|"bounded thread projection"| Slack
-  Hub -. "registered lifecycle / Fresh only when pre-enabled" .-> Runtime["Z1C Optional Runtime Controller"]
-  Runtime -->|"observe, retained stop, restart"| Engine["Z2 Docker-compatible engine"]
+  Hub -. "registered lifecycle / Fresh only when pre-enabled" .-> Runtime["Z1C Runtime Controller"]
+  Host -->|"private prepared registration and lifecycle requests"| Runtime
+  Runtime -->|"owned lifecycle effects"| Engine["Z2 Docker-compatible engine"]
   Env -->|"kernel guard"| Guard
   Guard -->|"hostname grants"| Gateway["Z1 Policy DNS + pass-through gateway"]
   Gateway -->|"configured routes only"| External["Z5 External systems"]
@@ -223,22 +224,16 @@ flowchart LR
     arbitrary export path. No Radio content can grant a capability, alter
     configuration, approve or escalate outer Spacesuit authority,
     authorize unconfirmed or unscoped destruction, alter the selected environment, or invoke an
-    arbitrary host command. When the Runtime Controller was explicitly
-    provisioned in advance, the Hub may request observe or retained stop
-    for an exact environment registered by local launch, plus restart when it
-    uses default-allow networking. Registered Fresh additionally requires an
-    exact local host/project/template revision and native worker. Its optional
-    existing typed ref override cannot replace the configured repository or
-    alter grants. Native preparation revalidates configuration and uses common
-    launch and strong-network admission. Message content cannot provision that
-    authority, create an environment, or widen the registration. Creation
-    contains no prompt; Ready enables subsequent ordinary input only.
-    Separately confirmed v3 Delete names one exact registered environment and
-    requires explicit current capability plus its enabled native worker. The
-    Hub proves strict quiescence; Controller/native frozen ownership and the
-    common full removal flow govern permanent storage and registration cleanup.
-    The claim remains bounded in existing journals and conveys no general
-    destruction, host path, command, provider credential or project-wide scope.
+    arbitrary host command. Enabled remote lifecycle selects registered projects
+    and environments through IFC-HOST-CONTROL-RUNTIME-002. Default-allow launch,
+    management and separately confirmed deletion use Controller ownership with
+    no native worker. Only private administration installs prepared definitions
+    and selected credentials. Strong mode requires native enforcement/admission.
+    Source-ref selection cannot replace the repository or policy. Creation has
+    no prompt; Ready requires the existing authenticated session. Stop/removal
+    releases actual route I/O but does not wait for agent task completion.
+    Immutable ownership governs every cleanup; project registration survives.
+
 18. The Hub uses a generated native Rust client for only G1R-proven documented
     app-server operations and has no runtime-management credential. It reaches
     the exact app-server through the private
@@ -372,6 +367,5 @@ flowchart LR
   visible.
 - Disabling Radio closes the Hub's provider and agent sessions, prevents new
   dispatch, releases Radio writer leases, and applies bounded spool/content
-  retention. It neither deploys or invokes the optional Runtime Controller,
-  stops an environment, nor prevents otherwise healthy local official Codex
-  use.
+    retention. It does not stop environments or disable Controller-owned local
+    lifecycle, and does not prevent healthy official-client use.

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:radio-provider:5.0.0",
+  "$id": "urn:spacesuit:interface:radio-provider:6.0.0",
   "title": "Spacesuit Radio messaging-provider contract",
   "oneOf": [
     {
@@ -1466,7 +1466,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "5.0.0"
+          "const": "6.0.0"
         },
         "requestId": {
           "$ref": "#/$defs/Id"
@@ -1489,6 +1489,11 @@
         "source"
       ],
       "properties": {
+        "sessionName": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[ -~]*$"
+        },
         "project": {
           "anyOf": [
             {

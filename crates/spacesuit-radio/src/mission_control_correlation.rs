@@ -57,8 +57,6 @@ pub(crate) enum MissionControlStaticAction {
     SelectCreationProject = 13,
     SelectCreationTarget = 14,
     PageCreation = 15,
-    RetryCreation = 16,
-    CancelCreation = 17,
     DeleteEnvironment = 18,
 }
 

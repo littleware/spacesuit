@@ -19,6 +19,10 @@ source or a second container definition. Its `initializeCommand` invokes
 `spacesuit launch --project ${localWorkspaceFolder}`, its standard
 discovery labels identify the existing managed
 primary container, and its shutdown behavior does not delete Spacesuit state.
+The CLI prepares the image and selected local inputs; the Runtime Controller
+creates and manages the default-allow environment through the Docker provider.
+Compose remains the image/build definition. Use Spacesuit or Slack for lifecycle
+operations rather than managing these containers with Compose group commands.
 
 ## Open the project
 
@@ -42,6 +46,26 @@ The editor now sees the same:
 No checkout synchronization is needed: both interfaces use the managed
 `/workspace` volume. Reopening runs `spacesuit launch` again and must select the
 same container rather than creating an editor-owned replacement.
+
+### Attach to an already running container
+
+**Dev Containers: Attach to Running Container** uses VS Code's locally saved
+image or container-name configuration. It does not use the project's Dev
+Container descriptor. If it opens the home directory, use **Dev Containers:
+Open Container Configuration File** in that attached window and set
+`"workspaceFolder": "/workspace"`. Then reconnect. Use **Open Named Configuration
+File** for a setting tied to that container name across image changes.
+See the [VS Code attach documentation](https://code.visualstudio.com/docs/devcontainers/attach-container).
+
+The VS Code client installs and manages its matching VS Code Server and editor
+extensions inside the environment. Installation is expected on first connection
+and after editor updates; later connections can reuse that installation. The
+base image supplies the runtime prerequisites, while the client manages the
+version-specific server. See the [VS Code Remote FAQ](https://code.visualstudio.com/docs/remote/faq).
+
+For a slow connection, use **Dev Containers: Show Container Log** to distinguish
+server installation from the `spacesuit launch` initializer and editor startup.
+Reopen invokes ordinary launch validation even when the server is already present.
 
 ## Where project configuration lives
 
@@ -106,9 +130,10 @@ the workspace, Codex session, and other scopes declared durable. Reopening the
 project revalidates the current plan and realized environment before attaching.
 
 If VS Code observes an unhealthy or partially created environment, use
-`spacesuit status --format json`, `spacesuit logs`, and `spacesuit recover
-inspect`. Do not bypass a failed Spacesuit launch with an editor-side container
-creation path.
+`spacesuit status --format json` and `spacesuit logs`. Correct the reported
+cause and launch again, or remove the unwanted partial environment. Native
+strong-network operations retain `spacesuit recover inspect`. Do not bypass a
+failed Spacesuit launch with an editor-side container creation path.
 
 See [your first project](../getting-started/first-project.md), [custom
 environments](custom-environment.md), [capabilities and

@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-02'
+updated: '2026-10-01'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-005]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PRIV-001]
@@ -20,6 +20,12 @@ applies_nfr: [NFR-PLATFORM-OPS-001, NFR-PLATFORM-PRIV-001]
 ## Requirement statement
 
 The system SHALL process every supported native operation as a closed discriminated request and return the same operation-specific typed outcome through human, JSON, or JSONL rendering with safe noninteractive behavior and deterministic no-color semantics.
+
+Human-readable output is the native CLI default, including project commands,
+Radio status, Codex update/headless results and exec. Machine envelopes require
+explicit `--format json` or `--format jsonl`; raw stdout/stderr from an executed
+program remain that program's content. Configuration-schema JSON export also
+requires `--format json`.
 
 ## Scenarios / acceptance criteria (source of truth)
 
@@ -41,7 +47,8 @@ Then OPS_DESTRUCTIVE_REFUSED is returned and zero mutation occurs
 ```gherkin
 Given human output is selected and --no-color is present or NO_COLOR exists even with an empty value or a destination stream is not a TTY
 When the command renders stdout and diagnostics
-Then the affected stream contains no ANSI escape sequence and its semantic content is identical to the colored human rendering
+Then the affected stream contains no ANSI styling sequence and its semantic content is identical to the colored human rendering
+And only an interactive checkbox selector may use terminal cursor controls on its TTY stderr stream
 ```
 
 ### AC-4: Default interactive front door
@@ -56,7 +63,7 @@ And it has no divergent defaults authority lifecycle path or fallback
 ```gherkin
 Given the current project has no Spacesuit configuration
 When the developer invokes spacesuit init
-Then Spacesuit normalizes a dedicated init request with template spacesuit-default/9 and previews and atomically creates .devcontainer/spacesuit.yaml, .devcontainer/spacesuit.compose.yaml, .devcontainer/Dockerfile, .devcontainer/.dockerignore, .devcontainer/devcontainer.json, and .devcontainer/.gitignore from the frozen template
+Then Spacesuit normalizes a dedicated init request with template spacesuit-default/10 and previews and atomically creates .devcontainer/spacesuit.yaml, .devcontainer/spacesuit.compose.yaml, .devcontainer/Dockerfile, .devcontainer/.dockerignore, .devcontainer/devcontainer.json, and .devcontainer/.gitignore from the frozen template
 And it works from source or a package, preserves unrelated existing .devcontainer content, and does not resolve a plan create an environment access credentials or overwrite any destination
 ```
 
@@ -73,19 +80,45 @@ Then Spacesuit performs that same launch and additionally attaches the installed
 ### AC-7: Named and default sessions
 ```gherkin
 Given one initialized project
-When the developer omits --session
+When the developer omits --session on an environment operation other than removal
 Then Spacesuit selects the environment whose literal session name is default
 When the developer supplies --session review
 Then Spacesuit selects the independent named environment and its display container name includes the project and review names
-And the display name normally uses the first six hexadecimal characters of its stable identity digest and extends that prefix only as needed to avoid an existing Docker container-name collision
+And the display name is spacesuit-project-session, adding a random six-character lowercase hexadecimal suffix only when the simple name belongs to a different environment
+And the primary Docker hostname is project-session including literal default, independently of the resource-name prefix or collision suffix
+And an owned hostname mismatch follows the existing immutable-setting replacement while preserving workspace and Codex state
 And immutable environment identity and ownership proof rather than the display name authorize every operation
 ```
+
+### AC-8: Choose environments for removal
+```gherkin
+Given the current initialized project or an explicitly named registered project
+When the developer runs remove without --session in an interactive terminal
+Then Spacesuit lists only that project's current environments including unfinished launches
+And the developer chooses one or more entries using checkboxes without typing entry numbers
+And arrow keys move focus Space toggles a checkbox Enter submits checked entries and Escape cancels
+And all checkboxes start unchecked and submitting no checked entries cancels
+And Spacesuit previews every selected environment before one removal confirmation
+And only those exact selections may be removed through their existing lifecycle owner
+When no environment exists
+Then Spacesuit reports that fact without mutation or a backend-failure claim
+When no interactive terminal is available or --session names a missing environment
+Then Spacesuit reports the selected project and actionable selection guidance without mutation
+```
+
+An explicit `remove --session NAME` selects one environment directly, including
+`--session default`. `--yes` skips removal confirmation, never environment
+selection. `--dry-run` shows the selected previews without deleting anything.
+An explicit session bypasses the checkbox interface, and `--yes` also bypasses
+the remaining confirmation. Machine output keeps prompts on TTY stderr and emits
+one final result on stdout. Refusal and cancellation perform no deletion. The
+chooser preserves the existing component selection and never selects shared services.
 
 ## Data requirements
 
 - Inputs: Native argv as an argument array, TTY and stdin state for each output stream, selected output encoding, resolved color mode (`auto` or `never`), one closed operation-specific object, one closed global/project/environment scope, and any required destructive authorization ID or removal confirmation.
 - Outputs: One discriminated operation request, one operation-specific typed result or typed error, stable exit category, human rendering or versioned JSON/JSONL envelope, and diagnostics or progress on stderr.
-- Validation rules: Normalize a no-subcommand invocation to the same closed `launch` request used by explicit `spacesuit launch`; there is no second lifecycle path. `launch` starts the image-owned app-server and stops before native-client attach unless its closed `connect` option is true. The environment-activating `launch`, `codex`, and `exec` commands discover the nearest initialized ancestor when `--project` is omitted and select the exact filesystem project root named when that option is present; `init --project` uses the same path meaning for its target root. The optional `--session` selector maps to one stable independent environment; omission is exactly `--session default`. `init` is a distinct project-scoped, plan-free operation with template exactly `spacesuit-default/9`. It renders `init-template.yaml`, atomically creates exactly `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`, `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`, `.devcontainer/devcontainer.json`, and `.devcontainer/.gitignore`, preserves unrelated existing `.devcontainer` entries, refuses any destination conflict, and performs no environment, credential, or Codex-session access. The descriptor names the committed Compose service, invokes native `spacesuit launch --project` with the exact local project root, and selects the resulting exact managed environment. Rendering and command options never add authority beyond the resolved project configuration.
+- Validation rules: Normalize a no-subcommand invocation to the same closed `launch` request used by explicit `spacesuit launch`; there is no second lifecycle path. `launch` starts the image-owned app-server and stops before native-client attach unless its closed `connect` option is true. The environment-activating `launch`, `codex`, and `exec` commands discover the nearest initialized ancestor when `--project` is omitted and select the exact filesystem project root named when that option is present; `init --project` uses the same path meaning for its target root. The optional `--session` selector maps to one stable independent environment; omission is exactly `--session default` except for the interactive removal selection in AC-8. `init` is a distinct project-scoped, plan-free operation with template exactly `spacesuit-default/10`. It renders `init-template.yaml`, atomically creates exactly `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`, `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`, `.devcontainer/devcontainer.json`, and `.devcontainer/.gitignore`, preserves unrelated existing `.devcontainer` entries, refuses any destination conflict, and performs no environment, credential, or Codex-session access. The descriptor names the committed Compose service, invokes native `spacesuit launch --project` with the exact local project root, and selects the resulting exact managed environment. Rendering and command options never add authority beyond the resolved project configuration.
 
 ## Error handling
 
@@ -124,8 +157,15 @@ And immutable environment identity and ownership proof rather than the display n
     workspace, app-server, and thread; only `launch -c` attaches a native client.
 11. omitted `--session`, explicit `--session default`, two valid named sessions, invalid names, and selection
     of each named session through launch, stop, status, exec, and removal;
-    verify a six-character display suffix without a collision and the shortest
-    longer suffix when one or more candidate names are already occupied.
+    verify the exact primary container name `spacesuit-<project>-<session>`,
+    including the literal `default` session. Use the configured project name;
+    do not truncate it. Reuse requires the current immutable ownership checks.
+    A proven foreign collision permits a random six-character hexadecimal suffix;
+    uncertain ownership fails. Retry reuses any already created owned container.
+    Names outside provider limits and exhausted bounded allocation fail visibly.
+    Verify exact `project-session` Docker hostnames for default and named sessions,
+    without a collision suffix. An owned hostname mismatch requires the existing
+    state-preserving replacement; subsequent matching launches reuse compute.
 
 ## Observability evidence
 

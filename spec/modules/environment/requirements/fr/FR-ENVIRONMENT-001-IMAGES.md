@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-09-29'
 derived_from: [HLR-PLATFORM-001, HLR-PLATFORM-004]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-REL-002, NFR-PLATFORM-SEC-002]
@@ -85,11 +85,13 @@ And a normal later launch reuses that image without hashing files or rebuilding
   Docker ignore file. BuildKit alone owns layer-cache and content-change
   detection. Full Compose lifecycle takeover is forbidden; the provider still
   applies runtime network, mount, GPU, engine, and security controls. Creation
-  never builds or pulls: ordinary Compose creation uses `--no-build --pull
-  never`; restricted creation uses the existing direct Docker path with
-  `--pull never` to preserve the required supervisor stdin-disconnect behavior.
-  Both consume the same immutable Compose-selected image and preserve exact
-  Dev Containers project/service discovery of the managed primary.
+  never builds or pulls: all primary creation uses the shared Docker provider
+  with `--pull never`. Compose image selection and optional building remain
+  client-side preparation; the Controller owns default-allow lifecycle. The
+  native strong-network exception retains supervisor stdin-disconnect behavior.
+  Preserve exact Dev Containers project/service discovery and local environment
+  selection so the editor reuses the managed primary. Spacesuit owns lifecycle
+  removal; direct Compose group removal is not a supported management interface.
 
 ## Error handling
 

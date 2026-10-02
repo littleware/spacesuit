@@ -367,20 +367,9 @@ struct PendingInteraction {
     expires_at: RadioTimestamp,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
-pub(crate) enum SettingsAuthorityVersion {
-    #[default]
-    #[serde(rename = "v1")]
-    Legacy,
-    #[serde(rename = "v2")]
-    Current,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PendingNativeSettings {
-    #[serde(default)]
-    pub authority_version: SettingsAuthorityVersion,
     pub job_id: RadioId,
     pub consumed_revision: u64,
     pub native_token: RadioId,
@@ -449,7 +438,6 @@ struct RadioCoreSnapshot {
     next_driver_sequence: u64,
     pending_interactions: Vec<PendingInteractionRecord>,
     pending_outbound: Vec<PendingOutbound>,
-    #[serde(default)]
     native_settings_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_native_settings: Option<PendingNativeSettings>,
@@ -2560,9 +2548,7 @@ impl RadioCore {
     }
 
     pub(crate) fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
-        let value =
-            crate::storage_compat::metadata(bytes, crate::storage_compat::MetadataKind::Radio)?;
-        let snapshot: RadioCoreSnapshot = serde_json::from_value(value)
+        let snapshot: RadioCoreSnapshot = spacesuit_agent_session::decode_strict_json(bytes)
             .map_err(|_| state_integrity("Radio state is corrupt or unsupported"))?;
         if snapshot.version != STATE_VERSION {
             return Err(state_integrity("Radio state version is unsupported"));
@@ -3041,7 +3027,6 @@ mod tests {
                 )
                 .unwrap();
         let stamp = super::PendingNativeSettings {
-            authority_version: super::SettingsAuthorityVersion::Current,
             job_id: input.job_id.clone(),
             consumed_revision: revision,
             native_token: token,
@@ -3165,21 +3150,11 @@ mod tests {
     }
 
     #[test]
-    fn native_settings_state_migrates_strictly_and_never_resets_consumption() {
+    fn native_settings_restart_preserves_consumption() {
         let mut attached = binding();
         attached.codex_thread_ref = Some(OpaqueRef::new("codex-thread-reference-0001").unwrap());
         let core = RadioCore::new(attached);
-        let mut legacy: serde_json::Value =
-            serde_json::from_slice(&core.snapshot_bytes().unwrap()).unwrap();
-        legacy
-            .as_object_mut()
-            .unwrap()
-            .remove("nativeSettingsRevision");
-        legacy
-            .as_object_mut()
-            .unwrap()
-            .remove("pendingNativeSettings");
-        let mut restored = RadioCore::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
         assert_eq!(restored.native_settings_revision(), 0);
         let (input, stamp) = native_settings_input("settings-one", 0);
         restored

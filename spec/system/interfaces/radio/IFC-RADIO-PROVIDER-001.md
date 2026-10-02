@@ -7,12 +7,12 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
-version: 5.0.0
+updated: '2026-09-29'
+version: 6.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 4.x
+breaking_change_from: 5.x
 deprecation_date: null
 ---
 
@@ -52,6 +52,28 @@ Provider-specific Socket Mode, Gateway, HTTPS interaction, OAuth, Web API,
 Block Kit, component, token, URL, cursor, and raw error objects remain entirely
 adapter-private. Provider kind and ingress transport are distinct generic
 identities; neither selects a Hub route or Codex target.
+
+## Local project setup naming
+
+The existing private environment registration accepts `sessionName` using the
+validated project-local session identifier. Native route registration carries
+it on the route; Controller receipt registration carries it beside `receipt`.
+The Hub retains it as optional presentation metadata on that exact environment
+route. Producers supply the selected session including `default`; retained
+absence means unknown, never default. Normal fenced registration refreshes the
+metadata. Provider creation progress remains text and includes project/session
+labels without changing routing identities, Codex task titles or Ready receipts.
+
+The existing private `ensure-project-setup` request accepts optional `channelName`
+(1–256 characters) beside projectId, credentialRef and ownerUserId. Omission uses
+the template `project-${project.name}`, with projectId supplying project.name.
+Resolve the closed `${project.name}` interpolation and normalize according to
+FR-RADIO-001-BINDING; static names remain valid. Reject unknown or unfinished
+interpolation references. Retain
+the normalized desired name as an optional field in the existing current-format
+setup record; an omitted field uses the same default. Name changes
+reconcile the verified owned channel by immutable ID, preserving history; a
+foreign collision fails visibly. Provider message envelope versions are unchanged.
 
 ## Behavioral contract
 
@@ -154,13 +176,19 @@ identities; neither selects a Hub route or Codex target.
 
 ## Transient view and request boundary
 
-`ProviderInteractionRequest` is a strict v5 JSON record with request identity,
+`ProviderInteractionRequest` is a strict v6 JSON record with request identity,
 principal and a closed intent. Settings operations are Open, Select model or
 effort by signed choice, Page, Refresh and Close. New task operations are Open
 with Global/Project/Environment context, Change, Refresh, Page by signed cursor,
 Submit and Close. Fresh/Reuse selection retains optional signed project/target
 choices and configured, branch or PR source input. Incomplete source text may
 be empty while editing; submission still uses the existing workspace validator.
+Fresh selection also carries optional `sessionName` text, at most 64 ASCII
+characters. Empty input means omission; explicit submission uses the existing
+portable session identifier validator. Reuse carries no session-name input.
+The selection digest binds this field. The adapter never allocates names or
+checks authoritative occupancy; the Controller owns those decisions and the
+existing creation receipt carries an occupied-session diagnostic.
 There is no arbitrary field-name/value UI language.
 
 `ProviderViewPresentation` is an in-process Rust enum over the existing bounded
@@ -181,10 +209,10 @@ service can run.
 
 ## Compatibility notes
 
-Version 4 removes Slack as a core provider enum, separates provider kind from
-ingress transport, and adds the WP-021 thread/catalog/lifecycle action and
-presentation shapes. Version 3 readers must reject version 4 rather than
-discarding route, capability, or authority semantics.
+Version 6 adds explicit session selection to owner interaction requests.
+Those requests use contract `6.0.0`; conversation-work envelopes, capabilities,
+health, acknowledgements and delivery receipts retain their current `5.0.0`
+record contracts. Unsupported record versions fail explicitly.
 
 ## Known consumers
 
@@ -197,27 +225,17 @@ discarding route, capability, or authority semantics.
 
 ## Migration guidance
 
-Version 5 corrects the unreleased version 4 handoff: completing signed work
-provenance and owner requests changed its published contract, so those changes
-require a major version. The implemented v4 records are accepted only by
-private retained-state readers; their original digests and Settings admission
-stamps are checked before conversion. Current writers and live ingress use
-v5. Versions 3 and 4 never become an alternate live authority path.
-
-The existing Slack adapter maps its immutable installation/workspace/app/
-channel/thread/user IDs into the generic v5 fields, declares
-`providerKind=slack` and `ingressTransport=outbound-session`, and preserves
-existing durable job/delivery identities. Private storage decoding accepts
-only the exact historical records and validates their original digests before
-conversion. Live readers remain strictly v5. The WP-021 plan's v2 Radio and
-attachment metadata / 3.0.0 Hub metadata transition preserves job history,
-deduplication, outbox, watermarks, Settings authority and uncertain outcomes.
-Spool keys, record identities, expiry and encryption remain unchanged. No
-re-registration, permanent compatibility service or duplicated execution state
-machine is part of this upgrade. Older binaries reject newer state; after new
-work is admitted, retain it and repair forward instead of restoring a stale
-snapshot. Unsubmitted stale views may require refresh; conversion never renews
-expired or consumed authority.
+Owner interaction writers and readers use the current v6 request contract.
+Conversation-work writers and private stored-envelope readers use their current
+v5 record contracts. The Slack adapter maps its immutable installation/workspace/
+app/channel/thread/user IDs into the generic fields, declares `providerKind=slack`
+and `ingressTransport=outbound-session`, and preserves current durable job/delivery
+identities. Stored metadata uses each record's current format only; there is no
+historical converter, migration or rollback path. Unsupported versions fail
+explicitly without overwriting stored work. Current-format restart recovery,
+deduplication, outbox delivery, watermarks, expiry, Settings authority, uncertain
+outcomes and spool encryption remain required. This owner-approved WP-024 decision
+supersedes the historical conversion requirements in WP-021.
 
 ## Versioning policy
 

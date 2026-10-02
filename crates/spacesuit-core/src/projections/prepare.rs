@@ -394,6 +394,11 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         ));
     }
 
+    if let Some(intent) = authentication.as_ref()
+        && let Some(mount) = super::prepare_authentication_mount(intent)?
+    {
+        mounts.push(mount);
+    }
     mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
     environment.sort_by(|left, right| left.name.cmp(&right.name));
     files.sort_by(|left, right| left.target_path.cmp(&right.target_path));
@@ -1096,7 +1101,7 @@ fn prepare_mount(
     Ok(())
 }
 
-fn host_path_identity_text(path: &Path) -> Result<String, ProjectionError> {
+pub(super) fn host_path_identity_text(path: &Path) -> Result<String, ProjectionError> {
     let value = path
         .to_str()
         .ok_or_else(|| ProjectionError::source("a selected host path is not valid Unicode"))?;
@@ -1226,7 +1231,7 @@ fn prepare_codex_configuration(
     )
 }
 
-fn prepare_managed_codex_requirements(
+pub(super) fn prepare_managed_codex_requirements(
     intent: ManagedCodexRequirementsIntent,
 ) -> Result<PreparedManagedCodexRequirements, ProjectionError> {
     let identity = intent.into_identity();

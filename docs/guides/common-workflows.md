@@ -95,14 +95,18 @@ result, attachments, and native notifications. Use exact app-mention controls
 to check status, steer or interrupt the active turn, or cancel a named queued
 job.
 
-Radio operates within the already accepted environment plan. Configuration,
-grants, approvals, secrets, environment selection, and lifecycle stay local.
+Register a default-allow project with `spacesuit project register` before leaving
+the desk, or use the registration saved by an ordinary launch. Slack can then
+create and manage its environments through the Runtime Controller without a
+native client running. The host, engine, Hub, Controller and selected live mount
+sources must remain available. Strong networking retains its native enforcement.
 See [Radio and Slack](radio-and-slack.md).
 
 ## Recover an interrupted operation
 
-Use status and recovery inspection to read the journal, receipts, current
-ownership, and safe next actions. Apply only a returned typed recovery action.
+For a failed default-allow launch, correct the reported cause and launch again.
+Use ordinary removal to discard an unwanted partial environment. Native
+strong-network operations retain their recovery inspection and typed actions.
 Spacesuit never infers that an uncertain external side effect succeeded and
 never deletes a resource whose ownership it cannot prove.
 

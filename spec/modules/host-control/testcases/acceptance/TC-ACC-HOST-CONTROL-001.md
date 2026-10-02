@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-10-01'
 level: acceptance
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -63,7 +63,7 @@ automated_by: []
    environment identity, official app-server launch, and terminal outcome;
    prove `spacesuit launch -c` changes only native-client attachment. In an
    empty project, preview and run `spacesuit init`; verify the dedicated
-   `InitOperation` selects `spacesuit-default/9`, returns an
+   `InitOperation` selects `spacesuit-default/10`, returns an
    `InitializationOperationResult`, and renders the ordered UTF-8
    `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`,
    `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`,
@@ -82,16 +82,31 @@ automated_by: []
    three select one plan, environment identity, primary container, runtime
    user, `/workspace`, app-server, and thread, while only `launch -c` attaches a native client.
    Repeat with omitted `--session` and two named sessions; verify omission and
-   `--session default` select the same literal `default` environment, readable project/session container names with a six-character
-   stable digest suffix, shortest-prefix extension across occupied candidate
-   names, independent state, and selection through every environment-scoped
+   `--session default` select the same literal `default` environment and exact
+   `spacesuit-<project>-<session>` container name. Require a short random hex suffix
+   only for a proven foreign collision, bounded exhaustion and unsupported-name
+   failures, and owned-container reuse after interruption; preserve foreign
+   resources. Verify `Config.Hostname` and the in-container hostname equal
+   `<project>-<session>`, including `default` and accepted mixed-case/dot/underscore
+   names, independently of any resource-name collision suffix. Relaunch an owned
+   container whose hostname differs; require exact replacement preserving
+   workspace and Codex-state sentinels, then reuse on a matching launch.
+   Verify independent state and selection through every environment-scoped
    operation. Repeat filesystem project selection with `codex` and `exec`;
    verify omission discovers the nearest initialized ancestor while an
    explicit `--project` selects only that exact initialized root.
 2. Inject termination before and after each journal boundary, then retry and reconcile from observed receipts.
 3. Stop, restart, reboot the runtime and host, and replace compute while editing acknowledged workspace state.
-4. From a running environment, preview and confirm bare removal. Verify it
-   selects the current project and literal `default` session, stops and removes
+4. With default, named and unfinished environments in the selected project,
+   run bare removal and use arrow keys and Space to check one, then multiple
+   entries, submitting with Enter. Verify entries start unchecked and can be
+   unchecked, the menu excludes other projects, Escape and empty submission
+   cancel without deletion, the terminal is restored, and
+   one confirmation follows all selected previews. Verify an empty project is
+   a clear no-op, missing explicit sessions have actionable diagnostics, and
+   no-TTY omission is refused even with `--yes`. Direct `--session default`
+   still selects only default without a chooser. With `--yes`, explicit selection
+   requires no interaction. Verify each confirmed selection stops and removes
    the exact owned compute, network, workspace, Codex-session, and enabled
    engine resources; reconciles and deregisters its exact Controller
    registration through the independent administration path; and
@@ -105,7 +120,7 @@ automated_by: []
    durable boundary and with an already absent route whose matching lifecycle
    profile remains. Verify the Hub and Runtime Controller workloads, shared
    installation state, provider/project registrations, notification policy,
-   unrelated routes, images, and another environment remain. Select a
+   unrelated routes, images, and unselected environments remain. Select a
    registered project outside its project tree,
    select a named session, and exercise each closed `--component` value and
    dependency-valid combination; verify omitted components and the lifecycle

@@ -160,7 +160,7 @@ pub fn remote_control_error(error: &Value) -> CodexError {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let description = if message.contains("Multi-factor authentication required") {
-        "OpenAI requires multi-factor authentication for Remote; complete an MFA-backed ChatGPT sign-in for the container, even if MFA is already enabled on the account"
+        "OpenAI requires multi-factor authentication for Remote. Enable MFA in ChatGPT Settings > Security for the signed-in account, then request Remote pairing again"
     } else if message.contains("requires ChatGPT authentication") || message.contains("HTTP 401") {
         "Codex Remote requires a valid ChatGPT sign-in in the container"
     } else if message.contains("HTTP 403") {

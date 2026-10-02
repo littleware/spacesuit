@@ -6,7 +6,7 @@ title: Operate projects and agents from Slack Mission Control
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-08'
+updated: '2026-09-28'
 modules_involved: [radio, codex, host-control, platform]
 supports:
 - HLR-PLATFORM-008
@@ -48,8 +48,7 @@ sequenceDiagram
 ## Steps
 
 1. The owner locally registers each project, environment target, Slack project
-   channel, and notification policy, plus any opted-in Fresh host/template and
-   native worker; no Slack event creates a registration or grant.
+   channel, notification policy and prepared project definition; no Slack event creates a registration or grant.
 2. App Home lists all registrations and derives agent counts and state from
    Hub route/session state and app-server facts.
 3. The owner drills into a project, opens an existing task, or selects New task.
@@ -85,13 +84,13 @@ And the dashboard shows accurate aggregate and drill-down state throughout recon
 And only the configured project produces needs-attention and completion notification messages
 And the other project and agent remain unchanged
 
-Given an enabled Fresh host/template and worker serve a project with no environment
+Given a saved default-allow project definition exists with no environment or native client
 When the owner creates an environment without a prompt then retries an interrupted startup
 Then one operation retains its exact allocated environment and resolved source through reconciliation
 And the same blank conversation becomes Ready only after workspace security session and registration proof
 And no model turn starts until a later ordinary owner message
-When the owner cancels another startup or selects explicit Reuse
-Then cancellation retains uncertain owned state for exact recovery and Reuse needs no Controller call
+When the owner dismisses an unsubmitted creation view or selects explicit Reuse
+Then dismissal creates no work and Reuse needs no Controller call
 And neither operation silently shares a Fresh workspace or dispatches an initial prompt
 ```
 
@@ -111,16 +110,16 @@ And neither operation silently shares a Fresh workspace or dispatches an initial
    permanent removal of its workspace, Codex history and all contained tasks.
    Opening or cancelling the confirmation changes nothing.
 3. Confirmed submission revalidates authority, fences the route and uses the
-   existing exact-turn interruption and strict quiescence boundary.
-4. The Controller's frozen claim lets the existing native worker run common
-   full removal. Pending and uncertain results remain visible.
+   release of actual route I/O without waiting for agent task completion.
+4. The Controller executes shared full removal under exact ownership. Strong
+   mode also requires native enforcement cleanup. Partial/uncertain results remain visible.
 5. Deleted appears only after runtime/native/Controller/Hub cleanup; project
    registration and other environments remain.
 
 ```gherkin
 Given a project has two independent environments and the selected one supports Delete
 When the owner separately confirms Delete for that environment
-Then the exact route is drained before common native full cleanup
+Then actual route I/O is released before shared full cleanup without waiting for agent completion
 And its workspace Codex history runtime resources and registrations are absent before Deleted
 And the other environment and project registration remain unchanged
 And interruption crash or duplicate delivery reconciles the same deletion without broader cleanup

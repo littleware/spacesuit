@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-25'
+updated: '2026-10-01'
 implements:
 - FR-HOST-CONTROL-001-COMMAND
 - FR-HOST-CONTROL-002-LIFECYCLE
@@ -43,16 +43,10 @@ related_adrs: [ADR-003, ADR-007, ADR-012, ADR-013, ADR-022]
 
 ## Overview
 
-The native Rust launcher parses operational requests, coordinates
-modules and providers, journals lifecycle intent and receipts, owns identities,
-locks, leases, durability decisions, machine results, diagnostics, and
-cleanup, and terminates after bounded work or an explicitly attached native
-Codex client. When Radio is enabled, the launcher ensures or administers the
-installation-scoped Hub workload and exits. Optional remote lifecycle uses the
-separate Runtime Controller defined by its own closed contract.
-The Hub's private administration/state-owner path is isolated from its
-provider, agent-session/app-server, and Controller live-I/O worker, so a
-one-shot launcher never waits on unrelated external I/O.
+The native Rust launcher parses requests, prepares local inputs/images and
+attaches clients. ADR-025 assigns default-allow inventory, operation journaling,
+lifecycle and cleanup to the existing Controller. Native strong enforcement is
+the explicit exception. Both clients use the same provider lifecycle effects.
 
 ## Public interfaces
 
@@ -60,6 +54,26 @@ one-shot launcher never waits on unrelated external I/O.
 - Consumes: all resolved component contracts and the selected provider.
 
 ## Detailed behavior
+
+Primary Docker names start with `spacesuit-<project>-<session>`, with the
+configured project name and literal `default` when the session is omitted.
+Names are presentation and discovery values; immutable IDs and ownership labels
+remain authoritative. Reuse an already owned primary, including after an
+interrupted create, before allocating a name. Only a proven foreign collision
+permits appending a hyphen and six random lowercase hexadecimal characters.
+Try at most eight suffix candidates; refuse uncertainty, multiple owned matches,
+exhaustion or names exceeding the existing 63-character limit without truncation.
+Persist the selected name in existing resource facts and reuse it on later work.
+
+The primary Docker hostname is exactly `<project>-<session>`, preserving the
+accepted project/session characters and literal `default`. Pass it explicitly
+when creating the container, and include Docker's observed `Config.Hostname`
+in the immutable launch comparison. The existing container-name limit also
+bounds this shorter hostname. Product prefixes and collision suffixes belong
+only to the Docker resource name; they do not alter the hostname. Codex Remote
+uses the container hostname for its advertised host name. An owned mismatch
+uses the existing immutable-setting replacement and workspace/Codex-state
+transfer below, preserving the Codex project, threads and pairing state.
 
 The owner-approved deletion/reconnect amendment in `ADR-024` adds explicit
 `storage.workspace` and `storage.codex_home` choices. Each managed connection
@@ -70,6 +84,11 @@ configuration is staged and activated before readiness. A changed immutable
 container setting uses exact owned replacement with workspace/Codex-state
 transfer; a copied/generated projection is re-materialized at this connection
 boundary. A changed acquisition selector does not reset an existing checkout.
+Storage transfer excludes source and destination projection bind targets and
+their descendants from the archive stream. Those live bindings retain their
+configured sources and access modes; copying surrounding workspace/Codex state
+must not replace a mounted file or publish a snapshot of its credentials.
+Preserve ordinary file content, ownership, modes, links and extended metadata.
 Strong-controller reuse performs refresh even when only source contents changed.
 Codex's own configuration target is mutable runtime state: with unchanged
 authored sources, its content edits do not trigger restart. Verify its exact
@@ -95,6 +114,8 @@ scopes must remain intact or the destructive request is rejected.
    Authentication status may report redacted host-source availability at any
    explicit scope without a plan; refresh is environment-scoped and bound to
    that environment's accepted plan before host authentication is projected.
+   Live authentication retains the selected RW binding and performs no snapshot
+   publication. The following capture/publication sequence applies to copy mode.
    Capture the opaque authentication source and compare its complete bytes to
    the current owned target before lifecycle mutation. An exact stable match
    returns `unchanged: true` and `codexRestarted: false` without publication,
@@ -143,7 +164,7 @@ scopes must remain intact or the destructive request is rejected.
    closed attachment field and launches the installed native Codex client after
    that same realization. No separate `connect` or `start` operation exists.
    `spacesuit init` is the distinct plan-free `InitOperation`, scoped to the
-   project and normalized with template `spacesuit-default/9`. It renders the
+   project and normalized with template `spacesuit-default/10`. It renders the
    frozen `init-template.yaml` contract into exactly six UTF-8 files:
    `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`,
    `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`,
@@ -164,7 +185,23 @@ scopes must remain intact or the destructive request is rejected.
    an initialized project tree. `init --project <path>`
    similarly selects its target root. For removal only, `--project` names an
    existing registered project rather than a filesystem path. Omitted
-   environment sessions normalize to the literal ID `default`.
+   environment sessions normalize to the literal ID `default` except for
+   removal. Without `--session`, removal lists that project's current
+   environments from their lifecycle owner in a checkbox selector. Include
+   unfinished launches; show session, environment ID and state. All entries
+   start unchecked. Arrow keys move focus, Space toggles, Enter submits checked
+   entries, and Escape cancels. Submitting no checked entries also cancels.
+   Use an unstyled, paged terminal prompt on stderr and restore terminal state
+   on completion or cancellation. An explicit `--session` bypasses this selector.
+   Redirected stdin or stderr requires `--session NAME`, even with `--yes`.
+   An empty inventory is an
+   explanatory no-op; an absent explicit session names the project and session
+   and directs the caller to `spacesuit list` and `remove --session NAME`.
+   Prepare every selected ownership preview before a single confirmation, then
+   apply only those frozen selections through the existing native strong or
+   Controller removal path. Each path retains its generation/ownership checks.
+   New unselected environments remain untouched; drift or a failed deletion
+   stops the batch visibly. No new batch journal or lifecycle owner is added.
 2. Acquire the minimum lock, journal intent, compile or load the exact plan,
    and preflight every dependency before credential-bearing work.
 3. Invoke component and provider operations with stable operation and
@@ -193,8 +230,8 @@ scopes must remain intact or the destructive request is rejected.
 6. Keep retention decisions separate from destructive selection and consent.
    Preview exact effects and ownership, then mutate only resources whose
    immutable ownership is proven. `spacesuit remove` selects the current
-   project's `default` session when selectors are omitted, accepts an existing
-   registered name through `--project`, and accepts only `compute`,
+   project's explicitly chosen sessions when `--session` is omitted, accepts an
+   existing registered name through `--project`, and accepts only `compute`,
    `workspace`, `codex-session`, and `engine` through `--component`. Omitting
    the component list selects all four. Full removal first reconciles and
    deregisters the target environment's exact Controller registration through
@@ -264,18 +301,17 @@ scopes must remain intact or the destructive request is rejected.
     validate the provider installation; and register immutable owner,
     installation, project-channel, eligible-environment, and plan identities.
     Ordinary provider roots then create thread routes naturally; no pair/bind
-    messages or bot-created binding root are required. Enabling the optional
-    Runtime Controller and importing exact environment registrations from local
-    launch are separate from provider setup, carry no provider credential, and
-    expose no arbitrary runtime request. Registered Fresh creation uses the
-    separately enabled native worker and bounded Runtime Controller v2 contract;
-    ordinary setup/administration remains ephemeral. Reject stale,
+    messages or bot-created binding root are required. Private project registration
+    also enrolls the Hub route before any environment exists. Controller ownership
+    is independent of Radio; remote enablement grants Hub lifecycle access. Strong
+    mode retains native enforcement. Use the current closed runtime contract and
+    keep setup/administration ephemeral. Reject stale,
     ambiguous, cross-principal, cross-channel, unowned, or plan-divergent setup
     records.
     With no ready environment route, Socket Mode remains push/event-driven and
     host control permits no environment-session/app-server background work;
-    only explicitly accepted Fresh creation may use its enabled Controller and
-    native worker before a route exists. A live provider connection is not
+    only explicitly accepted Fresh creation uses the Controller before a route
+    exists; native enforcement is required only for strong mode. A live provider connection is not
     environment readiness.
 13. Implement status and doctor inspection, bounded log snapshots, redacted
     diagnostics archives, explicit recover, export, and ownership-proven

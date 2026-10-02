@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:runtime-controller:3.0.0",
+  "$id": "urn:spacesuit:runtime-controller:5.0.0",
   "title": "Bounded Runtime Controller contract",
   "oneOf": [
     {
@@ -56,13 +56,10 @@
           "$ref": "#/$defs/createFreshRequest"
         },
         {
-          "$ref": "#/$defs/retryFreshRequest"
-        },
-        {
-          "$ref": "#/$defs/cancelFreshRequest"
-        },
-        {
           "$ref": "#/$defs/deleteRequest"
+        },
+        {
+          "$ref": "#/$defs/environmentActionRequest"
         }
       ]
     },
@@ -161,14 +158,11 @@
         "runtimeId",
         "installationQuota",
         "environments",
-        "freshHost"
+        "projects"
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "runtimeId": {
           "$ref": "#/$defs/id"
@@ -183,15 +177,24 @@
             "$ref": "#/$defs/environmentCapability"
           }
         },
-        "freshHost": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/freshHostCapability"
-            },
-            {
-              "type": "null"
+        "projects": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/projectCapability"
+          }
+        },
+        "unfinishedLaunch": {
+          "$ref": "#/$defs/freshReceipt",
+          "properties": {
+            "outcome": {
+              "enum": [
+                "pending",
+                "failed",
+                "uncertain"
+              ]
             }
-          ]
+          }
         }
       }
     },
@@ -278,11 +281,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "observe-environment"
@@ -314,11 +313,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "stop-environment"
@@ -363,11 +358,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "restart-environment"
@@ -423,8 +414,6 @@
         "contractVersion",
         "operation",
         "runtimeId",
-        "hostId",
-        "hostGeneration",
         "projectId",
         "templateId",
         "templateRevision",
@@ -432,23 +421,13 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "const": "create-fresh-environment"
         },
         "runtimeId": {
           "$ref": "#/$defs/id"
-        },
-        "hostId": {
-          "$ref": "#/$defs/id"
-        },
-        "hostGeneration": {
-          "type": "integer",
-          "minimum": 1
         },
         "projectId": {
           "$ref": "#/$defs/id"
@@ -464,37 +443,12 @@
         },
         "sourceRef": {
           "$ref": "#/$defs/sourceRef"
-        }
-      }
-    },
-    "cancelFreshRequest": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "contractVersion",
-        "operation",
-        "runtimeId",
-        "creationIdempotencyKey",
-        "idempotencyKey"
-      ],
-      "properties": {
-        "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
         },
-        "operation": {
-          "const": "cancel-fresh-environment"
-        },
-        "runtimeId": {
-          "$ref": "#/$defs/id"
-        },
-        "creationIdempotencyKey": {
-          "$ref": "#/$defs/id"
-        },
-        "idempotencyKey": {
-          "$ref": "#/$defs/id"
+        "sessionName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
         }
       }
     },
@@ -546,10 +500,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "runtimeId": {
           "$ref": "#/$defs/id"
@@ -575,37 +526,6 @@
         }
       }
     },
-    "freshHostCapability": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "hostId",
-        "hostGeneration",
-        "available",
-        "templates"
-      ],
-      "properties": {
-        "hostId": {
-          "$ref": "#/$defs/id"
-        },
-        "hostGeneration": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "available": {
-          "type": "boolean"
-        },
-        "templates": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 64,
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/freshTemplate"
-          }
-        }
-      }
-    },
     "freshClaimFence": {
       "type": "object",
       "additionalProperties": false,
@@ -614,8 +534,7 @@
         "requestDigest",
         "runtimeId",
         "hostId",
-        "hostGeneration",
-        "attempt"
+        "hostGeneration"
       ],
       "properties": {
         "operationId": {
@@ -633,11 +552,6 @@
         "hostGeneration": {
           "type": "integer",
           "minimum": 1
-        },
-        "attempt": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 3
         }
       }
     },
@@ -655,10 +569,7 @@
         "templateId",
         "templateRevision",
         "environmentInstanceId",
-        "environmentId",
-        "cancellationRequested",
-        "attempt",
-        "attemptIdempotencyKey"
+        "environmentId"
       ],
       "properties": {
         "operationId": {
@@ -695,17 +606,6 @@
         "environmentId": {
           "$ref": "#/$defs/id"
         },
-        "cancellationRequested": {
-          "type": "boolean"
-        },
-        "attempt": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 3
-        },
-        "attemptIdempotencyKey": {
-          "$ref": "#/$defs/id"
-        },
         "sourceRef": {
           "$ref": "#/$defs/sourceRef"
         }
@@ -723,11 +623,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "1.0.0",
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "idempotencyKey": {
           "$ref": "#/$defs/id"
@@ -740,7 +636,11 @@
             "failed",
             "uncertain",
             "pending",
-            "deleted"
+            "deleted",
+            "started",
+            "recreated",
+            "codex-updated",
+            "authentication-refreshed"
           ]
         },
         "runtimeId": {
@@ -807,12 +707,11 @@
           "then": {
             "properties": {
               "contractVersion": {
-                "const": "3.0.0"
+                "const": "5.0.0"
               }
             },
             "required": [
-              "projectId",
-              "environmentGeneration"
+              "projectId"
             ]
           }
         },
@@ -886,7 +785,10 @@
                   ]
                 }
               ]
-            }
+            },
+            "required": [
+              "environmentGeneration"
+            ]
           }
         }
       ]
@@ -905,15 +807,11 @@
       ],
       "properties": {
         "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
+          "const": "5.0.0"
         },
         "operation": {
           "enum": [
-            "create-fresh-environment",
-            "retry-fresh-environment"
+            "create-fresh-environment"
           ]
         },
         "idempotencyKey": {
@@ -929,7 +827,6 @@
           "enum": [
             "pending",
             "created",
-            "cancelled",
             "failed",
             "uncertain"
           ]
@@ -958,9 +855,6 @@
         "ownershipFingerprint": {
           "$ref": "#/$defs/digest"
         },
-        "cancellationRequested": {
-          "type": "boolean"
-        },
         "errorCode": {
           "$ref": "#/$defs/freshErrorCode"
         },
@@ -970,10 +864,14 @@
         "creationIdempotencyKey": {
           "$ref": "#/$defs/id"
         },
-        "attempt": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 3
+        "connection": {
+          "$ref": "#/$defs/connectionFacts"
+        },
+        "diagnostic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {"pattern": "[^\\x20-\\x7E]"}
         }
       },
       "allOf": [
@@ -985,9 +883,7 @@
           },
           "then": {
             "required": [
-              "environmentId",
-              "attempt",
-              "cancellationRequested"
+              "environmentId"
             ]
           }
         },
@@ -998,7 +894,6 @@
                 "enum": [
                   "pending",
                   "created",
-                  "cancelled",
                   "uncertain"
                 ]
               }
@@ -1007,9 +902,7 @@
           "then": {
             "required": [
               "operationId",
-              "environmentId",
-              "cancellationRequested",
-              "attempt"
+              "environmentId"
             ]
           }
         },
@@ -1027,7 +920,8 @@
               "profileGeneration",
               "environmentGeneration",
               "appServerProcessGeneration",
-              "ownershipFingerprint"
+              "ownershipFingerprint",
+              "connection"
             ]
           }
         },
@@ -1089,8 +983,7 @@
               "outcome": {
                 "enum": [
                   "pending",
-                  "created",
-                  "cancelled"
+                  "created"
                 ]
               }
             }
@@ -1107,93 +1000,14 @@
                   "required": [
                     "retryable"
                   ]
+                },
+                {
+                  "required": [
+                    "diagnostic"
+                  ]
                 }
               ]
             }
-          }
-        }
-      ]
-    },
-    "freshCancelReceipt": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "contractVersion",
-        "operation",
-        "idempotencyKey",
-        "creationIdempotencyKey",
-        "runtimeId",
-        "outcome"
-      ],
-      "properties": {
-        "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
-        },
-        "operation": {
-          "const": "cancel-fresh-environment"
-        },
-        "idempotencyKey": {
-          "$ref": "#/$defs/id"
-        },
-        "creationIdempotencyKey": {
-          "$ref": "#/$defs/id"
-        },
-        "runtimeId": {
-          "$ref": "#/$defs/id"
-        },
-        "outcome": {
-          "enum": [
-            "cancelled",
-            "reconciliation-required",
-            "already-terminal",
-            "failed"
-          ]
-        },
-        "operationId": {
-          "$ref": "#/$defs/id"
-        },
-        "errorCode": {
-          "$ref": "#/$defs/freshErrorCode"
-        },
-        "retryable": {
-          "type": "boolean"
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "outcome": {
-                "enum": [
-                  "cancelled",
-                  "reconciliation-required",
-                  "already-terminal"
-                ]
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "operationId"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "outcome": {
-                "const": "failed"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "errorCode",
-              "retryable"
-            ]
           }
         }
       ]
@@ -1216,42 +1030,8 @@
         },
         {
           "$ref": "#/$defs/freshReceipt"
-        },
-        {
-          "$ref": "#/$defs/freshCancelReceipt"
         }
       ]
-    },
-    "retryFreshRequest": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "contractVersion",
-        "operation",
-        "runtimeId",
-        "creationIdempotencyKey",
-        "idempotencyKey"
-      ],
-      "properties": {
-        "contractVersion": {
-          "enum": [
-            "2.0.0",
-            "3.0.0"
-          ]
-        },
-        "operation": {
-          "const": "retry-fresh-environment"
-        },
-        "runtimeId": {
-          "$ref": "#/$defs/id"
-        },
-        "creationIdempotencyKey": {
-          "$ref": "#/$defs/id"
-        },
-        "idempotencyKey": {
-          "$ref": "#/$defs/id"
-        }
-      }
     },
     "sourceRef": {
       "type": "object",
@@ -1288,14 +1068,12 @@
         "runtimeId",
         "projectId",
         "environmentId",
-        "registrationGeneration",
-        "expectedEnvironmentGeneration",
         "idempotencyKey",
         "retainState"
       ],
       "properties": {
         "contractVersion": {
-          "const": "3.0.0"
+          "const": "5.0.0"
         },
         "operation": {
           "const": "delete-environment"
@@ -1322,8 +1100,43 @@
         },
         "retainState": {
           "const": false
+        },
+        "creationIdempotencyKey": {
+          "$ref": "#/$defs/id"
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "registrationGeneration",
+            "expectedEnvironmentGeneration"
+          ],
+          "not": {
+            "required": [
+              "creationIdempotencyKey"
+            ]
+          }
+        },
+        {
+          "required": [
+            "creationIdempotencyKey"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "registrationGeneration"
+                ]
+              },
+              {
+                "required": [
+                  "expectedEnvironmentGeneration"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     },
     "deleteClaimFence": {
       "type": "object",
@@ -1456,6 +1269,163 @@
         },
         "result": {
           "$ref": "#/$defs/deleteHostResult"
+        }
+      }
+    },
+    "projectCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "templateId",
+        "templateRevision",
+        "projectQuota",
+        "configuredRef",
+        "launchMode",
+        "available"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "templateId": {
+          "$ref": "#/$defs/id"
+        },
+        "templateRevision": {
+          "$ref": "#/$defs/digest"
+        },
+        "projectQuota": {
+          "$ref": "#/$defs/quota"
+        },
+        "configuredRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "launchMode": {
+          "enum": [
+            "runtime",
+            "native-strong"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        }
+      }
+    },
+    "environmentActionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "operation",
+        "runtimeId",
+        "projectId",
+        "environmentId",
+        "registrationGeneration",
+        "expectedEnvironmentGeneration",
+        "idempotencyKey"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "5.0.0"
+        },
+        "operation": {
+          "enum": [
+            "start-environment",
+            "recreate-environment",
+            "update-codex",
+            "refresh-authentication"
+          ]
+        },
+        "runtimeId": {
+          "$ref": "#/$defs/id"
+        },
+        "projectId": {
+          "$ref": "#/$defs/id"
+        },
+        "environmentId": {
+          "$ref": "#/$defs/id"
+        },
+        "registrationGeneration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expectedEnvironmentGeneration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "connectionFacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sshHost",
+        "sshPort",
+        "sshUser",
+        "sshHostPublicKey",
+        "sessionPublicKey",
+        "planFingerprint",
+        "architecture",
+        "codexRelease",
+        "codexDigest"
+      ],
+      "properties": {
+        "sshHost": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "sshPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "sshUser": {
+          "$ref": "#/$defs/id"
+        },
+        "sshHostPublicKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "sessionPublicKey": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planFingerprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "architecture": {
+          "enum": [
+            "amd64",
+            "arm64"
+          ]
+        },
+        "codexRelease": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "codexDigest": {
+          "$ref": "#/$defs/digest"
         }
       }
     }

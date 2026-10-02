@@ -54,6 +54,16 @@ procedure. No release gate or acceptance claim changes with this migration.
 
 ## Lifecycle and trace rules
 
+[WP-024](work-packages/024-runtime-owned-launch/spec.md) records the owner's
+2026-09-28 approved replacement for PR #165: Controller-owned default-allow
+lifecycle, thin native commands, and native strong enforcement in phase one.
+Its diagrams and six acceptance journeys define the focused target. The new
+package starts from main and imports no implementation progress from #165.
+The owner approved the bounded partial-creation Delete correction recorded in
+the package plan. T001 passed trusted full validation of the amended contract. Existing
+implementation remains unqualified; structural validation alone does not
+establish runtime correctness.
+
 The [September 24 release checkpoint](reports/work-packages/WP-017/status-checkpoint-2026-09-24.md)
 records current package evidence and the ordered remaining work. Older dated
 reports retain their original scope; they do not reopen repaired defects.

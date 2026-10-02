@@ -35,11 +35,10 @@ use spacesuit_core::configuration::Digest;
 use spacesuit_core::host_control::Id as HostControlId;
 #[cfg(unix)]
 use spacesuit_core::runtime_control::{
-    CreateFreshOperation, CreateFreshRequest, FreshTemplateCapability,
-    RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerCapabilitySnapshot,
-    RuntimeControllerEnvironmentCapability, RuntimeControllerErrorCode, RuntimeControllerOutcome,
-    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
-    RuntimeControllerRequest,
+    CreateFreshOperation, CreateFreshRequest, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+    RuntimeControllerCapabilitySnapshot, RuntimeControllerEnvironmentCapability,
+    RuntimeControllerErrorCode, RuntimeControllerOutcome, RuntimeControllerReceipt,
+    RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
 };
 #[cfg(unix)]
 use spacesuit_core::workspace::{WorkspaceRef, WorkspaceRefKind};
@@ -56,6 +55,7 @@ use crate::driver::{
 #[cfg(unix)]
 use crate::hub_state::{
     HubCreationJob, HubCreationProgress, HubCreationReadyDelivery, HubCreationTarget,
+    HubEnvironmentSessionRoute,
 };
 #[cfg(unix)]
 use crate::mission_control::{
@@ -67,10 +67,9 @@ use crate::mission_control::{
     MissionControlNavigationIntent, MissionControlNotificationChoice, MissionControlPendingRequest,
     MissionControlPendingRequestKind, MissionControlProject, MissionControlSnapshot,
     MissionControlTaskCursor, MissionControlTaskLink, MissionControlThreadCounts,
-    MissionControlThreadState, MissionControlView, ProviderCreationMode, ProviderCreationProgress,
-    ProviderCreationSelection, ProviderCreationSource, mission_control_navigation_intents,
-    mission_control_revision, task_state_label, visible_mission_control_blank_tasks,
-    visible_mission_control_tasks,
+    MissionControlThreadState, MissionControlView, ProviderCreationMode, ProviderCreationSelection,
+    ProviderCreationSource, mission_control_navigation_intents, mission_control_revision,
+    task_state_label, visible_mission_control_blank_tasks, visible_mission_control_tasks,
 };
 #[cfg(unix)]
 use crate::mission_control_correlation::{
@@ -447,6 +446,8 @@ struct ProjectIdBody {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProjectSetupBody {
     project_id: RadioId,
+    #[serde(default)]
+    channel_name: Option<String>,
     credential_ref: RadioId,
     #[serde(default)]
     owner_user_id: Option<RadioId>,
@@ -515,6 +516,23 @@ struct EnvironmentKnownHostBody {
 struct EnvironmentBody {
     expected_route_generation: Option<u64>,
     route: HubEnvironmentRoute,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum EnvironmentRegistrationBody {
+    Native(EnvironmentBody),
+    Runtime(RuntimeEnvironmentBody),
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RuntimeEnvironmentBody {
+    receipt: spacesuit_core::runtime_control::FreshReceipt,
+    #[serde(default)]
+    session_name: Option<spacesuit_core::environment::EnvironmentInstanceId>,
 }
 
 #[cfg(unix)]
@@ -737,7 +755,7 @@ impl HubSlackRouter {
                 };
                 let text = format!(
                     "{action_label} requested for environment `{}`. Lifecycle results will appear in this thread.",
-                    choice.environment.environment_id,
+                    choice.environment_id,
                 );
                 // Keep the Socket Mode delivery unacknowledged while the
                 // deterministic root is projected. The caller durably accepts
@@ -759,19 +777,19 @@ impl HubSlackRouter {
                         expected_environment_generation: choice
                             .lifecycle_capability
                             .as_ref()
-                            .map(|capability| capability.environment_generation),
+                            .and_then(HubLifecycleCapability::environment_generation),
                         expected_app_server_process_generation: choice
                             .lifecycle_capability
                             .as_ref()
-                            .map(|capability| capability.app_server_process_generation),
+                            .and_then(HubLifecycleCapability::app_server_process_generation),
                         controller_capability_revision: choice
                             .lifecycle_capability
                             .as_ref()
-                            .map(controller_environment_capability_revision)
+                            .map(HubLifecycleCapability::revision)
                             .transpose()?,
                         content_digest: request.content_digest,
                         action: request.action,
-                        environment_id: Some(choice.environment.environment_id),
+                        environment_id: Some(choice.environment_id),
                     },
                 });
             }
@@ -1048,7 +1066,7 @@ impl HubSlackRouter {
         &self,
         binding: &RadioBinding,
         text: &str,
-    ) -> Result<(), RadioError> {
+    ) -> Result<bool, RadioError> {
         if self
             .shared
             .borrow()
@@ -1061,8 +1079,9 @@ impl HubSlackRouter {
                 &RadioId::new(format!("remote-pair-notice:{}", jiff::Timestamp::now().as_nanosecond()))?,
                 "The private Remote pairing reply could not be confirmed. Request @Spacesuit /remote pair again for a fresh code, or use spacesuit remote pair locally.",
             )?;
+            return Ok(false);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn present_lifecycle(
@@ -1406,13 +1425,29 @@ fn remote_pair_binding(
     project: &HubProjectRoute,
     candidate: &ProviderRouteCandidate,
 ) -> Result<RadioBinding, RadioError> {
-    let attachment = state.provider_attachment_for_thread(
-        &project.provider_registration_id, &candidate.conversation_id, &candidate.provider_thread_id,
-    ).filter(|attachment| {
-        !candidate.is_new_root && attachment.project_id == project.project_id
-            && matches!(&attachment.target, HubAttachmentTarget::Attached { codex_thread_id }
-                if state.thread(codex_thread_id).is_some_and(|thread| thread.lifecycle == ThreadLifecycle::Active))
-    }).ok_or_else(|| radio_error(RadioErrorCode::Binding, false, "Remote pairing requires an attached active Slack thread"))?;
+    let attachment = state
+        .provider_attachment_for_thread(
+            &project.provider_registration_id,
+            &candidate.conversation_id,
+            &candidate.provider_thread_id,
+        )
+        .filter(|attachment| {
+            !candidate.is_new_root
+                && attachment.project_id == project.project_id
+                && match &attachment.target {
+                    HubAttachmentTarget::Reserved { .. } => true,
+                    HubAttachmentTarget::Attached { codex_thread_id } => state
+                        .thread(codex_thread_id)
+                        .is_some_and(|thread| thread.lifecycle == ThreadLifecycle::Active),
+                }
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Remote pairing requires an existing ready Slack task",
+            )
+        })?;
     binding_for_attachment_with_readiness(
         state,
         &project.provider_registration_id,
@@ -3218,7 +3253,7 @@ enum RuntimeControllerWorkerRequest {
 
 #[cfg(unix)]
 enum RuntimeControllerWorkerResult {
-    Capabilities(Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerClientError>),
+    Capabilities(Box<Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerClientError>>),
     Fresh {
         job_id: RadioId,
         request: RuntimeControllerRemoteRequest,
@@ -3263,7 +3298,7 @@ impl RuntimeControllerWorker {
                             }
                         }
                         RuntimeControllerWorkerRequest::Capabilities => {
-                            RuntimeControllerWorkerResult::Capabilities(client.health())
+                            RuntimeControllerWorkerResult::Capabilities(Box::new(client.health()))
                         }
                         RuntimeControllerWorkerRequest::Runtime { job_id, request } => {
                             RuntimeControllerWorkerResult::Runtime {
@@ -3633,9 +3668,11 @@ impl HubLiveSlack {
                 .state
                 .project_setup(&setup.project_id)
                 .expect("checked setup");
-            let channel = shared
-                .connection
-                .ensure_project_channel(&setup.project_id, current.conversation_id.as_ref())?;
+            let channel = shared.connection.ensure_project_channel(
+                &setup.project_id,
+                current.channel_name.as_deref(),
+                current.conversation_id.as_ref(),
+            )?;
             let mut next = runtime.state.clone();
             next.observe_setup_channel(&setup.project_id, channel.clone())?;
             if next != runtime.state {
@@ -3870,8 +3907,8 @@ impl HubLiveSlack {
             HubSlackPumpStep::RemotePair { binding, delivery } => {
                 let mut next = runtime.state.clone();
                 let digest = Digest::of_text(&format!(
-                    "remote-pair:{}:{}",
-                    binding.owner_user_id, binding.provider_thread_id
+                    "remote-pair:{}:{}:{}",
+                    binding.owner_user_id, binding.provider_thread_id, delivery.new_device
                 ));
                 let fresh = next.remember_event(
                     &self.provider_registration_id,
@@ -3911,7 +3948,7 @@ impl HubLiveSlack {
                             .service
                             .controller_mut()
                             .driver_mut()
-                            .start_remote_pairing()
+                            .start_remote_pairing(delivery.new_device)
                     } else {
                         Err(radio_error(
                             RadioErrorCode::Binding,
@@ -3982,30 +4019,32 @@ impl HubLiveSlack {
                     )?;
                     return Ok(());
                 };
-                let Some(environment) = runtime.state.environment(environment_id).cloned() else {
-                    self.reject_lifecycle_delivery(
-                        &runtime.state,
-                        &project,
-                        &delivery,
-                        observed_at,
-                        "Remote lifecycle control is unavailable for this environment.",
-                    )?;
-                    return Ok(());
-                };
+                let environment = runtime.state.environment(environment_id).cloned();
                 let Some(capability_snapshot) = self.fresh_runtime_controller_capability() else {
                     self.schedule_runtime_controller_capability_probe(
                         &runtime.state,
                         None,
-                        Some(&environment),
+                        environment.as_ref(),
                     );
-                    // Leave the Socket Mode delivery unacknowledged. Slack will
-                    // redeliver it after the bounded capability request, so a
-                    // stopped environment does not require idle Controller polling.
+                    // Leave the delivery unacknowledged until fresh inventory is available.
                     return Ok(());
                 };
-                let capability =
-                    controller_capability_for_environment(capability_snapshot, &environment)
-                        .cloned();
+                let capability = environment
+                    .as_ref()
+                    .and_then(|environment| {
+                        controller_capability_for_environment(capability_snapshot, environment)
+                            .cloned()
+                            .map(HubLifecycleCapability::Registered)
+                    })
+                    .or_else(|| {
+                        unfinished_launch_for_environment(
+                            capability_snapshot,
+                            &project.project_id,
+                            environment_id,
+                        )
+                        .cloned()
+                        .map(|receipt| HubLifecycleCapability::Unfinished(Box::new(receipt)))
+                    });
                 let Some(capability) = capability else {
                     self.reject_lifecycle_delivery(
                         &runtime.state,
@@ -4016,14 +4055,16 @@ impl HubLiveSlack {
                     )?;
                     return Ok(());
                 };
-                let capability_revision = controller_environment_capability_revision(&capability)?;
+                let capability_revision = capability.revision()?;
                 if delivery
                     .expected_environment_generation
-                    .is_some_and(|generation| generation != capability.environment_generation)
+                    .is_some_and(|generation| {
+                        Some(generation) != capability.environment_generation()
+                    })
                     || delivery
                         .expected_app_server_process_generation
                         .is_some_and(|generation| {
-                            generation != capability.app_server_process_generation
+                            Some(generation) != capability.app_server_process_generation()
                         })
                     || delivery
                         .controller_capability_revision
@@ -4074,6 +4115,15 @@ impl HubLiveSlack {
                 continue;
             };
             let binding = service.service.controller().core().binding().clone();
+            if !remote_pair_binding_is_current(&runtime.state, &binding) {
+                self.services
+                    .get_mut(&service_id)
+                    .expect("collected service remains present")
+                    .service
+                    .controller_mut()
+                    .driver_mut()
+                    .cancel_remote_pairing();
+            }
             let draining =
                 environment_is_draining_for_restart(&runtime.state, &binding.target.environment_id);
             if draining
@@ -4131,16 +4181,38 @@ impl HubLiveSlack {
                         .unwrap_or(binding.target.project_id.as_str());
                     let now = jiff::Timestamp::now().as_second();
                     let text = Zeroizing::new(match result {
-                        Ok(pairing) if pairing.expires_at() > now => format!(
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::SignIn(login)) => format!(
+                            "Set up Codex Remote for project {project_name}, environment {}. Open {} and enter sign-in code {}. Complete sign-in and MFA on OpenAI's page; pairing will continue automatically here (up to 10 minutes). Signing in updates this environment's Codex credentials; configured live sharing also updates the selected host auth file. Do not send passwords or MFA codes to Slack.",
+                            binding.target.environment_id, login.verification_url(), login.user_code(),
+                        ),
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::AlreadyPaired) => format!(
+                            "Codex Remote is already paired for project {project_name}, environment {}. Open that environment's project in Remote; reused tasks share its connection. To add another device, request @Spacesuit /remote pair new in this task thread.",
+                            binding.target.environment_id,
+                        ),
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::Pairing(pairing)) if pairing.expires_at() > now => format!(
                             "Pair Codex Remote with project {project_name}, environment {}. Code: {}. Expires in {} seconds. Enter it in ChatGPT Remote's pairing screen.",
                             binding.target.environment_id,
                             pairing.manual_code(),
                             pairing.expires_at().saturating_sub(now),
                         ),
-                        Ok(_) => "The Remote pairing code expired before delivery. Request @Spacesuit /remote pair again for a fresh code.".to_owned(),
+                        Ok(spacesuit_core::codex::RemoteSetupUpdate::Pairing(_)) => "The Remote pairing code expired before delivery. Request @Spacesuit /remote pair again for a fresh code.".to_owned(),
                         Err(error) => error.message().to_owned(),
                     });
-                    self.router.post_remote_pair_notice(&binding, &text)?;
+                    let delivered = self.router.post_remote_pair_notice(&binding, &text);
+                    if !matches!(&delivered, Ok(true)) {
+                        service
+                            .service
+                            .controller_mut()
+                            .driver_mut()
+                            .cancel_remote_pairing();
+                    }
+                    delivered?;
+                } else {
+                    service
+                        .service
+                        .controller_mut()
+                        .driver_mut()
+                        .cancel_remote_pairing();
                 }
             }
         }
@@ -4770,6 +4842,22 @@ impl HubLiveSlack {
                         "Choose a project before creating a task.",
                     );
             }
+            let session_name = match creation_session_name(&selection.session_name) {
+                Ok(name) => name,
+                Err(error) => {
+                    return self
+                        .router
+                        .shared
+                        .borrow_mut()
+                        .connection
+                        .reject_new_task_submission(
+                            &request.delivery_id,
+                            view,
+                            MissionControlCreationField::Session,
+                            error.message(),
+                        );
+                }
+            };
             let admission = (|| {
                 if !runtime.state.mode().enabled()
                     || !creation_launcher_authenticates(
@@ -4827,6 +4915,7 @@ impl HubLiveSlack {
                         )
                     })?,
                     &selection.source,
+                    session_name,
                 )?;
                 let environment_id = match &target {
                     HubCreationTarget::Reuse { environment_id, .. } => Some(environment_id.clone()),
@@ -4848,9 +4937,6 @@ impl HubLiveSlack {
                     provider_thread_id: None,
                     environment_id,
                     provider_attachment_id: None,
-                    retry_key: None,
-                    cancel_key: None,
-                    cancel_confirmed: false,
                     receipt: None,
                     client_failure: None,
                     presented_revision: None,
@@ -4899,9 +4985,6 @@ impl HubLiveSlack {
                 .connection
                 .acknowledge_new_task_submission(&request.delivery_id);
         }
-        if matches!(request.action, SlackNewTaskAction::Progress { .. }) {
-            return self.handle_creation_progress(runtime, request, observed_at);
-        }
         if !runtime.state.mode().enabled() {
             return self.router.acknowledge(&request.delivery_id);
         }
@@ -4927,7 +5010,7 @@ impl HubLiveSlack {
                             Err(_) => return self.router.acknowledge(&request.delivery_id),
                         };
                         selection.mode = ProviderCreationMode::Reuse;
-                        environment = Some(choice.environment);
+                        environment = runtime.state.environment(&choice.environment_id).cloned();
                         Some(choice.project)
                     }
                     ProviderCreationContext::Project => runtime
@@ -5108,103 +5191,10 @@ impl HubLiveSlack {
                 Ok(())
             }
             SlackNewTaskAction::Close { .. } => self.router.acknowledge(&request.delivery_id),
-            SlackNewTaskAction::Submit { .. } | SlackNewTaskAction::Progress { .. } => {
+            SlackNewTaskAction::Submit { .. } => {
                 unreachable!("mutating creation paths handled before view actions")
             }
         }
-    }
-
-    fn handle_creation_progress(
-        &mut self,
-        runtime: &mut HubRuntime,
-        request: &SlackNewTaskRequest,
-        observed_at: &RadioTimestamp,
-    ) -> Result<(), RadioError> {
-        let SlackNewTaskAction::Progress {
-            action,
-            conversation_id,
-            provider_thread_id,
-            request_id,
-        } = &request.action
-        else {
-            unreachable!("creation progress action")
-        };
-        let digest = Digest::of_json(&json!({"action": format!("{action:?}"), "correlation": request.launcher_correlation, "channel": conversation_id, "root": provider_thread_id}))
-            .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation action is not canonical"))?;
-        // Provider redelivery observes the durable outcome before token expiry.
-        match runtime
-            .state
-            .creation_seen(&self.provider_registration_id, request_id, &digest)
-        {
-            Ok(true) | Err(_) => return self.router.acknowledge(&request.delivery_id),
-            Ok(false) => {}
-        }
-        let Some(job) = runtime
-            .state
-            .creation_for_root(
-                &self.provider_registration_id,
-                conversation_id,
-                provider_thread_id,
-            )
-            .cloned()
-            .filter(|job| {
-                job.principal_id == request.owner_user_id
-                    && runtime.state.creation_authority_current(job)
-            })
-        else {
-            return self.router.acknowledge(&request.delivery_id);
-        };
-        let static_action = match action {
-            ProviderCreationProgress::Retry => MissionControlStaticAction::RetryCreation,
-            ProviderCreationProgress::Cancel => MissionControlStaticAction::CancelCreation,
-        };
-        let claims = creation_progress_claims(&job)?;
-        let authenticates = |claims: &[u8]| {
-            runtime
-                .mission_control_correlations
-                .authenticates(
-                    &request.launcher_correlation,
-                    MissionControlCorrelationPurpose::Creation,
-                    static_action,
-                    claims,
-                    observed_at,
-                )
-                .unwrap_or(false)
-        };
-        let pending_cancel = matches!(action, ProviderCreationProgress::Cancel)
-            && job.ready_publication_pending()
-            && job.presented_revision.as_ref().is_some_and(|revision| {
-                creation_progress_claims_at_revision(&job, revision)
-                    .is_ok_and(|claims| authenticates(&claims))
-            });
-        if !authenticates(&claims) && !pending_cancel {
-            self.router.acknowledge(&request.delivery_id)?;
-            // A current root may replace expired controls; this grants no mutation.
-            return self.present_creation(runtime, &job, observed_at, true);
-        }
-        let key = HostControlId::new(request_id.as_str().to_owned()).map_err(|_| {
-            radio_error(
-                RadioErrorCode::InvalidState,
-                false,
-                "creation action identity is incompatible",
-            )
-        })?;
-        let mut next = runtime.state.clone();
-        let result = match action {
-            ProviderCreationProgress::Retry => next.request_creation_retry(&job.job_id, key),
-            ProviderCreationProgress::Cancel => next.request_creation_cancel(&job.job_id, key),
-        };
-        if result.is_ok() {
-            next.remember_event(
-                &self.provider_registration_id,
-                conversation_id,
-                request_id.clone(),
-                digest,
-            )?;
-            runtime.commit(next)?;
-            self.lifecycle_retry_after.remove(&job.job_id);
-        }
-        self.router.acknowledge(&request.delivery_id)
     }
 
     fn drive_one_creation(
@@ -5235,9 +5225,7 @@ impl HubLiveSlack {
             let posted = self.router.shared.borrow().connection.post_creation_root(
                 &job.conversation_id,
                 &job.job_id,
-                creation_progress_text(&job),
-                None,
-                None,
+                &creation_root_text(&runtime.state, &job, &creation_progress_text(&job)),
             );
             match posted {
                 Ok(root) => {
@@ -5252,14 +5240,12 @@ impl HubLiveSlack {
             }
             return Ok(());
         }
-        // Host reconciliation can finish an uncertain attempt after retries
-        // are exhausted. Observe its existing request/key without a new Retry.
+        // Query the original operation after a lost response or interruption.
         if matches!(
             job.progress,
             HubCreationProgress::Queued
                 | HubCreationProgress::Preparing
                 | HubCreationProgress::Uncertain
-                | HubCreationProgress::CancelPending
         ) && self.runtime_controller_job_in_flight.is_none()
             && !self.runtime_controller_probe_in_flight
             && let Some(request) = job.controller_request()
@@ -5349,17 +5335,6 @@ impl HubLiveSlack {
                 runtime.commit(next)?;
             }
         }
-        if job.progress == HubCreationProgress::Cancelled
-            && job.provider_attachment_id.is_some()
-            && !job.ready_publication_pending()
-            && let Err(error) = self.retire_cancelled_creation_reservation(runtime, config, &job)
-        {
-            self.lifecycle_retry_after.insert(
-                job.job_id.clone(),
-                Instant::now() + live_retry_delay(&error),
-            );
-            return Ok(());
-        }
         let current = runtime
             .state
             .creation_job(&job.job_id)
@@ -5370,71 +5345,6 @@ impl HubLiveSlack {
             Instant::now() + APP_HOME_REFRESH_INTERVAL,
         );
         self.present_creation(runtime, &current, observed_at, false)?;
-        Ok(())
-    }
-
-    fn retire_cancelled_creation_reservation(
-        &mut self,
-        runtime: &mut HubRuntime,
-        config: &HubConfig,
-        job: &HubCreationJob,
-    ) -> Result<(), RadioError> {
-        let Some(attachment_id) = &job.provider_attachment_id else {
-            return Ok(());
-        };
-        // Validate the exact reservation before touching only its local empty
-        // Radio state. The creation remains durable until cleanup and commit.
-        let mut next = runtime.state.clone();
-        next.release_cancelled_creation_attachment(&job.job_id)?;
-        let attachment = runtime
-            .state
-            .provider_attachment(attachment_id)
-            .expect("validated cancelled reservation");
-        let binding =
-            persisted_attachment_binding_with_readiness(&runtime.state, attachment, false)?;
-        let unused = |core: &RadioCore| {
-            core.binding()
-                .same_route_across_runtime_replacement(&binding)
-                && core.is_unused_reservation()
-        };
-        if self
-            .services
-            .get(attachment_id)
-            .is_some_and(|service| !unused(service.service.controller().core()))
-        {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "cancelled reservation contains task work",
-            ));
-        }
-        let controller_root = config
-            .state_root
-            .join("controllers")
-            .join(attachment_id.as_str());
-        if RadioStateStore::open(controller_root.join("state"))?
-            .read()?
-            .as_ref()
-            .is_some_and(|core| !unused(core))
-        {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "cancelled reservation contains retained task work",
-            ));
-        }
-        self.remove_service(attachment_id);
-        remove_safe_directory(&controller_root).map_err(|_| {
-            radio_error(
-                RadioErrorCode::Storage,
-                true,
-                "cancelled blank reservation cleanup is pending",
-            )
-        })?;
-        HubContentKeyStore::open(&config.secrets_root, attachment_id)?.delete()?;
-        runtime.commit(next)?;
-        self.retry_after.remove(attachment_id);
-        self.retry_started_at.remove(attachment_id);
         Ok(())
     }
 
@@ -5462,10 +5372,7 @@ impl HubLiveSlack {
             if ready
                 && matches!(
                     job.ready_delivery,
-                    None | Some(
-                        HubCreationReadyDelivery::RootConfirmed
-                            | HubCreationReadyDelivery::Rejected { retryable: true }
-                    )
+                    None | Some(HubCreationReadyDelivery::Rejected { retryable: true })
                 )
             {
                 let mut next = runtime.state.clone();
@@ -5531,42 +5438,21 @@ impl HubLiveSlack {
         if !force && job.presented_revision.as_ref() == Some(&revision) {
             return Ok(());
         }
-        let claims = creation_progress_claims(job)?;
-        let issue = |action| {
-            runtime.mission_control_correlations.issue(
-                MissionControlCorrelationPurpose::Creation,
-                action,
-                &claims,
-                observed_at,
-            )
-        };
-        let retry = job
-            .can_retry()
-            .then(|| issue(MissionControlStaticAction::RetryCreation))
-            .transpose()?;
-        let cancel = job
-            .can_cancel()
-            .then(|| issue(MissionControlStaticAction::CancelCreation))
-            .transpose()?;
         let text = if connection_unavailable {
-            "The environment session is unavailable. No task message was sent. Restore the environment connection and wait for Ready before sending your first message."
+            "The environment session is unavailable. No task message was sent. Restore the environment connection and wait for Ready before sending your first message.".to_owned()
         } else {
             creation_progress_text(job)
         };
         let result = self.router.shared.borrow().connection.update_creation_root(
             &job.conversation_id,
             root,
-            text,
-            retry.as_ref(),
-            cancel.as_ref(),
+            &creation_root_text(&runtime.state, job, &text),
         );
         match result {
             Ok(()) => {
                 let mut next = runtime.state.clone();
                 next.record_creation_presentation(&job.job_id, revision)?;
-                if job.progress == HubCreationProgress::Cancelled
-                    && job.provider_attachment_id.is_none()
-                {
+                if job.failed_attempt() {
                     next.settle_creation(&job.job_id)?;
                 }
                 runtime.commit(next)?;
@@ -5594,37 +5480,15 @@ impl HubLiveSlack {
                 .provider_thread_id
                 .as_ref()
                 .expect("attempted Ready has a root");
-            if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted) {
-                shared
-                    .connection
-                    .read_creation_ready_root(
-                        &job.conversation_id,
-                        root,
-                        &job.provider.application_id,
-                        &marker,
-                    )
-                    .map(|()| None)
-            } else {
-                shared
-                    .connection
-                    .read_creation_ready_reply(
-                        &job.conversation_id,
-                        root,
-                        &job.provider.application_id,
-                        &marker,
-                    )
-                    .map(Some)
-            }
+            shared.connection.read_creation_ready_reply(
+                &job.conversation_id,
+                root,
+                &job.provider.application_id,
+                &marker,
+            )
         };
         match result {
-            Ok(Some(cutoff)) => {
-                self.complete_creation_ready(runtime, job, Some(cutoff), observed_at)
-            }
-            Ok(None) => {
-                let mut next = runtime.state.clone();
-                next.confirm_creation_ready_root(&job.job_id)?;
-                runtime.commit(next)
-            }
+            Ok(cutoff) => self.complete_creation_ready(runtime, job, Some(cutoff), observed_at),
             Err(error) => {
                 self.lifecycle_retry_after.insert(
                     job.job_id.clone(),
@@ -5653,9 +5517,7 @@ impl HubLiveSlack {
             let result = self.router.shared.borrow().connection.update_creation_root(
                 &job.conversation_id,
                 job.provider_thread_id.as_ref().expect("Ready has a root"),
-                SLACK_CREATION_READY_TEXT,
-                None,
-                None,
+                &creation_root_text(&runtime.state, job, SLACK_CREATION_READY_TEXT),
             );
             if let Err(error) = result {
                 self.lifecycle_retry_after.insert(
@@ -5891,7 +5753,7 @@ impl HubLiveSlack {
                         ));
                     }
                     self.runtime_controller_job_in_flight = None;
-                    // A committed Retry or Cancel may supersede an in-flight poll.
+                    // Only the current creation may consume this response.
                     if runtime
                         .state
                         .creation_job(&job_id)
@@ -5903,7 +5765,16 @@ impl HubLiveSlack {
                     }
                     let mut next = runtime.state.clone();
                     match *result {
-                        Ok(receipt) => next.record_creation_result(&job_id, &request, receipt)?,
+                        Ok(receipt) => {
+                            next.record_creation_result(&job_id, &request, receipt.clone())?;
+                            let session_name = match &request {
+                                RuntimeControllerRemoteRequest::CreateFresh(request) => {
+                                    Some(request.session_name.clone().unwrap_or_default())
+                                }
+                                _ => None,
+                            };
+                            runtime.bind_created_environment(&mut next, &receipt, session_name)?;
+                        }
                         Err(error) => next.record_creation_client_failure(&job_id, error.code)?,
                     }
                     runtime.commit(next)?;
@@ -5915,8 +5786,9 @@ impl HubLiveSlack {
                     self.runtime_controller_probe_in_flight = false;
                     self.next_runtime_controller_health_check =
                         Instant::now() + APP_HOME_REFRESH_INTERVAL;
-                    self.runtime_controller_capability =
-                        result.ok().map(|capability| (capability, Instant::now()));
+                    self.runtime_controller_capability = (*result)
+                        .ok()
+                        .map(|capability| (capability, Instant::now()));
                 }
                 Ok(RuntimeControllerWorkerResult::Runtime { job_id, result }) => {
                     if self.runtime_controller_job_in_flight.as_ref() != Some(&job_id) {
@@ -6545,7 +6417,7 @@ impl HubLiveSlack {
                 Some(HubLifecycleResult::Controller {
                     receipt,
                     recovery_complete: true,
-                }) if receipt.outcome == RuntimeControllerOutcome::Restarted
+                }) if matches!(receipt.outcome, RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted)
             );
             if !requires_services
                 || environment_attachments_recovered(
@@ -6593,8 +6465,7 @@ impl HubLiveSlack {
             self.schedule_runtime_controller_capability_probe(&runtime.state, Some(job), None);
             return Ok(());
         };
-        let Some(capability) =
-            controller_capability_for_lifecycle_job(&capability_snapshot, job).cloned()
+        let Some(capability) = controller_capability_for_lifecycle_job(&capability_snapshot, job)
         else {
             let failure = if job.controller_outcome_unknown {
                 RuntimeControllerClientErrorCode::OutcomeUnknown
@@ -6639,8 +6510,9 @@ impl HubLiveSlack {
                 }
                 // This executes on the live worker after its previous route I/O.
                 // Stop/Delete terminate remaining work through runtime shutdown;
-                // only Restart retains the existing task-drain requirement.
+                // only restarting running compute retains the task-drain requirement.
                 if job.action == HubLifecycleAction::Restart
+                    && job.controller_capability_running
                     && !self.environment_quiescent(
                         &runtime.state,
                         &config.state_root,
@@ -7293,12 +7165,20 @@ fn pending_lifecycle_controller_work_is_authorized(
     if job.result.is_some() {
         return false;
     }
+    if job.creation_idempotency_key.is_some() {
+        return job.action == HubLifecycleAction::Delete
+            && state.project(&job.project_id).is_some()
+            && state
+                .environment(&job.environment_id)
+                .is_none_or(|route| route.project_id == job.project_id);
+    }
     let Some(environment) = state.environment(&job.environment_id) else {
         return false;
     };
     environment.project_id == job.project_id
-        && environment.environment_generation == job.expected_environment_generation
-        && environment.app_server_process_generation == job.expected_app_server_process_generation
+        && Some(environment.environment_generation) == job.expected_environment_generation
+        && Some(environment.app_server_process_generation)
+            == job.expected_app_server_process_generation
 }
 
 #[cfg(unix)]
@@ -7309,6 +7189,7 @@ fn environment_is_draining_for_restart(state: &HubState, environment_id: &RadioI
                 && job.result.is_none()
                 && !job.controller_outcome_unknown
                 && job.action == HubLifecycleAction::Restart
+                && job.controller_capability_running
                 && pending_lifecycle_controller_work_is_authorized(state, job)
         })
 }
@@ -7386,22 +7267,63 @@ fn should_retry_lifecycle_receipt(
 #[cfg(unix)]
 fn new_hub_lifecycle_job(
     project: &HubProjectRoute,
-    capability: &RuntimeControllerEnvironmentCapability,
+    capability: &HubLifecycleCapability,
     delivery: &SlackHubLifecycleDelivery,
 ) -> Result<HubLifecycleJob, RadioError> {
-    if capability.project_id.as_str() != project.project_id.as_str()
+    let rejected = || {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "the requested lifecycle action is unavailable for this environment",
+        )
+    };
+    let (
+        runtime_id,
+        project_id,
+        environment_id,
+        profile_id,
+        profile_generation,
+        creation_idempotency_key,
+        running,
+    ) = match capability {
+        HubLifecycleCapability::Registered(value) => {
+            if (delivery.action == HubLifecycleAction::Restart && !value.restart_supported)
+                || (delivery.action == HubLifecycleAction::Delete && !value.delete_supported)
+            {
+                return Err(rejected());
+            }
+            (
+                RadioId::new(value.runtime_id.as_str())?,
+                RadioId::new(value.project_id.as_str())?,
+                RadioId::new(value.environment_id.as_str())?,
+                Some(RadioId::new(value.profile_id.as_str())?),
+                Some(value.profile_generation),
+                None,
+                value.running,
+            )
+        }
+        HubLifecycleCapability::Unfinished(value) => {
+            if delivery.action != HubLifecycleAction::Delete {
+                return Err(rejected());
+            }
+            (
+                RadioId::new(value.runtime_id.as_str())?,
+                RadioId::new(value.project_id.as_str())?,
+                RadioId::new(value.environment_id.as_ref().ok_or_else(rejected)?.as_str())?,
+                None,
+                None,
+                Some(RadioId::new(value.creation_idempotency_key.as_str())?),
+                false,
+            )
+        }
+    };
+    if project_id != project.project_id
         || delivery
             .environment_id
             .as_ref()
-            .is_some_and(|id| id.as_str() != capability.environment_id.as_str())
-        || (delivery.action == HubLifecycleAction::Restart && !capability.restart_supported)
-        || (delivery.action == HubLifecycleAction::Delete && !capability.delete_supported)
+            .is_some_and(|id| id != &environment_id)
     {
-        return Err(radio_error(
-            RadioErrorCode::Authority,
-            false,
-            "the requested remote lifecycle action is unavailable for this environment",
-        ));
+        return Err(rejected());
     }
     Ok(HubLifecycleJob {
         job_id: delivery.job_id.clone(),
@@ -7410,14 +7332,15 @@ fn new_hub_lifecycle_job(
         provider_thread_id: delivery.provider_thread_id.clone(),
         content_digest: delivery.content_digest.clone(),
         action: delivery.action,
-        runtime_id: RadioId::new(capability.runtime_id.as_str())?,
-        environment_id: RadioId::new(capability.environment_id.as_str())?,
-        profile_id: RadioId::new(capability.profile_id.as_str())?,
-        profile_generation: capability.profile_generation,
-        expected_environment_generation: capability.environment_generation,
-        expected_app_server_process_generation: capability.app_server_process_generation,
-        controller_capability_running: capability.running,
-        controller_capability_revision: controller_environment_capability_revision(capability)?,
+        runtime_id,
+        environment_id,
+        profile_id,
+        profile_generation,
+        expected_environment_generation: capability.environment_generation(),
+        expected_app_server_process_generation: capability.app_server_process_generation(),
+        creation_idempotency_key,
+        controller_capability_running: running,
+        controller_capability_revision: capability.revision()?,
         controller_cycles: 0,
         controller_outcome_unknown: false,
         result: None,
@@ -7431,7 +7354,7 @@ fn new_hub_lifecycle_job(
 fn accept_lifecycle_ingress<F>(
     runtime: &mut HubRuntime,
     project: &HubProjectRoute,
-    capability: &RuntimeControllerEnvironmentCapability,
+    capability: &HubLifecycleCapability,
     delivery: &SlackHubLifecycleDelivery,
     acknowledge: F,
 ) -> Result<RadioId, RadioError>
@@ -7440,12 +7363,14 @@ where
 {
     let job = new_hub_lifecycle_job(project, capability, delivery)?;
     let job_id = job.job_id.clone();
+    let environment_id = job.environment_id.clone();
     let mut next = runtime.state.clone();
     if next.accept_lifecycle_job(job)? {
         if matches!(
             delivery.action,
             HubLifecycleAction::Stop | HubLifecycleAction::Delete
-        ) {
+        ) && next.environment(&environment_id).is_some()
+        {
             next.fence_lifecycle_environment(&job_id)?;
         }
         runtime.commit(next)?;
@@ -7520,6 +7445,13 @@ fn lifecycle_presentation(
                 ),
                 true,
             ),
+            RuntimeControllerOutcome::Started if *recovery_complete => (
+                format!(
+                    "Environment `{}` compute started and its agent session is ready.",
+                    job.environment_id
+                ),
+                true,
+            ),
             RuntimeControllerOutcome::Restarted if *recovery_complete => (
                 format!(
                     "Environment `{}` compute restarted and its agent session is ready.",
@@ -7527,7 +7459,7 @@ fn lifecycle_presentation(
                 ),
                 true,
             ),
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted => {
                 return Err(radio_error(
                     RadioErrorCode::InvalidState,
                     true,
@@ -7547,6 +7479,7 @@ fn lifecycle_presentation(
                 )
             }
             RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Recreated
             | RuntimeControllerOutcome::Failed
             | RuntimeControllerOutcome::Uncertain => (
                 format!(
@@ -7792,74 +7725,64 @@ fn creation_ready_marker(job: &HubCreationJob) -> Result<String, RadioError> {
 }
 
 #[cfg(unix)]
-fn creation_progress_text(job: &HubCreationJob) -> &'static str {
+fn creation_root_text(state: &HubState, job: &HubCreationJob, progress: &str) -> String {
+    use spacesuit_core::environment::{DEFAULT_ENVIRONMENT_INSTANCE, EnvironmentInstanceId};
+    let session = match &job.target {
+        HubCreationTarget::Fresh { request } => request
+            .session_name
+            .as_ref()
+            .map_or(DEFAULT_ENVIRONMENT_INSTANCE, EnvironmentInstanceId::as_str),
+        HubCreationTarget::Reuse { environment_id, .. } => state
+            .environment(environment_id)
+            .and_then(|route| route.session_name.as_ref())
+            .map_or("session name unavailable", EnvironmentInstanceId::as_str),
+    };
+    format!("{} · {session}\n\n{progress}", job.project_id)
+}
+
+#[cfg(unix)]
+fn creation_progress_text(job: &HubCreationJob) -> String {
     if job.ready_publication_pending() {
-        return if matches!(
-            job.progress,
-            HubCreationProgress::CancelPending | HubCreationProgress::Cancelled
-        ) {
-            "Cancellation is waiting for Slack to confirm the Ready update. No task has started."
-        } else {
-            "Ready publication is unconfirmed. Input is pending while the Slack update is checked."
-        };
+        return "Ready publication is unconfirmed. Input is pending while the Slack update is checked.".to_owned();
     }
     if matches!(
         job.ready_delivery,
         Some(HubCreationReadyDelivery::Rejected { .. })
     ) && job.progress == HubCreationProgress::Ready
     {
-        return "Slack could not publish Ready. Task input is closed. Check the Slack connection or cancel this creation.";
+        return "Slack could not publish Ready. Task input is closed. Check the Slack connection."
+            .to_owned();
     }
-    if job.progress == HubCreationProgress::Failed && job.cancel_key.is_some() {
-        return "Cancellation could not be confirmed. No task message was sent. Check this creation on the registered host before taking further action; any existing environment is retained.";
-    }
-    if job.progress == HubCreationProgress::Failed
-        && matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Failed && receipt.operation_id.is_none())
-        && job.client_failure.is_none()
-    {
-        return "The host did not admit this creation. Check the registered setup and available capacity, then open New task to submit a new request. No environment or task message was created by this request.";
-    }
-    match job.progress {
+    let progress = match job.progress {
         HubCreationProgress::Queued => {
-            "Starting — waiting to prepare the selected environment. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+            "Starting - waiting to prepare the selected environment. Wait for Ready before sending your first message."
         }
         HubCreationProgress::Admitted | HubCreationProgress::Preparing => {
-            "Starting — preparing the environment. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+            "Starting - preparing the environment. Wait for Ready before sending your first message."
         }
         HubCreationProgress::Connecting => {
-            "Starting — connecting the environment session. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+            "Starting - connecting the environment session. Wait for Ready before sending your first message."
         }
         HubCreationProgress::Ready => SLACK_CREATION_READY_TEXT,
         HubCreationProgress::Failed => {
-            "Creation failed. No task message was sent. Review the current host and environment state, then use Retry when available or Cancel."
+            "Creation failed. No task message was sent. Correct the reported cause, then launch the selected environment again or remove it."
         }
         HubCreationProgress::Uncertain => {
-            "Creation outcome is uncertain. No task message was sent. Retry reconciles this same creation before any further attempt; Cancel may also require host reconciliation."
+            "The creation outcome is uncertain. No task message was sent. Check the selected environment before launching again or removing it."
         }
-        HubCreationProgress::CancelPending => {
-            "Cancelling — waiting for the host to reconcile this creation. A retained environment may remain; cancellation does not delete it. No task message was sent."
+    }.to_owned();
+    if matches!(
+        job.progress,
+        HubCreationProgress::Failed | HubCreationProgress::Uncertain
+    ) && let Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) = job.receipt.as_deref()
+        && let Some(diagnostic) = &receipt.diagnostic
+    {
+        if receipt.error_code == Some(RuntimeControllerErrorCode::Conflict) {
+            return diagnostic.clone();
         }
-        HubCreationProgress::Cancelled => {
-            "Creation cancelled. No task message was sent. Any environment already created is retained; cancellation does not delete it."
-        }
+        return format!("{progress} {diagnostic}");
     }
-}
-
-#[cfg(unix)]
-fn creation_progress_claims(job: &HubCreationJob) -> Result<Vec<u8>, RadioError> {
-    creation_progress_claims_at_revision(job, &job.presentation_revision()?)
-}
-
-#[cfg(unix)]
-fn creation_progress_claims_at_revision(
-    job: &HubCreationJob,
-    revision: &Digest,
-) -> Result<Vec<u8>, RadioError> {
-    serde_json::to_vec(&json!({"kind":"spacesuit-creation-progress-v1", "job":job.job_id, "provider":crate::storage_compat::creation_provider_identity(&job.provider)?,
-        "providerRegistration":job.provider_registration_id, "owner":job.principal_id, "project":job.project_id,
-        "projectRegistration":job.project_channel_registration_id, "channel":job.conversation_id,
-        "root":job.provider_thread_id, "revision":revision}))
-        .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation progress is not canonical"))
+    progress
 }
 
 #[cfg(unix)]
@@ -7934,9 +7857,7 @@ enum SelectedCreationTarget {
     Reuse(HubEnvironmentRoute),
     Fresh {
         runtime_id: HostControlId,
-        host_id: HostControlId,
-        host_generation: u64,
-        template: FreshTemplateCapability,
+        template: spacesuit_core::runtime_control::RuntimeProjectCapability,
     },
 }
 
@@ -7963,6 +7884,7 @@ impl SelectedCreationTarget {
         &self,
         key: HostControlId,
         source: &ProviderCreationSource,
+        session_name: Option<spacesuit_core::environment::EnvironmentInstanceId>,
     ) -> Result<HubCreationTarget, RadioError> {
         Ok(match self {
             Self::Reuse(environment) => HubCreationTarget::Reuse {
@@ -7971,25 +7893,38 @@ impl SelectedCreationTarget {
             },
             Self::Fresh {
                 runtime_id,
-                host_id,
-                host_generation,
                 template,
             } => HubCreationTarget::Fresh {
                 request: Box::new(CreateFreshRequest {
                     contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                     operation: CreateFreshOperation::CreateFreshEnvironment,
                     runtime_id: runtime_id.clone(),
-                    host_id: host_id.clone(),
-                    host_generation: *host_generation,
                     project_id: template.project_id.clone(),
                     template_id: template.template_id.clone(),
                     template_revision: template.template_revision.clone(),
                     idempotency_key: key,
+                    session_name,
                     source_ref: creation_source_ref(source)?,
                 }),
             },
         })
     }
+}
+
+#[cfg(unix)]
+fn creation_session_name(
+    value: &str,
+) -> Result<Option<spacesuit_core::environment::EnvironmentInstanceId>, RadioError> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    spacesuit_core::environment::EnvironmentInstanceId::new(value)
+        .map(Some)
+        .map_err(|_| radio_error(
+            RadioErrorCode::Malformed,
+            false,
+            "Use 1–64 lowercase letters, digits, dots, underscores or hyphens; start with a letter or digit.",
+        ))
 }
 
 #[cfg(unix)]
@@ -8080,22 +8015,17 @@ fn creation_targets(
             .map(SelectedCreationTarget::Reuse)
             .collect(),
         ProviderCreationMode::Fresh => capability
-            .and_then(|capability| {
+            .map(|capability| {
                 capability
-                    .fresh_host
-                    .as_ref()
-                    .filter(|host| host.available)
-                    .map(|host| (capability, host))
-            })
-            .map(|(capability, host)| {
-                host.templates
+                    .projects
                     .iter()
-                    .filter(|template| template.project_id.as_str() == project.project_id.as_str())
+                    .filter(|template| {
+                        template.available
+                            && template.project_id.as_str() == project.project_id.as_str()
+                    })
                     .cloned()
                     .map(|template| SelectedCreationTarget::Fresh {
                         runtime_id: capability.runtime_id.clone(),
-                        host_id: host.host_id.clone(),
-                        host_generation: host.host_generation,
                         template,
                     })
                     .collect()
@@ -8172,6 +8102,7 @@ fn creation_projection(
     normalized.target = None;
     if normalized.mode == ProviderCreationMode::Reuse {
         normalized.source = ProviderCreationSource::Configured;
+        normalized.session_name.clear();
     }
     let mut projection = CreationProjection {
         selection: normalized,
@@ -8212,7 +8143,8 @@ fn creation_projection(
         serde_json::to_vec(&json!({
             "kind": "targets",
             "project": creation_project_claims(registration, project)?, "mode": selection.mode,
-            "source": projection.selection.source, "revision": revision, "page": page,
+            "source": projection.selection.source, "sessionName": projection.selection.session_name,
+            "revision": revision, "page": page,
         }))
         .map_err(|_| {
             radio_error(
@@ -8291,12 +8223,18 @@ fn creation_projection(
                 Some("Shares files with existing tasks".to_owned()),
             ),
             SelectedCreationTarget::Fresh {
-                host_id, template, ..
+                runtime_id,
+                template,
+                ..
             } => (
-                format!("{} · {}", host_id.as_str(), template.template_id.as_str())
-                    .chars()
-                    .take(75)
-                    .collect(),
+                format!(
+                    "{} · {}",
+                    runtime_id.as_str(),
+                    template.template_id.as_str()
+                )
+                .chars()
+                .take(75)
+                .collect(),
                 Some("Independent workspace and Codex history".to_owned()),
             ),
         };
@@ -8732,8 +8670,109 @@ fn authorize_mission_control_navigation(
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct AuthorizedEnvironmentChoice {
     project: HubProjectRoute,
-    environment: HubEnvironmentRoute,
-    lifecycle_capability: Option<RuntimeControllerEnvironmentCapability>,
+    environment_id: RadioId,
+    lifecycle_capability: Option<HubLifecycleCapability>,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum HubLifecycleCapability {
+    Registered(RuntimeControllerEnvironmentCapability),
+    Unfinished(Box<spacesuit_core::runtime_control::FreshReceipt>),
+}
+
+#[cfg(unix)]
+impl HubLifecycleCapability {
+    fn environment_generation(&self) -> Option<u64> {
+        match self {
+            Self::Registered(value) => Some(value.environment_generation),
+            Self::Unfinished(_) => None,
+        }
+    }
+
+    fn app_server_process_generation(&self) -> Option<u64> {
+        match self {
+            Self::Registered(value) => Some(value.app_server_process_generation),
+            Self::Unfinished(_) => None,
+        }
+    }
+
+    fn revision(&self) -> Result<Digest, RadioError> {
+        match self {
+            Self::Registered(value) => controller_environment_capability_revision(value),
+            Self::Unfinished(value) => crate::hub_state::unfinished_launch_revision(
+                &RadioId::new(value.runtime_id.as_str())?,
+                &RadioId::new(value.project_id.as_str())?,
+                &RadioId::new(
+                    value
+                        .environment_id
+                        .as_ref()
+                        .ok_or_else(|| {
+                            radio_error(
+                                RadioErrorCode::Authority,
+                                false,
+                                "unfinished launch has no environment identity",
+                            )
+                        })?
+                        .as_str(),
+                )?,
+                &RadioId::new(value.creation_idempotency_key.as_str())?,
+            ),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn unfinished_launch_for_environment<'a>(
+    snapshot: &'a RuntimeControllerCapabilitySnapshot,
+    project: &RadioId,
+    environment: &RadioId,
+) -> Option<&'a spacesuit_core::runtime_control::FreshReceipt> {
+    snapshot.unfinished_launch.as_ref().filter(|receipt| {
+        receipt.runtime_id == snapshot.runtime_id
+            && receipt.project_id.as_str() == project.as_str()
+            && receipt
+                .environment_id
+                .as_ref()
+                .is_some_and(|id| id.as_str() == environment.as_str())
+            && receipt.outcome != spacesuit_core::runtime_control::FreshOutcome::Created
+    })
+}
+
+#[cfg(unix)]
+fn unfinished_lifecycle_claims(
+    state: &HubState,
+    registration: &HubProviderRegistration,
+    project: &HubProjectRoute,
+    receipt: &spacesuit_core::runtime_control::FreshReceipt,
+    owner: &RadioId,
+) -> Result<Vec<u8>, RadioError> {
+    let environment = RadioId::new(
+        receipt
+            .environment_id
+            .as_ref()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "unfinished launch has no environment identity",
+                )
+            })?
+            .as_str(),
+    )?;
+    serde_json::to_vec(&json!({
+        "providerRegistrationId": &registration.provider_registration_id,
+        "installationId": &registration.installation_id,
+        "tenantId": &registration.tenant_id,
+        "applicationId": &registration.application_id,
+        "projectId": &project.project_id,
+        "projectChannelRegistrationId": &project.project_channel_registration_id,
+        "conversationId": &project.conversation_id,
+        "ownerUserId": owner,
+        "controllerCapabilityRevision": HubLifecycleCapability::Unfinished(Box::new(receipt.clone())).revision()?,
+        "lifecycle": mission_control_lifecycle_claim(state, &environment)?,
+        "runtimeControllerContractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
+    })).map_err(|_| radio_error(RadioErrorCode::Authority, false, "unfinished launch claim cannot be encoded"))
 }
 
 #[cfg(unix)]
@@ -8818,37 +8857,57 @@ fn controller_capability_for_environment<'a>(
 }
 
 #[cfg(unix)]
-fn controller_capability_for_lifecycle_job<'a>(
-    snapshot: &'a RuntimeControllerCapabilitySnapshot,
+fn controller_capability_for_lifecycle_job(
+    snapshot: &RuntimeControllerCapabilitySnapshot,
     job: &HubLifecycleJob,
-) -> Option<&'a RuntimeControllerEnvironmentCapability> {
+) -> Option<HubLifecycleCapability> {
     if snapshot.runtime_id.as_str() != job.runtime_id.as_str() {
         return None;
     }
-    snapshot.environments.iter().find(|capability| {
-        capability.runtime_id.as_str() == job.runtime_id.as_str()
-            && capability.project_id.as_str() == job.project_id.as_str()
-            && capability.environment_id.as_str() == job.environment_id.as_str()
-            && capability.profile_id.as_str() == job.profile_id.as_str()
-            && capability.profile_generation == job.profile_generation
-    })
+    if let Some(key) = &job.creation_idempotency_key {
+        return unfinished_launch_for_environment(snapshot, &job.project_id, &job.environment_id)
+            .filter(|receipt| receipt.creation_idempotency_key.as_str() == key.as_str())
+            .cloned()
+            .map(|receipt| HubLifecycleCapability::Unfinished(Box::new(receipt)));
+    }
+    snapshot
+        .environments
+        .iter()
+        .find(|capability| {
+            capability.runtime_id.as_str() == job.runtime_id.as_str()
+                && capability.project_id.as_str() == job.project_id.as_str()
+                && capability.environment_id.as_str() == job.environment_id.as_str()
+                && Some(capability.profile_id.as_str())
+                    == job.profile_id.as_ref().map(RadioId::as_str)
+                && Some(capability.profile_generation) == job.profile_generation
+        })
+        .cloned()
+        .map(HubLifecycleCapability::Registered)
 }
 
 #[cfg(unix)]
 fn lifecycle_capability_matches_accepted_job(
-    capability: &RuntimeControllerEnvironmentCapability,
+    capability: &HubLifecycleCapability,
     job: &HubLifecycleJob,
 ) -> Result<bool, RadioError> {
-    Ok(
-        capability.environment_generation == job.expected_environment_generation
-            && capability.app_server_process_generation
-                == job.expected_app_server_process_generation
-            && capability.running == job.controller_capability_running
-            && (job.action != HubLifecycleAction::Restart || capability.restart_supported)
-            && (job.action != HubLifecycleAction::Delete || capability.delete_supported)
-            && controller_environment_capability_revision(capability)?
-                == job.controller_capability_revision,
-    )
+    let allowed = match capability {
+        HubLifecycleCapability::Registered(value) => {
+            value.running == job.controller_capability_running
+                && (job.action != HubLifecycleAction::Restart || value.restart_supported)
+                && (job.action != HubLifecycleAction::Delete || value.delete_supported)
+        }
+        HubLifecycleCapability::Unfinished(value) => {
+            job.action == HubLifecycleAction::Delete
+                && job
+                    .creation_idempotency_key
+                    .as_ref()
+                    .is_some_and(|key| key.as_str() == value.creation_idempotency_key.as_str())
+        }
+    };
+    Ok(allowed
+        && capability.environment_generation() == job.expected_environment_generation
+        && capability.app_server_process_generation() == job.expected_app_server_process_generation
+        && capability.revision()? == job.controller_capability_revision)
 }
 
 #[cfg(unix)]
@@ -9003,6 +9062,42 @@ fn authorize_mission_control_environment_target(
         project.provider_registration_id == registration.provider_registration_id
             && project.authorized_principals.contains(owner_user_id)
     }) {
+        if action == MissionControlStaticAction::DeleteEnvironment
+            && let Some(receipt) = runtime_controller_capability
+                .and_then(|snapshot| snapshot.unfinished_launch.as_ref())
+            && receipt.project_id.as_str() == project.project_id.as_str()
+            && let Some(id) = &receipt.environment_id
+        {
+            let environment_id = RadioId::new(id.as_str())?;
+            if state
+                .environment(&environment_id)
+                .is_none_or(|route| route.project_id == project.project_id)
+                && !state
+                    .lifecycle_jobs()
+                    .any(|job| job.environment_id == environment_id && !job.presentation_terminal())
+                && key.authenticates(
+                    correlation,
+                    MissionControlCorrelationPurpose::Environment,
+                    action,
+                    &unfinished_lifecycle_claims(
+                        state,
+                        registration,
+                        project,
+                        receipt,
+                        owner_user_id,
+                    )?,
+                    observed_at,
+                )?
+            {
+                selected = Some(AuthorizedEnvironmentChoice {
+                    project: project.clone(),
+                    environment_id,
+                    lifecycle_capability: Some(HubLifecycleCapability::Unfinished(Box::new(
+                        receipt.clone(),
+                    ))),
+                });
+            }
+        }
         for environment in state.environment_routes().filter(|environment| {
             environment.project_id == project.project_id
                 && (!require_ready || state.environment_ready(&environment.environment_id))
@@ -9049,7 +9144,7 @@ fn authorize_mission_control_environment_target(
                         &capability,
                         owner_user_id,
                     )?;
-                    (claims, Some(capability))
+                    (claims, Some(HubLifecycleCapability::Registered(capability)))
                 }
                 _ => {
                     return Err(radio_error(
@@ -9077,7 +9172,7 @@ fn authorize_mission_control_environment_target(
             }
             selected = Some(AuthorizedEnvironmentChoice {
                 project: project.clone(),
-                environment: environment.clone(),
+                environment_id: environment.environment_id.clone(),
                 lifecycle_capability,
             });
         }
@@ -9492,10 +9587,16 @@ fn mission_control_snapshot(
                 .collect::<BTreeSet<_>>();
             environment_ids.extend(state.lifecycle_jobs().filter(|job| job.project_id == project.project_id
                 && job.action == HubLifecycleAction::Delete && !job.presentation_terminal()).map(|job| job.environment_id.clone()));
+            let unfinished = runtime_controller_capability.and_then(|snapshot| snapshot.unfinished_launch.as_ref())
+                .filter(|receipt| receipt.project_id.as_str() == project.project_id.as_str());
+            if let Some(id) = unfinished.and_then(|receipt| receipt.environment_id.as_ref()) {
+                environment_ids.insert(RadioId::new(id.as_str())?);
+            }
             let environments = environment_ids
                 .into_iter()
                 .map(
                     |environment_id| -> Result<MissionControlEnvironment, RadioError> {
+                        let unfinished = unfinished.filter(|receipt| receipt.environment_id.as_ref().is_some_and(|id| id.as_str() == environment_id.as_str()));
                         let deleting = state.lifecycle_jobs().find(|job| job.environment_id == environment_id
                             && job.action == HubLifecycleAction::Delete && !job.presentation_terminal());
                         let stop_pending = state.lifecycle_jobs().any(|job| {
@@ -9528,7 +9629,7 @@ fn mission_control_snapshot(
                             MissionControlEnvironmentState::StopPending
                         } else if stopped && !state.environment_ready(&environment_id) {
                             MissionControlEnvironmentState::Stopped
-                        } else if state.environment(&environment_id).is_none()
+                        } else if unfinished.is_some() || state.environment(&environment_id).is_none()
                             || !state.environment_ready(&environment_id)
                         {
                             MissionControlEnvironmentState::Unavailable
@@ -9539,7 +9640,7 @@ fn mission_control_snapshot(
                         let lifecycle_capability = current_environment.and_then(|environment|
                             runtime_controller_capability.and_then(|snapshot|
                                 controller_capability_for_environment(snapshot, environment)));
-                        let lifecycle_registered = lifecycle_capability.is_some();
+                        let lifecycle_registered = lifecycle_capability.is_some() || unfinished.is_some();
                         let (stop_correlation, restart_correlation, delete_correlation) =
                             match (current_environment, lifecycle_capability) {
                                     (Some(environment), Some(capability))
@@ -9577,6 +9678,14 @@ fn mission_control_snapshot(
                                         let delete = capability.delete_supported.then(|| environment_lifecycle_correlation(
                                             key, &lifecycle_claims, HubLifecycleAction::Delete, observed_at)).transpose()?;
                                         (stop, restart, delete)
+                                    }
+                                    (_, None) if !lifecycle_busy => {
+                                        let delete = unfinished
+                                            .map(|receipt| {
+                                                let claims = unfinished_lifecycle_claims(state, registration, project, receipt, owner_user_id)?;
+                                                environment_lifecycle_correlation(key, &claims, HubLifecycleAction::Delete, observed_at)
+                                            }).transpose()?;
+                                        (None, None, delete)
                                     }
                                     _ => (None, None, None),
                                 };
@@ -9768,8 +9877,7 @@ fn mission_control_blank_tasks(
             state: if matches!(
                 job.ready_delivery,
                 Some(
-                    HubCreationReadyDelivery::Attempted
-                        | HubCreationReadyDelivery::ReplyAttempted
+                    HubCreationReadyDelivery::ReplyAttempted
                         | HubCreationReadyDelivery::Rejected { .. }
                 )
             ) {
@@ -9777,13 +9885,11 @@ fn mission_control_blank_tasks(
             } else {
                 match job.progress {
                     HubCreationProgress::Failed => MissionControlBlankTaskState::Failed,
-                    HubCreationProgress::Uncertain | HubCreationProgress::Cancelled => {
-                        MissionControlBlankTaskState::Unavailable
-                    }
+                    HubCreationProgress::Uncertain => MissionControlBlankTaskState::Unavailable,
                     _ => MissionControlBlankTaskState::Starting,
                 }
             },
-            detail: creation_progress_text(job).to_owned(),
+            detail: creation_progress_text(job),
             updated_at: Some(job.admitted_at.clone()),
         })
         .collect::<Vec<_>>();
@@ -10199,6 +10305,10 @@ struct EnvironmentAvailabilityBody {
     environment_id: RadioId,
     expected_route_generation: u64,
     expected_environment_generation: u64,
+    // Controller effects can confirm the fence of their own admitted Hub job.
+    // Native callers without such a job retain ordinary conflict checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime_request_id: Option<RadioId>,
 }
 
 #[cfg(unix)]
@@ -10552,6 +10662,126 @@ impl HubRuntime {
         })
     }
 
+    /// Consume the Controller's existing public connection facts. Private
+    /// session credentials remain in this Hub; creation alone is not Ready.
+    fn bind_created_environment(
+        &mut self,
+        next: &mut HubState,
+        receipt: &RuntimeControllerRemoteReceipt,
+        session_name: Option<spacesuit_core::environment::EnvironmentInstanceId>,
+    ) -> Result<(), RadioError> {
+        use spacesuit_core::runtime_control::FreshOutcome;
+        let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt else {
+            return Ok(());
+        };
+        if receipt.outcome != FreshOutcome::Created {
+            return Ok(());
+        }
+        let malformed = || {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "created environment connection facts are incomplete",
+            )
+        };
+        let environment_id = RadioId::new(
+            receipt
+                .environment_id
+                .as_ref()
+                .ok_or_else(malformed)?
+                .as_str()
+                .to_owned(),
+        )?;
+        let project_id = RadioId::new(receipt.project_id.as_str().to_owned())?;
+        let environment_generation = receipt.environment_generation.ok_or_else(malformed)?;
+        let process_generation = receipt
+            .app_server_process_generation
+            .ok_or_else(malformed)?;
+        let facts = receipt.connection.as_ref().ok_or_else(malformed)?;
+        let previous = next.environment(&environment_id).cloned();
+        if let Some(route) = &previous {
+            if route.project_id != project_id {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "created environment belongs to another project",
+                ));
+            }
+            if route.environment_generation == environment_generation
+                && route.app_server_process_generation == process_generation
+                && route.plan_fingerprint == facts.plan_fingerprint
+                && route.session.host.as_str() == facts.ssh_host
+                && route.session.port == facts.ssh_port
+                && route.session.user.as_str() == facts.ssh_user.as_str()
+                && session_name
+                    .as_ref()
+                    .is_none_or(|name| route.session_name.as_ref() == Some(name))
+            {
+                return Ok(());
+            }
+        }
+        let credential_ref = RadioId::new(format!(
+            "environment-{environment_id}-generation-{environment_generation}"
+        ))?;
+        let (returned_ref, key) = self
+            .ssh_credentials
+            .prepare_identity(&credential_ref, true)?;
+        if returned_ref != credential_ref
+            || facts.session_public_key.as_deref() != Some(key.as_str())
+        {
+            return Err(radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "created environment session identity differs from the Hub identity",
+            ));
+        }
+        let host = RadioId::new(facts.ssh_host.clone())?;
+        self.ssh_credentials.install_known_host(
+            &credential_ref,
+            &host,
+            facts.ssh_port,
+            &facts.ssh_host_public_key,
+        )?;
+        self.ssh_credentials.ensure_complete(&credential_ref)?;
+        let expected = previous.as_ref().map(|route| route.route_generation);
+        let route_generation = expected.unwrap_or(0).checked_add(1).ok_or_else(malformed)?;
+        next.bind_environment(
+            expected,
+            HubEnvironmentRoute {
+                project_id,
+                environment_id: environment_id.clone(),
+                session_name: session_name.or_else(|| {
+                    previous
+                        .as_ref()
+                        .and_then(|route| route.session_name.clone())
+                }),
+                route_generation,
+                environment_generation,
+                app_server_instance_id: RadioId::new(format!("app-server-{environment_id}"))?,
+                app_server_process_generation: process_generation,
+                plan_fingerprint: facts.plan_fingerprint.clone(),
+                driver_compatibility: crate::accepted_driver_compatibility(
+                    &facts.codex_release,
+                    &facts.codex_digest,
+                    match facts.architecture {
+                        spacesuit_core::operations::TargetArchitecture::Amd64 => {
+                            crate::DriverArchitecture::LinuxAmd64
+                        }
+                        spacesuit_core::operations::TargetArchitecture::Arm64 => {
+                            crate::DriverArchitecture::LinuxArm64
+                        }
+                    },
+                )?,
+                session: HubEnvironmentSessionRoute {
+                    host,
+                    port: facts.ssh_port,
+                    user: RadioId::new(facts.ssh_user.as_str().to_owned())?,
+                    credential_ref,
+                },
+            },
+        )
+    }
+
     fn finish_environment_unregister(
         &mut self,
         cleanup: &HubEnvironmentCleanup,
@@ -10766,6 +10996,7 @@ impl HubRuntime {
                 request.project_id.clone(),
                 request.credential_ref,
                 request.owner_user_id,
+                request.channel_name.as_deref(),
             )?;
             self.store.write(&next)?;
             self.state = next;
@@ -10820,10 +11051,21 @@ impl HubRuntime {
                 next.detach_project(&request.project_id)?;
             }
             AdminAction::RegisterEnvironment => {
-                let request: EnvironmentBody = decode_body(body)?;
-                self.ssh_credentials
-                    .ensure_complete(&request.route.session.credential_ref)?;
-                next.bind_environment(request.expected_route_generation, request.route)?;
+                match decode_body::<EnvironmentRegistrationBody>(body)? {
+                    EnvironmentRegistrationBody::Native(request) => {
+                        self.ssh_credentials
+                            .ensure_complete(&request.route.session.credential_ref)?;
+                        next.bind_environment(request.expected_route_generation, request.route)?;
+                    }
+                    EnvironmentRegistrationBody::Runtime(request) => {
+                        let receipt =
+                            RuntimeControllerRemoteReceipt::Fresh(Box::new(request.receipt));
+                        receipt.validate().map_err(|_| {
+                            HubRuntimeError::new("HUB_PROTOCOL", "invalid launch receipt")
+                        })?;
+                        self.bind_created_environment(&mut next, &receipt, request.session_name)?;
+                    }
+                }
             }
             AdminAction::MarkEnvironmentUnavailable => {
                 let request: EnvironmentAvailabilityBody = decode_body(body)?;
@@ -10836,11 +11078,27 @@ impl HubRuntime {
                         "environment generation is stale",
                     ));
                 }
-                next.mark_environment_unavailable(
-                    &request.project_id,
-                    &request.environment_id,
-                    request.expected_route_generation,
-                )?;
+                let own_fence = environment_availability_is_fenced(&next, &request)
+                    && request.runtime_request_id.as_ref().is_some_and(|key| {
+                        next.lifecycle_jobs().any(|job| {
+                            job.project_id == request.project_id
+                                && job.environment_id == request.environment_id
+                                && job.action == HubLifecycleAction::Stop
+                                && job.result.is_none()
+                                && job.mutation_request().is_ok_and(|mutation| {
+                                    mutation.idempotency_key.as_str() == key.as_str()
+                                        && mutation.expected_environment_generation
+                                            == Some(request.expected_environment_generation)
+                                })
+                        })
+                    });
+                if !own_fence {
+                    next.mark_environment_unavailable(
+                        &request.project_id,
+                        &request.environment_id,
+                        request.expected_route_generation,
+                    )?;
+                }
             }
             AdminAction::SetDefaultEnvironment => {
                 let request: DefaultEnvironmentBody = decode_body(body)?;
@@ -12268,7 +12526,7 @@ mod tests {
             .apply(AdminAction::InstallSlackCredentials, &credentials())
             .unwrap();
         runtime.apply(AdminAction::EnableForLaunch, &[]).unwrap();
-        let request = json!({"projectId": "project-1", "credentialRef": "slack-credential", "ownerUserId": "UOWNER"});
+        let request = json!({"projectId": "project-1", "credentialRef": "slack-credential", "ownerUserId": "UOWNER", "channelName": "Project ${project.name} & Review"});
         apply_json(&mut runtime, AdminAction::EnsureProjectSetup, &request).unwrap();
         // Intent survives a process restart before any provider call.
         drop(runtime);
@@ -12276,8 +12534,12 @@ mod tests {
         let project = RadioId::new("project-1").unwrap();
         let setup = runtime.state.project_setup(&project).unwrap().clone();
         assert!(!setup.ready);
+        assert_eq!(
+            setup.channel_name.as_deref(),
+            Some("project-project-1-review")
+        );
         assert!(slack_connection_required(&runtime.state));
-        let channel = json!({"id": "CSETUP", "name": "spacesuit-project-1-37ffb4873bc5b08719d368a2",
+        let channel = json!({"id": "CSETUP", "name": "project-project-1-review",
             "creator": "UBOT", "is_private": true, "is_ext_shared": false, "is_shared": false,
             "is_archived": false, "is_member": true, "shared_team_ids": ["T123"]});
         let (mut connection, server) = crate::slack_transport::project_setup_test_connection(vec![
@@ -12541,6 +12803,7 @@ mod tests {
         next.bind_environment(None, environment.clone()).unwrap();
         runtime.commit(next).unwrap();
         let body = serde_json::to_vec(&EnvironmentAvailabilityBody {
+            runtime_request_id: None,
             project_id: project.project_id,
             environment_id: environment.environment_id,
             expected_route_generation: environment.route_generation,
@@ -12702,6 +12965,7 @@ mod tests {
         drop(runtime);
 
         let body = serde_json::to_vec(&EnvironmentAvailabilityBody {
+            runtime_request_id: None,
             project_id: environment.project_id.clone(),
             environment_id: environment.environment_id.clone(),
             expected_route_generation: environment.route_generation,
@@ -12917,32 +13181,43 @@ mod tests {
         };
         let capability = controller_environment_capability(&environment, &profile, true);
         let acknowledged = std::cell::Cell::new(false);
-        let job_id =
-            accept_lifecycle_ingress(&mut runtime, &project, &capability, &delivery, |durable| {
+        let job_id = accept_lifecycle_ingress(
+            &mut runtime,
+            &project,
+            &HubLifecycleCapability::Registered(capability.clone()),
+            &delivery,
+            |durable| {
                 let persisted = durable.store.read().unwrap().unwrap();
                 assert!(persisted.lifecycle_job(&delivery.job_id).is_some());
                 assert!(!persisted.environment_ready(&environment.environment_id));
                 assert!(!durable.state.environment_ready(&environment.environment_id));
                 acknowledged.set(true);
                 Ok(())
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert!(acknowledged.get());
         assert_eq!(job_id, delivery.job_id);
 
         let duplicate_acknowledged = std::cell::Cell::new(false);
-        accept_lifecycle_ingress(&mut runtime, &project, &capability, &delivery, |durable| {
-            let persisted = durable.store.read().unwrap().unwrap();
-            assert_eq!(
-                persisted
-                    .lifecycle_jobs()
-                    .filter(|job| job.job_id == delivery.job_id)
-                    .count(),
-                1
-            );
-            duplicate_acknowledged.set(true);
-            Ok(())
-        })
+        accept_lifecycle_ingress(
+            &mut runtime,
+            &project,
+            &HubLifecycleCapability::Registered(capability.clone()),
+            &delivery,
+            |durable| {
+                let persisted = durable.store.read().unwrap().unwrap();
+                assert_eq!(
+                    persisted
+                        .lifecycle_jobs()
+                        .filter(|job| job.job_id == delivery.job_id)
+                        .count(),
+                    1
+                );
+                duplicate_acknowledged.set(true);
+                Ok(())
+            },
+        )
         .unwrap();
         assert!(duplicate_acknowledged.get());
 
@@ -12983,12 +13258,17 @@ mod tests {
         };
         let acknowledged = std::cell::Cell::new(false);
 
-        let error =
-            accept_lifecycle_ingress(&mut runtime, &project, &unsupported, &delivery, |_| {
+        let error = accept_lifecycle_ingress(
+            &mut runtime,
+            &project,
+            &HubLifecycleCapability::Registered(unsupported.clone()),
+            &delivery,
+            |_| {
                 acknowledged.set(true);
                 Ok(())
-            })
-            .unwrap_err();
+            },
+        )
+        .unwrap_err();
 
         assert_eq!(error.code, RadioErrorCode::Authority);
         assert!(!acknowledged.get());
@@ -13043,7 +13323,12 @@ mod tests {
             environment_id: Some(environment.environment_id.clone()),
         };
         let capability = controller_environment_capability(&environment, &profile, true);
-        let job = new_hub_lifecycle_job(&project, &capability, &delivery).unwrap();
+        let job = new_hub_lifecycle_job(
+            &project,
+            &HubLifecycleCapability::Registered(capability.clone()),
+            &delivery,
+        )
+        .unwrap();
         let mut next = runtime.state.clone();
         assert!(next.accept_lifecycle_job(job.clone()).unwrap());
         next.record_lifecycle_controller_cycle(&job.job_id).unwrap();
@@ -13182,7 +13467,12 @@ mod tests {
         };
         let profile = lifecycle_capability(1);
         let capability = controller_environment_capability(&environment(), &profile, true);
-        let job = new_hub_lifecycle_job(&project, &capability, &delivery).unwrap();
+        let job = new_hub_lifecycle_job(
+            &project,
+            &HubLifecycleCapability::Registered(capability.clone()),
+            &delivery,
+        )
+        .unwrap();
         let mut next = runtime.state.clone();
         assert!(next.accept_lifecycle_job(job.clone()).unwrap());
         runtime.commit(next).unwrap();
@@ -13395,6 +13685,7 @@ mod tests {
         HubEnvironmentRoute {
             project_id: RadioId::new("project-1").unwrap(),
             environment_id: RadioId::new("environment-1").unwrap(),
+            session_name: Some(spacesuit_core::environment::EnvironmentInstanceId::default()),
             route_generation: 1,
             environment_generation: 1,
             app_server_instance_id: RadioId::new("app-server-1").unwrap(),
@@ -13539,7 +13830,8 @@ mod tests {
         running: bool,
     ) -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
-            fresh_host: None,
+            unfinished_launch: None,
+            projects: Vec::new(),
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: spacesuit_core::host_control::Id::new(profile.runtime_id.as_str()).unwrap(),
             installation_quota: spacesuit_core::runtime_control::RuntimeControllerQuota {
@@ -14634,6 +14926,187 @@ mod tests {
     }
 
     #[test]
+    fn unfinished_environment_can_be_deleted_by_its_authorized_owner() {
+        for retained_route in [None, Some(false), Some(true)] {
+            check_unfinished_environment_deletion(retained_route);
+        }
+    }
+
+    fn check_unfinished_environment_deletion(retained_route: Option<bool>) {
+        let mut state = HubState::new();
+        state.local_enable();
+        let provider = provider();
+        let project = project();
+        state.register_provider(provider.clone()).unwrap();
+        state.register_project(project.clone()).unwrap();
+        let key = MissionControlCorrelationKey::from_bytes([12; 32]);
+        let owner = RadioId::new("owner-1").unwrap();
+        let now = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let mut capability =
+            controller_capability_snapshot(&environment(), &lifecycle_capability(1), false);
+        if let Some(ready) = retained_route {
+            let route = environment();
+            state.bind_environment(None, route.clone()).unwrap();
+            if !ready {
+                state
+                    .mark_environment_unavailable(
+                        &route.project_id,
+                        &route.environment_id,
+                        route.route_generation,
+                    )
+                    .unwrap();
+            }
+        }
+        capability.environments.clear();
+        capability.unfinished_launch = Some(
+            serde_json::from_value(json!({
+                "contractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
+                "operation": "create-fresh-environment", "idempotencyKey": "creation-1",
+                "runtimeId": "local-runtime", "projectId": "project-1",
+                "outcome": "pending", "creationIdempotencyKey": "creation-1", "operationId": "launch-operation-1",
+                "environmentId": "environment-1"
+            }))
+            .unwrap(),
+        );
+        capability.validate().unwrap();
+        let snapshot = mission_control_snapshot(
+            &state,
+            &BTreeMap::new(),
+            &key,
+            &provider.provider_registration_id,
+            &owner,
+            &now,
+            Some(&capability),
+        )
+        .unwrap();
+        let partial = &snapshot.projects[0].environments[0];
+        assert_eq!(partial.state, MissionControlEnvironmentState::Unavailable);
+        assert!(partial.chooser_correlation.is_none());
+        assert!(partial.stop_correlation.is_none());
+        assert!(partial.restart_correlation.is_none());
+        let control = ProviderLifecycleControl {
+            delivery_id: RadioId::new("partial-delete-delivery").unwrap(),
+            job_id: RadioId::new("partial-delete-job").unwrap(),
+            provider: provider.identity(),
+            owner_user_id: owner.clone(),
+            route_correlation: partial.delete_correlation.clone().unwrap(),
+            action: HubLifecycleAction::Delete,
+            content_digest: Digest::of_text("delete"),
+        };
+        let selected = authorize_mission_control_lifecycle_control(
+            &state,
+            &key,
+            Some(&capability),
+            &control,
+            &now,
+        )
+        .unwrap();
+        let selected_capability = selected.lifecycle_capability.unwrap();
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: control.delivery_id.clone(),
+            job_id: control.job_id.clone(),
+            provider_thread_id: RadioId::new("partial-delete-thread").unwrap(),
+            principal_id: owner,
+            is_new_root: false,
+            expected_environment_generation: None,
+            expected_app_server_process_generation: None,
+            controller_capability_revision: Some(selected_capability.revision().unwrap()),
+            content_digest: control.content_digest.clone(),
+            action: HubLifecycleAction::Delete,
+            environment_id: Some(selected.environment_id),
+        };
+        let job = new_hub_lifecycle_job(&project, &selected_capability, &delivery).unwrap();
+        state.accept_lifecycle_job(job.clone()).unwrap();
+        if retained_route.is_some() {
+            state.fence_lifecycle_environment(&job.job_id).unwrap();
+        }
+        let directory = root("unfinished-environment-delete");
+        let store = HubStateStore::open(&directory).unwrap();
+        store.write(&state).unwrap();
+        state = store.read().unwrap().unwrap();
+        assert!(pending_lifecycle_controller_work_is_authorized(
+            &state, &job
+        ));
+        let request = job.mutation_request().unwrap();
+        assert_eq!(
+            request.creation_idempotency_key.as_ref().unwrap().as_str(),
+            "creation-1"
+        );
+        assert_eq!(request.retain_state, Some(false));
+        assert!(request.expected_environment_generation.is_none());
+        for action in [HubLifecycleAction::Stop, HubLifecycleAction::Restart] {
+            let mut crossed = control.clone();
+            crossed.action = action;
+            assert!(
+                authorize_mission_control_lifecycle_control(
+                    &state,
+                    &key,
+                    Some(&capability),
+                    &crossed,
+                    &now
+                )
+                .is_err()
+            );
+        }
+        let mut foreign = control.clone();
+        foreign.owner_user_id = RadioId::new("another-owner").unwrap();
+        assert!(
+            authorize_mission_control_lifecycle_control(
+                &state,
+                &key,
+                Some(&capability),
+                &foreign,
+                &now
+            )
+            .is_err()
+        );
+        capability
+            .unfinished_launch
+            .as_mut()
+            .unwrap()
+            .creation_idempotency_key = HostControlId::new("another-creation").unwrap();
+        assert!(controller_capability_for_lifecycle_job(&capability, &job).is_none());
+        state
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        if retained_route.is_some() {
+            let route = environment();
+            state
+                .mark_environment_unavailable(
+                    &route.project_id,
+                    &route.environment_id,
+                    route.route_generation,
+                )
+                .unwrap();
+            state
+                .begin_environment_cleanup(
+                    &route.project_id,
+                    &route.environment_id,
+                    route.route_generation,
+                    &route.session.credential_ref,
+                )
+                .unwrap();
+            state
+                .unregister_environment(
+                    &route.project_id,
+                    &route.environment_id,
+                    Some(route.route_generation),
+                    &route.session.credential_ref,
+                )
+                .unwrap();
+        }
+        store.write(&state).unwrap();
+        state = store.read().unwrap().unwrap();
+        assert!(state.environment(&job.environment_id).is_none());
+        assert!(state.project(&job.project_id).is_some());
+        assert!(pending_lifecycle_controller_work_is_authorized(
+            &state,
+            state.lifecycle_job(&job.job_id).unwrap()
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn lifecycle_controls_bind_action_and_current_capability() {
         let mut state = HubState::new();
         state.local_enable();
@@ -14739,10 +15212,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(choice.project.project_id, project.project_id);
-            assert_eq!(
-                choice.environment.environment_id,
-                environment.environment_id
-            );
+            assert_eq!(choice.environment_id, environment.environment_id);
         }
         let delete_request = request(
             HubLifecycleAction::Delete,
@@ -15426,10 +15896,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(selected.project.project_id, project.project_id);
-        assert_eq!(
-            selected.environment.environment_id,
-            secondary.environment_id
-        );
+        assert_eq!(selected.environment_id, secondary.environment_id);
 
         let forged = environment_choice_request(
             RadioId::new("environment-choice-forged").unwrap(),
@@ -16443,7 +16910,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_pairing_requires_owned_active_attachment_and_never_selects_default() {
+    fn remote_pairing_requires_owned_ready_task_and_never_selects_default() {
         let mut state = HubState::new();
         state.local_enable();
         state.register_provider(provider()).unwrap();
@@ -16473,6 +16940,19 @@ mod tests {
                 environment_route_generation: 1,
             },
         };
+        let mut reserved = state.clone();
+        reserved
+            .reserve_provider_attachment(attachment.clone())
+            .unwrap();
+        let blank = remote_pair_binding(&reserved, &project, &owner).unwrap();
+        assert!(blank.codex_thread_ref.is_none());
+        assert_eq!(blank.target.environment_id.as_str(), "environment-1");
+        assert_eq!(reserved.thread_count(), 0);
+        assert!(remote_pair_binding_is_current(&reserved, &blank));
+        reserved
+            .set_environment_ready(&project.project_id, &blank.target.environment_id, false)
+            .unwrap();
+        assert!(remote_pair_binding(&reserved, &project, &owner).is_err());
         state
             .attach_existing_provider_root(
                 attachment,
@@ -17055,7 +17535,12 @@ mod tests {
             action: HubLifecycleAction::Restart,
             environment_id: Some(environment.environment_id.clone()),
         };
-        let job = new_hub_lifecycle_job(&project, &capability, &delivery).unwrap();
+        let job = new_hub_lifecycle_job(
+            &project,
+            &HubLifecycleCapability::Registered(capability.clone()),
+            &delivery,
+        )
+        .unwrap();
         state.accept_lifecycle_job(job.clone()).unwrap();
         state.fence_lifecycle_environment(&job.job_id).unwrap();
         assert!(environment_is_draining_for_restart(
@@ -17187,7 +17672,12 @@ mod tests {
             action: HubLifecycleAction::Restart,
             environment_id: Some(environment.environment_id.clone()),
         };
-        let mut job = new_hub_lifecycle_job(&project, &capability, &delivery).unwrap();
+        let mut job = new_hub_lifecycle_job(
+            &project,
+            &HubLifecycleCapability::Registered(capability.clone()),
+            &delivery,
+        )
+        .unwrap();
         let request = job.mutation_request().unwrap();
         job.result = Some(HubLifecycleResult::Controller {
             receipt: Box::new(RuntimeControllerReceipt {
@@ -19591,6 +20081,53 @@ mod tests {
     }
 
     #[test]
+    fn new_task_passes_session_input_to_controller_and_binds_selection() {
+        let target = SelectedCreationTarget::Fresh {
+            runtime_id: HostControlId::new("runtime-1").unwrap(),
+            template: spacesuit_core::runtime_control::RuntimeProjectCapability {
+                project_id: HostControlId::new("project-1").unwrap(),
+                template_id: HostControlId::new("template-1").unwrap(),
+                template_revision: Digest::of_text("template"),
+                project_quota: spacesuit_core::runtime_control::RuntimeControllerQuota {
+                    max_environments: 10,
+                    max_running_environments: 10,
+                },
+                configured_ref: None,
+                launch_mode: spacesuit_core::runtime_control::RuntimeProjectLaunchMode::Runtime,
+                available: true,
+            },
+        };
+        let launcher = RadioId::new("launcher").unwrap();
+        let blank = ProviderCreationSelection::default();
+        let blank_digest = creation_selection_digest(&launcher, &blank).unwrap();
+        for input in ["", "review"] {
+            let session_name = creation_session_name(input).unwrap();
+            let HubCreationTarget::Fresh { request } = target
+                .admit(
+                    HostControlId::new("create-1").unwrap(),
+                    &ProviderCreationSource::Configured,
+                    session_name.clone(),
+                )
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            assert_eq!(request.session_name, session_name);
+            let selection = ProviderCreationSelection {
+                session_name: input.to_owned(),
+                ..blank.clone()
+            };
+            assert_eq!(
+                creation_selection_digest(&launcher, &selection).unwrap() == blank_digest,
+                input.is_empty()
+            );
+        }
+        for invalid in ["Uppercase", "../outside", "two words"] {
+            assert!(creation_session_name(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn new_task_projection_pages_every_exact_reuse_target_and_preserves_original_expiry() {
         let mut state = HubState::new();
         state.local_enable();
@@ -19634,6 +20171,7 @@ mod tests {
             mode: ProviderCreationMode::Reuse,
             target: None,
             source: ProviderCreationSource::Configured,
+            session_name: String::new(),
         };
         let mut page = None;
         let mut seen = BTreeSet::new();
@@ -19816,6 +20354,7 @@ mod tests {
             mode: ProviderCreationMode::Reuse,
             target: Some(select_target(selected_environment.clone())),
             source: ProviderCreationSource::Configured,
+            session_name: String::new(),
         };
         let services = BTreeMap::new();
         let project_view =
@@ -19920,12 +20459,11 @@ mod tests {
                     contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                     operation: CreateFreshOperation::CreateFreshEnvironment,
                     runtime_id: HostControlId::new("local-runtime").unwrap(),
-                    host_id: HostControlId::new("host-1").unwrap(),
-                    host_generation: 1,
                     project_id: HostControlId::new(project.project_id.as_str()).unwrap(),
                     template_id: HostControlId::new("template-1").unwrap(),
                     template_revision: Digest::of_text("template"),
                     idempotency_key: HostControlId::new("original-creation").unwrap(),
+                    session_name: None,
                     source_ref: None,
                 }),
             },
@@ -19933,20 +20471,51 @@ mod tests {
             provider_thread_id: None,
             environment_id: None,
             provider_attachment_id: None,
-            retry_key: None,
-            cancel_key: None,
-            cancel_confirmed: false,
             receipt: None,
             client_failure: None,
             presented_revision: None,
             ready_delivery: None,
         };
+        // TC-ACC-RADIO-003: every Fresh status retains its admitted session
+        // label, including the implicit default and explicit portable names.
+        for session in [None, Some("review.one")] {
+            let mut displayed = job.clone();
+            let HubCreationTarget::Fresh { request } = &mut displayed.target else {
+                unreachable!()
+            };
+            request.session_name = session
+                .map(|name| spacesuit_core::environment::EnvironmentInstanceId::new(name).unwrap());
+            for progress in [
+                HubCreationProgress::Queued,
+                HubCreationProgress::Preparing,
+                HubCreationProgress::Connecting,
+                HubCreationProgress::Ready,
+                HubCreationProgress::Failed,
+                HubCreationProgress::Uncertain,
+            ] {
+                displayed.progress = progress;
+                let text =
+                    creation_root_text(&state, &displayed, &creation_progress_text(&displayed));
+                assert!(text.starts_with(&format!(
+                    "{} · {}\n\n",
+                    project.project_id,
+                    session.unwrap_or("default")
+                )));
+                let rendered =
+                    crate::slack_transport::render_slack_creation_progress(&text).unwrap();
+                assert_eq!(rendered["blocks"][0]["text"]["type"], "plain_text");
+                assert_eq!(rendered["blocks"][0]["text"]["text"], text);
+            }
+        }
         state.admit_creation(job.clone()).unwrap();
         state
             .record_creation_root(&job.job_id, RadioId::new("1700000000.000001").unwrap())
             .unwrap();
         state.mark_creation_dispatched(&job.job_id).unwrap();
         let mut receipt = FreshReceipt {
+            diagnostic: Some(
+                "start-ssh: the selected environment provider operation failed".to_owned(),
+            ),
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             operation: FreshReceiptOperation::Create,
             idempotency_key: HostControlId::new("original-creation").unwrap(),
@@ -19961,43 +20530,23 @@ mod tests {
             environment_generation: None,
             app_server_process_generation: None,
             ownership_fingerprint: None,
-            cancellation_requested: Some(false),
             error_code: Some(RuntimeControllerErrorCode::Uncertain),
             retryable: Some(true),
-            attempt: Some(1),
+            connection: None,
         };
-        for attempt in 1..=3 {
-            let request = state
-                .creation_job(&job.job_id)
-                .unwrap()
-                .controller_request()
-                .unwrap();
-            receipt.idempotency_key = request.idempotency_key().clone();
-            receipt.operation = if attempt == 1 {
-                FreshReceiptOperation::Create
-            } else {
-                FreshReceiptOperation::Retry
-            };
-            receipt.attempt = Some(attempt);
-            receipt.retryable = Some(attempt < 3);
-            state
-                .record_creation_result(
-                    &job.job_id,
-                    &request,
-                    RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
-                )
-                .unwrap();
-            if attempt < 3 {
-                state
-                    .request_creation_retry(
-                        &job.job_id,
-                        HostControlId::new(format!("retry-{}", attempt + 1)).unwrap(),
-                    )
-                    .unwrap();
-            }
-        }
+        let request = state
+            .creation_job(&job.job_id)
+            .unwrap()
+            .controller_request()
+            .unwrap();
+        state
+            .record_creation_result(
+                &job.job_id,
+                &request,
+                RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone())),
+            )
+            .unwrap();
         let pending = state.creation_job(&job.job_id).unwrap();
-        assert!(!pending.can_retry());
         let expected_request = pending.controller_request().unwrap();
         let revision = pending.presentation_revision().unwrap();
         state
@@ -20006,6 +20555,23 @@ mod tests {
         runtime.commit(state).unwrap();
         drop(runtime);
         let mut runtime = HubRuntime::open(&config).unwrap();
+        assert!(
+            creation_progress_text(runtime.state.creation_job(&job.job_id).unwrap())
+                .contains(receipt.diagnostic.as_deref().unwrap())
+        );
+        let mut occupied = runtime.state.creation_job(&job.job_id).unwrap().clone();
+        occupied.progress = HubCreationProgress::Failed;
+        let RuntimeControllerRemoteReceipt::Fresh(conflict) =
+            occupied.receipt.as_deref_mut().unwrap()
+        else {
+            unreachable!()
+        };
+        conflict.error_code = Some(RuntimeControllerErrorCode::Conflict);
+        conflict.diagnostic = Some("Session 'default' already exists.".to_owned());
+        assert_eq!(
+            creation_progress_text(&occupied),
+            "Session 'default' already exists."
+        );
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let client = std::net::TcpStream::connect(socket.local_addr().unwrap()).unwrap();
         let (_server, _) = socket.accept().unwrap();
@@ -20048,23 +20614,58 @@ mod tests {
         };
         assert_eq!(request, expected_request);
         assert_eq!(job_id, job.job_id);
+        let (_, public_key) = runtime
+            .ssh_credentials
+            .prepare_identity(
+                &RadioId::new("environment-original-environment-generation-1").unwrap(),
+                false,
+            )
+            .unwrap();
         receipt.outcome = FreshOutcome::Created;
+        receipt.connection = Some(spacesuit_core::runtime_control::RuntimeConnectionFacts {
+            ssh_host: "original-environment".to_owned(),
+            ssh_port: 22,
+            ssh_user: HostControlId::new("spacesuit").unwrap(),
+            ssh_host_public_key: public_key.clone(),
+            session_public_key: Some(public_key),
+            plan_fingerprint: Digest::of_text("plan"),
+            architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
+            codex_release: "1.0.0".to_owned(),
+            codex_digest: Digest::of_text("codex"),
+        });
         receipt.error_code = None;
+        receipt.diagnostic = None;
         receipt.retryable = None;
         receipt.profile_id = Some(HostControlId::new("original-profile").unwrap());
         receipt.profile_generation = Some(1);
         receipt.environment_generation = Some(1);
         receipt.app_server_process_generation = Some(1);
         receipt.ownership_fingerprint = Some(Digest::of_text("original-resources"));
+        let registration: RuntimeEnvironmentBody = serde_json::from_value(json!({
+            "receipt": &receipt, "sessionName": "review.one",
+        }))
+        .unwrap();
+        assert_eq!(registration.session_name.unwrap().as_str(), "review.one");
         results
             .send(RuntimeControllerWorkerResult::Fresh {
                 job_id,
                 request,
-                result: Box::new(Ok(RuntimeControllerRemoteReceipt::Fresh(receipt))),
+                result: Box::new(Ok(RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt)))),
             })
             .unwrap();
         live.drain_runtime_controller_results(&mut runtime).unwrap();
         let recovered = runtime.state.creation_job(&job.job_id).unwrap();
+        assert_eq!(
+            runtime
+                .state
+                .environment(&RadioId::new("original-environment").unwrap())
+                .unwrap()
+                .session_name
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "default"
+        );
         assert_eq!(recovered.progress, HubCreationProgress::Connecting);
         assert_eq!(recovered.controller_request(), Some(expected_request));
         assert_eq!(
@@ -20134,6 +20735,7 @@ mod tests {
                 .unwrap(),
             ),
             source: ProviderCreationSource::Configured,
+            session_name: String::new(),
         };
         let request = SlackNewTaskRequest {
             delivery_id: RadioId::new("creation-delivery").unwrap(),
@@ -20287,7 +20889,15 @@ mod tests {
                     Operation::AppServerSend => {
                         let call: Value = serde_json::from_slice(&request_body).unwrap();
                         let result = match call["method"].as_str().unwrap() {
-                            "thread/start" => resumed_thread(self.thread),
+                            "project/list" => json!({"data":[{
+                                "id":"workspace-project","roots":[{"path":"/workspace"}]
+                            }],"nextCursor":null}),
+                            "thread/start" => {
+                                assert_eq!(call["params"]["projectId"], "workspace-project");
+                                let mut result = resumed_thread(self.thread);
+                                result["thread"]["projectId"] = json!("workspace-project");
+                                result
+                            }
                             "turn/start" => {
                                 json!({"turn":{"id":"019c1234-1234-7000-8000-222222222222"}})
                             }
@@ -20359,14 +20969,38 @@ mod tests {
             provider_thread_id: None,
             environment_id: Some(environment.environment_id.clone()),
             provider_attachment_id: None,
-            retry_key: None,
-            cancel_key: None,
-            cancel_confirmed: false,
             receipt: None,
             client_failure: None,
             presented_revision: None,
             ready_delivery: None,
         };
+        // TC-ACC-RADIO-003: Reuse reads the exact route's session metadata;
+        // neither an opaque environment ID nor absent metadata means default.
+        for name in [Some("default"), Some("review.one"), None] {
+            let mut labeled_state = state.clone();
+            let mut labeled_route = environment.clone();
+            labeled_route.route_generation += 1;
+            labeled_route.session_name = name
+                .map(|name| spacesuit_core::environment::EnvironmentInstanceId::new(name).unwrap());
+            labeled_state
+                .bind_environment(Some(environment.route_generation), labeled_route)
+                .unwrap();
+            for status in [
+                "Starting",
+                SLACK_CREATION_READY_TEXT,
+                "Session unavailable",
+                "Creation failed",
+            ] {
+                assert_eq!(
+                    creation_root_text(&labeled_state, &job, status),
+                    format!(
+                        "{} · {}\n\n{status}",
+                        project.project_id,
+                        name.unwrap_or("session name unavailable")
+                    )
+                );
+            }
+        }
         state.admit_creation(job.clone()).unwrap();
         state
             .record_creation_root(&job.job_id, root_id.clone())
@@ -20699,7 +21333,7 @@ mod tests {
             &observed_at,
         )
         .unwrap();
-        assert_eq!(choice.environment.environment_id, secondary.environment_id);
+        assert_eq!(choice.environment_id, secondary.environment_id);
         let root_candidate = candidate("owner-1", "1712345.000020", true);
         let attachment = HubProviderAttachment {
             input_after: None,
@@ -21627,7 +22261,12 @@ mod tests {
             action,
             environment_id: Some(environment.environment_id.clone()),
         };
-        let job = new_hub_lifecycle_job(&project(), &capability, &delivery).unwrap();
+        let job = new_hub_lifecycle_job(
+            &project(),
+            &HubLifecycleCapability::Registered(capability.clone()),
+            &delivery,
+        )
+        .unwrap();
 
         let identity = AgentSessionIdentity::new(
             Identifier::new(binding.target.project_id.as_str()).unwrap(),
@@ -22085,48 +22724,6 @@ mod tests {
         assert!(
             !config.state_root.exists(),
             "view requests never publish work state"
-        );
-    }
-    #[test]
-    fn historical_creation_submission_and_signed_progress_identities_are_stable() {
-        let expected: Value =
-            serde_json::from_str(include_str!("fixtures/creation-identities-v3.json")).unwrap();
-        let metadata = crate::storage_compat::metadata(
-            include_bytes!("fixtures/hub-v1.json"),
-            crate::storage_compat::MetadataKind::Hub,
-        )
-        .unwrap();
-        let job: HubCreationJob =
-            serde_json::from_value(metadata["creationJobs"][0].clone()).unwrap();
-        let submission: RadioId = serde_json::from_value(expected["submission"].clone()).unwrap();
-        assert_eq!(
-            serde_json::to_value(
-                crate::slack_transport::creation_job_identity(
-                    &job.provider,
-                    &job.principal_id,
-                    &submission
-                )
-                .unwrap()
-            )
-            .unwrap(),
-            expected["jobId"]
-        );
-        assert_eq!(
-            serde_json::to_value(Digest::of_bytes(&creation_progress_claims(&job).unwrap()))
-                .unwrap(),
-            expected["progressDigest"]
-        );
-        let mut crossed = job.provider.clone();
-        crossed.provider_kind = RadioId::new("different-provider").unwrap();
-        assert_ne!(
-            crate::slack_transport::creation_job_identity(&crossed, &job.principal_id, &submission)
-                .unwrap(),
-            crate::slack_transport::creation_job_identity(
-                &job.provider,
-                &job.principal_id,
-                &submission
-            )
-            .unwrap()
         );
     }
 }

@@ -22,10 +22,7 @@ use spacesuit_provider_docker::{
 
 use crate::commands::{CommandError, runtime};
 
-use super::{
-    activate_prepared_project_locked, controller, desktop_ssh, lock_environment_set,
-    prepare_project,
-};
+use super::{controller, desktop_ssh, lock_environment_set, prepare_project};
 
 const MAX_SELECTOR_BYTES: usize = 16 * 1024;
 
@@ -38,6 +35,7 @@ pub(crate) struct SshPrepareCommand {
 impl SshPrepareCommand {
     pub(crate) fn run(self) -> Result<(), CommandError> {
         let selector = ConnectionSelector::decode(&self.selector)?;
+        desktop_ssh::reconcile();
         let endpoint = recover_endpoint(&selector)?;
         socket_address(&endpoint)?;
         Ok(())
@@ -113,9 +111,6 @@ impl ConnectionSelector {
 fn recover_endpoint(
     selector: &ConnectionSelector,
 ) -> Result<DockerDesktopSshEndpoint, CommandError> {
-    let store = OperationsStore::for_current_user()?;
-    let environment_set = lock_environment_set(&store)?;
-    desktop_ssh::reconcile_locked(&environment_set);
     let prepared = prepare_project(
         &selector.project_root,
         &ProjectConfigurationOverrides::default(),
@@ -125,6 +120,40 @@ fn recover_endpoint(
             "the SSH alias no longer identifies the selected project",
         ));
     }
+    if !prepared.configuration.network_control_enabled() {
+        if let Some(endpoint) = desktop_ssh::saved_endpoint(selector)?
+            && desktop_ssh::verify_connection(
+                &desktop_ssh::selector_alias(selector),
+                &endpoint,
+                &desktop_ssh::endpoint_configuration(selector)?,
+            )
+            .is_ok()
+        {
+            return Ok(endpoint);
+        }
+        let current = runtime::runtime_environment_connection(
+            &selector.project_id,
+            &selector.environment_id,
+        )?;
+        if !current.resources.running
+            || current.resources.environment_instance_id != selector.session
+        {
+            return Err(invalid(
+                "the selected SSH environment is not running; run spacesuit launch",
+            ));
+        }
+        let identity = desktop_ssh::prepare_identity(
+            selector.project_id.as_str(),
+            &selector.session,
+            &selector.environment_id,
+        )?;
+        let registration = desktop_ssh::register(&identity, current.ssh, Some(selector))?;
+        identity.record_container(&runtime::selected_docker_target()?, &current.resources)?;
+        return Ok(registration.endpoint().clone());
+    }
+    let store = OperationsStore::for_current_user()?;
+    let environment_set = lock_environment_set(&store)?;
+    desktop_ssh::reconcile_locked(&environment_set);
     let state = store
         .read_environment(&selector.project_id, &selector.environment_id)?
         .ok_or_else(|| invalid("the SSH environment is absent; run spacesuit launch explicitly"))?;
@@ -150,41 +179,8 @@ fn recover_endpoint(
             "the retained SSH container is stopped or replaced; run spacesuit launch explicitly",
         ));
     }
-    if prepared.configuration.network_control_enabled() {
-        return controller::existing(&prepared, &selector.session)
-            .map(|controller| controller.desktop_ssh().endpoint().clone());
-    }
-
-    // Discover the current process as launch does: server-side recovery may
-    // have replaced it since the native client's last observation.
-    if prepared.configuration.configuration_digest() == record.configuration_digest()
-        && let Some(runtime) = record.codex_runtime()
-    {
-        let mut active = runtime::reopen_ready_environment(store, state)?;
-        if active
-            .discover_running_app_server(&runtime.runtime_digest)?
-            .is_some()
-            && active
-                .projection_sources_are_current(&prepared.configuration, &prepared.canonical_root)?
-            && let Some(endpoint) = desktop_ssh::saved_endpoint(selector)?
-            && desktop_ssh::verify_connection(
-                &desktop_ssh::selector_alias(selector),
-                &endpoint,
-                &desktop_ssh::endpoint_configuration(selector)?,
-            )
-            .is_ok()
-        {
-            return Ok(endpoint);
-        }
-    }
-    let launched =
-        activate_prepared_project_locked(&environment_set, prepared, &selector.session, false)?;
-    if launched.active.resources.compute_instance_id != record.resources().compute_instance_id {
-        return Err(invalid(
-            "SSH recovery did not retain the selected container",
-        ));
-    }
-    Ok(launched.desktop_ssh.endpoint().clone())
+    controller::existing(&prepared, &selector.session)
+        .map(|controller| controller.desktop_ssh().endpoint().clone())
 }
 
 fn inspect(

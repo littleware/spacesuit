@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-21'
+updated: '2026-10-01'
 level: contract
 verifies:
 - FR-HOST-CONTROL-001-COMMAND
@@ -58,9 +58,19 @@ automated_by: []
    reject every cross-pair, an embedded destructive flag, and provider
    delegation of `controller-journal`. Verify destructive scope and authority
    only through their separate operation fields.
-   Verify bare CLI removal selects the current project's literal `default`
-   session and the closed `compute`, `workspace`, `codex-session`, and `engine`
-   component set without selecting shared services. Verify `--project` selects
+   Verify bare CLI removal lists the current project's environments and requires
+   checkbox selection of one or more entries, then previews them before one
+   confirmation. Cover initially unchecked entries, arrow navigation, Space
+   toggling including unchecking, Enter submission, Escape/empty cancellation,
+   paging, empty inventory, unfinished launches and a different project.
+   Verify terminal restoration and plain styling under NO_COLOR; cursor controls
+   stay on TTY stderr and JSON stdout remains one parseable result. An explicit
+   `--session` bypasses the chooser; with `--yes` it requires no interaction.
+   Refuse absent explicit sessions with project/session and selection guidance;
+   preserve backend failures as such. Without TTY stdin/stderr require `--session`, including
+   when `--yes` is present. Omitted components select the closed `compute`,
+   `workspace`, `codex-session`, and `engine` set without shared services.
+   Verify `--project` selects
    a registered project by name, `--session` selects one environment, and
    `--component` preserves every omitted component and rejects a provider-
    coupled selection that would also destroy an omitted component. Verify `remove hub` and
@@ -97,11 +107,11 @@ automated_by: []
    serializes values. Reject missing/malformed secret references, wrong
    provider/project/channel/environment/plan identities, stale registrations,
    destructive uninstall without local authorization, and every
-   provider/Hub/agent caller. Prove a successful local launch imports only its
-   exact owned environment into an enabled Controller and exposes no remote
-   launch-profile registration action. Prove ordinary Radio setup/admin
+   provider/Hub/agent caller. Prove CLI and Hub lifecycle use the same Controller
+   inventory and only private administration can register prepared inputs.
+   Prove ordinary Radio setup/admin
    operations return without leaving a resident `spacesuit` process; only
-   explicit Fresh enablement may start its bounded native worker. The operation
+   strong-mode enforcement may require its existing native worker. The operation
    set must equal the current closed schema.
    Stall provider, agent-session/app-server, and Controller I/O separately and
    prove local Hub status, route-unavailable, and unregister administration
@@ -113,7 +123,7 @@ automated_by: []
    boolean and omitted versus explicit session selection; omission and
    explicit `default` must normalize identically. Round-trip a
    project-scoped, plan-free `InitOperation` with
-   template exactly `spacesuit-default/9`, plus its ordered six-file
+   template exactly `spacesuit-default/10`, plus its ordered six-file
    `InitializationManifest` and `InitializationOperationResult`. Require paths
    `.devcontainer/spacesuit.yaml`, `.devcontainer/spacesuit.compose.yaml`,
    `.devcontainer/Dockerfile`, `.devcontainer/.dockerignore`,

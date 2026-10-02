@@ -1,10 +1,10 @@
 # Command-line reference
 
-This page documents the Spacesuit host-control contract `1.0.0`. `spacesuit`
-is a native host controller: it resolves and verifies an environment, then
-uses the official Codex client and environment-side app-server. It does not
-replace the Codex terminal interface or provide a generic host-side agent
-runner.
+`spacesuit` prepares selected local inputs and asks the Runtime Controller to
+launch and manage default-allow environments. CLI and Slack share that Controller
+inventory and lifecycle. The CLI can then attach the official Codex client to the
+environment-side app-server. Strong/default-deny networking retains its required
+native host enforcement.
 
 Commands are parsed as argument arrays without shell interpolation. Typed
 `launch` overrides are owner-authored authority for that
@@ -35,7 +35,7 @@ json` only when a script needs the complete typed result.
 The first interactive human-output launch offers phone Remote pairing after
 the environment is ready. Declining does not enable Remote and does not repeat
 the offer for that retained environment. Noninteractive and JSON launches never
-prompt. Use `--pair` to request a fresh code explicitly, optionally together
+prompt. Use `--pair` to request guided Remote setup explicitly, optionally together
 with `--connect`; use human output because pairing credentials are not JSON
 launch records. The phone must use the container's ChatGPT account, with MFA
 enabled. A code authorizes access to the environment, not just one thread.
@@ -55,12 +55,21 @@ Docker, create an environment, read credentials, or start Codex.
 
 | Command | Purpose |
 | --- | --- |
+| `spacesuit project register [--project PATH] [--rebuild] [--format human\|json]` | Save selected project inputs for later runtime launching without creating an environment. Enroll the project with the Hub when Radio is enabled. Human output is the default. |
+| `spacesuit project list [--format human\|json]` | List saved Controller project definitions. Human output is the default. |
+| `spacesuit project unregister PROJECT_ID [--format human\|json]` | Forget a saved launch definition while retaining existing environments. Human output is the default. |
 | `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect] [--format human\|json]` | Create or reuse the selected environment and start its image-owned Codex app-server. Human output is the default; select JSON explicitly for automation. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
 | `spacesuit codex [--project PATH] [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
 | `spacesuit exec [--project PATH] [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
 | `spacesuit stop [--session NAME]` | Stop selected compute while retaining state according to its declared disposition. |
 
-Omitting `--session` is exactly shorthand for `--session default`. A named
+Launch refreshes the saved project definition by default. Set
+`project.registration.autoUpdate: false` to use current local inputs for that
+launch while preserving the saved definition for later Slack launches. Explicit
+`project register` always updates the saved definition; it does not change
+already running environments.
+
+For launch, omitting `--session` is shorthand for `--session default`. A named
 session is an independent environment for the same project. Readable container
 names include the project, the session when present, and a short derived
 identity suffix that prevents ambiguous valid names from colliding. Names are
@@ -88,15 +97,17 @@ host runner.
 ## Direct phone Remote
 
 ```text
-spacesuit remote pair [--project PATH] [--session NAME]
+spacesuit remote pair [--project PATH] [--session NAME] [--new-device]
 spacesuit remote status [--project PATH] [--session NAME]
 spacesuit remote disable [--project PATH] [--session NAME]
 ```
 
 These commands target the existing app-server; they never start a second one
 or create an environment. `pair` enables persistent upstream Remote access and
-prints a short-lived manual code and its expiry. Enter it in the phone's Remote
-device-pairing screen. Request a fresh code if it expires. `status` reports the
+reuses an existing paired connection. If no device is paired, it prints a
+short-lived manual code and its expiry. Enter it in the phone's Remote
+device-pairing screen. Use `--new-device` to add another device to an already
+paired environment. Request setup again if an unused code expires. `status` reports the
 relay connection state, not proof that a phone is paired. `disable` stops Remote
 access without stopping the environment or revoking previously paired devices.
 
@@ -107,10 +118,27 @@ an out-of-band Docker restart currently does not restore the environment's
 app-server/SSH processes. See [recovery](../operations/recovery.md).
 
 Remote requires ChatGPT authentication and account MFA; API-key-only login is
-not supported by upstream. If enrollment reports MFA required, complete a
-fresh MFA-backed sign-in for the container. The device-login code and the
-subsequent phone-pairing code are different credentials. Never paste either
-into an agent prompt or public channel.
+not supported by upstream. When sign-in is missing or enrollment requires MFA,
+setup displays OpenAI's device sign-in URL and a user code. Open the URL, enter
+that code, and complete sign-in/MFA on OpenAI's page. Keep the CLI open; it waits
+up to ten minutes and then continues pairing automatically. Device-code login
+must be enabled in the account's security settings or workspace permissions.
+The sign-in code and subsequent phone-pairing code are different credentials.
+Never paste either into an agent prompt or public channel.
+
+Signing in changes the environment's Codex credentials. Existing optional auth
+sharing stays as configured: live mode also writes the selected host auth file;
+copy mode and unshared credentials remain local to the environment. Codex owns
+routine token renewal. If access is revoked, sign-in expires, or setup is
+interrupted, run the same setup command again; it preserves workspace and tasks.
+An interrupted CLI may leave an upstream login to expire. Setup never logs out
+first or automatically replays task input.
+
+Pairing belongs to an environment. Its default session uses the Spacesuit
+project name for the Codex project rooted at `/workspace`; named sessions use
+`project (session)`. Tasks reusing an environment share this project and Remote
+connection. Fresh environments have separate connections. Registration saves
+launch inputs with no compute; complete Remote setup after launch.
 
 Strong mode preserves the existing admitted policy. The default ChatGPT model
 and authentication routes cover `chatgpt.com:443` and `auth.openai.com:443`.
@@ -124,12 +152,17 @@ controller and never restart it or broaden its authority.
 | Command | Purpose |
 | --- | --- |
 | `spacesuit --version` | Report product/build identity and supported configuration, state, journal, machine-output, and host-control schema versions without project or backend access. |
-| `spacesuit list` | List known records at global or project scope. |
+| `spacesuit list` | List Controller-owned environments and registered projects at global or project scope. |
 | `spacesuit status [--session NAME]` | Return the selected environment's typed compatibility and lifecycle view. |
 | `spacesuit policy` | Render the redacted requested, effective, realized, verified, and residual authority view for a project or environment. |
 | `spacesuit logs` | Read a bounded number of controller and lifecycle records. |
 | `spacesuit auth status` | Report configured authentication-source and projection availability without values. |
 | `spacesuit doctor inspect` | Inspect local operations stores and selected recorded compatibility without mutation. |
+
+`list` reads the existing Controller inventory, including registered projects
+with no environments. `--format json` returns `spacesuit.list/v2`; each project
+contains environment entries with `environmentInstance` and the Controller's
+`environment` facts. The Controller must be reachable for this query.
 
 Read-only operations do not start a runtime to improve the result. Missing
 required facts remain null or unverified; stale receipts are never presented
@@ -150,13 +183,17 @@ authority and voids verified policy containment.
 | `spacesuit recover inspect [--session NAME]` | Compare the host journal, immutable receipts, and fresh provider inspection and return supported recovery actions. |
 | `spacesuit recover apply [--session NAME]` | Apply one exact recovery action from the current inspection result. |
 | `spacesuit reset [--session NAME]` | Remove explicitly selected resettable scopes while retaining the environment identity. |
-| `spacesuit remove [--project NAME] [--session NAME] [-c\|--component compute,workspace,codex-session,engine] [--dry-run] [-y\|--yes] [--format human\|json]` | Remove the selected environment components. Omitted project means the current initialized project; omitted session means `default`; omitted components means all four. Shared services remain. |
+| `spacesuit remove [--project NAME] [--session NAME] [-c\|--component compute,workspace,codex-session,engine] [--dry-run] [-y\|--yes] [--format human\|json]` | List the current or named project's environments and choose one or more interactively. `--session NAME` selects one directly. Omitted components means all four. Shared services remain. |
 | `spacesuit remove hub [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Radio Hub workload while retaining its installation configuration, authentication, routes, journals, and named volumes. |
 | `spacesuit remove controller [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Runtime Controller workload while retaining its installation state and named volumes. |
 | `spacesuit remove all [--dry-run] [-y\|--yes] [--format human\|json]` | Remove every project environment, both shared workloads, and their now-unused system network. No project, session, or component selector is accepted. Protected installation state, images, and project definitions remain. |
 | `spacesuit recreate [--session NAME]` | Recreate selected replaceable scopes after exact preview and authorization. |
 | `spacesuit gc preview [--session NAME]` | Inventory ownership-proven cleanup candidates without mutation. |
 | `spacesuit gc apply [--session NAME]` | Remove only the authorized candidates that still pass ownership and liveness checks. |
+
+For a failed default-allow launch, correct the reported cause and run `launch`
+again. Use ordinary `remove` to discard an unwanted partial environment. The
+`recover` commands apply to native strong-network operations.
 
 `sync` refreshes the generated project projection. A configured workspace has
 one optional ref, resolved to an exact commit when the workspace is acquired.
@@ -171,6 +208,16 @@ and caches.
 
 For `remove`, `--project` is a registered project name shown by `spacesuit
 list`, not a filesystem path. This permits cleanup outside the project tree.
+Without `--session`, the command lists only that project's environments with
+their session names, IDs and states in a checkbox list. Use arrow keys to move,
+Space to check or uncheck an environment, and Enter to continue. All boxes start
+unchecked; Escape or submitting no checked boxes cancels. Selected environments are
+previewed before one confirmation. With no environments, the command reports
+that fact and changes nothing. For scripts, select one explicitly with
+`--session NAME` to bypass the list; use `--session default` for the default
+environment. Adding `--yes` also skips the remaining confirmation.
+`--yes` skips confirmation but never selects environments, and `--dry-run`
+shows the chosen previews without removing resources.
 The only selectable environment components are `compute`, `workspace`,
 `codex-session`, and `engine`. Partial component removal retains the lifecycle
 record; full environment removal deletes that inert record after all four
@@ -180,11 +227,17 @@ installation configuration and authentication, Hub/Controller durable named
 volumes, images, build cache, the installed binary, and project
 `.devcontainer` files.
 
+`spacesuit config schema` describes the embedded configuration schema. Export
+its exact JSON Schema with `spacesuit config schema --format json`.
+
 ## Headless work
 
 Headless Codex runs in the foreground of the invoking process and returns one
 bounded terminal result. It uses the same accepted environment and image-owned
-official runtime as interactive use. JSON/JSONL output, timeouts, signals,
+official runtime as interactive use. Native commands use human output by default:
+`codex` prints the completed agent response, `codex update` prints its outcome,
+and `exec` preserves the program's stdout and stderr. Select `--format json` or
+`--format jsonl` explicitly for machine output. JSON/JSONL output, timeouts, signals,
 final results, and backpressure remain typed and bounded. V1 has no separate
 durable asynchronous run registry or `follow`, `wait`, or `cancel` command
 family. Radio owns its own queued-job controls.
@@ -222,7 +275,7 @@ relay.
 | --- | --- | --- |
 | `spacesuit radio ensure [--image IMAGE]` | Installation | Ensure the installation-scoped Hub container is running without enabling provider processing. |
 | `spacesuit radio enable [--image IMAGE]` | Installation (reads current project configuration) | Ensure the Hub, resolve the configured literal, `env://`, or `op://` Slack tokens without prompting, install them in Hub-only secret storage, and enable Radio. |
-| `spacesuit radio status` | Installation | Report whether the Hub is absent, starting, unhealthy, or healthy; a healthy Hub reports its ready/enabled/panic state and bounded provider, project, environment, thread, attachment, and outbox counts. |
+| `spacesuit radio status [--format human\|json]` | Installation | Report whether the Hub is absent, starting, unhealthy, or healthy; a healthy Hub reports its ready/enabled/panic state and bounded provider, project, environment, thread, attachment, and outbox counts. Human output is the default. |
 | `spacesuit radio remote-lifecycle enable [--image IMAGE]` | Installation | Explicitly start the separate privileged Runtime Controller and wait for it to become healthy. The image override applies only to this invocation. |
 | `spacesuit radio remote-lifecycle disable` | Installation | Remove the Runtime Controller workload and its engine-socket mount while leaving the unprivileged Hub and retained controller state unchanged. |
 | `spacesuit radio remote-lifecycle status` | Installation | Report the Runtime Controller container's actual absent, starting, healthy, or unhealthy state. |

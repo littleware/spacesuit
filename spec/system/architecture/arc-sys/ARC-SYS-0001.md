@@ -28,7 +28,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-17'
+updated: '2026-09-28'
 ---
 
 # Module boundaries and integration patterns
@@ -43,15 +43,11 @@ uses the same binary in one private per-environment controller process for the
 lifetime of that admitted environment; it owns host policy services and is not
 a Radio relay or installation daemon. When the owner enables Radio, one installation-scoped
 unprivileged Radio Hub runs under container restart policy. A separate
-privileged Runtime Controller exists only when remote environment lifecycle was
-explicitly enabled locally in advance.
-The owner-approved Fresh-creation amendment additionally permits one opt-in
-ordinary-user native launch worker in the existing executable. It resolves
-locally registered host/project/template inputs and invokes the common launch
-flow, including the existing native network controller for strong mode. It
-has no provider connection or new listener. This does not make ordinary command
-invocations resident or relocate network enforcement.
-
+privileged Runtime Controller owns default-allow registration, inventory and
+lifecycle for CLI and Hub under ADR-025, independently of Radio. CLI prepares
+selected inputs/images and submits requests. Only strong-mode launch/admission
+and required enforcement cleanup retain the existing native authority/worker;
+ordinary lifecycle effects are shared. No additional listener or service is added.
 ```mermaid
 flowchart LR
   User["Developer"] --> Host["host-control"]
@@ -88,9 +84,10 @@ flowchart LR
   Hub -->|"private authenticated bounded session"| Session["environment Radio session"]
   Session -->|"official app-server frames"| AppServer
   Host -->|"ensure / inspect / register, then exit"| Hub
-  Hub -. "closed lifecycle API when enabled" .-> Controller["optional Runtime Controller"]
-  Controller -->|"locally registered environments only"| Docker
-  Worker["optional native Fresh launch worker"] -->|"bounded private claim / completion"| Controller
+  Hub -. "closed lifecycle API when enabled" .-> Controller["Runtime Controller"]
+  Host -->|"prepared inputs / lifecycle requests"| Controller
+  Controller -->|"shared owned lifecycle"| Docker
+  Worker["native strong-mode authority"] -->|"bounded private claim / completion"| Controller
   Worker -->|"registered inputs; common launch"| Host
   Primary --> Guard
   Guard -->|"hostname grants"| Gateway["Host-native policy DNS + pass-through gateway"]
@@ -136,9 +133,9 @@ or replacement phone, tablet, desktop, or web client.
 | Module | Responsibility | Records of truth | Principal provided contracts |
 |---|---|---|---|
 | `configuration-policy` | Strict configuration, hierarchical grant semantics, backend requirements, immutable redacted plan, plan diff, and authority report | Configuration schema, source provenance, requested and resolved plans, policy reports | Configuration, plan, diff, target-claim, capability-input, policy-report |
-| `host-control` | Ephemeral native commands, shared runtime-control logic, optional bounded Runtime Controller and native Fresh launch worker, identity, lifecycle, ownership, durability, locks, reconciliation, diagnostics, update, and cleanup | Project/environment identity, locally registered environment and Fresh-template records, Controller journal, ownership graph, resource receipts, run records | Operation, lifecycle, ownership, retention, run, lease, Runtime Controller, error, JSON/JSONL |
+| `host-control` | Ephemeral native commands, shared runtime-control logic, Controller-owned default-allow lifecycle and native strong enforcement, identity, lifecycle, ownership, durability, locks, reconciliation, diagnostics, update, and cleanup | Project/environment identity, saved prepared project inputs and environment inventory, Controller journal, ownership graph, resource receipts, run records | Operation, lifecycle, ownership, retention, run, lease, Runtime Controller, error, JSON/JSONL |
 | `workspace` | Independent managed Git acquisition and durable workspace lifecycle | Workspace plan and state, creation selectors, materialization and export manifests | Workspace plan, state, creation, receipt, export, recovery |
-| `projections` | Copied, generated, live read-only, environment, context, credential, secret, and authentication-file materialization | Projection plan, target claims, copy manifests, opaque secret and auth snapshots, receipts | Projection, target claim, secret, authentication, refresh, materialization |
+| `projections` | Copied, generated, live read-only/read-write, environment, context, credential, secret, and selected live/copy authentication materialization | Projection plan, target claims, copy manifests, opaque secret and auth snapshots, receipts | Projection, target claim, secret, authentication, refresh, materialization |
 | `codex` | Official release resolution, app-server artifact and generated-schema compatibility, stdio or authenticated loopback transport, bounded cross-platform path-metadata normalization, source-qualified Desktop SSH/proxy attachment, and interactive/headless session supervision | Requested selector, exact runtime, Desktop build, digests, schema fingerprint, compatibility verdict, thread and transport records | Version selection, runtime, compatibility, thread, transport, headless run/event |
 | `environment` | Backend-neutral Linux image, tools, hooks, caches, services, and bounded authenticated Radio session endpoint | Environment/build plans, image artifacts, session identity/generation, hook, cache, and service graphs | Environment, image, hook, cache, service, Radio session |
 | `network-control` | Derived route, DNS, ingress, gateway and publication enforcement, closed admission, plus active verification outside workload authority | Derived kernel programs, host-native gateway and DNS plans, admission and helper receipts, health and verification results | Network enforcement, gateway, publication, health, verification |
@@ -155,7 +152,7 @@ release evidence. It is not an implementation module and owns no runtime data.
 1. Only `configuration-policy` defines capability semantics and writes the
    requested or resolved plan. Every other module is a read-only plan consumer
    that emits receipts, observed facts, or evidence.
-2. The Runtime Controller is the single owner of remote runtime inventory and
+2. The Runtime Controller is the single owner of default-allow runtime inventory and
    its internal mutation revisions. The Hub derives lifecycle availability from
    current capabilities and persists only admitted job targets. Native client
    discovery and handover to a running compatible app-server are independent of
@@ -185,12 +182,12 @@ release evidence. It is not an implementation module and owns no runtime data.
    idempotency, delivery, attachment mediation, notifications, and per-thread
    Radio-local writer fences within the installation store. It cannot create or mutate a resolved plan, grant
    capabilities, approve outer escalation, access a runtime socket, or execute
-   arbitrary host operations. It may invoke only the optional Controller's
-   closed registered-environment lifecycle and registered Fresh-creation
-   interface after explicit local enablement. Fresh requests contain only the
-   approved host/project/template revision, optional existing typed source
-   override and exact operation
-   identity; the native worker resolves actual configuration and credentials.
+   arbitrary host operations. Enabled remote lifecycle selects only registered
+   projects/environments through the existing Controller. ADR-025 makes that
+   Controller the default-allow lifecycle owner for CLI and Hub. Private native
+   preparation installs selected inputs; remote requests select identities and
+   an optional typed source ref, never arbitrary configuration or credentials.
+
 9. Slack app-level and bot tokens are Hub-only `radio` secrets. Their closed
    `spacesuit.yaml` fields accept literals or exact `env://`/`op://`
    references, but the compiler redacts them before canonical output and plan
@@ -211,18 +208,12 @@ release evidence. It is not an implementation module and owns no runtime data.
     binary, or general protocol-aware relay. The
     shared bounded path-metadata compatibility boundary is the sole exception
     and remains pass-through unless the structural activation rule selects it.
-12. `host-control` owns Fresh template registration, capacity reservation,
-    creation intent and exact settlement under IFC-HOST-CONTROL-RUNTIME-002.
-    The worker's protected registration record is at most 64 KiB for 64
-    templates. Requests/receipts remain bounded in the existing Controller
-    journal and ordinary resource ownership remains in existing environment
-    records. Provider content never enters either boundary. The worker calls
-    the same native preparation/admission implementation as local launch;
-    configuration-policy, workspace, projections and network-control retain
-    their existing authority and records of truth. No second launcher,
-    credential snapshot, general command dispatcher or worker network listener
-    is introduced. Reboot autostart packaging remains outside this amendment.
-
+12. `host-control` owns saved prepared registration, capacity reservation,
+    creation intent and settlement in the existing Controller storage/journal.
+    CLI and Hub consume that same inventory. Configuration-policy, workspace,
+    projections and network-control retain their domain authority. Native strong
+    claims use the existing bounded private transport and share provider effects;
+    default-allow requires no worker. Provider content never becomes launch input.
 Workspace, Codex state, credentials, copied inputs, caches, engine data,
 runtime overlay, and compute remain distinct
 retention scopes even when one provider stores several of them together.
@@ -317,10 +308,10 @@ unrepresentable target but cannot move or rewrite it silently.
 ### Authentication and secrets
 
 - The official host Codex login produces the sole Codex authentication input.
-  `projections` synchronizes only its opaque authentication file one way into
-  owned environment secret storage.
+  `projections` shares only its selected file through a dedicated live RW binding
+  by default, or explicit one-way copy into owned secret storage.
 - Host Codex configuration, sessions, history, logs, caches, and unrelated home
-  content are not imported. Environment authentication changes never flow back.
+  content are not imported. Only the exact selected live file permits host writes.
 - Credential delivery is independent of network grants and waits for every
   required uncredentialed policy probe.
 - Secret bytes never appear in command arguments, portable configuration,
@@ -381,7 +372,7 @@ unrepresentable target but cannot move or rewrite it silently.
   not require Runtime Controller authority.
 - The Hub has provider/routing authority but no engine socket or other
   runtime-management credential. Each environment session has only the narrow app-server and
-  owned-file contract. The optional Runtime Controller has only registered
+  owned-file contract. The Runtime Controller exposes only registered
   lifecycle authority and no provider credential/content. A lifecycle action
   is unavailable unless the owner locally provisioned that Controller first.
 - One provider root conversation attaches to one exact Codex thread and one
@@ -469,20 +460,14 @@ unrepresentable target but cannot move or rewrite it silently.
    identity, authorization, stable-source, digest, staging, lifetime, and
    cleanup checks, then cross only the exact environment session. No provider
    action or model output can name an arbitrary filesystem path.
-8. If remote lifecycle was locally enabled, a signed Hub lifecycle control may
-   invoke only observe or retained stop for an exact environment registered by
-   local `spacesuit launch`, plus restart when it uses default-allow networking.
-   Default-deny restart remains local until deferred WP-023. The Controller independently
-   validates registration, generation, ownership, and idempotency. Its remote
-   v3 interface additionally admits Fresh from an exact locally registered
-   host/project/template revision and optional existing typed source override.
-   Omission uses the configured source. The opt-in
-   native worker resolves those inputs and uses common launch; arbitrary
-   creation overrides remain unrepresentable. It receives no provider
-   credential/content; the Hub receives no runtime socket. Fresh and Reuse
-   creation contain no prompt and becoming Ready starts no model turn. The
-   blank destination uses an existing attachment reservation until its first
-   ordinary message creates and attaches the authoritative Codex thread.
+8. Enabled remote lifecycle uses IFC-HOST-CONTROL-RUNTIME-002 to select saved
+   project definitions and exact environments. Controller inventory, journal and
+   shared provider effects own default-allow launch/management without a native
+   client. Strong admission retains native authority and default-deny remote
+   restart remains WP-023. Remote controls cannot supply arbitrary configuration,
+   credentials or engine flags. Fresh/Reuse takes no prompt: the Hub establishes
+   the authenticated session and blank conversation before Ready, and the first
+   ordinary message starts the actual Codex thread.
 
 ### Codex Desktop flow
 
@@ -575,17 +560,12 @@ cross-project/cross-host teams remain deferred under SCOPE-041.
   requirements, and tests complete trace coverage and owner review.
 - Module-internal component designs belong in later ARC-MOD and SPEC artifacts.
 
-## Selected-environment deletion amendment (2026-09-08)
+## Selected-environment deletion
 
-The owner activated separately confirmed Delete of one registered environment
-in WP-021. Module ownership and trust boundaries remain: Radio owns owner
-confirmation, exact routing, authoritative drain and bounded result delivery;
-host-control owns Controller admission and the existing native worker's common
-full removal flow; the provider owns exact resource observation/removal.
-The closed v3 operation and private Delete claim/completion extend the existing
-Runtime Controller seam. One bounded pending claim uses its existing journal.
-The existing native worker and environment cleanup records are reused; there
-is no added process, store, listener, dependency or cleanup implementation.
-Controller/Hub/native state must confirm full cleanup before Deleted. Only the
-selected environment's owned data and registrations are removed; project and
-other environment registrations remain. Default-deny restart is still WP-023.
+Radio owns confirmation, exact route I/O release and bounded result delivery.
+Controller owns inventory, intent and shared cleanup; the provider supplies exact
+resource observations/effects. Native strong enforcement cleanup remains required
+only for its selected mode. Stop/removal does not wait for agent task completion.
+Deleted requires selected resources and Controller/Hub registrations to be absent.
+Project registration, host live inputs and unrelated environments survive.
+ADR-025 owns this placement amendment; no new process/store or cleanup framework.

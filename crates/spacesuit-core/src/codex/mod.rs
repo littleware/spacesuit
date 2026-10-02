@@ -3,7 +3,9 @@
 mod arguments;
 mod error;
 mod headless;
+mod project;
 mod remote;
+mod remote_setup;
 
 pub use arguments::{ArgumentPassthrough, protect_remote_arguments};
 pub use error::{CodexError, CodexErrorCode};
@@ -13,4 +15,8 @@ pub use headless::{
     HeadlessOutputLimits, HeadlessOutputMode, HeadlessRun, HeadlessRunState, HeadlessTermination,
     MAX_HEADLESS_PROMPT_BYTES, ObservedProcessTermination, PreparedHeadlessInvocation,
 };
+pub use project::{ensure_workspace_project, find_workspace_project};
 pub use remote::{RemotePairing, RemoteStatus, remote_control_error};
+pub use remote_setup::{
+    RemoteSetup, RemoteSetupRequest, RemoteSetupStep, RemoteSetupUpdate, RemoteSignIn,
+};

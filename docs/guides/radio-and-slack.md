@@ -275,7 +275,8 @@ succeeds or fails. A failed runtime operation stays visible and can be retried
 with a fresh current control.
 
 Project details also offer **Delete** for an environment when the Runtime
-Controller and the current native worker support it. Its confirmation names
+Controller supports it. Strong-network environments also require their native
+worker. Its confirmation names
 the exact environment and explains that its workspace files, Codex history,
 and every contained task will be permanently removed. **Cancel** has no
 effects. The project registration and its other environments remain available.
@@ -288,13 +289,54 @@ that environment until it settles. Spacesuit reports **Deleted** only after
 the owned runtime, workspace, history, and native, Controller and Hub
 registrations are absent.
 
-## Enable Fresh task creation on this host
+## Register now and launch later
 
-Fresh prepares an independent environment from a locally registered project
-configuration. The project must use a remote repository, enable Radio and
-disable the environment-private Docker engine. Enable the optional Runtime
-Controller, then register the project's canonical directory and a local
-template name:
+For a default-allow project, save its current launch inputs without creating an
+environment:
+
+```console
+spacesuit project register --project <project-directory>
+spacesuit project list
+```
+
+Enable Radio in the project configuration to enroll it in the Hub. The Runtime
+Controller can then launch its first environment from Slack while no native CLI
+or Desktop client is running. The runtime host, Docker engine, Hub and Controller
+must remain available, as must any selected live mount sources.
+
+Remote pairing is completed after an environment is running. Registration does
+not create compute or certify permanent sign-in. The Ready reply explains how
+to start private setup from its task thread.
+
+Ordinary `spacesuit launch` also refreshes the saved definition by default. To
+keep the saved definition while using current local inputs for a local launch:
+
+```yaml
+project:
+  name: my-project
+  registration:
+    autoUpdate: false
+```
+
+Explicit `project register` always saves the selected current inputs. Updating
+registration leaves already running environments unchanged. Remote launches use
+the saved definition, rather than rereading the host's project configuration.
+
+In Slack, **New task** defaults to **Fresh**. Choose the registered project and
+source, or explicitly choose **Reuse** and one ready environment. Reuse shares
+that environment's writable files. Creation takes no prompt and starts no model
+turn. Wait for **Ready**, then send the first message in the new conversation.
+Messages sent before Ready are excluded from delivery and history recovery. If
+Slack publication is pending, input stays closed until publication is confirmed.
+
+A failed launch reports its cause. Correct it and launch again normally; use
+**Delete** to remove an unwanted partial environment. Project registration and
+other environments remain available after deletion.
+
+### Strong/default-deny networking
+
+Strong networking still needs native host enforcement. For that mode, retain the
+existing native Fresh registration and foreground worker:
 
 ```console
 spacesuit radio remote-lifecycle enable
@@ -303,45 +345,18 @@ spacesuit radio fresh status
 spacesuit radio fresh enable
 ```
 
-`fresh enable` runs one foreground native worker. Keep that command running
-while Fresh and environment Delete should be available; it has no automatic
-reboot startup. The host uses the same configuration, credentials and launch path as ordinary local
-launch. `fresh status` reports the local registration generation and template
-count; it does not prove that the worker or Controller is currently available.
-Use matching current native, Hub and Controller artifacts for Delete. An older
-worker that accepts only Fresh claims does not enable Delete.
+The native Fresh path requires a remote repository, enabled Radio and no
+private Docker engine. Keep the worker running while creating or deleting these
+environments from Slack. Registration defaults to eight environments and four
+running environments per project; `--max-environments` and
+`--max-running-environments` select smaller limits. Installation limits also
+apply. Register again after changing the directory, template or quota, then
+restart the worker. Native launches read current project configuration; running
+environments keep their applied settings.
 
-Registration defaults to at most eight environments and four running
-environments per project. Select smaller limits with `--max-environments` and
-`--max-running-environments`; the Controller's installation limits also apply.
-Each actual launch or relaunch reads the current `spacesuit.yaml`, including
-a Retry that launches again. A running environment keeps its applied settings
-during Refresh, reconnect and registration recovery. Register again after
-changing the project location, template or quota, then restart the foreground
-worker to use that registration generation.
-
-In Slack, **New task** defaults to **Fresh**. Choose the registered project and
-source, or explicitly choose **Reuse** and one ready environment. Reuse shares
-that environment's writable files. Creation takes no prompt and starts no
-model turn. Wait for **Ready**, then send the first message in the new
-conversation. One Ready reply establishes the exact message-time boundary;
-earlier messages are excluded from live delivery and history recovery.
-If Slack's publication cannot be confirmed,
-Home shows the pending publication and input stays closed. A retry keeps the
-same environment identity. Registration recovery preserves the running
-environment; an actual new launch uses current YAML or the explicit source
-selected in the creation form. Cancellation retains any environment already created; it
-does not purge partial resources.
-
-To disable new Fresh and Delete admission from another terminal, run:
-
-```console
-spacesuit radio fresh disable
-```
-
-Disabling the worker leaves existing environments running. A claimed creation
-or deletion may still need exact reconciliation; its pending or uncertain
-state is not proof that its host effects stopped.
+`spacesuit radio fresh disable` disables new native Fresh and Delete admission.
+It leaves existing environments running. An already claimed operation may still
+need reconciliation.
 
 ## Control grammar
 
@@ -403,21 +418,46 @@ clients. Upstream may preserve both connections or cleanly displace an earlier
 client. A displaced client can later reconnect to the exact thread;
 simultaneous presence is not guaranteed.
 
-## Pair a phone later
+## Set up Codex Remote from Slack
 
-In an existing Spacesuit agent thread, send `@Spacesuit /remote pair`. The Hub
-checks the configured project principal and exact thread owner, then asks the
-same app-server to enable Codex Remote and create a short-lived manual code.
-The reply is visible only to the requesting Slack user. Enter that code in the
-phone's Remote device-pairing screen using the container's ChatGPT account.
-That account requires MFA. Pairing grants access to the environment, not only
-the Slack-linked Codex thread.
+After a task is Ready, mention the Spacesuit app and send `/remote pair` in that
+thread, including before its first agent message. The Hub checks the project
+principal, task owner and exact environment. Setup reuses an existing paired
+connection. Send `@Spacesuit /remote pair new` to add another device.
+
+If sign-in or MFA is required, a reply visible only to you contains an OpenAI
+URL and temporary sign-in code. Open it on your phone or computer and complete
+sign-in/MFA on OpenAI's page. Do not send passwords or MFA codes to Slack.
+Spacesuit waits up to ten minutes, then continues pairing automatically in the
+same environment. Slack remains usable while it waits; no host terminal or
+running Codex Desktop is required. Device-code login must be enabled in your
+ChatGPT account security settings or workspace permissions.
+
+Signing in updates this environment's Codex credentials; if you configured live
+auth sharing, it also updates the selected host auth file. Optional auth sharing
+is otherwise unchanged. Copy and unshared credentials stay in the environment.
+Codex manages routine token renewal; revocation or expiry may require setup again.
+
+The next private reply provides a short-lived phone-pairing code. Enter it in
+the phone's Remote device-pairing screen using the environment's ChatGPT account.
+The sign-in code and pairing code serve different steps. Pairing grants access
+to that environment and its tasks.
+
+| Spacesuit selection | Codex Remote project and connection |
+| --- | --- |
+| Default environment | The project name, rooted at `/workspace` |
+| Named environment | `project (session)`, with its own connection |
+| New task using **Reuse** | Another conversation under that environment's project |
+| New task using **Fresh** | A separate environment and Remote setup |
 
 Codes never enter agent prompts, ordinary channel messages, or durable Hub
-output. A retry or history replay does not create another code. If private
-delivery fails or the code expires, send a new request; no public fallback
-contains the code. You can also run `spacesuit remote pair` locally. This path
-does not require Codex Desktop to remain running.
+output. A duplicate delivery or history replay does not start another setup.
+If private delivery fails, sign-in expires, or the Hub restarts during setup,
+send the command again. Known pending logins are cancelled when their connection
+remains available; an interrupted upstream login otherwise expires. A public
+failure notice contains no code. Existing workspace and task state are preserved.
+You can also run `spacesuit remote pair --session NAME` locally; see the
+[CLI reference](../reference/cli.md#direct-phone-remote).
 
 Strong mode must already allow the upstream relay and authentication origins;
 pairing does not change its network policy. See [direct phone Remote](../reference/cli.md#direct-phone-remote).

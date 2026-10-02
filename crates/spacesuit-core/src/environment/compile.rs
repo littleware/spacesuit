@@ -125,45 +125,56 @@ pub fn prepare_environment_instance(
             "resolved plan is bound to a different configuration",
         ));
     }
-    let runtime_user = configuration
-        .resolved_value()
-        .pointer("/environment/runtime/user")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| {
-            EnvironmentError::resource(
+    PreparedEnvironment::from_configuration(configuration, instance_id)
+}
+
+impl PreparedEnvironment {
+    /// Map the already validated configuration at the lifecycle owner. A remote
+    /// launch consumes captured inputs; it does not repeat host discovery.
+    pub fn from_configuration(
+        configuration: &ConfigurationDocument,
+        instance_id: &EnvironmentInstanceId,
+    ) -> Result<Self, EnvironmentError> {
+        let runtime_user = configuration
+            .resolved_value()
+            .pointer("/environment/runtime/user")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                EnvironmentError::resource(
+                    "/environment/runtime/user",
+                    "validated configuration has no runtime user",
+                )
+            })?;
+        if runtime_user.is_empty()
+            || runtime_user.len() > 256
+            || runtime_user.chars().any(char::is_control)
+            || runtime_user.contains(['/', '\\', ':'])
+        {
+            return Err(EnvironmentError::resource(
                 "/environment/runtime/user",
-                "validated configuration has no runtime user",
-            )
-        })?;
-    if runtime_user.is_empty()
-        || runtime_user.len() > 256
-        || runtime_user.chars().any(char::is_control)
-        || runtime_user.contains(['/', '\\', ':'])
-    {
-        return Err(EnvironmentError::resource(
-            "/environment/runtime/user",
-            "runtime user is not a portable Linux account name",
-        ));
+                "runtime user is not a portable Linux account name",
+            ));
+        }
+        let resources = configuration
+            .resolved_value()
+            .pointer("/environment/runtime/resources")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| {
+                EnvironmentError::resource(
+                    "/environment/runtime/resources",
+                    "validated runtime resources could not be decoded",
+                )
+            })?;
+        let environment_id = derive_environment_id(configuration.project_id(), instance_id)?;
+        Ok(PreparedEnvironment {
+            instance_id: instance_id.clone(),
+            environment_id,
+            runtime_user: runtime_user.to_owned(),
+            resources,
+        })
     }
-    let resources = configuration
-        .resolved_value()
-        .pointer("/environment/runtime/resources")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|_| {
-            EnvironmentError::resource(
-                "/environment/runtime/resources",
-                "validated runtime resources could not be decoded",
-            )
-        })?;
-    let environment_id = derive_environment_id(configuration.project_id(), instance_id)?;
-    Ok(PreparedEnvironment {
-        instance_id: instance_id.clone(),
-        environment_id,
-        runtime_user: runtime_user.to_owned(),
-        resources,
-    })
 }
 
 /// Derive the stable environment identity shared by local launch and remote

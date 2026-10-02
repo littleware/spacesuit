@@ -8,13 +8,13 @@ mod source;
 
 pub use compile::{
     compile_projection_manifest, compile_recorded_projection_manifest,
-    configured_authentication_intent, projection_target_claims,
+    configured_authentication_intent, projection_target_claims, validate_prepared_projections,
 };
 pub use contract::{
-    AuthenticationCapture, AuthenticationIntent, AuthenticationMaterialization,
-    AuthenticationSnapshot, AuthenticationWarning, BoundGitContext, CodexAuthenticationMode,
-    ContextInjectionFile, ForwardedSecret, MaterializationReceipt, OpaqueHandle,
-    PreparedGitContext, PreparedManagedCodexRequirements, PreparedProjectionSet,
+    AuthenticationCapture, AuthenticationDelivery, AuthenticationIntent,
+    AuthenticationMaterialization, AuthenticationSnapshot, AuthenticationWarning, BoundGitContext,
+    CodexAuthenticationMode, ContextInjectionFile, ForwardedSecret, MaterializationReceipt,
+    OpaqueHandle, PreparedGitContext, PreparedManagedCodexRequirements, PreparedProjectionSet,
     ProjectionDescriptor, ProjectionEnvironment, ProjectionError, ProjectionErrorCode,
     ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionSourceKind,
     ProjectionTargetMechanism, RefreshAction, RefreshDecision, RefreshWarning, SecretBytes,
@@ -26,4 +26,6 @@ pub use prepare::{
     prepare_projection_set_with_git_contexts_and_manager, prepare_projection_set_with_manager,
     resolve_declared_forward_secret, resolve_declared_ssh_material,
 };
-pub use source::{capture_authentication, inspect_authentication_source};
+pub use source::{
+    capture_authentication, inspect_authentication_source, prepare_authentication_mount,
+};

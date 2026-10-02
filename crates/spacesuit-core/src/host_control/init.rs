@@ -690,14 +690,23 @@ mod tests {
     };
 
     #[test]
-    fn embedded_templates_match_the_canonical_contract_when_present() {
+    fn embedded_templates_match_the_canonical_contract() {
         let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../spec/system/interfaces/host-control/init-template.yaml");
-        if !contract.is_file() {
-            return;
-        }
+            .join("../../spec/system/interfaces/host-control/init-template.yaml");
         let source = fs::read_to_string(contract).unwrap();
         let document: serde_yaml_ng::Value = serde_yaml_ng::from_str(&source).unwrap();
+        assert_eq!(
+            document["template"]["id"].as_str(),
+            Some(super::INIT_TEMPLATE_ID)
+        );
+        assert_eq!(
+            document["template"]["version"].as_str(),
+            Some(super::INIT_TEMPLATE_VERSION)
+        );
+        assert_eq!(
+            document["template"]["operationValue"].as_str(),
+            Some(super::INIT_TEMPLATE_OPERATION_VALUE)
+        );
         assert_eq!(
             document["manifest"]["files"][0]["contentTemplate"].as_str(),
             Some(CONFIGURATION_TEMPLATE)

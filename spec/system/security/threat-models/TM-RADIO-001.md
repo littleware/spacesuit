@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-09-28'
 interfaces: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
 data_assets: ['Radio health, redacted diagnostics, and security outcomes', 'provider messages, Codex questions and responses, and attachment bytes', 'Hub-only provider credentials and content key', 'project, environment, generation, app-server, Codex thread, provider attachment, Radio-writer-fence, and client reconnect observations', 'local-launch Runtime Controller environment registrations, idempotency journal, and ownership decisions', 'provider delivery IDs, logical-message IDs, watermarks, bounded spool, routes, ACLs, notifications, and outbox state']
 scope: system
@@ -20,10 +20,10 @@ scope: system
 This model covers the explicitly enabled Radio path from provider clients
 through the provider cloud to one installation-scoped Radio Hub, from the Hub
 through one private authenticated session per environment to the official
-Codex app-server, and from the Hub to the optional Runtime Controller for
-pre-authorized lifecycle of exact environments registered by local launch,
-including registered Fresh creation through the opt-in ordinary-user native
-worker and common launch implementation.
+Codex app-server, and from the Hub to the Runtime Controller through locally
+enabled closed lifecycle requests. Default-allow creation uses saved prepared
+projects and shared lifecycle without a native worker; strong mode retains
+its existing native enforcement authority.
 
 It covers immutable provider/project/environment/thread routing, multi-project
 isolation, messages and controls, attachments/results, one writer fence per
@@ -62,6 +62,19 @@ harmless: the authority separation below limits its immediate blast radius.
 
 ## Trust boundaries
 
+Guided Remote setup (owner-approved 2026-10-01) retains the existing private
+app-server route. A forged device-login URL could exfiltrate a user code; accept
+only the exact official HTTPS device URL and bounded code/login-ID syntax.
+Only an authorized explicit setup request may initiate sign-in; normal work
+never silently switches accounts. Matching login completion, one login per
+attempt, deadlines and current owner/route checks prevent stale completion from
+continuing setup for another environment. Device and pairing codes are private
+ephemeral output, never model input, logs or durable state. Delivery failure
+stops the pending flow. Codex writes only its already selected auth destination;
+the existing live-file authority remains unchanged and is explained before the
+owner completes login. No new credential store, refresh service or host-home
+mount is introduced.
+
 - **Owner client to provider cloud:** messages, files, interactions, presence,
   and notification metadata enter provider-visible plaintext systems. Provider
   authentication is upstream; Spacesuit independently authorizes immutable IDs.
@@ -81,22 +94,16 @@ harmless: the authority separation below limits its immediate blast radius.
 - **Environment session to official app-server:** the endpoint reaches only the
   exact existing app-server Unix socket and documented generated schema. It
   cannot start or discover a substitute app-server.
-- **Hub to Runtime Controller:** present only after explicit local enablement.
-  The authenticated closed contract permits observe or retained stop of an
-  exact environment registered by local launch, plus restart when it uses
-  default-allow networking. The Controller
-  independently validates registration, generation, idempotency, and ownership;
-  registered Fresh creation additionally names only an exact locally enabled
-  host/project/template revision and optional existing typed source override.
-  Omission uses project configuration. The request cannot express paths,
-  replacement repositories, untyped refs or runtime overrides.
-- **Native Fresh worker to Controller:** selected-engine private local admin
-  transport, one bounded wait/claim and exact completion/reconciliation. Native
-  project paths and configuration revisions are revalidated before launch;
-  credentials are resolved only by ordinary native preparation. The worker
-  adds no listener, provider connection, credential snapshot or arbitrary
-  command executor. Wait releases Controller state locking. The existing
-  native network controller remains the strong-mode enforcement owner.
+- **Hub to Runtime Controller:** access requires explicit local enablement.
+  IFC-HOST-CONTROL-RUNTIME-002 selects saved projects and exact owned
+  environments. The Controller independently validates registration, mutation
+  fences, idempotency, quotas and ownership. Fresh may select an existing typed
+  source ref; it cannot supply paths, replacement repositories or runtime policy.
+- **Native preparation to Controller:** private administration accepts validated
+  prepared inputs and exact live bindings into existing private storage. No
+  native client remains necessary for later default-allow launch. The existing
+  strong-mode worker retains bounded claim/completion and native enforcement;
+  it adds no listener, provider connection or arbitrary command executor.
 - **Runtime Controller to local engine:** the Controller alone holds the
   selected engine socket. It has
   no provider credential, public listener, project mount, arbitrary runtime
@@ -127,7 +134,7 @@ harmless: the authority separation below limits its immediate blast radius.
 | `THR-RAD-016 Hub runtime escalation` | Compromised Hub accesses the engine socket, arbitrary Controller API, project mount, or host network. | Provider compromise becomes host administration. | No runtime mount; closed authenticated Controller contract; network isolation. | `TC-CON-HOST-CONTROL-002`, `TC-SEC-PLATFORM-004` |
 | `THR-RAD-017 Controller provider compromise` | Controller receives provider tokens/content or calls Slack/Discord. | Runtime compromise exposes provider/user data. | No provider mounts/egress/content in Controller contract. | `TC-CON-HOST-CONTROL-002`, `TC-SEC-RADIO-002` |
 | `THR-RAD-018 Malicious environment lateral movement` | Agent reads provider secrets, calls Controller, engine, Hub administration, or another environment. | Cross-project/host compromise. | Per-environment credential/network, no engine/token, strict session endpoint. | `TC-CON-ENVIRONMENT-002`, `TC-SEC-PLATFORM-004` |
-| `THR-RAD-019 Runtime API smuggling` | Compromised Hub supplies an unregistered Fresh target, replacement repository, untyped ref, path or an arbitrary image, command, mount, network, device, privilege, override, or purge. | Host takeover or destructive loss. | Closed schema and independent exact registration/revision, generation, reservation, ownership and idempotency checks; Fresh resolves its configured or typed-override source locally and uses common native admission. | `TC-CON-HOST-CONTROL-002`, `TC-SEC-RADIO-004` |
+| `THR-RAD-019 Runtime API smuggling` | Compromised Hub supplies an unregistered Fresh target, replacement repository, untyped ref, path or an arbitrary image, command, mount, network, device, privilege, override, or purge. | Host takeover or destructive loss. | Closed schema and independent registration/revision, mutation-fence, quota, ownership and idempotency checks; Controller selects prepared inputs and retains native admission for strong mode. | `TC-CON-HOST-CONTROL-002`, `TC-SEC-RADIO-004` |
 | `THR-RAD-020 Recovery replay or state migration` | Hub or compute restart blindly replays uncertain work, shares writable Codex storage, or treats copied Slack history as exact thread recovery. | Duplicate effects or corrupt thread state. | Retained complete workspace/Codex volumes, generation advance, app-server reconciliation, no automatic replay/live migration. | `TC-SEC-RADIO-003` |
 | `THR-RAD-021 Cross-client stale operation` | Clients coexist or one cleanly displaces another, then a stale route, generation, turn, request, or Radio control attempts mutation. | Wrong-turn mutation, duplicate work, or an ambiguous server-request response. | Client presence never gates connection; app-server active-turn and first-response request state plus exact route/generation/turn/request/Radio-fence correlations reject stale operations, and displaced clients reconnect to the authoritative thread without replay. | `G8R`, `TC-SEC-RADIO-001`, `TC-SEC-RADIO-003` |
 
@@ -149,12 +156,10 @@ harmless: the authority separation below limits its immediate blast radius.
    payload. The closed schema rejects it, and the Controller independently
    compares the exact local-launch environment registration, generation,
    ownership labels, and idempotency before mutation.
-   For registered Fresh, Controller admission reserves one exact operation;
-   the native worker revalidates the registered host/project/template revision
-   and configured or typed-override source before launch. Changed native configuration,
-   crossed host claims, conflicting operation reuse and foreign completion
-   fail closed. A lost claim/completion is reconciled from existing native
-   records, not blindly launched again. Cancellation never grants purge.
+   Registered Fresh selects saved prepared inputs; Controller ownership and the
+   existing journal prevent changed duplicates or foreign cleanup. Strong mode
+   separately requires native admission. Lost replies are reconciled under the
+   original operation; provider input never grants arbitrary launch policy.
 6. A compromised agent scans the control network. Its credential reaches only
    its own restricted session endpoint; it has no Hub secret, Controller
    credential, engine socket, service-account token, or cross-project route.
@@ -182,8 +187,8 @@ harmless: the authority separation below limits its immediate blast radius.
   input; it does not make granted authority harmless.
 - Availability depends on provider service, internet connectivity, the runtime,
   Hub, selected environment, official app-server, and model endpoint. Remote
-  lifecycle additionally depends on the optional Controller; Fresh also depends
-  on its opted-in native worker and currently valid local template registration.
+  lifecycle depends on the Controller and saved registration. Only strong-mode
+  operations additionally depend on required native enforcement.
 - Provider acknowledgement remains at-least-once. Internal idempotency prevents
   repeated dispatch only within retained state and recovery bounds actually
   proven.
@@ -198,10 +203,10 @@ harmless: the authority separation below limits its immediate blast radius.
 
 A copied, stale, model-authored or crossed destructive control must not delete
 storage. Only a current signed owner confirmation for one exact capable
-environment admits v3 Delete. It cannot contain project-wide/resource/path/
-command selectors. The Hub freezes the scope and proves authoritative
-quiescence; the Controller and existing native worker independently verify the
-original host generation, registration and immutable resource set.
+environment admits Delete. It cannot contain project-wide/resource/path/
+command selectors. The Hub freezes scope and releases actual route I/O without
+waiting for agent work. The Controller verifies current mutation fences and
+immutable resources; strong cleanup additionally uses native enforcement.
 
 A crash after resource or registration removal must not lose the deletion
 identity or authorize a replacement/broader cleanup. Keep its existing pending

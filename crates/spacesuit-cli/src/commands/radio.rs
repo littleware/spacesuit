@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use spacesuit_core::{
     configuration::{ConfigurationDocument, ConfiguredSecretValue, Digest},
+    environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id},
     network_control::PrivateControlIngress,
     operations::{LifecycleState, OperationsStore},
@@ -68,7 +69,7 @@ enum RadioAction {
     /// Install configured Slack credentials and enable Radio.
     Enable(EnsureCommand),
     /// Report Hub health, mode, and bounded route counts.
-    Status,
+    Status(StatusCommand),
     /// Control the optional privileged Runtime Controller.
     RemoteLifecycle(RemoteLifecycleCommand),
     /// Register one authenticated provider installation.
@@ -92,6 +93,19 @@ struct EnsureCommand {
     /// Select the Radio Hub image until a later explicit override.
     #[arg(long)]
     image: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
+struct StatusCommand {
+    #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
+    format: StatusFormat,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+enum StatusFormat {
+    #[default]
+    Human,
+    Json,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
@@ -285,7 +299,7 @@ pub(crate) enum RemoteLifecycleRegistration {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReconciliationTransport {
+pub(crate) enum ReconciliationTransport {
     Socket,
     OneShot,
 }
@@ -303,7 +317,7 @@ impl RadioCommand {
             RadioAction::Fresh(command) => command.run(),
             RadioAction::Ensure(command) => ensure(command),
             RadioAction::Enable(command) => enable(command),
-            RadioAction::Status => status(),
+            RadioAction::Status(command) => status(command.format),
             RadioAction::RemoteLifecycle(command) => remote_lifecycle(command),
             RadioAction::RegisterProvider(command) => register_provider(command),
             RadioAction::RegisterProjectChannel(command) => register_project_channel(command),
@@ -320,7 +334,7 @@ impl RadioAction {
     const fn requires_installation_lock(&self) -> bool {
         !matches!(
             self,
-            Self::Status
+            Self::Status(_)
                 | Self::Fresh(_)
                 | Self::RemoteLifecycle(RemoteLifecycleCommand {
                     action: RemoteLifecycleAction::Status,
@@ -676,6 +690,14 @@ pub(crate) fn ensure_project_for_launch(
     if !configuration.radio_enabled() {
         return Ok(());
     }
+    let configured = configuration.radio_slack_credentials().ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::InvalidState,
+            "Slack credentials are absent from the Radio configuration",
+        )
+    })?;
+    let channel_name =
+        spacesuit_radio::slack_project_channel_name(project, configured.channel_name.as_deref())?;
     let system = ensure_radio_system(None)?;
     let status = reconciliation_admin_json::<Value>(&system, "status", None)?;
     if !matches!(status.result, Some(HubAdminResult::Status { ref status }) if !status.panic_locked)
@@ -687,14 +709,8 @@ pub(crate) fn ensure_project_for_launch(
         reconciliation_admin_json::<Value>(&system, "enable-for-launch", None)?,
         "enable-for-launch",
     )?;
-    let configured = configuration.radio_slack_credentials().ok_or_else(|| {
-        radio_error(
-            RadioErrorCode::InvalidState,
-            "Slack credentials are absent from the Radio configuration",
-        )
-    })?;
     let project = RadioId::new(project.to_owned())?;
-    let request = json!({"projectId": project, "credentialRef": DEFAULT_SLACK_CREDENTIAL_REF, "ownerUserId": configured.owner_user_id});
+    let request = json!({"projectId": project, "credentialRef": DEFAULT_SLACK_CREDENTIAL_REF, "ownerUserId": configured.owner_user_id, "channelName": channel_name});
     let mut response = reconciliation_admin_json(&system, "ensure-project-setup", Some(&request))?;
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {
@@ -817,6 +833,7 @@ pub(crate) fn register_environment(
     credential: &RadioEnvironmentCredential,
     project_id: &str,
     environment_id: &Id,
+    session_name: &EnvironmentInstanceId,
     environment_generation: u64,
     plan_fingerprint: &Digest,
     runtime: &CodexRuntimeIdentity,
@@ -887,6 +904,7 @@ pub(crate) fn register_environment(
     let candidate = HubEnvironmentRoute {
         project_id: project_id.clone(),
         environment_id: environment_id.clone(),
+        session_name: Some(session_name.clone()),
         route_generation,
         environment_generation,
         app_server_instance_id: RadioId::new(process.app_server_instance_id.as_str().to_owned())?,
@@ -1285,6 +1303,7 @@ fn observe_controller_environment(
         environment_id: environment_id.clone(),
         profile_generation: None,
         expected_environment_generation: None,
+        creation_idempotency_key: None,
         idempotency_key: Id::new(format!(
             "local-stop-observe-{}",
             &identity.as_str().trim_start_matches("sha256:")[..24]
@@ -1538,45 +1557,44 @@ fn unregister_controller_environment(
     if resources.private_engine.is_some() {
         return Ok(());
     }
-    with_enabled_controller_reconciliation(system, |system, transport| {
-        let request = DockerControllerAdminRequest::ReleaseEnvironment {
-            runtime_id: Id::new(LOCAL_RUNTIME_ID)?,
-            project_id: project_id.clone(),
-            environment_id: environment_id.clone(),
-            environment_generation: expected_environment_generation,
-            resources: Box::new(resources.clone()),
-        };
-        retry_reconciliation(
-            || match controller_admin_via(system, transport, &request)? {
-                DockerControllerAdminResponse::Released {
-                    runtime_id,
-                    project_id: project,
-                    environment_id: environment,
-                    environment_generation,
-                } if runtime_id.as_str() == LOCAL_RUNTIME_ID
-                    && project == *project_id
-                    && environment == *environment_id
-                    && environment_generation == expected_environment_generation =>
-                {
-                    Ok(())
-                }
-                DockerControllerAdminResponse::Failed {
-                    failure: RuntimeControllerControlFailure::Unavailable,
-                } => Err(HostControlError::backend_failure(true).into()),
-                _ => Err(HostControlError::provider_contract_mismatch().into()),
-            },
-        )
-    })?;
+    let transport = controller_reconciliation_transport(system)?;
+    let request = DockerControllerAdminRequest::ReleaseEnvironment {
+        runtime_id: Id::new(LOCAL_RUNTIME_ID)?,
+        project_id: project_id.clone(),
+        environment_id: environment_id.clone(),
+        environment_generation: expected_environment_generation,
+        resources: Box::new(resources.clone()),
+    };
+    retry_reconciliation(
+        || match controller_admin_via(system, transport, &request)? {
+            DockerControllerAdminResponse::Released {
+                runtime_id,
+                project_id: project,
+                environment_id: environment,
+                environment_generation,
+            } if runtime_id.as_str() == LOCAL_RUNTIME_ID
+                && project == *project_id
+                && environment == *environment_id
+                && environment_generation == expected_environment_generation =>
+            {
+                Ok(())
+            }
+            DockerControllerAdminResponse::Failed {
+                failure: RuntimeControllerControlFailure::Unavailable,
+            } => Err(HostControlError::backend_failure(true).into()),
+            _ => Err(HostControlError::provider_contract_mismatch().into()),
+        },
+    )?;
     Ok(())
 }
 
-fn controller_reconciliation_transport(
+pub(crate) fn controller_reconciliation_transport(
     system: &DockerRadioSystem,
 ) -> Result<ReconciliationTransport, CommandError> {
     required_reconciliation_transport(system.runtime_controller_status()?)
 }
 
-fn controller_request_via(
+pub(crate) fn controller_request_via(
     system: &DockerRadioSystem,
     transport: ReconciliationTransport,
     request: &RuntimeControllerControlRequest,
@@ -1588,7 +1606,7 @@ fn controller_request_via(
     .map_err(Into::into)
 }
 
-fn controller_admin_via(
+pub(crate) fn controller_admin_via(
     system: &DockerRadioSystem,
     transport: ReconciliationTransport,
     request: &DockerControllerAdminRequest,
@@ -1703,7 +1721,7 @@ fn register_lifecycle_profile(
         let readiness = DockerEnvironmentReadinessRegistration::for_clients(
             process,
             ssh,
-            desktop_authorized_public_key,
+            Some(desktop_authorized_public_key),
             credential.map(|credential| credential.public_key.as_slice()),
         )?;
         let import = if let Some(claim) = &fresh_claim {
@@ -1742,8 +1760,26 @@ fn register_lifecycle_profile(
                         profile,
                         realization,
                         environment_generation: active.environment_generation(),
-                        readiness,
+                        connection: spacesuit_core::runtime_control::RuntimeConnectionFacts {
+                            ssh_host: ssh.endpoint.host_address.clone(),
+                            ssh_port: ssh.endpoint.host_port,
+                            ssh_user: ssh.endpoint.runtime_user.clone(),
+                            ssh_host_public_key: ssh.host_public_key.clone(),
+                            session_public_key: readiness.radio_authorized_public_key.clone(),
+                            plan_fingerprint: active.plan_fingerprint().clone(),
+                            architecture: match codex_runtime.architecture {
+                                spacesuit_provider_docker::DockerHostArchitecture::Amd64 => {
+                                    spacesuit_core::operations::TargetArchitecture::Amd64
+                                }
+                                spacesuit_provider_docker::DockerHostArchitecture::Arm64 => {
+                                    spacesuit_core::operations::TargetArchitecture::Arm64
+                                }
+                            },
+                            codex_release: codex_runtime.release.clone(),
+                            codex_digest: codex_runtime.runtime_digest.clone(),
+                        },
                         resources: Box::new(active.resources.clone()),
+                        readiness,
                     }),
                 },
             }
@@ -1762,7 +1798,6 @@ fn register_lifecycle_profile(
                 (Some(claim), DockerControllerAdminResponse::FreshCompleted { receipt })
                     if receipt.outcome == FreshOutcome::Created
                         && receipt.operation_id.as_ref() == Some(&claim.operation_id)
-                        && receipt.attempt == Some(claim.attempt)
                         && receipt.runtime_id == claim.runtime_id
                         && receipt.project_id == claim.project_id
                         && receipt.environment_id.as_ref() == Some(&claim.environment_id)
@@ -1814,6 +1849,7 @@ fn register_lifecycle_profile(
                 credential,
                 project_id,
                 &active.resources.environment_id,
+                active.environment_instance_id(),
                 active.environment_generation(),
                 active.plan_fingerprint(),
                 codex_runtime,
@@ -1872,7 +1908,7 @@ fn install_credentials_and_enable(
     configuration: &ConfigurationDocument,
 ) -> Result<(), CommandError> {
     install_credentials(system, configuration)?;
-    admin_json::<Value>(system, ["enable"], None)?;
+    require_accepted_action(admin_json::<Value>(system, ["enable"], None)?, "enable")?;
     Ok(())
 }
 
@@ -1893,7 +1929,10 @@ fn install_credentials(
         app_token: &app_token,
         bot_token: &bot_token,
     };
-    admin_json(system, ["install-slack-credentials"], Some(&body))?;
+    require_accepted_action(
+        admin_json(system, ["install-slack-credentials"], Some(&body))?,
+        "install-slack-credentials",
+    )?;
     Ok(())
 }
 
@@ -1913,7 +1952,7 @@ fn environment_credential_ref(
     ))
 }
 
-fn status() -> Result<(), CommandError> {
+fn status(format: StatusFormat) -> Result<(), CommandError> {
     let system = radio_system()?;
     match system.hub_status()? {
         DockerRadioHubStatus::Absent => println!("Radio Hub is not installed."),
@@ -1921,15 +1960,36 @@ fn status() -> Result<(), CommandError> {
         DockerRadioHubStatus::Starting => println!("Radio Hub is starting."),
         DockerRadioHubStatus::Unhealthy => println!("Radio Hub is unhealthy."),
         DockerRadioHubStatus::Healthy => {
-            let value = admin_json::<Value>(&system, ["status"], None)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&value)
-                    .map_err(|_| HostControlError::backend_failure(false))?
-            );
+            let value = admin_json::<HubAdminResponse>(&system, ["status"], None)?;
+            println!("{}", render_status(&value, format)?);
         }
     }
     Ok(())
+}
+
+fn render_status(
+    value: &HubAdminResponse,
+    format: StatusFormat,
+) -> Result<String, HostControlError> {
+    if format == StatusFormat::Json {
+        return serde_json::to_string_pretty(value)
+            .map_err(|_| HostControlError::backend_failure(false));
+    }
+    let Some(HubAdminResult::Status { status }) = &value.result else {
+        return Err(HostControlError::backend_failure(false));
+    };
+    Ok(format!(
+        "Radio Hub is healthy.\nReady: {}. Enabled: {}. Panic locked: {}.\nProviders: {}. Projects: {}. Environments: {}.\nThreads: {}. Attachments: {}. Pending output: {}.",
+        status.ready,
+        status.enabled,
+        status.panic_locked,
+        status.provider_count,
+        status.project_count,
+        status.environment_count,
+        status.thread_count,
+        status.attachment_count,
+        status.outbox_count,
+    ))
 }
 
 fn register_provider(command: RegisterProviderCommand) -> Result<(), CommandError> {
@@ -1942,7 +2002,10 @@ fn register_provider(command: RegisterProviderCommand) -> Result<(), CommandErro
         owner_user_id: id(command.owner_user_id)?,
         credential_ref: id(command.credential_ref)?,
     };
-    admin_json(&radio_system()?, ["register-provider"], Some(&registration))?;
+    require_accepted_action(
+        admin_json(&radio_system()?, ["register-provider"], Some(&registration))?,
+        "register-provider",
+    )?;
     println!("Radio provider registered.");
     Ok(())
 }
@@ -1963,14 +2026,20 @@ fn register_project_channel(command: RegisterProjectChannelCommand) -> Result<()
         notification_policy: command.notifications.into(),
         authorized_principals,
     };
-    admin_json(&radio_system()?, ["register-project-channel"], Some(&route))?;
+    require_accepted_action(
+        admin_json(&radio_system()?, ["register-project-channel"], Some(&route))?,
+        "register-project-channel",
+    )?;
     println!("Project channel registered.");
     Ok(())
 }
 
 fn detach_project_channel(command: DetachProjectChannelCommand) -> Result<(), CommandError> {
     let body = json!({ "projectId": id(command.project_id)? });
-    admin_json(&radio_system()?, ["detach-project-channel"], Some(&body))?;
+    require_accepted_action(
+        admin_json(&radio_system()?, ["detach-project-channel"], Some(&body))?,
+        "detach-project-channel",
+    )?;
     println!("Project channel detached.");
     Ok(())
 }
@@ -1980,10 +2049,13 @@ fn set_project_notifications(command: SetProjectNotificationsCommand) -> Result<
         "projectId": id(command.project_id)?,
         "policy": ProjectNotificationPolicy::from(command.policy),
     });
-    admin_json(
-        &radio_system()?,
-        ["set-project-notification-policy"],
-        Some(&body),
+    require_accepted_action(
+        admin_json(
+            &radio_system()?,
+            ["set-project-notification-policy"],
+            Some(&body),
+        )?,
+        "set-project-notification-policy",
     )?;
     println!("Project notification policy updated.");
     Ok(())
@@ -1996,7 +2068,10 @@ fn stop() -> Result<(), CommandError> {
 }
 
 fn mode_action(action: &'static str) -> Result<(), CommandError> {
-    admin_json::<Value>(&radio_system()?, [action], None)?;
+    require_accepted_action(
+        admin_json::<Value>(&radio_system()?, [action], None)?,
+        action,
+    )?;
     if action == "panic" {
         println!("Radio is panic-locked.");
     } else {
@@ -2020,10 +2095,6 @@ pub(crate) fn remove_runtime_controller() -> Result<(), CommandError> {
     radio_system()?
         .remove_runtime_controller()
         .map_err(Into::into)
-}
-
-pub(crate) fn remove_all_system_runtimes() -> Result<(), CommandError> {
-    radio_system()?.remove_all_runtimes().map_err(Into::into)
 }
 
 fn ensure_radio_system(image: Option<&str>) -> Result<DockerRadioSystem, CommandError> {
@@ -2320,6 +2391,7 @@ mod tests {
     use clap::Parser;
     use spacesuit_core::{
         configuration::Digest,
+        environment::EnvironmentInstanceId,
         host_control::{HostControlError, Id},
         operations::OperationsStore,
         runtime_control::RuntimeControllerQuota,
@@ -2343,6 +2415,53 @@ mod tests {
         with_installation_mutation_lock_from_store,
     };
     use crate::commands::{Cli, CommandError};
+
+    #[test]
+    fn status_defaults_to_human_and_preserves_explicit_json() {
+        let response = spacesuit_radio::HubAdminResponse {
+            ok: true,
+            result: Some(spacesuit_radio::HubAdminResult::Status {
+                status: spacesuit_radio::HubStatus {
+                    ready: true,
+                    enabled: true,
+                    panic_locked: false,
+                    provider_count: 1,
+                    project_count: 2,
+                    environment_count: 0,
+                    thread_count: 0,
+                    attachment_count: 0,
+                    outbox_count: 0,
+                },
+            }),
+            error: None,
+        };
+        for (args, machine) in [
+            (vec!["spacesuit", "radio", "status"], false),
+            (
+                vec!["spacesuit", "radio", "status", "--format", "json"],
+                true,
+            ),
+        ] {
+            let crate::commands::Command::Radio(command) =
+                Cli::try_parse_from(args).unwrap().command.unwrap()
+            else {
+                panic!("expected radio")
+            };
+            let RadioAction::Status(command) = command.action else {
+                panic!("expected status")
+            };
+            let text = super::render_status(&response, command.format).unwrap();
+            if machine {
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+                    serde_json::to_value(&response).unwrap()
+                );
+            } else {
+                assert!(text.starts_with("Radio Hub is healthy."));
+                assert!(text.contains("Projects: 2. Environments: 0."));
+            }
+        }
+    }
 
     #[test]
     fn installation_mutation_lock_excludes_other_lifecycle_mutations() {
@@ -2390,7 +2509,7 @@ mod tests {
 
     #[test]
     fn radio_observations_and_emergency_panic_do_not_wait_for_the_mutation_lock() {
-        assert!(!RadioAction::Status.requires_installation_lock());
+        assert!(!RadioAction::Status(super::StatusCommand::default()).requires_installation_lock());
         assert!(!RadioAction::Panic.requires_installation_lock());
         assert!(RadioAction::Ensure(EnsureCommand::default()).requires_installation_lock());
         assert!(RadioAction::Stop.requires_installation_lock());
@@ -2690,6 +2809,7 @@ mod tests {
         HubEnvironmentRoute {
             project_id: project_id.clone(),
             environment_id: environment_id.clone(),
+            session_name: Some(EnvironmentInstanceId::default()),
             route_generation: 1,
             environment_generation: 1,
             app_server_instance_id: RadioId::new("app-server-environment-1").unwrap(),

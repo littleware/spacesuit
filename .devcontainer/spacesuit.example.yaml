@@ -9,6 +9,14 @@ schema_version: "1"
 
 # Required stable name for this project. It distinguishes this project's
 # containers, sessions, state, and caches from every other configured project.
+# Recommend lowercase ASCII letters, digits and hyphens, starting with a letter
+# or digit (for example my-project). This works cleanly with Slack and Docker.
+# Use the same recommendation for --session names. The primary container is
+# spacesuit-<project name>-<session name>; omitted --session means default.
+# Keep that full name within 63 characters (56 to leave room for a collision
+# suffix). A random six-character hex suffix is added only when a different
+# container occupies the normal name; existing owned containers are reused.
+# Registering this name from a different project root is rejected.
 project:
   name: spacesuit
 
@@ -131,7 +139,7 @@ skills:
   #     authentication_host: github.com
 
 # Optional authentication projected only to declared consumers. Token values
-# may be literal, env://NAME, ${NAME}, or op:// references. Interpolation is a
+# may be literal, env://NAME, ${NAME}, or op:// references. Token interpolation is a
 # whole-value operation; Spacesuit never writes resolved values to config,
 # plans, logs, diagnostics, or generated project files.
 authentication:
@@ -251,6 +259,21 @@ radio:
   # slack:
   #   app_token: ${SPACESUIT_SLACK_APP_TOKEN}
   #   bot_token: op://Private/Spacesuit Slack/bot-token
+  #   # Optional channel-name template; the default below uses this project's
+  #   # project.name. For example, project.name: spacesuit -> #project-spacesuit.
+  #   # Use ${project.name} inside a custom template, or supply a static string
+  #   # such as "Project Spacesuit". Only project.name is available here; unknown
+  #   # or unfinished ${...} references are errors. This is not an ENV lookup.
+  #   # Keep the project- prefix to sort project channels together.
+  #   # Recommend lowercase ASCII letters, digits and hyphens (no leading #).
+  #   # Display text is accepted: "Project Spacesuit" becomes project-spacesuit.
+  #   # Interpolation happens first. Uppercase becomes lowercase; runs of spaces
+  #   # or special characters become hyphens. Outer hyphens are removed and
+  #   # existing underscores are preserved.
+  #   # Include at least one ASCII letter/digit; the result must fit 80 characters.
+  #   # Changing this setting renames the verified owned channel and keeps its
+  #   # ID/history. A name occupied by another channel fails visibly.
+  #   channel_name: "project-${project.name}"
   #   # Optional Slack-only override using the same statusline shape. When
   #   # omitted, Slack reads the effective agents.codex.statusline from the
   #   # running app-server handshake. Fields unavailable in that bounded

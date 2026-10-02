@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-24'
+updated: '2026-09-29'
 verifies:
 - FR-HOST-CONTROL-008-RADIO
 - FR-RADIO-003-AUTHORITY
@@ -45,19 +45,30 @@ automated_by: ['crates/spacesuit-radio/src/hub.rs::text_lifecycle_requests_open_
 
 For the owner-approved Fresh/Reuse increment, additionally prove:
 
+- Fresh and Reuse roots identify the configured project and exact default/named
+  session during Starting, Ready, unavailability and failure. Native and
+  Controller registration supply the same validated session metadata. Root
+  updates retain the exact attachment and independent Codex task title. Verify
+  the selected existing bot-owned root after the authorized label correction;
+  distinguish automated rendering from actual Slack display evidence.
+
 - On Slack Web and native iPhone, New task defaults to Fresh and has no prompt
   field. Opening and dismissal create no root, operation or model turn. Fresh
   from a project with no environment prepares one independent clone at the
   recorded exact source, separate Codex state and unchanged
   configured authority. The same blank conversation progresses Starting to
-  Ready only after native launch/admission and exact Hub session registration.
-- Verify Fresh's default explicitly uses spacesuit.yaml at launch and any
-  last-reported source is only a preview. Change valid configuration after
-  registration and before a new launch without re-registering; verify the new
-  values are used. Repeat after a failed creation when another actual launch
-  is required. Edit YAML during a running session and verify that Refresh,
-  reconnect and registration recovery leave its configuration unchanged;
-  an actual relaunch reads the edited values. Then override
+  Ready only after shared launch, applicable admission and exact Hub session registration.
+- Verify omitted session input reaches the Controller as omission and produces
+  `default`; an explicit portable name reaches it unchanged. The Controller uses
+  its shared launch path. A new request for an occupied session reports that it
+  already exists in the current project channel, without alternative allocation,
+  reuse or additional compute/channel creation. Editing or replaying a submitted
+  selection retains the existing exact-input conflict and idempotency rules.
+- Verify default-allow Fresh uses the saved project definition without a native
+  client. Change local configuration without re-registering and confirm remote
+  launch keeps the saved values. Explicit registration or default-on launch
+  refresh updates later remote launches; autoUpdate false does not. Running
+  environments keep their applied configuration. Then override
   with main, another branch and a PR number. Verify the common clone uses the
   requested source in the same repository and records the exact resolved
   commit. A configured omitted ref uses the advertised repository default.
@@ -84,10 +95,8 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   stay eligible. Prove no history recovery, ingress job, attachment acquisition,
   thread creation or turn during unconfirmed readiness. Exercise cancellation
   during an ambiguous post, late completion, and reserved metadata capacity.
-  Preserve confirmed boundaries across upgrade; recover an old root-edit
-  attempt with a coarse same-second timestamp only by exact authenticated
-  marker/editor proof, then persist its resolution before a fresh-session reply
-  or pending cancellation cleanup. Never treat that edit time as a new cutoff.
+  Preserve confirmed boundaries across Controller/Hub restart without duplicate
+  model work. Task-view cancellation conveys no runtime removal authority.
   Verify one real Slack Ready reply and the first later ordinary message on
   the native qualification venue.
 - Duplicate modal deliveries retain one operation and immutable digest.
@@ -96,13 +105,11 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   readiness. Verify exact mapping reuse, no second environment or uncertain
   model replay, and explicit at-least-once uncertainty before the root receipt
   commit. Changed selections under the same identity conflict.
-- Verify Starting counts against capacity before provisioning. Exercise full
-  bounds, stopped retained storage, worker absence/revocation, crossed project
-  or runtime authority and configuration drift after operation selection,
-  default-allow and strong-mode launch, safe failure, exact retry and cancel
-  before/after native dispatch. Partial state remains owned and visible;
-  cancellation purges no files. Confirm local admin and health remain
-  responsive during the bounded worker wait and blocking launch I/O.
+- Verify pending creation counts once against capacity. Cover a corrected launch
+  failure, lost reply and interrupted effect with ordinary repeated launch or
+  confirmed removal of the same allocated environment. Check foreign resources
+  and unrelated environments survive. Default-allow needs no worker; strong mode
+  requires current native admission. Health remains responsive during effects.
 - Inspect retained records: at most 256 creation/lifecycle records combined,
   each creation at most 8 KiB within the existing 4 MiB Hub-state bound; no
   prompt or new content spool exists for creation. Compare ordinary first-
@@ -182,8 +189,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    until committed recovery or authoritative confirmation resolves them.
    Exercise selected-option removal/incompatibility and authority drift between
    opening, admission and dispatch; unrelated catalog changes that leave the
-   chosen option valid; failed/uncertain writes; maximum revision; and legacy state with
-   absent Settings metadata. Verify no stale dispatch, dirty-candidate dispatch,
+   chosen option valid; failed/uncertain writes; and maximum revision. Verify no stale dispatch, dirty-candidate dispatch,
    replay, counter wrap/reset or false success. Terminal settlement clears only
    the stamp and preserves job/deduplication identities and consumed authority.
    Record actual Slack Web and native iPhone Settings behavior separately from
@@ -236,8 +242,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    app-server connection, writer fence, pending requests and display eligibility
    remain intact, without reconnect, interruption or replay. Restart the Hub
    and verify the saved policy and notification-control revision are restored.
-   Read prior state without the private revision field and verify a zero
-   default; do not claim an older binary can read newly amended state.
+   Round-trip the current saved revision without resetting its authority.
    Exercise a valid unchanged selection, repeated successful-change delivery,
    policy A-to-B-to-A, detach/re-registration under the same IDs and a change to
    another project while a control is open. Verify checked global revision
@@ -312,7 +317,12 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
    Verify reconstruction, explicit degraded state, and idempotency.
 8. Pair a phone directly with an environment at launch. With Desktop closed,
    use Codex Remote to send and observe a real turn. Request another pairing
-   code from the authorized owner's existing Slack attachment after launch;
+   code with `/remote pair new` from the authorized owner's existing Slack
+   attachment after launch; ordinary `/remote pair` reuses an existing pairing.
+   Exercise missing auth and Remote MFA rejection through the same app-server's
+   device login, complete sign-in on OpenAI's page and observe automatic pairing
+   continuation. Prove failed/expired login preserves the environment and that
+   another task reusing it appears under the same Codex workspace project;
    verify requester-only delivery, upstream expiry, and no code in agent or
    durable Hub output. Verify an unauthorized user and a replayed pairing
    command cause no upstream pairing request. Restart the environment with its
@@ -427,7 +437,7 @@ For the owner-approved Fresh/Reuse increment, additionally prove:
   Apple Silicon/Intel macOS Docker Desktop/OrbStack qualification is deferred
   to the owner's physical MacBook Pro.
 - Empty/unavailable registered projects, active route/pending-request sentinels,
-  legacy Hub state without the control revision, reused registration IDs,
+  reused registration IDs,
   policy/revision transition schedules, failed-write injection and maximum-u64
   revision state for the bounded preference checks.
 - Heterogeneous live Settings catalogs, unset/unavailable current effort,
@@ -480,7 +490,8 @@ commands and concise counted outcomes, not user content or resource dumps.
 
 From the actual configured project, run ordinary `spacesuit launch` with supplied
 Slack app/bot credentials, channel-management grants and `owner_user_id`.
-Require automatic Hub readiness, one private project channel, owner membership,
+Require automatic Hub readiness, one private project channel named with the
+normalized `project-` plus configured project name by default, owner membership,
 provider/project/environment registration and working ordinary Slack conversation,
 with no further authorization, selection, registration code, setup command or SSH
 operation. Repeat with existing registration aliases, interrupted create/invite
@@ -495,3 +506,18 @@ controller: rotate the configured token or remove retained SSH material,
 relaunch the same project, and verify actual repaired Radio registration before
 Ready without replacing that controller. Reject credential/target fields in
 its closed private reconciliation request. Record native journey proof separately.
+
+For configurable naming, set `radio.slack.channel_name: "Project Spacesuit"`
+and require `project-spacesuit`. Cover ASCII case, repeated spaces/special
+characters, underscores, invalid empty/non-alphanumeric results and names beyond
+80 normalized characters. Change the name of a ready owned channel, repeat setup
+and simulate a lost rename reply; require the same immutable channel ID, history,
+owner, routes and admitted work. Restore the default by removing the override.
+
+Channel templates use `${project.name}` in the same `${...}` delimiter style as
+other configuration references. Verify the omitted default and explicit
+`project-${project.name}` for distinct project names; verify a custom prefix,
+repeated substitutions and a static override. Interpolate before normalization,
+including case/spaces/special characters; enforce the final 80-character bound
+after expansion. Unknown or unfinished references fail before provider I/O.
+Exercise actual YAML registration and preserve the retained channel ID/history.

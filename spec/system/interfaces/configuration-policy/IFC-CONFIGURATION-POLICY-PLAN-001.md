@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-11'
-version: 5.0.0
+updated: '2026-09-28'
+version: 6.1.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: 4.x
+breaking_change_from: '5.x'
 deprecation_date: null
 ---
 
@@ -55,6 +55,32 @@ immutable, redacted, and identified by
 a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
 
+## Slack project channel naming
+
+Optional `radio.slack.channel_name` is a 1–256-character string, expanded as
+`capabilities.radio.slack.channelName`. Omission defaults to
+`project-${project.name}`. The Radio boundary replaces `${project.name}` with
+the current project's name before normalization; static overrides remain valid.
+Unknown or unfinished interpolation references fail as specified by
+FR-RADIO-001-BINDING. This display setting grants no authority.
+
+## Registration and selected authentication
+
+`project.registration.autoUpdate` is an optional boolean, default `true`.
+Native setup/explicit registration save prepared inputs; ordinary local launch
+refreshes the saved definition unless false. False leaves the saved remote
+definition unchanged while using current local inputs for that launch. Explicit
+registration updates regardless. This flag grants no runtime authority.
+
+`authentication.codex` accepts `host` or an object with optional `file` and
+`mode: live|copy`. Omitted file selects the official host auth file; omitted mode
+is `live`. Existing authentication enable/disable selection is unchanged.
+Live grants read/write access to that exact file only; copy uses the one-way
+owned snapshot. Internal normalization records mode and the corresponding
+direction explicitly. Secret bytes stay outside redacted plans/fingerprints.
+Remote registration retains prepared configuration rather than a path to reread
+on an absent native host. Running environments keep their applied inputs.
+
 ## Behavioral contract
 
 ### Invariants
@@ -65,14 +91,15 @@ uses only discriminated opaque sources and typed delivery targets.
   the environment `~/.codex`, respectively. Worktrees follow their containing
   scope; other paths, including `/tmp`, remain container-local. Expansion
   retains `lifecycle.workspaceStorage` and `lifecycle.codexHomeStorage` in the
-  immutable plan, separate from logical durability. Internal legacy documents
-  that omit these fields retain their existing volume-backed interpretation.
+  immutable plan, separate from logical durability. Current normalized documents
+  carry both choices explicitly; no historical default or conversion applies.
 - INV-31: Managed reconnect consumes current configuration and eligible source
   snapshots. Applicable explicit Codex settings reach the native client as well
   as the environment runtime, with explicit invocation overrides taking
   precedence. Immutable container changes preserve workspace/Codex state via
   owned replacement. Existing checkout contents are not reset by a changed
-  acquisition selector. See `ADR-024` for deletion and migration semantics.
+  acquisition selector. Storage selection and explicit owned replacement follow
+  ADR-024; WP-024 adds no storage migration or compatibility implementation.
 
 - INV-1: `.devcontainer/spacesuit.yaml` plus validated typed invocation
   overrides are the only sources of project choices. Precedence is direct flag,
@@ -346,6 +373,9 @@ fields remain errors.
 
 ## Known consumers
 
+- `SPEC-CODEX-002-CONTROL`
+- `SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH`
+
 - `SPEC-HOST-CONTROL-001-OPERATIONS`
 - `SPEC-WORKSPACE-001-MANAGED`
 - `SPEC-PROJECTIONS-001-MATERIALIZATION`
@@ -359,20 +389,9 @@ fields remain errors.
 
 ## Migration guidance
 
-Version 5 adds the scope-explicit storage choices and makes container-local
-workspace/Codex-home storage the public default. Existing volume-backed
-provider records remain readable; a surviving primary migrates without data
-loss, while container-local relaunch after deletion starts fresh. Managed
-reconnect applies current configuration and owned source snapshots. These
-behavior changes are the bounded owner-approved `ADR-024` amendment.
-
-Version 4 keeps native provider selection on the host, gives Compose sole
-project-image authority, exposes only the boolean `container.compose_build`
-preference, nests engine and GPU choices beneath `container`, scopes Codex
-settings beneath `agents.codex`, and represents project context as ordered path
-strings under `spacesuit_context.injection.files`. Targets and precedence are
-assigned internally. Existing source files are preserved and migration is
-preview-only until the owner writes the replacement project file.
+Not applicable to this unreleased replacement. Native preparation, Controller,
+projections and Docker consumers move together to the current contract. No
+backward decoder, storage migration, adoption or rollback is implemented.
 
 ## Versioning policy
 
@@ -380,8 +399,7 @@ preview-only until the owner writes the replacement project file.
   documents identically.
 - Minor: additive optional fields with strict old-consumer rejection.
 - Major: any default, required field, grant meaning, normalization,
-  fingerprint, or compatibility change, with migration guidance and a known
-  consumer impact list.
+  fingerprint, or authority change, with a known consumer impact list.
 
 ## Automatic Radio setup configuration (2026-09-10)
 

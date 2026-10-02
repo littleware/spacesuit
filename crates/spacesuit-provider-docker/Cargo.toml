@@ -17,6 +17,7 @@ sha2.workspace = true
 spacesuit-core = { path = "../spacesuit-core" }
 tar.workspace = true
 tungstenite.workspace = true
+ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

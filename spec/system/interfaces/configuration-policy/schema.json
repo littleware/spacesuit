@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:4.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:6.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -1071,27 +1071,49 @@
     "CodexAuthenticationProjection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "source", "target"],
+      "required": [
+        "id",
+        "source",
+        "target",
+        "mode"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
+        "id": {
+          "$ref": "#/$defs/NonEmpty"
+        },
         "source": {
           "oneOf": [
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["kind"],
-              "properties": { "kind": { "const": "official-codex-home" } }
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "official-codex-home"
+                }
+              }
             },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["kind", "path"],
+              "required": [
+                "kind",
+                "path"
+              ],
               "properties": {
-                "kind": { "const": "official-codex-auth-file" },
+                "kind": {
+                  "const": "official-codex-auth-file"
+                },
                 "path": {
                   "oneOf": [
-                    { "$ref": "#/$defs/HostHomeSourcePath" },
-                    { "$ref": "#/$defs/HostAbsolutePath" }
+                    {
+                      "$ref": "#/$defs/HostHomeSourcePath"
+                    },
+                    {
+                      "$ref": "#/$defs/HostAbsolutePath"
+                    }
                   ]
                 }
               }
@@ -1101,15 +1123,70 @@
         "target": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "consumer", "permissions", "direction"],
+          "required": [
+            "kind",
+            "consumer",
+            "permissions",
+            "direction"
+          ],
           "properties": {
-            "kind": { "const": "codex-authentication-file" },
-            "consumer": { "const": "official-codex" },
-            "permissions": { "const": "0600" },
-            "direction": { "const": "host-to-environment" }
+            "kind": {
+              "const": "codex-authentication-file"
+            },
+            "consumer": {
+              "const": "official-codex"
+            },
+            "permissions": {
+              "const": "0600"
+            },
+            "direction": {
+              "enum": [
+                "host-to-environment",
+                "bidirectional"
+              ]
+            }
+          }
+        },
+        "mode": {
+          "enum": [
+            "live",
+            "copy"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "live"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "direction": {
+                    "const": "bidirectional"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "direction": {
+                    "const": "host-to-environment"
+                  }
+                }
+              }
+            }
           }
         }
-      }
+      ]
     },
     "CopiedInputsCapability": {
       "type": "object",
@@ -1754,6 +1831,7 @@
           "properties": {
             "appToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
             "botToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
+            "channelName": { "type": "string", "minLength": 1, "maxLength": 256 },
             "ownerUserId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$" },
             "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }
           }

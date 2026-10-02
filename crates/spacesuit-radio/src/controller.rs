@@ -875,7 +875,6 @@ impl<D: CodexDriverPort> RadioController<D> {
             return Err(settings_authority_error());
         }
         let stamp = PendingNativeSettings {
-            authority_version: crate::state::SettingsAuthorityVersion::Current,
             job_id: envelope.job_id.clone(),
             consumed_revision,
             native_token,
@@ -1460,7 +1459,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                 .read(SpoolScope::Outbox, &identity, observed_at)?;
             let value: Value = spacesuit_agent_session::decode_strict_json(&bytes)
                 .map_err(|_| integrity("Radio outbox record is not JSON"))?;
-            let envelope = crate::storage_compat::outbound(value)?;
+            let envelope = ProviderOutboundEnvelope::from_json(&value)?;
             self.validate_outbound_binding(&envelope)?;
             match self.core.pending_outbound_by_id(&envelope.presentation_id) {
                 Some(pending) if pending.delivery_state == DeliveryState::Delivered => {
@@ -1554,7 +1553,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                 .read(SpoolScope::Outbox, &identity, &receipt.observed_at)?;
             let value: Value = spacesuit_agent_session::decode_strict_json(&bytes)
                 .map_err(|_| integrity("Radio outbox record is not JSON"))?;
-            let envelope = crate::storage_compat::outbound(value)?;
+            let envelope = ProviderOutboundEnvelope::from_json(&value)?;
             self.driver
                 .cleanup_result_artifacts(result_descriptors(&envelope))?;
             self.spool.delete(SpoolScope::Outbox, &identity)?;
@@ -1670,7 +1669,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         let dispatched = match self
             .ensure_dispatch_control_target(&job)
             .and_then(|()| self.ensure_dispatch_settings(&job, &envelope, observed_at))
-            .and_then(|()| self.ensure_retained_dispatch_authority(&job, &envelope))
         {
             Ok(()) => self.driver.dispatch(driver_envelope),
             Err(error) => Err(DriverPreflightRejection::new(
@@ -2698,7 +2696,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         )?;
         let value: Value = spacesuit_agent_session::decode_strict_json(&bytes)
             .map_err(|_| integrity("Radio ingress record is not JSON"))?;
-        crate::storage_compat::ingress(value)
+        ProviderInboundEnvelope::from_stored_json(&value)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2946,87 +2944,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         Ok(())
     }
 
-    fn ensure_retained_dispatch_authority(
-        &self,
-        job: &crate::RadioJob,
-        envelope: &ProviderInboundEnvelope,
-    ) -> Result<(), RadioError> {
-        if !envelope.is_retained_hub_action() {
-            return Ok(());
-        }
-        if matches!(
-            envelope.action,
-            InboundAction::SetModel { .. } | InboundAction::SetEffort { .. }
-        ) && self
-            .core
-            .pending_native_settings()
-            .is_some_and(|stamp| stamp.job_id == job.job_id)
-        {
-            return Ok(());
-        }
-        if matches!(
-            envelope.action,
-            InboundAction::Interrupt {
-                interaction_correlation_ref: None
-            }
-        ) && job.control_target.is_some()
-            && job.correlation_id.as_ref() == Some(&envelope.correlation_id)
-            && job.job_id
-                == stable_id(
-                    "environment-stop",
-                    &[
-                        envelope.correlation_id.as_str(),
-                        self.core.binding().binding_id.as_str(),
-                    ],
-                )?
-        {
-            return Ok(());
-        }
-        Err(RadioError::new(
-            RadioErrorCode::ProviderInteraction,
-            false,
-            "Retained control has no verifiable admission. Refresh and submit a new control.",
-        ))
-    }
-
-    fn retained_settings_authority_digest(
-        &self,
-        action: &InboundAction,
-        stamp: &PendingNativeSettings,
-    ) -> Result<Digest, RadioError> {
-        // This also rechecks current route, admission and thread authority.
-        let current = self.settings_authority_digest(action, stamp.consumed_revision)?;
-        match stamp.authority_version {
-            crate::state::SettingsAuthorityVersion::Current => {
-                if current == stamp.authority_digest {
-                    return Ok(current);
-                }
-                crate::storage_compat::settings_v4_digest(
-                    self.core.binding(),
-                    self.driver.route_binding(),
-                    self.core.thread_generation(),
-                    self.provider_capabilities
-                        .as_ref()
-                        .ok_or_else(settings_authority_error)?,
-                    stamp.consumed_revision,
-                    action,
-                )
-            }
-            crate::state::SettingsAuthorityVersion::Legacy => {
-                crate::storage_compat::settings_digest(
-                    self.core.binding(),
-                    self.driver.route_binding(),
-                    self.core.thread_generation(),
-                    self.provider_capabilities
-                        .as_ref()
-                        .ok_or_else(settings_authority_error)?,
-                    stamp.consumed_revision,
-                    action,
-                )
-            }
-        }
-    }
-
     fn ensure_dispatch_settings(
         &self,
         job: &crate::RadioJob,
@@ -3046,7 +2963,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             .ok_or_else(settings_authority_error)?;
         if stamp.job_id != job.job_id
             || stamp.consumed_revision.checked_add(1) != Some(self.core.native_settings_revision())
-            || self.retained_settings_authority_digest(&envelope.action, stamp)?
+            || self.settings_authority_digest(&envelope.action, stamp.consumed_revision)?
                 != stamp.authority_digest
             || !settings_token_current(&stamp.native_token, observed_at)?
         {
@@ -3153,9 +3070,7 @@ fn same_logical_ingress(
         && existing.provider_timestamp == incoming.provider_timestamp
         && existing.principal == incoming.principal
         && existing.conversation == incoming.conversation
-        && (existing.action_source == incoming.action_source
-            || (existing.is_retained_hub_action()
-                && incoming.action_source == crate::ActionSource::AuthorizedLifecycle))
+        && existing.action_source == incoming.action_source
         && existing.interaction_correlation_ref == incoming.interaction_correlation_ref
         && existing.action == incoming.action
         && existing.content_digest == incoming.content_digest
@@ -7952,226 +7867,5 @@ mod tests {
 
         assert!(!result_path.exists());
         assert_eq!(state.lock().unwrap().cleaned, 1);
-    }
-    fn historical_controller_records() -> serde_json::Value {
-        serde_json::from_str(include_str!("fixtures/controller-v1.json")).unwrap()
-    }
-
-    // TC-CON-RADIO-001 / TC-SEC-RADIO-004: admitted authority survives the
-    // format change, but current expiry and exact driver identity still govern.
-    #[test]
-    fn historical_settings_recover_original_authority_and_never_replay_stale_work() {
-        for retained_version in ["v3", "v4"] {
-            for disposition in ["current", "expired", "changed-route", "changed-capability"] {
-                let fixture = historical_controller_records()["settings"].clone();
-                let core =
-                    crate::RadioCore::restore(&serde_json::to_vec(&fixture["snapshot"]).unwrap())
-                        .unwrap();
-                let root = TestRoot::new();
-                let keys = MemoryKeyStore::new();
-                let mut controller = RadioController::create(
-                    core,
-                    RadioStateStore::open(root.path().join("state")).unwrap(),
-                    EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
-                    root.path().join("staging"),
-                    FakeDriver::new(),
-                )
-                .unwrap();
-                let capabilities = crate::AcceptedProviderCapabilities::slack(
-                    controller.core.binding().provider.clone(),
-                );
-                controller
-                    .accept_provider_capabilities(capabilities.clone())
-                    .unwrap();
-                let input = crate::storage_compat::ingress(fixture["input"].clone()).unwrap();
-                let digest = crate::storage_compat::settings_digest(
-                    controller.core.binding(),
-                    controller.driver.route_binding(),
-                    controller.core.thread_generation(),
-                    &capabilities,
-                    0,
-                    &input.action,
-                )
-                .unwrap();
-                assert_eq!(serde_json::to_value(digest).unwrap(), fixture["digest"]);
-                let mut spooled_input = fixture["input"].clone();
-                if retained_version == "v4" {
-                    let retained_digest = crate::storage_compat::settings_v4_digest(
-                        controller.core.binding(),
-                        controller.driver.route_binding(),
-                        controller.core.thread_generation(),
-                        &capabilities,
-                        0,
-                        &input.action,
-                    )
-                    .unwrap();
-                    assert_ne!(
-                        retained_digest,
-                        controller
-                            .settings_authority_digest(&input.action, 0)
-                            .unwrap()
-                    );
-                    let mut snapshot: serde_json::Value =
-                        serde_json::from_slice(&controller.core.snapshot_bytes().unwrap()).unwrap();
-                    snapshot["pendingNativeSettings"]["authorityVersion"] = serde_json::json!("v2");
-                    snapshot["pendingNativeSettings"]["authorityDigest"] =
-                        serde_json::to_value(retained_digest).unwrap();
-                    controller.core =
-                        crate::RadioCore::restore(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-                    spooled_input = serde_json::to_value(&input).unwrap();
-                    spooled_input["contractVersion"] = serde_json::json!("4.0.0");
-                    spooled_input["interactionCorrelationRef"] =
-                        fixture["snapshot"]["pendingNativeSettings"]["nativeToken"].clone();
-                }
-                assert!(controller.core.pending_native_settings().is_some());
-                controller
-                    .spool
-                    .put(
-                        SpoolScope::Ingress,
-                        &controller.ingress_identity(&input.job_id),
-                        RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
-                        &serde_json::to_vec(&spooled_input).unwrap(),
-                    )
-                    .unwrap();
-                if disposition == "changed-route" {
-                    controller.driver.route.agent_session_connection_generation += 1;
-                }
-                if disposition == "changed-capability" {
-                    controller
-                        .accept_provider_capabilities(crate::AcceptedProviderCapabilities::new(
-                            capabilities.provider,
-                            crate::IngressTransport::InboundHttps,
-                        ))
-                        .unwrap();
-                }
-                let observed = if disposition == "expired" {
-                    RadioTimestamp::new("2026-08-23T18:11:00Z").unwrap()
-                } else {
-                    timestamp()
-                };
-                let output = controller.pump(observed.clone()).unwrap();
-                assert_eq!(
-                    controller.driver.dispatched.len(),
-                    usize::from(disposition == "current"),
-                    "{retained_version}/{disposition}"
-                );
-                assert_eq!(
-                    controller.core.job(&input.job_id).unwrap().state,
-                    if disposition == "current" {
-                        JobState::Succeeded
-                    } else {
-                        JobState::Failed
-                    }
-                );
-                assert_eq!(controller.core.native_settings_revision(), 1);
-                assert!(controller.core.pending_native_settings().is_none());
-                if disposition != "current" {
-                    assert_eq!(output.len(), 1);
-                    assert_eq!(output[0].job_id, input.job_id);
-                    assert_eq!(output[0].notification_hint, NotificationHint::Attention);
-                }
-                controller.pump(observed).unwrap();
-                assert_eq!(
-                    controller.driver.dispatched.len(),
-                    usize::from(disposition == "current")
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn historical_queue_dedup_watermark_and_encrypted_outbox_survive_mixed_version_restarts() {
-        let fixture = historical_controller_records()["work"].clone();
-        let root = TestRoot::new();
-        let keys = MemoryKeyStore::new();
-        let core =
-            crate::RadioCore::restore(&serde_json::to_vec(&fixture["snapshot"]).unwrap()).unwrap();
-        let mut controller = RadioController::create(
-            core,
-            RadioStateStore::open(root.path().join("state")).unwrap(),
-            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
-            root.path().join("staging"),
-            FakeDriver::new(),
-        )
-        .unwrap();
-        let queued = crate::storage_compat::ingress(fixture["queued"].clone()).unwrap();
-        controller
-            .spool
-            .put(
-                SpoolScope::Ingress,
-                &controller.ingress_identity(&queued.job_id),
-                RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
-                &serde_json::to_vec(&fixture["queued"]).unwrap(),
-            )
-            .unwrap();
-        for old in fixture["outbox"].as_array().unwrap() {
-            let envelope = crate::storage_compat::outbound(old.clone()).unwrap();
-            controller
-                .spool
-                .put(
-                    SpoolScope::Outbox,
-                    &controller.outbox_identity(&envelope.presentation_id),
-                    RadioTimestamp::new("2026-08-30T18:00:00Z").unwrap(),
-                    &serde_json::to_vec(old).unwrap(),
-                )
-                .unwrap();
-        }
-        for _ in 0..2 {
-            let output = controller.recover_pending_outbound(&timestamp()).unwrap();
-            assert_eq!(output.len(), 2);
-            assert!(controller.driver.dispatched.is_empty());
-            assert_eq!(
-                controller
-                    .core
-                    .queued_job_ids()
-                    .cloned()
-                    .collect::<Vec<_>>(),
-                std::slice::from_ref(&queued.job_id)
-            );
-            let snapshot: serde_json::Value =
-                serde_json::from_slice(&controller.core.snapshot_bytes().unwrap()).unwrap();
-            for field in [
-                "jobs",
-                "logicalMessages",
-                "queue",
-                "historyWatermark",
-                "pendingOutbound",
-                "nextDriverSequence",
-                "lastReconciledAt",
-            ] {
-                assert_eq!(snapshot[field], fixture["snapshot"][field], "{field}");
-            }
-            assert_eq!(snapshot["version"], "spacesuit.radio-state/v2");
-            for old in fixture["outbox"].as_array().unwrap() {
-                let envelope = crate::storage_compat::outbound(old.clone()).unwrap();
-                assert_eq!(
-                    controller
-                        .spool
-                        .read(
-                            SpoolScope::Outbox,
-                            &controller.outbox_identity(&envelope.presentation_id),
-                            &timestamp()
-                        )
-                        .unwrap(),
-                    serde_json::to_vec(old).unwrap()
-                );
-            }
-            drop(controller);
-            controller = RadioController::restore(
-                RadioStateStore::open(root.path().join("state")).unwrap(),
-                EncryptedSpool::open(root.path().join("spool"), &keys, false).unwrap(),
-                root.path().join("staging"),
-                FakeDriver::new(),
-            )
-            .unwrap();
-        }
-        let original = crate::storage_compat::ingress(fixture["original"].clone()).unwrap();
-        let (ack, _) = controller.ingest(original.clone(), timestamp()).unwrap();
-        assert_eq!(ack.job_id, original.job_id);
-        assert_eq!(ack.disposition, AcknowledgementDisposition::Duplicate);
-        assert_eq!(controller.core.queued_job_ids().count(), 1);
-        let mut conflict = original;
-        conflict.content_digest = Digest::of_text("changed");
-        assert!(controller.ingest(conflict, timestamp()).is_err());
     }
 }

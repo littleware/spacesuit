@@ -8,7 +8,7 @@ module: platform
 owners: ['@emyhrer']
 priority: must
 created: '2026-08-24'
-updated: '2026-09-08'
+updated: '2026-09-28'
 ---
 
 # HLR-PLATFORM-008: Operate multiple projects, threads, and isolated environments from Mission Control
@@ -41,23 +41,21 @@ project notifications.
 - In scope: independently writable parallel agents through separate
   environments with separate workspace/worktree, complete Codex volume,
   credentials, network, generation, session, SSH endpoint, and writer fence.
-- In scope: optional remote observation and retained stop only when the owner
-  locally provisioned the bounded Runtime Controller and locally launched and
-  registered the environment. Remote restart is also in scope for
-  default-allow environments. Initial-release default-deny restart remains a
-  local `spacesuit launch`; its remote equivalent is deferred to `WP-023`. The
-  Controller independently enforces identity, generations, ownership, and
-  quotas. The owner's 2026-09-06 amendment additionally enables Fresh creation
-  from a locally registered host/project/template through an opt-in ordinary-user
-  native worker and the common launch flow. Creation takes no prompt: the
-  environment or blank task conversation becomes Ready before the owner sends
-  ordinary messages. Reuse is explicit and discloses shared files.
+- In scope: locally enabled remote lifecycle through the existing Controller,
+  using its authoritative inventory and prepared project registrations under
+  ADR-025. Default-allow Fresh creation and lifecycle need no native client or
+  worker. Strong mode retains native enforcement; initial-release default-deny
+  restart remains local `spacesuit launch`, with its remote equivalent deferred
+  to WP-023. The Controller independently enforces identity, mutation fences,
+  ownership and quotas. Creation takes no prompt: the environment or blank task
+  conversation becomes Ready before ordinary messages. Reuse is explicit and
+  discloses shared files.
 - In scope: the owner's 2026-09-08 amendment permits separately confirmed
   Delete environment for one exact registered environment through the existing
-  native removal flow. It permanently removes that environment's owned
-  workspace, Codex history and registrations. It requires the optional
-  Controller and the existing enabled native worker; other environments and
-  the project registration remain. It is not whole-project deletion.
+  Controller-owned removal flow. It permanently removes that environment's
+  owned workspace, Codex history and registrations, subject to the documented
+  Desktop cleanup limitation. Other environments and the project registration
+  remain. It is not whole-project deletion and does not wait for agent tasks.
 - In scope: the same Hub/session/Controller trust boundaries on Windows,
   macOS, and Linux hosts using supported local Docker-compatible engines.
   Windows 10 Docker Desktop is the current qualification cell; full macOS
@@ -82,11 +80,11 @@ project notifications.
 - One project supports several threads in a running environment and at least
   two truly isolated environments without crossing workspace, Codex state,
   credentials, session, output, notification, or provider state.
-- With remote lifecycle disabled, no privileged Controller process, engine
-  socket mount, or lifecycle control exists while thread operations remain
-  complete. With it enabled, existing-environment lifecycle stays exact; Fresh
-  additionally requires current local host/template registration and its worker.
-  Creation starts no model turn, and never falls back to Reuse.
+- Disabling remote lifecycle removes Hub access to lifecycle operations, not
+  the Controller that owns native default-allow operations. Thread operations
+  remain complete. Enabled Fresh uses a saved prepared project definition;
+  strong mode additionally requires its native authority. Creation starts no
+  model turn and never falls back to Reuse.
 - The pinned Codex command catalog has zero unclassified commands and model/
   effort choices have zero hard-coded product values.
 - Notification-eligible messages follow the exact project policy; provider/OS
@@ -117,20 +115,20 @@ When the owner creates another Codex thread in an existing environment
 Then the Hub starts it through the environment session without runtime authority
 And New isolated agent is unavailable
 
-Given remote lifecycle is enabled and a locally launched environment is registered
+Given remote lifecycle is enabled and an environment is in Controller inventory
 When the owner retained-stops or restarts that environment
 Then the Controller changes only that exact owned retained environment
 And remote restart succeeds only for default-allow networking
 And default-deny restart fails closed and requires local spacesuit launch
-And remote creation remains unavailable unless its separate host/template and worker authority is enabled
+And Fresh requires a registered prepared project and the selected network mode's authority
 
 Given the owner separately confirms Delete for one exact registered environment
-When the Hub proves quiescence and the native worker completes the common removal flow
+When the Hub releases the exact route I/O and the Controller completes removal without waiting for agent tasks
 Then that environment's owned runtime workspace Codex history and registrations are absent
 And other environments and the project registration remain unchanged
 And an uncertain or incomplete cleanup never reports Deleted
 
-Given a project has an enabled registered Fresh template and native launch worker
+Given a default-allow project is registered and remote lifecycle is enabled
 When the owner creates a Fresh environment from Mission Control without a prompt
 Then one independent environment is prepared through ordinary launch and becomes Ready only after exact admission and registration
 And no model turn starts until the owner sends a subsequent message in its ready conversation

@@ -1,6 +1,5 @@
 pub(crate) use crate::provider_requests::{
-    ProviderCreationMode, ProviderCreationProgress, ProviderCreationSelection,
-    ProviderCreationSource,
+    ProviderCreationMode, ProviderCreationSelection, ProviderCreationSource,
 };
 use serde::Serialize;
 #[cfg(test)]
@@ -65,6 +64,7 @@ pub(crate) enum MissionControlCreationField {
     Project,
     Mode,
     Target,
+    Session,
     Source,
 }
 

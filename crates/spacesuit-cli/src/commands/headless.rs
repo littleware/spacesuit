@@ -13,7 +13,6 @@ use spacesuit_core::{
         PreparedHeadlessInvocation,
     },
     host_control::{HostControlError, Id},
-    operations::EnvironmentSetGuard,
     process::{
         CancellationToken, NativeProcessTermination, SupervisedTermination, SupervisionLimits,
         supervise_child,
@@ -27,7 +26,7 @@ use crate::commands::{
     foundation::{
         ProjectOverrideArguments, SessionArguments, ensure_network_controller, prepare_project,
     },
-    radio, runtime,
+    runtime,
 };
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
@@ -39,15 +38,17 @@ const DEFAULT_STALL_SECONDS: u64 = 30;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
 enum OutputFormat {
     #[default]
+    Human,
     Json,
     Jsonl,
 }
 
-impl From<OutputFormat> for HeadlessOutputMode {
+impl From<OutputFormat> for Option<HeadlessOutputMode> {
     fn from(value: OutputFormat) -> Self {
         match value {
-            OutputFormat::Json => Self::Json,
-            OutputFormat::Jsonl => Self::Jsonl,
+            OutputFormat::Human => None,
+            OutputFormat::Json => Some(HeadlessOutputMode::Json),
+            OutputFormat::Jsonl => Some(HeadlessOutputMode::Jsonl),
         }
     }
 }
@@ -88,8 +89,8 @@ pub struct CodexCommand {
     #[arg(long)]
     stdin: bool,
 
-    /// Select one JSON array or an ordered JSONL stream.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Jsonl)]
+    /// Select human text, one JSON array, or an ordered JSONL stream.
+    #[arg(long, global = true, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
 
     #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECONDS)]
@@ -121,7 +122,7 @@ enum CodexAction {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CodexRequest {
     pub invocation: PreparedHeadlessInvocation,
-    pub format: HeadlessOutputMode,
+    pub format: Option<HeadlessOutputMode>,
     pub timeout_seconds: u64,
     pub limits: HeadlessOutputLimits,
 }
@@ -165,18 +166,8 @@ impl CodexCommand {
         if let Some(action) = self.action {
             return match action {
                 CodexAction::Update => {
-                    let mut active =
-                        activate_project(&project_root, &overrides, &environment_instance)?;
-                    let result = {
-                        let _environment_set = active.lock_unchanged_environment()?;
-                        active.update_codex_runtime_explicit()?
-                    };
-                    serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
-                        HostControlError::invalid("Codex update result could not be rendered")
-                    })?;
-                    std::io::stdout().lock().write_all(b"\n").map_err(|_| {
-                        HostControlError::invalid("Codex update result could not be written")
-                    })?;
+                    let result = update_codex(&project_root, &overrides, &environment_instance)?;
+                    render_update(&result, self.format, &mut std::io::stdout().lock())?;
                     Ok(())
                 }
             };
@@ -196,21 +187,20 @@ impl CodexCommand {
         };
         let request = self.normalize(stdin)?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let runtime = {
-            let _environment_set = active.lock_unchanged_environment()?;
-            active.activate_codex_runtime()?
-        };
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
-            "environment": active.resources().environment_id,
+            "environment": active.resources.environment_id,
             "startedAt": &started_at,
             "arguments": request.invocation.arguments(),
         }))?;
         let run_id = Id::new(format!("run-{}", &run_digest.as_str()[7..31]))?;
-        let resources = active.resources().clone();
         let child = active
-            .provider_mut()
-            .spawn_headless_codex(&resources, &runtime, request.invocation.arguments())
+            .provider
+            .spawn_headless_codex(
+                &active.resources,
+                &active.runtime,
+                request.invocation.arguments(),
+            )
             .map_err(runtime::provider_failure)?;
         let outcome = supervise_child(
             child,
@@ -233,9 +223,13 @@ impl CodexCommand {
             collector.push_upstream_line(&completed_at, line)?;
         }
         collector.finish(&completed_at, &termination)?;
+        let rendered = match request.format {
+            Some(mode) => collector.render(mode)?,
+            None => collector.render_text()?,
+        };
         std::io::stdout()
             .lock()
-            .write_all(&collector.render(request.format)?)
+            .write_all(&rendered)
             .map_err(|_| HostControlError::invalid("headless result could not be written"))?;
 
         match outcome.termination {
@@ -273,8 +267,8 @@ pub struct ExecCommand {
     #[command(flatten)]
     session: SessionArguments,
 
-    /// Select one terminal JSON value or one terminal JSONL record.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Json)]
+    /// Select program output or an explicit terminal JSON/JSONL record.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
     format: OutputFormat,
 
     #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECONDS)]
@@ -294,7 +288,7 @@ pub struct ExecCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecRequest {
     pub argv: Vec<String>,
-    pub format: HeadlessOutputMode,
+    pub format: Option<HeadlessOutputMode>,
     pub timeout_seconds: u64,
     pub maximum_buffered_bytes: u64,
     pub maximum_retained_bytes: u64,
@@ -344,10 +338,9 @@ impl ExecCommand {
         let environment_instance = self.session.selected();
         let request = self.normalize()?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let resources = active.resources().clone();
         let child = active
-            .provider_mut()
-            .spawn_tty_free_exec(&resources, &request.argv)
+            .provider
+            .spawn_tty_free_exec(&active.resources, &request.argv)
             .map_err(runtime::provider_failure)?;
         let outcome = supervise_child(
             child,
@@ -370,12 +363,12 @@ impl ExecCommand {
             stdout: outcome.stdout,
             stderr: outcome.stderr,
         };
-        serde_json::to_writer(std::io::stdout().lock(), &result)
-            .map_err(|_| HostControlError::invalid("exec result could not be rendered"))?;
-        std::io::stdout()
-            .lock()
-            .write_all(b"\n")
-            .map_err(|_| HostControlError::invalid("exec result could not be written"))?;
+        render_exec(
+            &result,
+            request.format,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        )?;
 
         match outcome.termination {
             SupervisedTermination::Natural if exit_code == Some(0) => Ok(()),
@@ -389,6 +382,68 @@ impl ExecCommand {
     }
 }
 
+fn render_update(
+    result: &runtime::CodexUpdateResult,
+    format: OutputFormat,
+    output: &mut impl std::io::Write,
+) -> Result<(), HostControlError> {
+    if format == OutputFormat::Human {
+        let status = match result.disposition {
+            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Current => {
+                "is current"
+            }
+            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Updated => {
+                "was updated"
+            }
+            spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Deferred => {
+                "update was deferred"
+            }
+        };
+        writeln!(output, "Codex {status} ({}).", result.release)
+            .map_err(|_| HostControlError::invalid("Codex update result could not be written"))?;
+        if let Some(reason) = &result.reason {
+            writeln!(output, "{reason}").map_err(|_| {
+                HostControlError::invalid("Codex update result could not be written")
+            })?;
+        }
+    } else {
+        serde_json::to_writer(&mut *output, result)
+            .map_err(|_| HostControlError::invalid("Codex update result could not be rendered"))?;
+        output
+            .write_all(b"\n")
+            .map_err(|_| HostControlError::invalid("Codex update result could not be written"))?;
+    }
+    Ok(())
+}
+
+fn render_exec(
+    result: &CapturedExecResult,
+    format: Option<HeadlessOutputMode>,
+    output: &mut impl std::io::Write,
+    error_output: &mut impl std::io::Write,
+) -> Result<(), HostControlError> {
+    if format.is_some() {
+        serde_json::to_writer(&mut *output, result)
+            .map_err(|_| HostControlError::invalid("exec result could not be rendered"))?;
+        output
+            .write_all(b"\n")
+            .map_err(|_| HostControlError::invalid("exec result could not be written"))?;
+    } else {
+        output
+            .write_all(&result.stdout)
+            .and_then(|()| error_output.write_all(&result.stderr))
+            .map_err(|_| HostControlError::invalid("exec result could not be written"))?;
+    }
+    Ok(())
+}
+
+/// Connection facts only; lifecycle authority stays with the selected controller.
+struct ActivatedProject {
+    provider: DockerFoundationProvider,
+    resources: DockerResourceSet,
+    runtime: CodexRuntimeIdentity,
+}
+
 fn activate_project(
     project_root: &std::path::Path,
     overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
@@ -398,85 +453,38 @@ fn activate_project(
     if prepared.configuration.network_control_enabled() {
         let controller =
             ensure_network_controller(&prepared, overrides, environment_instance, false)?;
-        let provider = controller.provider()?;
-        return Ok(ActivatedProject::Controlled(Box::new(ControlledProject {
-            provider,
+        return Ok(ActivatedProject {
+            provider: controller.provider()?,
             resources: controller.resources().clone(),
             runtime: controller.runtime().clone(),
-        })));
+        });
     }
-    let private_control_ingress =
-        radio::private_control_ingress_for_activation(prepared.configuration.radio_enabled())?;
-    runtime::activate_persistent_for_project_instance_with_configuration(
-        &prepared.canonical_root,
-        prepared.configuration,
+    let (environment, _) =
+        super::foundation::launch_runtime_environment(prepared, environment_instance, false)?;
+    Ok(ActivatedProject {
+        provider: DockerFoundationProvider::new(runtime::selected_docker_target()?),
+        resources: environment.resources,
+        runtime: environment.runtime,
+    })
+}
+
+fn update_codex(
+    project_root: &std::path::Path,
+    overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
+    environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
+) -> Result<runtime::CodexUpdateResult, crate::commands::CommandError> {
+    let prepared = prepare_project(project_root, overrides)?;
+    let project_id = Id::new(prepared.configuration.project_id())?;
+    let environment_id = Id::new(spacesuit_core::environment::derive_environment_id(
+        project_id.as_str(),
         environment_instance,
-        false,
-        private_control_ingress,
-    )
-    .map(|active| ActivatedProject::Direct(Box::new(active)))
-}
-
-enum ActivatedProject {
-    Direct(Box<runtime::ActiveDockerEnvironment>),
-    Controlled(Box<ControlledProject>),
-}
-
-struct ControlledProject {
-    provider: DockerFoundationProvider,
-    resources: DockerResourceSet,
-    runtime: CodexRuntimeIdentity,
-}
-
-impl ActivatedProject {
-    fn lock_unchanged_environment(
-        &self,
-    ) -> Result<Option<EnvironmentSetGuard>, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.lock_unchanged_environment().map(Some),
-            Self::Controlled(_) => Ok(None),
-        }
-    }
-
-    fn resources(&self) -> &DockerResourceSet {
-        match self {
-            Self::Direct(active) => &active.resources,
-            Self::Controlled(controlled) => &controlled.resources,
-        }
-    }
-
-    fn provider_mut(&mut self) -> &mut DockerFoundationProvider {
-        match self {
-            Self::Direct(active) => &mut active.provider,
-            Self::Controlled(controlled) => &mut controlled.provider,
-        }
-    }
-
-    fn activate_codex_runtime(
-        &mut self,
-    ) -> Result<CodexRuntimeIdentity, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.activate_codex_runtime(),
-            Self::Controlled(controlled) => Ok(controlled.runtime.clone()),
-        }
-    }
-
-    fn update_codex_runtime_explicit(
-        &mut self,
-    ) -> Result<runtime::CodexUpdateResult, crate::commands::CommandError> {
-        match self {
-            Self::Direct(active) => active.update_codex_runtime_explicit(),
-            Self::Controlled(_) => Err(HostControlError::invalid(
-                "stop the strong-network environment before updating its Codex runtime",
-            )
-            .into()),
-        }
-    }
+    )?)?;
+    runtime::update_codex_through_runtime(&project_id, &environment_id)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, path::Path};
+    use std::path::Path;
 
     use clap::Parser;
 
@@ -510,6 +518,93 @@ mod tests {
                 "two"
             ])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn native_output_defaults_to_human_and_machine_formats_are_explicit() {
+        assert_eq!(
+            codex(&["spacesuit", "codex", "--prompt", "DONE"])
+                .normalize(None)
+                .unwrap()
+                .format,
+            None
+        );
+        assert_eq!(
+            exec(&["spacesuit", "exec", "--", "pwd"])
+                .normalize()
+                .unwrap()
+                .format,
+            None
+        );
+        for (name, mode) in [
+            ("json", spacesuit_core::codex::HeadlessOutputMode::Json),
+            ("jsonl", spacesuit_core::codex::HeadlessOutputMode::Jsonl),
+        ] {
+            assert_eq!(
+                codex(&["spacesuit", "codex", "--format", name, "--prompt", "DONE"])
+                    .normalize(None)
+                    .unwrap()
+                    .format,
+                Some(mode)
+            );
+            assert_eq!(
+                exec(&["spacesuit", "exec", "--format", name, "--", "pwd"])
+                    .normalize()
+                    .unwrap()
+                    .format,
+                Some(mode)
+            );
+        }
+        assert_eq!(
+            codex(&["spacesuit", "codex", "update"]).format,
+            super::OutputFormat::Human
+        );
+        assert_eq!(
+            codex(&["spacesuit", "codex", "update", "--format", "json"]).format,
+            super::OutputFormat::Json
+        );
+    }
+
+    #[test]
+    fn exec_preserves_program_bytes_and_explicit_machine_result() {
+        use spacesuit_core::configuration::Digest;
+        let result = spacesuit_provider_docker::CapturedExecResult {
+            exit_code: Some(3),
+            stdout: b"{\"program\":true}\n".to_vec(),
+            stderr: b"detail\n".to_vec(),
+            stdout_digest: Digest::of_bytes(b"{\"program\":true}\n"),
+            stderr_digest: Digest::of_bytes(b"detail\n"),
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        super::render_exec(&result, None, &mut out, &mut err).unwrap();
+        assert_eq!(out, result.stdout);
+        assert_eq!(err, result.stderr);
+        out.clear();
+        err.clear();
+        super::render_exec(
+            &result,
+            Some(spacesuit_core::codex::HeadlessOutputMode::Json),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
+            serde_json::to_value(&result).unwrap()
+        );
+        assert!(err.is_empty());
+        let update = super::runtime::CodexUpdateResult {
+            disposition: spacesuit_provider_docker::codex_update::CodexUpdateDisposition::Deferred,
+            previous_release: "1.0.0".into(),
+            release: "1.0.0".into(),
+            reason: Some("Active work is running.".into()),
+        };
+        out.clear();
+        super::render_update(&update, super::OutputFormat::Human, &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Codex update was deferred (1.0.0).\nActive work is running.\n"
         );
     }
 
@@ -620,32 +715,6 @@ mod tests {
 
         let exec = exec(&["spacesuit", "exec", "--session", "review-b", "--", "pwd"]);
         assert_eq!(exec.session.selected().as_str(), "review-b");
-    }
-
-    #[test]
-    fn named_session_exec_activation_preserves_radio_private_control_ingress() {
-        let command = exec(&[
-            "spacesuit",
-            "exec",
-            "--session",
-            "review-radio",
-            "--",
-            "pwd",
-        ]);
-        let ensured = Cell::new(false);
-        let ingress = crate::commands::radio::private_control_ingress_with(true, || {
-            ensured.set(true);
-            Ok(())
-        })
-        .unwrap()
-        .expect("Radio activation has a private control route");
-
-        assert_eq!(command.session.selected().as_str(), "review-radio");
-        assert!(ensured.get());
-        assert_eq!(
-            ingress,
-            spacesuit_core::network_control::PrivateControlIngress::radio_hub_ssh().unwrap()
-        );
     }
 
     #[test]

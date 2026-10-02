@@ -8,7 +8,7 @@ category: privacy
 module: platform
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-08-15'
+updated: '2026-09-28'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-005, HLR-PLATFORM-006]
 applies_to:
   modules:
@@ -70,5 +70,6 @@ default.
 
 ## Notes
 
-- The host Codex authentication file is an explicit opaque secret input and is
-  synchronized only one way into product-owned environment secret storage.
+- The selected host Codex authentication file is an opaque secret input. Live
+  mode shares that exact file read/write; copy mode synchronizes one way into
+  owned secret storage. Neither mode imports adjacent host Codex state.

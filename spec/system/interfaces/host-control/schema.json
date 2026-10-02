@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:host-control-operations:4.0.0",
+  "$id": "urn:spacesuit:interface:host-control-operations:5.0.0",
   "title": "Spacesuit operations, lifecycle, ownership, and machine output bundle",
   "oneOf": [
     { "$ref": "#/$defs/VersionReport" },
@@ -182,7 +182,7 @@
       "required": ["kind", "template"],
       "properties": {
         "kind": { "const": "init" },
-        "template": { "const": "spacesuit-default/9" },
+        "template": { "const": "spacesuit-default/10" },
         "source": { "$ref": "#/$defs/WorkspaceSelection" }
       }
     },

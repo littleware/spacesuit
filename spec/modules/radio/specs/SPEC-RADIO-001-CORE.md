@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-24'
+updated: '2026-09-29'
 implements:
 - FR-RADIO-001-BINDING
 - FR-RADIO-003-AUTHORITY
@@ -51,15 +51,14 @@ a human-visible projection.
 
 ## Public interfaces
 
-The 2026-09-10 WP-021 continuation implements provider v5 with strict live
-decoding and a storage-only historical codec. Radio snapshots write v2 and
-Hub snapshots write 3.0.0; old metadata/payload mixtures remain recoverable
-without changing existing spool identities or encryption. Original outbox
-digests are verified before in-memory conversion. Pending Settings retains
-its original revision/token/authority and is checked against current semantic
-authority before dispatch. Internal lifecycle interruption is admitted only
-by the exact Hub lifecycle path and cannot be supplied on the provider wire.
-The WP-021 plan defines the complete retained-state and rollback policy.
+Provider live and stored envelopes use strict current v5 decoding. Radio and
+attachment snapshots use v2 and Hub snapshots use 4.0.0. Historical conversion
+and rollback are excluded by the owner-approved WP-024 amendment. Current-format
+restart recovery preserves spool identities, encryption and original outbox
+digests. Pending Settings retains its original revision/token/authority and is
+checked against current semantic authority before dispatch. Internal lifecycle
+interruption is admitted only by the exact Hub lifecycle path and cannot be
+supplied on the provider wire. Unsupported records fail without rewriting work.
 
 - Consumes normalized provider events and delivery results through
   `IFC-RADIO-PROVIDER-001`.
@@ -382,10 +381,27 @@ provider content or credential and grants no new route or work authority.
 
 ## Automatic project setup (2026-09-10)
 
-Implement WP-021 T011's bounded setup intent and historical channel ownership
-inside Hub metadata `3.0.0`, with strict reads of versions `1.0.0` and `2.0.0`.
+Implement the bounded setup intent and historical channel ownership inside the
+current Hub metadata format defined above; no historical-format decoder remains.
 The live worker authenticates configured installation identity, reconciles one
 provider/project at a time, and commits the channel and owner membership before
 Ready. Admin requests remain responsive. Preserve IDs and work; historical
 channels cannot become new-ingress authority or another project's destination.
 Compatible existing registrations converge instead of requiring manual cleanup.
+
+Resolve `radio.slack.channel_name`, or `project-${project.name}` when omitted,
+by substituting the current project's name for every exact `${project.name}`
+reference, then applying FR-RADIO-001-BINDING normalization before provider I/O.
+Reject unknown or unfinished interpolation references instead of converting them
+to literal channel text. Static strings remain valid. The authored template is
+bounded to 256 characters; the normalized expanded name retains the 80-character
+limit. No general template engine, environment lookup or secret resolution is added. Persist the normalized desired name in the
+existing setup intent as an optional field, defaulting from project identity
+when omitted. A repeated setup with a changed name retains channel and
+provider IDs, clears readiness and reconciles the same channel. Verify private
+workspace identity and app creator before restore or rename; verify the rename
+reply's exact channel ID and desired name before Ready. Lost rename replies
+reconcile by the retained ID. Foreign name collisions and archives the bot cannot
+restore remain visible conflicts, without alternate names. Keep immutable
+provider/channel/project ownership checks, bounded discovery and lost-create
+reconciliation. No new store or historical-format conversion is introduced.

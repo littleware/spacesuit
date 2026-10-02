@@ -72,6 +72,7 @@ pub struct RadioSlackCredentialConfiguration {
     pub app_token: ConfiguredSecretValue,
     pub bot_token: ConfiguredSecretValue,
     pub owner_user_id: Option<String>,
+    pub channel_name: Option<String>,
 }
 
 /// Status fields selected for a Spacesuit-owned client surface.
@@ -353,6 +354,15 @@ impl ConfigurationDocument {
             .expect("validated configuration has a project name")
     }
 
+    /// Launch refreshes the saved remote definition unless explicitly disabled.
+    #[must_use]
+    pub fn project_registration_auto_update(&self) -> bool {
+        self.authored_value
+            .pointer("/project/registration/autoUpdate")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
     /// Exact upstream `config.toml`-shaped settings selected for Codex.
     #[must_use]
     pub fn codex_configuration(&self) -> Option<&serde_json::Map<String, Value>> {
@@ -586,6 +596,47 @@ impl ConfigurationDocument {
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
         canonical_json_bytes(&self.authored_value)
+    }
+
+    /// Private registration transports the already expanded document so dotenv
+    /// and other host inputs are not read again on the runtime host. Credential
+    /// values and Hub credentials travel through their own selected consumers.
+    pub fn serialize_prepared<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        (&self.authored_value, &self.value).serialize(serializer)
+    }
+
+    pub fn deserialize_prepared<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let (authored_value, value): (Value, Value) = Deserialize::deserialize(deserializer)?;
+        let validate = || -> Result<Self, ConfigurationError> {
+            schema::validate_configuration(&authored_value)?;
+            schema::validate_internal_configuration(&value)?;
+            semantics::validate_configuration(&value)?;
+            if authored_value.pointer("/project/name") != value.pointer("/project/id") {
+                return Err(ConfigurationError::schema(
+                    "/project",
+                    "prepared project identity differs",
+                ));
+            }
+            let configuration_digest = Digest::of_bytes(&canonical_json_bytes(&authored_value)?);
+            let mut resolved_value = value.clone();
+            apply_safe_defaults(&mut resolved_value);
+            schema::validate_internal_configuration(&resolved_value)?;
+            Ok(Self {
+                authored_value,
+                value,
+                resolved_value,
+                radio_slack_credentials: None,
+                configured_secrets: BTreeMap::new(),
+                source_bytes_digest: configuration_digest.clone(),
+                configuration_digest,
+            })
+        };
+        validate().map_err(|_| serde::de::Error::custom("prepared configuration is invalid"))
     }
 
     pub(crate) fn value(&self) -> &Value {
@@ -1084,6 +1135,14 @@ fn parse_radio_slack_credentials(
     Ok(Some(RadioSlackCredentialConfiguration {
         app_token: parse_secret_value(app_token, "xapp-", &format!("{base_path}/{app_field}"))?,
         bot_token: parse_secret_value(bot_token, "xoxb-", &format!("{base_path}/{bot_field}"))?,
+        channel_name: slack
+            .get(if app_field == "app_token" {
+                "channel_name"
+            } else {
+                "channelName"
+            })
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         owner_user_id: slack
             .get(if app_field == "app_token" {
                 "owner_user_id"

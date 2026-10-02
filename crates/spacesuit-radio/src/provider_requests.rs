@@ -2,10 +2,11 @@
 //! stay in the adapter; these records never confer local execution authority.
 #[cfg(unix)]
 use crate::InboundAction;
-use crate::contract::CONTRACT_VERSION;
 use crate::{OpaqueRef, RadioError, RadioErrorCode, RadioId, RemotePrincipal};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+const OWNER_REQUEST_CONTRACT_VERSION: &str = "6.0.0";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,10 +39,6 @@ pub enum ProviderInteractionIntent {
     NewTask {
         interaction_correlation_ref: OpaqueRef,
         operation: ProviderCreationOperation,
-    },
-    CreationProgress {
-        interaction_correlation_ref: OpaqueRef,
-        operation: ProviderCreationProgress,
     },
     ResumeThread {
         requested_thread_id: RadioId,
@@ -149,13 +146,8 @@ pub struct ProviderCreationSelection {
     pub mode: ProviderCreationMode,
     pub target: Option<RadioId>,
     pub source: ProviderCreationSource,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProviderCreationProgress {
-    Retry,
-    Cancel,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub session_name: String,
 }
 
 impl ProviderInteractionRequest {
@@ -165,7 +157,7 @@ impl ProviderInteractionRequest {
         intent: ProviderInteractionIntent,
     ) -> Result<Self, RadioError> {
         let request = Self {
-            contract_version: CONTRACT_VERSION.into(),
+            contract_version: OWNER_REQUEST_CONTRACT_VERSION.into(),
             request_id,
             principal,
             intent,
@@ -184,7 +176,7 @@ impl ProviderInteractionRequest {
             intent: ProviderInteractionIntent,
         }
         let wire: Wire = serde_json::from_value(value.clone()).map_err(|_| malformed())?;
-        if wire.contract_version != CONTRACT_VERSION {
+        if wire.contract_version != OWNER_REQUEST_CONTRACT_VERSION {
             return Err(malformed());
         }
         let request = Self::new(wire.request_id, wire.principal, wire.intent)?;
@@ -196,7 +188,7 @@ impl ProviderInteractionRequest {
     }
 
     pub(crate) fn validate(&self) -> Result<(), RadioError> {
-        if self.contract_version != CONTRACT_VERSION {
+        if self.contract_version != OWNER_REQUEST_CONTRACT_VERSION {
             return Err(malformed());
         }
         if let ProviderInteractionIntent::NewTask { operation, .. } = &self.intent {
@@ -208,6 +200,16 @@ impl ProviderInteractionRequest {
                 _ => None,
             };
             if let Some(selection) = selection {
+                if selection.session_name.len() > 64
+                    || !selection
+                        .session_name
+                        .bytes()
+                        .all(|byte| (b' '..=b'~').contains(&byte))
+                    || (selection.mode == ProviderCreationMode::Reuse
+                        && !selection.session_name.is_empty())
+                {
+                    return Err(malformed());
+                }
                 for token in [&selection.project, &selection.target]
                     .into_iter()
                     .flatten()
@@ -315,8 +317,6 @@ pub(crate) enum ProviderViewPresentation<'a> {
     },
     CreationProgress {
         text: &'a str,
-        retry: Option<&'a RadioId>,
-        cancel: Option<&'a RadioId>,
     },
 }
 
@@ -434,6 +434,63 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn session_selection_round_trips_and_enforces_provider_bounds() {
+        for name in ["", "review", &"a".repeat(64)] {
+            let request = ProviderInteractionRequest::new(
+                RadioId::new("request").unwrap(),
+                RemotePrincipal::owner(
+                    crate::ProviderIdentity::new(
+                        RadioId::new("provider").unwrap(),
+                        RadioId::new("installation").unwrap(),
+                        RadioId::new("tenant").unwrap(),
+                        RadioId::new("application").unwrap(),
+                    ),
+                    RadioId::new("owner").unwrap(),
+                ),
+                ProviderInteractionIntent::NewTask {
+                    interaction_correlation_ref: OpaqueRef::new("synthetic-signed-correlation")
+                        .unwrap(),
+                    operation: ProviderCreationOperation::Submit {
+                        selection: ProviderCreationSelection {
+                            session_name: name.to_owned(),
+                            ..Default::default()
+                        },
+                    },
+                },
+            )
+            .unwrap();
+            let value = serde_json::to_value(&request).unwrap();
+            assert!(crate::contract::schema_accepts(
+                "ProviderInteractionRequest",
+                &value
+            ));
+            assert_eq!(
+                value["intent"]["operation"]["selection"]
+                    .get("sessionName")
+                    .is_some(),
+                !name.is_empty()
+            );
+            assert_eq!(
+                ProviderInteractionRequest::from_json(value.clone()).unwrap(),
+                request
+            );
+            for invalid in [
+                "a".repeat(65),
+                "line\nbreak".to_owned(),
+                "nonascii-é".to_owned(),
+            ] {
+                let mut changed = value.clone();
+                changed["intent"]["operation"]["selection"]["sessionName"] = json!(invalid);
+                assert!(!crate::contract::schema_accepts(
+                    "ProviderInteractionRequest",
+                    &changed
+                ));
+                assert!(ProviderInteractionRequest::from_json(changed).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn every_owner_workflow_uses_a_bounded_shared_record() {
         let token = OpaqueRef::new("synthetic-signed-correlation").unwrap();
         let selection = ProviderCreationSelection {
@@ -441,6 +498,7 @@ mod tests {
             mode: ProviderCreationMode::Reuse,
             target: None,
             source: ProviderCreationSource::Branch(String::new()),
+            session_name: String::new(),
         };
         let mut intents = vec![
             ProviderInteractionIntent::Home,
@@ -501,15 +559,6 @@ mod tests {
             ProviderCreationOperation::Close,
         ] {
             intents.push(ProviderInteractionIntent::NewTask {
-                interaction_correlation_ref: token.clone(),
-                operation,
-            });
-        }
-        for operation in [
-            ProviderCreationProgress::Retry,
-            ProviderCreationProgress::Cancel,
-        ] {
-            intents.push(ProviderInteractionIntent::CreationProgress {
                 interaction_correlation_ref: token.clone(),
                 operation,
             });

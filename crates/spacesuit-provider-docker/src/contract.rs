@@ -1061,7 +1061,7 @@ impl EnsureWorkspaceRequest {
         let valid = mount_targets.len() == mounts.len()
             && environment_names.len() == environment.len()
             && mounts.iter().all(|mount| {
-                mount.source_path().is_absolute()
+                mount.has_valid_engine_source()
                     && mount.target_path().starts_with('/')
                     && mount.target_path() != "/"
             })
@@ -1220,6 +1220,7 @@ pub struct AppServerRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CodexUpdateRequest {
     pub resources: DockerResourceSet,
+    pub previous: CodexRuntimeIdentity,
     pub release: String,
     pub architecture: DockerHostArchitecture,
     pub package_digest: Digest,
@@ -1229,6 +1230,7 @@ pub struct CodexUpdateRequest {
 impl CodexUpdateRequest {
     pub fn new(
         resources: DockerResourceSet,
+        previous: CodexRuntimeIdentity,
         release: String,
         architecture: DockerHostArchitecture,
         package_digest: Digest,
@@ -1239,13 +1241,19 @@ impl CodexUpdateRequest {
             && release
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
-        if !release_is_valid || archive.is_empty() || archive.len() > 256 * 1024 * 1024 {
+        if !release_is_valid
+            || archive.is_empty()
+            || archive.len() > 256 * 1024 * 1024
+            || previous.architecture != architecture
+            || previous.primary_container_id != resources.container_ownership.resource_id
+        {
             return Err(HostControlError::invalid(
                 "the official Codex update package is outside its bounded contract",
             ));
         }
         Ok(Self {
             resources,
+            previous,
             release,
             architecture,
             package_digest,

@@ -498,6 +498,24 @@ impl HeadlessEventCollector {
         &self.events
     }
 
+    /// Completed agent messages for native human output, without transport envelopes.
+    pub fn render_text(&self) -> Result<Vec<u8>, CodexError> {
+        if !self.finished {
+            return Err(output_error());
+        }
+        let mut output = Vec::new();
+        for event in &self.events {
+            if event.kind == CodexEventKind::FinalOutput {
+                let text = event.payload.as_str().ok_or_else(output_error)?;
+                output.extend_from_slice(text.as_bytes());
+                if !text.ends_with('\n') {
+                    output.push(b'\n');
+                }
+            }
+        }
+        Ok(output)
+    }
+
     pub fn render(&self, mode: HeadlessOutputMode) -> Result<Vec<u8>, CodexError> {
         if !self.finished {
             return Err(output_error());
@@ -735,6 +753,7 @@ mod tests {
     #[test]
     fn upstream_events_remain_opaque_and_final_output_is_identifiable() {
         let mut collector = HeadlessEventCollector::new(Id::new("run-1").unwrap());
+        assert!(collector.render_text().is_err());
         collector
             .push_upstream_line(
                 "2026-08-22T12:00:00Z",
@@ -765,6 +784,7 @@ mod tests {
         assert_eq!(value[2]["kind"], "final-output");
         assert_eq!(value[2]["payload"], "DONE");
         assert_eq!(value[3]["kind"], "status");
+        assert_eq!(collector.render_text().unwrap(), b"DONE\n");
 
         assert!(
             collector

@@ -27,6 +27,24 @@ root conversation SHALL start one Codex thread in the selected running
 environment and SHALL atomically create one provider attachment to that exact
 thread; replies SHALL continue only that stored opaque Codex thread reference.
 
+The managed Slack channel name SHALL default to the template
+`project-${project.name}`. Optional `radio.slack.channel_name` MAY be a template
+using `${project.name}` or a static string. Replace every exact `${project.name}`
+reference with the current project's configured name before normalization.
+Reject unknown or unfinished `${...}` references before provider I/O; this field
+has no environment-variable, secret-resolution or general expression context.
+Normalize ASCII uppercase to lowercase, preserve ASCII letters, digits, hyphens
+and underscores, replace each run of other characters with one hyphen, and trim
+leading/trailing hyphens. The normalized name MUST contain an ASCII letter or
+digit and fit Slack's 80-character limit; reject invalid results without
+truncation or a generated suffix. A changed desired name SHALL rename the
+verified private app-created retained channel, preserving its immutable ID and
+history; foreign channels SHALL never be renamed. An existing
+channel may be reconnected only after the current ownership and authority
+checks; an occupied foreign name SHALL report a conflict without allocating
+another name. An archived channel that cannot be restored SHALL report the
+required owner action instead of creating a differently named channel.
+
 Every route SHALL bind immutable provider installation, channel, conversation,
 thread, and owner identifiers to one registered project, environment,
 environment generation, app-server identity, accepted plan fingerprint, agent

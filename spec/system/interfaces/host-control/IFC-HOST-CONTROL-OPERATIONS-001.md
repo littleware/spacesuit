@@ -7,12 +7,12 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-11'
-version: 4.0.0
+updated: '2026-10-01'
+version: 5.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-001-OPERATIONS
-breaking_change_from: 3.x
+breaking_change_from: '4.x'
 deprecation_date: null
 ---
 
@@ -47,6 +47,18 @@ Provider-specific requests and responses pair one of those closed shared
 envelopes with a closed typed extension owned by the selected provider
 contract; generic payload or facts objects are not a provider boundary.
 
+## Lifecycle owner
+
+The native CLI prepares inputs/images and requests default-allow operations from
+the existing Controller. Inventory, operation intent, lifecycle and cleanup are
+Controller-owned even with Radio disabled. The native strong-network component
+retains its required enforcement role. Client-only commands and attachment stay
+native; an unavailable Controller does not invalidate healthy running sessions.
+Setup/explicit project registration uses the prepared definition and existing Hub
+enrollment without creating an environment. Registration survives removal.
+Codex update and auth refresh are direct maintenance requests; live auth keeps its
+selected read/write binding, while copy refresh supplies selected new bytes.
+
 ## Behavioral contract
 
 ### Invariants
@@ -64,7 +76,7 @@ contract; generic payload or facts objects are not a provider boundary.
   lifecycle, authority, or outcome. The launch request's closed `connect`
   boolean is the only native-client attachment switch; there is no separate
   `connect` or `start` operation. `init` is a distinct plan-free,
-  project-scoped request with template value exactly `spacesuit-default/9`.
+  project-scoped request with template value exactly `spacesuit-default/10`.
   It renders and previews the frozen `init-template.yaml` contract, whose
   ordered manifest contains exactly `.devcontainer/spacesuit.yaml`,
   `.devcontainer/spacesuit.compose.yaml`, `.devcontainer/Dockerfile`,
@@ -127,7 +139,15 @@ contract; generic payload or facts objects are not a provider boundary.
   through an operational selector. In the removal command family only,
   `--project` selects an existing project by its registered ID/name rather than
   by filesystem path. Omitted environment sessions normalize to the literal ID
-  `default`.
+  `default` except for removal: omission lists the selected project's
+  environments for explicit checkbox selection of one or more entries. All
+  entries start unchecked; arrows move focus, Space toggles and Enter submits.
+  `remove --session NAME` selects one directly and bypasses the chooser.
+  Without TTY stdin and stderr, omission requires
+  an explicit `--session`; `--yes` does not choose environments. Empty inventory
+  is a visible no-op; an absent explicit session reports the project/session
+  and selection guidance. Escape or empty submission cancels without mutation.
+  Include unfinished launches and preserve all unselected environments.
 - INV-2: Every mutation journals intent before action and a receipt after
   observation; unknown partial state is inspected rather than blindly retried.
 - INV-3: Only immutable recorded ownership proves mutation or cleanup
@@ -140,11 +160,11 @@ contract; generic payload or facts objects are not a provider boundary.
   replaceable, or ephemeral; `radio-state` and the TTL-bounded
   `radio-spool` as durable; and `radio-staging` as replaceable or ephemeral.
   Destructive selection and
-  authority are separate. The controller journal is host-owned and is never
+  authority are separate. The controller journal is Controller-owned and is never
   delegated to a provider as a resource or destructive scope.
 - INV-4a: Environment removal accepts only the closed components `compute`,
-  `workspace`, `codex-session`, and `engine`; omission selects all four for the
-  one selected environment and removes its inert lifecycle record only after
+  `workspace`, `codex-session`, and `engine`; omission selects all four for
+  each selected environment and removes its inert lifecycle record only after
   all four and the selected environment's exact Controller registration, Hub
   route/thread/attachment/outbox/lifecycle records, bounded route artifacts/
   content keys, and Hub-owned SSH identity are absent. This mandatory full-
@@ -154,8 +174,13 @@ contract; generic payload or facts objects are not a provider boundary.
   workload containers. `remove all` accepts no project, session, or component
   selector, selects every environment plus both workloads, and requires the
   exact interactive acknowledgement `remove all` or `--yes`. Every form
-  supports `--dry-run` and human or JSON output. The shared system network is
-  selected only by `remove all` and is removed only when neither workload
+  supports `--dry-run` and human or JSON output. Interactive multi-selection
+  previews all exact targets before one confirmation and uses existing
+  per-environment generation and ownership fences. A failure stops the batch;
+  completion already observed for another selected environment is not rolled
+  back. Chooser prompts and progress use stderr; JSON emits one final aggregate
+  with the selected per-environment previews/results. The shared system network
+  is selected only by `remove all` and is removed only when neither workload
   remains. Environment activation and `remove all` serialize on one
   installation-scoped environment-set lock from inventory through teardown.
   Shared installation authentication/configuration, provider and project
@@ -172,7 +197,10 @@ contract; generic payload or facts objects are not a provider boundary.
   `--no-color`, presence of `NO_COLOR` even when empty, and every JSON/JSONL
   request to `never`. In `auto`, ANSI is permitted independently only on a
   human stream whose destination is a TTY. A disabled, redirected, or machine
-  stream contains no ANSI bytes; color changes presentation only.
+  stream contains no ANSI styling; color changes presentation only. The
+  interactive removal checkbox selector may use cursor controls on TTY stderr
+  even when styling is disabled. Redirected streams and machine stdout contain
+  no ANSI bytes.
 - INV-5b: `spacesuit --version` is a global, read-only report containing the
   exact Spacesuit product version, build ID, source revision, build target, and
   supported configuration/state/journal/machine-output/host-control contract
@@ -223,19 +251,20 @@ contract; generic payload or facts objects are not a provider boundary.
   stop, disable, panic, uninstall, provider-installation registration, project-
   channel registration/detachment, and remote-lifecycle enable/disable are the
   complete action set. Project-channel actions are project-scoped and
-  plan-bound; other actions are global. Remote lifecycle enablement deploys a
-  separate privileged Controller; each successful local launch may import only
-  its exact owned environment registration for observe, retained stop, and
-  restart. Disabling remote lifecycle removes resident runtime authority without
-  stopping running environments. Only uninstall requires destructive
-  authorization. Provider events, Hub payloads, and agents cannot invoke this
-  family or supply arbitrary provider/runtime payloads.
+  plan-bound; other actions are global. Remote lifecycle enablement grants Hub
+  access to the existing Controller. Default-allow launch uses the Controller
+  independently of Radio. Disabling remote lifecycle removes Hub access without
+  stopping environments or reverting local operations to native ownership.
+  Only uninstall requires destructive authorization. Provider events, Hub
+  payloads and agents cannot invoke private administration or supply arbitrary
+  runtime payloads.
 - INV-8c: Local stop commits exact project/environment/route-generation
   unavailability and waits for the Hub live-I/O worker to acknowledge that no
   service for the route remains before backend mutation. Local launch reports
   Radio ready only after exact registration and revalidation of the current
   environment/session/app-server generations. Full environment removal uses
-  only local administration for the exact cascade in INV-4a. Hub administration
+  Controller-owned cleanup for the exact cascade in INV-4a, with native strong
+  enforcement cleanup only where required. Hub administration
   and state commits remain responsive independently of blocking provider,
   agent-session/app-server, or Controller I/O; the native launcher exits after
   the bounded operation and no new service or store is added.
@@ -315,9 +344,9 @@ transition changes are breaking.
 
 ## Migration guidance
 
-N/A for version 1.0.0. A future major must include state/journal migration,
-machine-output compatibility guidance, recovery rollback, and provider
-conformance updates before mixed versions operate on existing state.
+Not applicable: this unreleased replacement updates current CLI, Controller,
+Hub and provider consumers together. No state/journal conversion, historical
+output adapter, migration or rollback implementation is required.
 
 ## Versioning policy
 
@@ -333,16 +362,18 @@ for its exact current project from configured Slack identity and credentials.
 The existing private Hub administration family adds bounded ensure/get project
 setup requests. They carry project/display/owner/credential references, never
 arbitrary provider API methods. Network effects run on the existing Hub live
-worker and use its normal state compare-and-swap. Existing explicit registration
-commands remain compatibility/administration surfaces, not normal launch steps.
-Exact retained SSH repair may return a deterministic replacement credential;
-native launch journals and re-registers that successor before retiring the old
-identity, without replacing compute or replaying accepted work.
+worker and use its normal state compare-and-swap. Explicit project registration also performs this existing enrollment before
+any environment exists; automatic launch registration is enabled by default.
+Exact retained SSH repair may return a deterministic replacement credential.
+For default-allow, the Controller journals and re-registers that successor
+before retiring the old identity, without replacing compute or replaying
+accepted work. Strong mode retains its existing native enforcement path.
 
 The private enable-for-launch operation preserves explicit Disable/Panic.
 Ensure-environment-credential accepts an optional bounded observed SSH endpoint
 and host public key from trusted local runtime readiness. A changed retained
 pin selects an exact deterministic credential successor; it does not overwrite
-the old pin or admit provider-supplied endpoint data. Native host-key repair is
-limited to normal local launch of the verified owned environment. Remote
-restart retains its exact recorded host-key check.
+the old pin or admit provider-supplied endpoint data. Host-key repair remains
+limited to normal local launch of the verified owned environment; the CLI
+requests Controller execution for default-allow. Remote restart retains its
+exact recorded host-key check.

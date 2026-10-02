@@ -1,22 +1,20 @@
 use std::{
-    collections::BTreeSet,
     io::{self, IsTerminal as _, Write as _},
     path::PathBuf,
 };
 
 use clap::{Args, Subcommand};
-use serde::Deserialize;
 use serde_json::json;
 use spacesuit_core::{
-    codex::{RemotePairing, RemoteStatus},
-    configuration::{Digest, ProjectConfigurationOverrides},
+    codex::{CodexError, CodexErrorCode, RemoteSetupUpdate, RemoteStatus},
+    configuration::ProjectConfigurationOverrides,
     environment::derive_environment_id,
     host_control::{HostControlError, Id},
     operations::OperationsStore,
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, AppServerRequest, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerNetworkAccess, DockerResourceSet, app_server_requests,
+    AppServerProcess, DockerFoundationProvider, DockerNetworkAccess, DockerResourceSet,
+    app_server_requests, pair_remote,
 };
 
 use super::{
@@ -33,12 +31,21 @@ pub struct RemoteCommand {
 
 #[derive(Debug, Subcommand)]
 enum RemoteAction {
-    /// Create a short-lived manual code for the phone's Add device screen.
-    Pair(RemoteTarget),
+    /// Set up this environment's Remote connection, including required sign-in.
+    Pair(RemotePairArguments),
     /// Read the running app-server's direct Remote connection status.
     Status(RemoteTarget),
     /// Disable direct Remote access without stopping the app-server.
     Disable(RemoteTarget),
+}
+
+#[derive(Debug, Args)]
+struct RemotePairArguments {
+    #[command(flatten)]
+    target: RemoteTarget,
+    /// Create a code for another device even when this environment is paired.
+    #[arg(long)]
+    new_device: bool,
 }
 
 #[derive(Debug, Args)]
@@ -53,9 +60,8 @@ struct RemoteTarget {
 impl RemoteCommand {
     pub fn run(self) -> Result<(), CommandError> {
         let target = match &self.action {
-            RemoteAction::Pair(target)
-            | RemoteAction::Status(target)
-            | RemoteAction::Disable(target) => target,
+            RemoteAction::Pair(arguments) => &arguments.target,
+            RemoteAction::Status(target) | RemoteAction::Disable(target) => target,
         };
         let root = resolve_project_root(target.project_root.as_deref())?;
         let prepared = prepare_project(&root, &ProjectConfigurationOverrides::default())?;
@@ -64,73 +70,103 @@ impl RemoteCommand {
             project_id.as_str(),
             &target.session.selected(),
         )?)?;
-        let store = OperationsStore::for_current_user()?;
-        let state = store
-            .read_environment(&project_id, &environment_id)?
-            .ok_or_else(|| {
-                HostControlError::invalid("launch the selected session before using Remote")
-            })?;
-        let record = runtime::load_docker_operation_record(&store, &state)?;
-        let generation = record.app_server_process_generation().ok_or_else(|| {
-            HostControlError::invalid("the selected session has no running app-server")
-        })?;
-        let identity = record.codex_runtime().ok_or_else(|| {
-            HostControlError::invalid("the selected session has no Codex runtime")
-        })?;
-        let mut provider = if record.resources().network_access == DockerNetworkAccess::Isolated {
+        let connection = runtime::runtime_environment_connection(&project_id, &environment_id)?;
+        let mut provider = if connection.resources.network_access == DockerNetworkAccess::Isolated {
             super::foundation::existing_network_controller(&prepared, &target.session.selected())?
                 .provider()?
         } else {
-            DockerFoundationProvider::new(record.target().clone())
+            DockerFoundationProvider::new(runtime::selected_docker_target()?)
         };
-        let mut journal = store.open_or_create_journal(&project_id, &environment_id)?;
-        let inspection = AppServerRequest::new(
-            record.resources().clone(),
-            Id::new(format!("app-server-{environment_id}"))?,
-            generation,
-            identity.runtime_digest.clone(),
-        )?;
-        let response = runtime::invoke_foundation(
-            &mut provider,
-            &mut journal,
-            "inspect-remote-app-server",
-            Digest::of_text("inspect-remote-app-server"),
-            DockerFoundationRequest::InspectAppServer(inspection),
-        )?;
-        let DockerFoundationResponse::AppServer(process) = response.payload else {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        };
+        if let RemoteAction::Pair(arguments) = &self.action {
+            println!(
+                "Codex Remote setup for project {}, session {}. Pairing covers this environment's tasks.",
+                project_id,
+                target.session.selected()
+            );
+            pair_remote(
+                &mut provider,
+                &connection.resources,
+                &connection.process,
+                arguments.new_device,
+                display_setup,
+            )?;
+            return Ok(());
+        }
         let requests = match self.action {
-            RemoteAction::Pair(_) => vec![
-                ("remoteControl/enable", json!({})),
-                ("remoteControl/pairing/start", json!({"manualCode":true})),
-            ],
+            RemoteAction::Pair(_) => unreachable!(),
             RemoteAction::Status(_) => vec![("remoteControl/status/read", json!({}))],
             RemoteAction::Disable(_) => vec![("remoteControl/disable", json!({}))],
         };
-        let mut results =
-            app_server_requests(&mut provider, record.resources(), &process, &requests)?;
+        let mut results = app_server_requests(
+            &mut provider,
+            &connection.resources,
+            &connection.process,
+            &requests,
+        )?;
         let result = results
             .pop()
             .ok_or_else(HostControlError::provider_contract_mismatch)?;
-        match self.action {
-            RemoteAction::Pair(_) => display_pairing(&RemotePairing::from_response(&result)?),
-            RemoteAction::Status(_) | RemoteAction::Disable(_) => {
-                let status = RemoteStatus::from_response(&result)?;
-                println!("Codex Remote: {}", status.state());
-            }
-        }
+        let status = RemoteStatus::from_response(&result)?;
+        println!("Codex Remote: {}", status.state());
         Ok(())
     }
 }
 
-fn display_pairing(pairing: &RemotePairing) {
-    println!("On your phone, open Codex Remote, add a device, and choose Enter code.");
-    println!("Pairing code: {}", pairing.manual_code());
-    if let Ok(expires) = jiff::Timestamp::from_second(pairing.expires_at()) {
-        println!("Expires: {expires} (UTC)");
-    }
-    println!("After pairing, this container remains reachable while running.");
+fn display_setup(update: RemoteSetupUpdate) -> Result<(), CodexError> {
+    let mut output = io::stdout().lock();
+    let result = (|| -> io::Result<()> {
+        match update {
+            RemoteSetupUpdate::SignIn(login) => {
+                writeln!(output, "Remote setup needs a ChatGPT sign-in with MFA.")?;
+                writeln!(
+                    output,
+                    "Open: {}\nSign-in code: {}",
+                    login.verification_url(),
+                    login.user_code()
+                )?;
+                writeln!(
+                    output,
+                    "Complete sign-in and MFA on OpenAI's page. Signing in updates this environment's Codex credentials; configured live sharing also updates the selected host auth file."
+                )?;
+                writeln!(
+                    output,
+                    "Waiting up to 10 minutes. Pairing will continue automatically."
+                )?;
+            }
+            RemoteSetupUpdate::Pairing(pairing) => {
+                writeln!(
+                    output,
+                    "On your phone, open Codex Remote, add a device, and choose Enter code."
+                )?;
+                writeln!(output, "Pairing code: {}", pairing.manual_code())?;
+                if let Ok(expires) = jiff::Timestamp::from_second(pairing.expires_at()) {
+                    writeln!(output, "Expires: {expires} (UTC)")?;
+                }
+                writeln!(
+                    output,
+                    "After pairing, open this environment's project. Reused tasks share that connection while this environment is running."
+                )?;
+            }
+            RemoteSetupUpdate::AlreadyPaired => {
+                writeln!(
+                    output,
+                    "This environment already has a paired device. Open its project in Codex Remote."
+                )?;
+                writeln!(
+                    output,
+                    "To add another device, use spacesuit remote pair --new-device with the same project/session selection, or @Spacesuit /remote pair new in its Slack task thread."
+                )?;
+            }
+        }
+        output.flush()
+    })();
+    result.map_err(|_| {
+        CodexError::new(
+            CodexErrorCode::TransportLost,
+            false,
+            "The private Remote setup instructions could not be displayed",
+        )
+    })
 }
 
 pub(crate) fn pairing_was_offered(resources: &DockerResourceSet) -> Result<bool, CommandError> {
@@ -152,129 +188,6 @@ pub(crate) fn launch_pairing_eligible(
     human_output && (explicit || (!already_offered && stdin_terminal && stdout_terminal))
 }
 
-/// Register the selected workspace through the existing Remote bootstrap
-/// connection. The app-server owns the project; no local catalog is retained.
-pub(crate) fn register_project(
-    provider: &mut DockerFoundationProvider,
-    resources: &DockerResourceSet,
-    process: &AppServerProcess,
-    label: &str,
-) -> Result<(), CommandError> {
-    ensure_project(&resources.environment_id, label, |method, params| {
-        app_server_requests(provider, resources, process, &[(method, params)])?
-            .pop()
-            .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
-    })
-}
-
-#[derive(Deserialize)]
-struct RemoteProject {
-    id: Id,
-    roots: Vec<RemoteProjectRoot>,
-}
-
-impl RemoteProject {
-    fn validate(&self) -> Result<(), CommandError> {
-        Id::new(self.id.as_str()).map_err(|_| invalid_project_response())?;
-        if self
-            .roots
-            .iter()
-            .any(|root| !root.path.starts_with('/') || root.path.chars().any(char::is_control))
-        {
-            return Err(invalid_project_response());
-        }
-        Ok(())
-    }
-}
-
-#[derive(Deserialize)]
-struct RemoteProjectRoot {
-    path: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteProjectPage {
-    data: Vec<RemoteProject>,
-    next_cursor: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct CreatedProject {
-    project: RemoteProject,
-}
-
-fn ensure_project(
-    environment: &Id,
-    label: &str,
-    mut request: impl FnMut(&str, serde_json::Value) -> Result<serde_json::Value, CommandError>,
-) -> Result<(), CommandError> {
-    let mut cursor = None;
-    let mut cursors = BTreeSet::new();
-    let mut ids = BTreeSet::new();
-    let mut found = false;
-    let mut complete = false;
-    for _ in 0..10 {
-        let page: RemoteProjectPage = serde_json::from_value(request(
-            "project/list",
-            json!({"limit":100,"cursor":cursor}),
-        )?)
-        .map_err(|_| invalid_project_response())?;
-        if page.data.len() > 100 {
-            return Err(invalid_project_response());
-        }
-        for project in page.data {
-            project.validate()?;
-            if !ids.insert(project.id) {
-                return Err(invalid_project_response());
-            }
-            if project.roots.iter().any(|root| root.path == "/workspace") {
-                if found || project.roots.len() != 1 {
-                    return Err(HostControlError::invalid(
-                        "Codex has ambiguous projects for /workspace; select one project before launching",
-                    )
-                    .into());
-                }
-                found = true;
-            }
-        }
-        let Some(next) = page.next_cursor else {
-            complete = true;
-            break;
-        };
-        if next.is_empty() || next.len() > 4096 || !cursors.insert(next.clone()) {
-            return Err(invalid_project_response());
-        }
-        cursor = Some(next);
-    }
-    if !complete {
-        return Err(HostControlError::invalid(
-            "Codex project discovery exceeded its bounded catalog; workspace registration is incomplete",
-        )
-        .into());
-    }
-    if !found {
-        let created: CreatedProject = serde_json::from_value(request(
-            "project/create",
-            json!({
-                "idempotencyKey":format!("spacesuit-project:{environment}"),
-                "name":label,
-                "roots":[{"path":"/workspace"}]
-            }),
-        )?)
-        .map_err(|_| invalid_project_response())?;
-        created.project.validate()?;
-        if created.project.roots.len() != 1 || created.project.roots[0].path != "/workspace" {
-            return Err(invalid_project_response());
-        }
-    }
-    Ok(())
-}
-
-fn invalid_project_response() -> CommandError {
-    HostControlError::invalid("Codex returned an invalid workspace project response").into()
-}
-
 /// Return whether an offer was shown or an existing pairing made one unnecessary.
 pub(crate) fn pair_on_launch(
     provider: &mut DockerFoundationProvider,
@@ -284,11 +197,13 @@ pub(crate) fn pair_on_launch(
     connect: bool,
 ) -> Result<bool, CommandError> {
     if !explicit {
-        let available = automatic_pairing_available(provider, resources, process);
+        let available = already_paired(provider, resources, process);
         match available {
-            Ok(Some(true)) => return Ok(true),
-            Ok(Some(false)) => {}
-            Ok(None) | Err(_) => return Ok(false),
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(_) => eprintln!(
+                "Remote pairing could not be checked. Setup can check sign-in and pairing now."
+            ),
         }
         print!("Pair a phone for Codex Remote now? [y/N] ");
         io::stdout()
@@ -303,27 +218,10 @@ pub(crate) fn pair_on_launch(
             return Ok(true);
         }
     }
-    let result = app_server_requests(
-        provider,
-        resources,
-        process,
-        &[
-            ("remoteControl/enable", json!({})),
-            ("remoteControl/pairing/start", json!({"manualCode":true})),
-        ],
-    )
-    .map_err(CommandError::from)
-    .and_then(|responses| {
-        RemotePairing::from_response(
-            responses
-                .last()
-                .ok_or_else(HostControlError::provider_contract_mismatch)?,
-        )
-        .map_err(CommandError::from)
-    });
+    let result =
+        pair_remote(provider, resources, process, false, display_setup).map_err(CommandError::from);
     match result {
-        Ok(pairing) => {
-            display_pairing(&pairing);
+        Ok(()) => {
             if connect && interactive_terminal() == (true, true) {
                 print!("Press Enter to continue to Codex CLI. ");
                 io::stdout().flush().map_err(|_| {
@@ -343,27 +241,20 @@ pub(crate) fn pair_on_launch(
     Ok(true)
 }
 
-// None: cannot offer; Some(true): already paired; Some(false): offer now.
-fn automatic_pairing_available(
+fn already_paired(
     provider: &mut DockerFoundationProvider,
     resources: &DockerResourceSet,
     process: &AppServerProcess,
-) -> Result<Option<bool>, CommandError> {
+) -> Result<bool, CommandError> {
     let responses = app_server_requests(
         provider,
         resources,
         process,
-        &[
-            ("account/read", json!({"refreshToken":false})),
-            ("remoteControl/status/read", json!({})),
-        ],
+        &[("remoteControl/status/read", json!({}))],
     )?;
-    if !can_pair_account(&responses[0]) {
-        return Ok(None);
-    }
-    let status = RemoteStatus::from_response(&responses[1])?;
+    let status = RemoteStatus::from_response(&responses[0])?;
     let Some(environment_id) = status.environment_id() else {
-        return Ok(Some(false));
+        return Ok(false);
     };
     let clients = app_server_requests(
         provider,
@@ -377,15 +268,19 @@ fn automatic_pairing_available(
     let data = clients[0]
         .get("data")
         .and_then(serde_json::Value::as_array)
+        .filter(|data| {
+            data.len() <= 1
+                && data.iter().all(|client| {
+                    client
+                        .get("clientId")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|id| {
+                            !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control)
+                        })
+                })
+        })
         .ok_or_else(|| HostControlError::invalid("Codex returned an invalid paired-device list"))?;
-    Ok(Some(!data.is_empty()))
-}
-
-fn can_pair_account(response: &serde_json::Value) -> bool {
-    response
-        .pointer("/account/type")
-        .and_then(serde_json::Value::as_str)
-        == Some("chatgpt")
+    Ok(!data.is_empty())
 }
 
 pub(crate) fn interactive_terminal() -> (bool, bool) {
@@ -396,125 +291,6 @@ pub(crate) fn interactive_terminal() -> (bool, bool) {
 mod tests {
     use super::*;
     use clap::Parser;
-
-    // TC-CON-CODEX-001 / TC-ACC-HOST-CONTROL-001: bounded native registration.
-    #[test]
-    fn workspace_registration_reuses_a_project_after_complete_paginated_discovery() {
-        let mut pages = 0;
-        ensure_project(&Id::new("environment").unwrap(), "new label", |method, params| {
-            assert_eq!(method, "project/list");
-            pages += 1;
-            if pages == 1 {
-                assert_eq!(params, json!({"limit":100,"cursor":null}));
-                Ok(json!({"data":[{"id":"other-project","roots":[{"path":"/other"}]}],"nextCursor":"page-2"}))
-            } else {
-                assert_eq!(params, json!({"limit":100,"cursor":"page-2"}));
-                Ok(json!({"data":[{"id":"workspace-project","name":"existing label","roots":[{"path":"/workspace"}]}],"nextCursor":null}))
-            }
-        })
-        .unwrap();
-        assert_eq!(pages, 2);
-    }
-
-    #[test]
-    fn workspace_registration_creates_once_and_preserves_the_existing_name() {
-        let mut project = None;
-        let mut creations = 0;
-        for label in ["Project (review)", "changed label"] {
-            ensure_project(&Id::new("environment-review").unwrap(), label, |method, params| {
-                match method {
-                    "project/list" => Ok(json!({"data":project.iter().collect::<Vec<_>>(),"nextCursor":null})),
-                    "project/create" => {
-                        creations += 1;
-                        assert_eq!(params, json!({"idempotencyKey":"spacesuit-project:environment-review","name":"Project (review)","roots":[{"path":"/workspace"}]}));
-                        let created = json!({"id":"workspace-project","name":params["name"],"roots":params["roots"]});
-                        project = Some(created.clone());
-                        Ok(json!({"project":created}))
-                    }
-                    _ => panic!("unexpected project bootstrap method"),
-                }
-            })
-            .unwrap();
-        }
-        assert_eq!(creations, 1);
-        assert_eq!(project.unwrap()["name"], "Project (review)");
-    }
-
-    #[test]
-    fn malformed_or_ambiguous_project_discovery_never_creates_a_project() {
-        let workspace = json!({"id":"workspace-project","roots":[{"path":"/workspace"}]});
-        for page in [
-            json!({"data":{}}),
-            json!({"data":[{"roots":[]}]}),
-            json!({"data":[{"id":"","roots":[]}]}),
-            json!({"data":[workspace.clone(), workspace.clone()]}),
-            json!({"data":[workspace.clone(),{"id":"another-project","roots":[{"path":"/workspace"}]}]}),
-            json!({"data":[{"id":"workspace-project","roots":[{"path":"/workspace"},{"path":"/other"}]}]}),
-            json!({"data":[],"nextCursor":42}),
-            json!({"data":[],"nextCursor":""}),
-            json!({"data":[],"nextCursor":"x".repeat(4097)}),
-            json!({"data":vec![workspace;101]}),
-        ] {
-            assert!(
-                ensure_project(&Id::new("environment").unwrap(), "project", |method, _| {
-                    assert_eq!(method, "project/list");
-                    Ok(page.clone())
-                })
-                .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn incomplete_or_cyclic_project_catalogs_fail_without_creation() {
-        for cyclic in [false, true] {
-            let mut requests = 0;
-            let outcome =
-                ensure_project(&Id::new("environment").unwrap(), "project", |method, _| {
-                    assert_eq!(method, "project/list");
-                    requests += 1;
-                    let cursor = if cyclic {
-                        "same".to_owned()
-                    } else {
-                        format!("page-{requests}")
-                    };
-                    Ok(json!({"data":[],"nextCursor":cursor}))
-                });
-            assert!(outcome.is_err());
-            assert_eq!(requests, if cyclic { 2 } else { 10 });
-        }
-    }
-
-    #[test]
-    fn project_registration_cannot_succeed_after_request_or_creation_failure() {
-        let environment = Id::new("environment").unwrap();
-        let mut requests = 0;
-        assert!(
-            ensure_project(&environment, "project", |_, _| {
-                requests += 1;
-                Err(HostControlError::backend_failure(false).into())
-            })
-            .is_err()
-        );
-        assert_eq!(requests, 1);
-        for result in [
-            json!({}),
-            json!({"project":{"id":"","roots":[{"path":"/workspace"}]}}),
-            json!({"project":{"id":"project","roots":[]}}),
-            json!({"project":{"id":"project","roots":[{"path":"/other"}]}}),
-        ] {
-            assert!(
-                ensure_project(&environment, "project", |method, _| {
-                    Ok(if method == "project/list" {
-                        json!({"data":[],"nextCursor":null})
-                    } else {
-                        result.clone()
-                    })
-                })
-                .is_err()
-            );
-        }
-    }
 
     #[test]
     fn automatic_offer_is_first_interactive_human_launch_only() {
@@ -546,10 +322,23 @@ mod tests {
     }
 
     #[test]
-    fn remote_offer_requires_chatgpt_authentication() {
-        assert!(can_pair_account(&json!({"account":{"type":"chatgpt"}})));
-        assert!(!can_pair_account(&json!({"account":{"type":"apiKey"}})));
-        assert!(!can_pair_account(&json!({"account":null})));
-        assert!(!can_pair_account(&json!({})));
+    fn additional_device_is_an_explicit_pair_option() {
+        assert!(
+            super::super::Cli::try_parse_from([
+                "spacesuit",
+                "remote",
+                "pair",
+                "--new-device",
+                "--session",
+                "review"
+            ])
+            .is_ok()
+        );
+        for action in ["status", "disable"] {
+            assert!(
+                super::super::Cli::try_parse_from(["spacesuit", "remote", action, "--new-device"])
+                    .is_err()
+            );
+        }
     }
 }

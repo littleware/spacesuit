@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-06'
+updated: '2026-09-28'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-007, HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING]
 applies_nfr: [NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003]
@@ -27,10 +27,10 @@ lifecycle, engine, Kubernetes, host, destructive, or cross-project authority.
 
 The Hub SHALL hold provider credentials and thread-routing authority but no
 runtime authority. An environment session SHALL expose only the bounded agent
-driver contract and no provider or lifecycle authority. The optional Runtime
-Controller SHALL hold only its closed registered-environment lifecycle and
-locally enabled registered Fresh-creation
-authority and no provider credential or content. Thread operations inside an
+driver contract and no provider or lifecycle authority. The Runtime Controller
+SHALL own default-allow registration, inventory and lifecycle under
+IFC-HOST-CONTROL-RUNTIME-002, with no provider credential or content. Hub access
+to that closed interface SHALL require local enablement. Thread operations inside an
 already-running environment SHALL not require the Runtime Controller.
 
 An approval, question response, or mutating control SHALL be accepted only from
@@ -63,8 +63,8 @@ And no Hub route mutation Runtime Controller call outer-authority change or life
 
 ```gherkin
 Given remote lifecycle was enabled locally and the Controller advertises the required capability
-When the exact owner selects a Hub-authored lifecycle action for an environment registered by local spacesuit launch
-Then the Hub sends only the closed signed observe or retained-stop request for that exact environment or restart when it uses default-allow networking
+When the exact owner selects a Hub-authored lifecycle action for an environment in Controller inventory
+Then the Hub sends only the selected closed request defined by IFC-HOST-CONTROL-RUNTIME-002 for that exact environment
 And the Controller independently validates registration identity generation ownership and idempotency
 And arbitrary images commands mounts networks devices privileges manifests overrides and purge remain unrepresentable
 ```
@@ -72,10 +72,11 @@ And arbitrary images commands mounts networks devices privileges manifests overr
 ### AC-3a: Explicit registered Fresh creation
 
 ```gherkin
-Given the owner locally enabled an exact Fresh host and template revision and its native worker
+Given the owner registered an exact prepared project revision and enabled remote lifecycle
 When the exact owner selects Fresh through a current signed Hub control
-Then the Hub sends only the registered host project template revision optional typed source override and stable creation identity
-And the Controller and worker independently revalidate registration reservation and ownership before common launch
+Then the Hub sends only the registered runtime project template revision optional typed source override and stable creation identity
+And the Controller revalidates registration reservation and ownership before shared launch
+And default-allow needs no native worker while strong mode retains required native admission
 And provider content credentials paths replacement repositories untyped refs and runtime overrides do not cross the request
 And ordinary prose cannot create an environment or grant launch authority
 ```

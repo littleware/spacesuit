@@ -171,10 +171,23 @@ unmodified native Codex client. `-c` is the short form of `--connect`. Bare
 but returns without attaching a native client.
 
 Omit `--session` for the project's default container. Use `--session NAME` for
-an independent environment. Container names keep the readable forms
-`spacesuit-<project>-<identity>` and
-`spacesuit-<project>-<session>-<identity>`; the short identity suffix prevents
-valid project/session names from colliding and is not user input. All sessions
+an independent environment. Primary containers are named
+`spacesuit-<project name>-<session name>`, including the literal `default`.
+Slack's Fresh form has the same optional session selection: leave it empty for
+`default`, or enter an explicit name. The Controller uses the shared launch path
+and reports an existing session without creating another environment. The
+existing project channel is retained.
+The Slack channel defaults to `#project-<project name>`, using `project.name`
+from `spacesuit.yaml`. Optional `radio.slack.channel_name` defaults to
+`"project-${project.name}"`; use `${project.name}` in custom templates or supply
+a static string. Interpolation happens before normalization, so a static
+`"Project Spacesuit"` becomes `project-spacesuit`. Prefer lowercase letters,
+digits and hyphens for project, session and channel names. Updating the channel
+name preserves the verified owned channel's ID and history.
+Container names get a short random hex suffix only when another environment
+occupies the simple name. Slack name conflicts and unsupported provider names
+produce errors. Registration rejects a name already used by a different project
+root; updates from the original root still work. All sessions
 share the same stable project image while retaining separate workspace and
 runtime state.
 

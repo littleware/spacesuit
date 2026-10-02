@@ -8,13 +8,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::{Digest, canonical_json_bytes},
+    environment::EnvironmentInstanceId,
     host_control::Id as HostControlId,
     runtime_control::{
-        CancelFreshOperation, CancelFreshRequest, CreateFreshRequest, FreshCancelOutcome,
-        FreshOutcome, RetryFreshOperation, RetryFreshRequest,
-        RuntimeControllerEnvironmentCapability, RuntimeControllerOperation,
-        RuntimeControllerOutcome, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
-        RuntimeControllerRemoteRequest, RuntimeControllerRequest,
+        CreateFreshRequest, FreshOutcome, RuntimeControllerEnvironmentCapability,
+        RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerReceipt,
+        RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest, RuntimeControllerRequest,
     },
 };
 
@@ -134,6 +133,7 @@ pub struct HubProjectRoute {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubProjectSetup {
     pub project_id: RadioId,
+    pub channel_name: Option<String>,
     pub credential_ref: RadioId,
     pub owner_user_id: Option<RadioId>,
     pub provider_registration_id: Option<RadioId>,
@@ -166,6 +166,9 @@ pub struct HubEnvironmentSessionRoute {
 pub struct HubEnvironmentRoute {
     pub project_id: RadioId,
     pub environment_id: RadioId,
+    /// Validated display metadata; route authority remains the opaque IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<EnvironmentInstanceId>,
     pub route_generation: u64,
     pub environment_generation: u64,
     pub app_server_instance_id: RadioId,
@@ -237,20 +240,13 @@ pub(crate) enum HubCreationProgress {
     Ready,
     Failed,
     Uncertain,
-    CancelPending,
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum HubCreationReadyDelivery {
-    /// Retained root-edit attempt from before Ready used its own reply.
-    Attempted,
-    RootConfirmed,
     ReplyAttempted,
-    Rejected {
-        retryable: bool,
-    },
+    Rejected { retryable: bool },
     Confirmed,
 }
 
@@ -277,12 +273,6 @@ pub(crate) struct HubCreationJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_attachment_id: Option<RadioId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_key: Option<HostControlId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cancel_key: Option<HostControlId>,
-    #[serde(default)]
-    pub cancel_confirmed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<Box<RuntimeControllerRemoteReceipt>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_failure: Option<RuntimeControllerClientErrorCode>,
@@ -294,10 +284,19 @@ pub(crate) struct HubCreationJob {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl HubCreationJob {
+    pub(crate) fn failed_attempt(&self) -> bool {
+        self.provider_attachment_id.is_none()
+            && (self.progress == HubCreationProgress::Failed
+                || (self.progress == HubCreationProgress::Uncertain
+                    && self.client_failure.is_none()
+                    && matches!(self.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt))
+                        if receipt.outcome == FreshOutcome::Uncertain)))
+    }
+
     pub(crate) fn ready_publication_pending(&self) -> bool {
         matches!(
             self.ready_delivery,
-            Some(HubCreationReadyDelivery::Attempted | HubCreationReadyDelivery::ReplyAttempted)
+            Some(HubCreationReadyDelivery::ReplyAttempted)
         )
     }
 
@@ -305,37 +304,15 @@ impl HubCreationJob {
         let HubCreationTarget::Fresh { request } = &self.target else {
             return None;
         };
-        if let Some(idempotency_key) = &self.cancel_key
-            && !self.cancel_confirmed
-        {
-            return Some(RuntimeControllerRemoteRequest::CancelFresh(
-                CancelFreshRequest {
-                    contract_version: request.contract_version.clone(),
-                    operation: CancelFreshOperation::CancelFreshEnvironment,
-                    runtime_id: request.runtime_id.clone(),
-                    creation_idempotency_key: request.idempotency_key.clone(),
-                    idempotency_key: idempotency_key.clone(),
-                },
-            ));
-        }
-        Some(match &self.retry_key {
-            Some(idempotency_key) => {
-                RuntimeControllerRemoteRequest::RetryFresh(RetryFreshRequest {
-                    contract_version: request.contract_version.clone(),
-                    operation: RetryFreshOperation::RetryFreshEnvironment,
-                    runtime_id: request.runtime_id.clone(),
-                    creation_idempotency_key: request.idempotency_key.clone(),
-                    idempotency_key: idempotency_key.clone(),
-                })
-            }
-            None => RuntimeControllerRemoteRequest::CreateFresh((**request).clone()),
-        })
+        Some(RuntimeControllerRemoteRequest::CreateFresh(
+            (**request).clone(),
+        ))
     }
 
     pub(crate) fn presentation_revision(&self) -> Result<Digest, RadioError> {
         Digest::of_json(&serde_json::json!({
             "progress": self.progress, "environmentId": self.environment_id,
-            "receipt": self.receipt, "retryKey": self.retry_key, "cancelKey": self.cancel_key,
+            "receipt": self.receipt,
             "clientFailure": self.client_failure,
             "readyDelivery": self.ready_delivery,
         }))
@@ -363,8 +340,6 @@ impl HubCreationJob {
                     || self.provider_thread_id.is_none()
                     || self.environment_id.is_some()
                     || self.provider_attachment_id.is_some()
-                    || self.retry_key.is_some()
-                    || self.cancel_key.is_some()
                     || self.receipt.is_some()
                     || self.client_failure.is_some()))
         {
@@ -372,25 +347,19 @@ impl HubCreationJob {
         }
         match &self.target {
             HubCreationTarget::Reuse { environment_id, .. } => {
-                self.environment_id.as_ref() == Some(environment_id)
-                    && self.retry_key.is_none()
-                    && self.cancel_key.is_none()
-                    && !self.cancel_confirmed
-                    && self.receipt.is_none()
+                self.environment_id.as_ref() == Some(environment_id) && self.receipt.is_none()
             }
             HubCreationTarget::Fresh { request } => {
                 if RuntimeControllerRemoteRequest::CreateFresh((**request).clone())
                     .validate()
                     .is_err()
                     || request.project_id.as_str() != self.project_id.as_str()
-                    || (self.cancel_confirmed && self.cancel_key.is_none())
                 {
                     return false;
                 }
                 let Some(receipt) = self.receipt.as_deref() else {
                     return true;
                 };
-                let mut original = self.clone();
                 match receipt {
                     RuntimeControllerRemoteReceipt::Fresh(receipt) => {
                         if receipt.project_id.as_str() != self.project_id.as_str()
@@ -402,19 +371,10 @@ impl HubCreationJob {
                         {
                             return false;
                         }
-                        original.cancel_confirmed = true;
-                    }
-                    RuntimeControllerRemoteReceipt::FreshCancel(receipt) => {
-                        if self.cancel_confirmed != (receipt.outcome != FreshCancelOutcome::Failed)
-                        {
-                            return false;
-                        }
-                        original.cancel_confirmed = false;
                     }
                     RuntimeControllerRemoteReceipt::Retained(_) => return false,
                 }
-                original
-                    .controller_request()
+                self.controller_request()
                     .is_some_and(|request| receipt.validate_for_request(&request).is_ok())
             }
         }
@@ -430,21 +390,6 @@ impl HubCreationJob {
             && self.project_channel_registration_id == other.project_channel_registration_id
             && self.conversation_id == other.conversation_id
             && self.target == other.target
-    }
-
-    pub(crate) fn can_retry(&self) -> bool {
-        self.cancel_key.is_none()
-            && matches!(self.target, HubCreationTarget::Fresh { .. })
-            && matches!(
-                self.progress,
-                HubCreationProgress::Failed | HubCreationProgress::Uncertain
-            )
-            && (self.client_failure.is_some()
-                || matches!(self.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.operation_id.is_some() && receipt.retryable == Some(true)))
-    }
-
-    pub(crate) fn can_cancel(&self) -> bool {
-        self.cancel_key.is_none() && self.progress != HubCreationProgress::Cancelled
     }
 }
 
@@ -499,8 +444,7 @@ pub enum HubLifecycleRetryProof<'a> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubLifecycleJob {
     pub job_id: RadioId,
-    /// Reconstruct an admitted request using its original wire version.
-    #[serde(default = "retained_controller_contract_version")]
+    /// The Controller contract selected for this admitted request.
     pub controller_contract_version: String,
     pub project_id: RadioId,
     pub provider_thread_id: RadioId,
@@ -508,10 +452,11 @@ pub struct HubLifecycleJob {
     pub action: HubLifecycleAction,
     pub runtime_id: RadioId,
     pub environment_id: RadioId,
-    pub profile_id: RadioId,
-    pub profile_generation: u64,
-    pub expected_environment_generation: u64,
-    pub expected_app_server_process_generation: u64,
+    pub profile_id: Option<RadioId>,
+    pub profile_generation: Option<u64>,
+    pub expected_environment_generation: Option<u64>,
+    pub expected_app_server_process_generation: Option<u64>,
+    pub creation_idempotency_key: Option<RadioId>,
     pub controller_capability_running: bool,
     pub controller_capability_revision: Digest,
     pub controller_cycles: u8,
@@ -548,7 +493,7 @@ impl HubLifecycleJob {
                 Some(HubLifecycleResult::Controller {
                     receipt,
                     recovery_complete: false,
-                }) if receipt.outcome == RuntimeControllerOutcome::Restarted
+                }) if matches!(receipt.outcome, RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted)
             )
     }
 
@@ -568,7 +513,14 @@ impl HubLifecycleJob {
     pub fn mutation_request(&self) -> Result<RuntimeControllerRequest, RadioError> {
         let (operation, retain_state) = match self.action {
             HubLifecycleAction::Stop => (RuntimeControllerOperation::StopEnvironment, Some(true)),
-            HubLifecycleAction::Restart => (RuntimeControllerOperation::RestartEnvironment, None),
+            HubLifecycleAction::Restart => (
+                if self.controller_capability_running {
+                    RuntimeControllerOperation::RestartEnvironment
+                } else {
+                    RuntimeControllerOperation::StartEnvironment
+                },
+                None,
+            ),
             HubLifecycleAction::Delete => {
                 (RuntimeControllerOperation::DeleteEnvironment, Some(false))
             }
@@ -579,8 +531,13 @@ impl HubLifecycleJob {
             runtime_id: host_id(&self.runtime_id)?,
             project_id: Some(host_id(&self.project_id)?),
             environment_id: host_id(&self.environment_id)?,
-            profile_generation: Some(self.profile_generation),
-            expected_environment_generation: Some(self.expected_environment_generation),
+            profile_generation: self.profile_generation,
+            expected_environment_generation: self.expected_environment_generation,
+            creation_idempotency_key: self
+                .creation_idempotency_key
+                .as_ref()
+                .map(host_id)
+                .transpose()?,
             idempotency_key: host_id(&self.derived_id("mutate")?)?,
             retain_state,
         };
@@ -609,10 +566,6 @@ impl HubLifecycleJob {
     }
 }
 
-fn retained_controller_contract_version() -> String {
-    "1.0.0".to_owned()
-}
-
 fn host_id(value: &RadioId) -> Result<HostControlId, RadioError> {
     HostControlId::new(value.as_str().to_owned()).map_err(|_| {
         error(
@@ -623,19 +576,72 @@ fn host_id(value: &RadioId) -> Result<HostControlId, RadioError> {
 }
 
 fn lifecycle_capability_revision(job: &HubLifecycleJob) -> Result<Digest, RadioError> {
+    if let Some(key) = &job.creation_idempotency_key {
+        if job.action != HubLifecycleAction::Delete
+            || job.profile_id.is_some()
+            || job.profile_generation.is_some()
+            || job.expected_environment_generation.is_some()
+            || job.expected_app_server_process_generation.is_some()
+            || job.controller_capability_running
+        {
+            return Err(error(
+                RadioErrorCode::Integrity,
+                "unfinished deletion has ready-session authority",
+            ));
+        }
+        return unfinished_launch_revision(
+            &job.runtime_id,
+            &job.project_id,
+            &job.environment_id,
+            key,
+        );
+    }
+    let missing = || {
+        error(
+            RadioErrorCode::Integrity,
+            "lifecycle capability is incomplete",
+        )
+    };
     let capability = RuntimeControllerEnvironmentCapability {
         runtime_id: host_id(&job.runtime_id)?,
         project_id: host_id(&job.project_id)?,
         environment_id: host_id(&job.environment_id)?,
-        profile_id: host_id(&job.profile_id)?,
-        profile_generation: job.profile_generation,
-        environment_generation: job.expected_environment_generation,
-        app_server_process_generation: job.expected_app_server_process_generation,
+        profile_id: host_id(job.profile_id.as_ref().ok_or_else(missing)?)?,
+        profile_generation: job
+            .profile_generation
+            .filter(|value| *value > 0)
+            .ok_or_else(missing)?,
+        environment_generation: job
+            .expected_environment_generation
+            .filter(|value| *value > 0)
+            .ok_or_else(missing)?,
+        app_server_process_generation: job
+            .expected_app_server_process_generation
+            .filter(|value| *value > 0)
+            .ok_or_else(missing)?,
         running: job.controller_capability_running,
         restart_supported: false,
         delete_supported: job.action == HubLifecycleAction::Delete,
     };
     runtime_controller_capability_revision(&capability)
+}
+
+pub(crate) fn unfinished_launch_revision(
+    runtime: &RadioId,
+    project: &RadioId,
+    environment: &RadioId,
+    creation: &RadioId,
+) -> Result<Digest, RadioError> {
+    Digest::of_json(&serde_json::json!({
+        "runtimeId": runtime, "projectId": project, "environmentId": environment,
+        "creationIdempotencyKey": creation,
+    }))
+    .map_err(|_| {
+        error(
+            RadioErrorCode::Integrity,
+            "unfinished launch identity cannot be canonicalized",
+        )
+    })
 }
 
 pub(crate) fn runtime_controller_capability_revision(
@@ -673,7 +679,6 @@ struct EventReceipt {
 pub struct HubState {
     version: String,
     mode: HubRadioMode,
-    #[serde(default)]
     notification_control_revision: u64,
     providers: BTreeMap<RadioId, HubProviderRegistration>,
     projects: BTreeMap<RadioId, HubProjectRoute>,
@@ -726,7 +731,12 @@ impl HubState {
         project_id: RadioId,
         credential_ref: RadioId,
         owner_user_id: Option<RadioId>,
+        channel_name: Option<&str>,
     ) -> Result<(), RadioError> {
+        let channel_name = Some(crate::slack_project_channel_name(
+            project_id.as_str(),
+            channel_name,
+        )?);
         if !self.mode.enabled || self.mode.panic_locked {
             return Err(error(RadioErrorCode::Disabled, "Radio is disabled"));
         }
@@ -742,6 +752,7 @@ impl HubState {
             && current.credential_ref == credential_ref
             && (owner_user_id.is_none() || current.owner_user_id == owner_user_id)
         {
+            current.channel_name = channel_name;
             current.ready = false;
             current.failure = None;
             return Ok(());
@@ -750,6 +761,7 @@ impl HubState {
             project_id.clone(),
             HubProjectSetup {
                 project_id,
+                channel_name,
                 credential_ref,
                 owner_user_id,
                 provider_registration_id: None,
@@ -968,6 +980,9 @@ impl HubState {
                 j.project_id == p.project_id
                     && j.provider_registration_id == p.provider_registration_id
                     && j.conversation_id == p.conversation_id
+            }) || self.event_dedup.iter().any(|receipt| {
+                receipt.provider_registration_id == p.provider_registration_id
+                    && receipt.conversation_id == p.conversation_id
             })
         });
         self.historical_projects.dedup();
@@ -1152,7 +1167,19 @@ impl HubState {
         let revision = self.next_notification_control_revision()?;
         self.lifecycle_jobs
             .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
-        self.projects.remove(project_id);
+        let removed = self.projects.remove(project_id).expect("checked project");
+        self.event_dedup.retain(|receipt| {
+            !std::iter::once(&removed)
+                .chain(
+                    self.historical_projects
+                        .iter()
+                        .filter(|route| &route.project_id == project_id),
+                )
+                .any(|route| {
+                    receipt.provider_registration_id == route.provider_registration_id
+                        && receipt.conversation_id == route.conversation_id
+                })
+        });
         self.project_setups.remove(project_id);
         self.historical_projects
             .retain(|route| &route.project_id != project_id);
@@ -1865,16 +1892,6 @@ impl HubState {
         expected_route_generation: u64,
         expected_credential_ref: &RadioId,
     ) -> Result<bool, RadioError> {
-        if self
-            .creation_jobs
-            .iter()
-            .any(|job| job.environment_id.as_ref() == Some(environment_id))
-        {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "environment creation has not settled",
-            ));
-        }
         let route = self
             .environments
             .get(environment_id)
@@ -1904,7 +1921,49 @@ impl HubState {
             return Ok(false);
         }
 
+        // Container creation may have completed even when the session or Ready
+        // publication never did. Cancel only those exact, completed selections.
+        let creations = self
+            .creation_jobs
+            .iter()
+            .filter(|job| job.environment_id.as_ref() == Some(environment_id))
+            .cloned()
+            .collect::<Vec<_>>();
+        for job in &creations {
+            let settled = &job.project_id == project_id
+                && match &job.target {
+                    HubCreationTarget::Reuse {
+                        environment_id: selected,
+                        route_revision,
+                    } => {
+                        selected == environment_id
+                            && Self::creation_route_revision(route)
+                                .is_ok_and(|current| &current == route_revision)
+                    }
+                    HubCreationTarget::Fresh { .. } => matches!(job.receipt.as_deref(),
+                    Some(RuntimeControllerRemoteReceipt::Fresh(receipt))
+                        if receipt.outcome == FreshOutcome::Created
+                            && receipt.environment_generation == Some(route.environment_generation)
+                            && receipt.app_server_process_generation == Some(route.app_server_process_generation)),
+                };
+            if !settled {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "environment creation has not settled",
+                ));
+            }
+        }
         let mut next = self.clone();
+        for job in creations {
+            next.remember_event(
+                &job.provider_registration_id,
+                &job.conversation_id,
+                job.job_id,
+                job.content_digest,
+            )?;
+        }
+        next.creation_jobs
+            .retain(|job| job.environment_id.as_ref() != Some(environment_id));
         next.cleanup_pending_environments
             .insert(environment_id.clone());
         next.validate()?;
@@ -2230,9 +2289,11 @@ impl HubState {
                 .get(&job.environment_id)
                 .is_none_or(|route| {
                     route.project_id != job.project_id
-                        || route.environment_generation != job.expected_environment_generation
-                        || route.app_server_process_generation
-                            != job.expected_app_server_process_generation
+                        || (job.creation_idempotency_key.is_none()
+                            && (Some(route.environment_generation)
+                                != job.expected_environment_generation
+                                || Some(route.app_server_process_generation)
+                                    != job.expected_app_server_process_generation))
                 })
         {
             return Err(error(
@@ -2275,8 +2336,8 @@ impl HubState {
                 .get(&job.environment_id)
                 .is_none_or(|route| {
                     route.project_id != job.project_id
-                        || route.environment_generation != job.expected_environment_generation
-                        || route.app_server_process_generation
+                        || Some(route.environment_generation) != job.expected_environment_generation
+                        || Some(route.app_server_process_generation)
                             != job.expected_app_server_process_generation
                 })
         {
@@ -2396,8 +2457,9 @@ impl HubState {
         if job.controller_cycles == 0
             || !job.controller_outcome_unknown
             || !self.unavailable_environments.contains(&job.environment_id)
-            || route.environment_generation != job.expected_environment_generation
-            || route.app_server_process_generation != job.expected_app_server_process_generation
+            || Some(route.environment_generation) != job.expected_environment_generation
+            || Some(route.app_server_process_generation)
+                != job.expected_app_server_process_generation
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -2424,7 +2486,7 @@ impl HubState {
 
         let mut next = self.clone();
         match receipt.outcome {
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted => {
                 let mut route = next
                     .environments
                     .get(&job.environment_id)
@@ -2436,16 +2498,6 @@ impl HubState {
                             "lifecycle environment route is missing",
                         )
                     })?;
-                if receipt.environment_generation
-                    != job.expected_environment_generation.checked_add(1)
-                    || receipt.app_server_process_generation
-                        != job.expected_app_server_process_generation.checked_add(1)
-                {
-                    return Err(error(
-                        RadioErrorCode::Conflict,
-                        "lifecycle controller receipt is stale",
-                    ));
-                }
                 let expected_route_generation = route.route_generation;
                 route.route_generation =
                     route.route_generation.checked_add(1).ok_or_else(|| {
@@ -2467,9 +2519,9 @@ impl HubState {
                 )?;
             }
             RuntimeControllerOutcome::StoppedRetained => {
-                if receipt.environment_generation != Some(job.expected_environment_generation)
+                if receipt.environment_generation != job.expected_environment_generation
                     || receipt.app_server_process_generation
-                        != Some(job.expected_app_server_process_generation)
+                        != job.expected_app_server_process_generation
                 {
                     return Err(error(
                         RadioErrorCode::Conflict,
@@ -2479,6 +2531,7 @@ impl HubState {
             }
             RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {}
             RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Recreated
             | RuntimeControllerOutcome::Pending
             | RuntimeControllerOutcome::Deleted => {
                 return Err(error(
@@ -2581,7 +2634,10 @@ impl HubState {
         if *recovery_complete {
             return Ok(());
         }
-        if receipt.outcome != RuntimeControllerOutcome::Restarted {
+        if !matches!(
+            receipt.outcome,
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted
+        ) {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "lifecycle recovery is not available",
@@ -2894,17 +2950,22 @@ impl HubState {
                             == job.expected_app_server_process_generation
                         && failed
                 });
-        if route.is_none_or(|route| {
-            route.project_id != job.project_id
-                || route.environment_generation != job.expected_environment_generation
-                || route.app_server_process_generation != job.expected_app_server_process_generation
-        }) || job.profile_generation == 0
+        let target_matches = if job.creation_idempotency_key.is_some() {
+            route.is_none_or(|route| route.project_id == job.project_id)
+        } else {
+            route.is_some_and(|route| {
+                route.project_id == job.project_id
+                    && Some(route.environment_generation) == job.expected_environment_generation
+                    && Some(route.app_server_process_generation)
+                        == job.expected_app_server_process_generation
+            })
+        };
+        if !target_matches
             || self
                 .cleanup_pending_environments
                 .contains(&job.environment_id)
-            || job.expected_environment_generation == 0
-            || job.expected_app_server_process_generation == 0
-            || (self.environment_ready(&job.environment_id) != job.controller_capability_running
+            || (job.creation_idempotency_key.is_none()
+                && self.environment_ready(&job.environment_id) != job.controller_capability_running
                 && !retries_failed_stop)
             || !lifecycle_capability_revision(job)
                 .is_ok_and(|revision| revision == job.controller_capability_revision)
@@ -3022,9 +3083,7 @@ impl HubState {
     }
 
     fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
-        let value =
-            crate::storage_compat::metadata(bytes, crate::storage_compat::MetadataKind::Hub)?;
-        let state: Self = serde_json::from_value(value)
+        let state: Self = spacesuit_agent_session::decode_strict_json(bytes)
             .map_err(|_| error(RadioErrorCode::Integrity, "Hub state JSON is not strict"))?;
         state.validate()?;
         Ok(state)
@@ -3043,6 +3102,12 @@ impl HubState {
                 .is_some_and(|id| !self.providers.contains_key(id))
             || self.project_setups.iter().any(|(id, setup)| {
                 id != &setup.project_id
+                    || setup.channel_name.as_ref().is_some_and(|name| {
+                        crate::slack_project_channel_name(id.as_str(), Some(name))
+                            .ok()
+                            .as_ref()
+                            != Some(name)
+                    })
                     || setup
                         .provider_registration_id
                         .as_ref()
@@ -3163,10 +3228,14 @@ impl HubState {
             })
             || attachment_routes_collide(self.attachments.values())
             || self.event_dedup.iter().any(|receipt| {
-                !self.projects.values().any(|route| {
-                    route.provider_registration_id == receipt.provider_registration_id
-                        && route.conversation_id == receipt.conversation_id
-                })
+                !self
+                    .projects
+                    .values()
+                    .chain(self.historical_projects.iter())
+                    .any(|route| {
+                        route.provider_registration_id == receipt.provider_registration_id
+                            && route.conversation_id == receipt.conversation_id
+                    })
             })
             || event_receipts_collide(&self.event_dedup)
             || self.outbox.iter().any(|(id, item)| {
@@ -3352,9 +3421,6 @@ impl HubState {
             || job.progress != HubCreationProgress::Admitted
             || job.provider_thread_id.is_some()
             || job.provider_attachment_id.is_some()
-            || job.retry_key.is_some()
-            || job.cancel_key.is_some()
-            || job.cancel_confirmed
             || job.receipt.is_some()
             || job.presented_revision.is_some()
         {
@@ -3463,7 +3529,6 @@ impl HubState {
             HubCreationProgress::Admitted
                 | HubCreationProgress::Queued
                 | HubCreationProgress::Ready
-                | HubCreationProgress::Cancelled
         ) || job.controller_request().as_ref() != Some(request)
         {
             return Err(error(
@@ -3493,38 +3558,10 @@ impl HubState {
                     job.environment_id = Some(id);
                 }
                 job.progress = match receipt.outcome {
-                    FreshOutcome::Created | FreshOutcome::Failed
-                        if job.cancel_key.is_some() && job.cancel_confirmed =>
-                    {
-                        HubCreationProgress::Cancelled
-                    }
-                    FreshOutcome::Pending | FreshOutcome::Uncertain
-                        if receipt.cancellation_requested == Some(true) =>
-                    {
-                        HubCreationProgress::CancelPending
-                    }
                     FreshOutcome::Pending => HubCreationProgress::Preparing,
-                    FreshOutcome::Created => {
-                        if receipt.cancellation_requested == Some(true) {
-                            HubCreationProgress::Cancelled
-                        } else {
-                            HubCreationProgress::Connecting
-                        }
-                    }
+                    FreshOutcome::Created => HubCreationProgress::Connecting,
                     FreshOutcome::Failed => HubCreationProgress::Failed,
                     FreshOutcome::Uncertain => HubCreationProgress::Uncertain,
-                    FreshOutcome::Cancelled => HubCreationProgress::Cancelled,
-                };
-            }
-            RuntimeControllerRemoteReceipt::FreshCancel(receipt) => {
-                job.cancel_confirmed = receipt.outcome != FreshCancelOutcome::Failed;
-                job.progress = match receipt.outcome {
-                    FreshCancelOutcome::Cancelled => HubCreationProgress::Cancelled,
-                    FreshCancelOutcome::ReconciliationRequired => {
-                        HubCreationProgress::CancelPending
-                    }
-                    FreshCancelOutcome::AlreadyTerminal => HubCreationProgress::Preparing,
-                    FreshCancelOutcome::Failed => HubCreationProgress::Failed,
                 };
             }
             RuntimeControllerRemoteReceipt::Retained(_) => {
@@ -3538,67 +3575,6 @@ impl HubState {
         job.client_failure = None;
         next.validate()?;
         *self = next;
-        Ok(())
-    }
-
-    pub(crate) fn request_creation_retry(
-        &mut self,
-        job_id: &RadioId,
-        key: HostControlId,
-    ) -> Result<(), RadioError> {
-        let job = self.creation_job_mut(job_id)?;
-        if !job.can_retry() {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "creation cannot retry in its current state",
-            ));
-        }
-        // An unacknowledged transport result repeats the exact request. Only a
-        // known admitted failed attempt can receive a new explicit retry key.
-        if job.client_failure.is_none()
-            && matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.operation_id.is_some())
-        {
-            job.retry_key = Some(key);
-        }
-        job.receipt = None;
-        job.client_failure = None;
-        job.progress = HubCreationProgress::Preparing;
-        Ok(())
-    }
-
-    pub(crate) fn request_creation_cancel(
-        &mut self,
-        job_id: &RadioId,
-        key: HostControlId,
-    ) -> Result<(), RadioError> {
-        let job = self
-            .creation_job(job_id)
-            .ok_or_else(|| error(RadioErrorCode::Binding, "creation is unavailable"))?;
-        if !job.can_cancel() {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "creation cancellation is no longer available",
-            ));
-        }
-        self.unused_creation_attachment(job)?;
-        let locally_cancellable = matches!(job.target, HubCreationTarget::Reuse { .. })
-            || matches!(
-                job.progress,
-                HubCreationProgress::Admitted | HubCreationProgress::Queued
-            )
-            || (job.progress == HubCreationProgress::Failed
-                && job.client_failure.is_none()
-                && job.retry_key.is_none()
-                && job.environment_id.is_none()
-                && matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt))
-                    if receipt.operation_id.is_none() && receipt.attempt.is_none()));
-        let job = self.creation_job_mut(job_id)?;
-        if locally_cancellable {
-            job.progress = HubCreationProgress::Cancelled;
-        } else {
-            job.cancel_key = Some(key);
-            job.progress = HubCreationProgress::CancelPending;
-        }
         Ok(())
     }
 
@@ -3645,31 +3621,6 @@ impl HubState {
         Ok(Some(attachment))
     }
 
-    /// The live coordinator first stops the matching service and verifies its
-    /// empty core state, then removes only that reservation's local artifacts.
-    pub(crate) fn release_cancelled_creation_attachment(
-        &mut self,
-        job_id: &RadioId,
-    ) -> Result<(), RadioError> {
-        let job = self
-            .creation_job(job_id)
-            .ok_or_else(|| error(RadioErrorCode::Binding, "creation is unavailable"))?;
-        if job.progress != HubCreationProgress::Cancelled || job.ready_publication_pending() {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "creation cancellation is not settled",
-            ));
-        }
-        let attachment_id = self
-            .unused_creation_attachment(job)?
-            .map(|attachment| attachment.provider_attachment_id.clone());
-        if let Some(attachment_id) = attachment_id {
-            self.attachments.remove(&attachment_id);
-            self.creation_job_mut(job_id)?.provider_attachment_id = None;
-        }
-        Ok(())
-    }
-
     pub(crate) fn record_creation_client_failure(
         &mut self,
         job_id: &RadioId,
@@ -3677,9 +3628,7 @@ impl HubState {
     ) -> Result<(), RadioError> {
         let job = self.creation_job_mut(job_id)?;
         job.client_failure = Some(failure);
-        job.progress = if job.cancel_key.is_some() {
-            HubCreationProgress::CancelPending
-        } else if matches!(
+        job.progress = if matches!(
             failure,
             RuntimeControllerClientErrorCode::OutcomeUnknown
                 | RuntimeControllerClientErrorCode::Protocol
@@ -3760,10 +3709,7 @@ impl HubState {
         if job.progress != HubCreationProgress::Ready
             || !matches!(
                 job.ready_delivery,
-                None | Some(
-                    HubCreationReadyDelivery::RootConfirmed
-                        | HubCreationReadyDelivery::Rejected { retryable: true }
-                )
+                None | Some(HubCreationReadyDelivery::Rejected { retryable: true })
             )
             || self.unused_creation_attachment(job)?.is_none()
         {
@@ -3793,21 +3739,6 @@ impl HubState {
             ));
         }
         job.ready_delivery = Some(HubCreationReadyDelivery::Rejected { retryable });
-        Ok(())
-    }
-
-    pub(crate) fn confirm_creation_ready_root(
-        &mut self,
-        job_id: &RadioId,
-    ) -> Result<(), RadioError> {
-        let job = self.creation_job_mut(job_id)?;
-        if job.ready_delivery != Some(HubCreationReadyDelivery::Attempted) {
-            return Err(error(
-                RadioErrorCode::Conflict,
-                "Ready root confirmation has no retained edit attempt",
-            ));
-        }
-        job.ready_delivery = Some(HubCreationReadyDelivery::RootConfirmed);
         Ok(())
     }
 
@@ -3853,18 +3784,15 @@ impl HubState {
             .creation_job(job_id)
             .cloned()
             .ok_or_else(|| error(RadioErrorCode::Binding, "creation is unavailable"))?;
-        if !matches!(
-            job.progress,
-            HubCreationProgress::Ready | HubCreationProgress::Cancelled
-        ) || job.presented_revision.as_ref() != Some(&job.presentation_revision()?)
-            || job.ready_publication_pending()
+        let complete = job.failed_attempt()
             || (job.progress == HubCreationProgress::Ready
-                && (job.ready_delivery != Some(HubCreationReadyDelivery::Confirmed)
-                    || self
-                        .unused_creation_attachment(&job)?
-                        .is_none_or(|attachment| attachment.input_after.is_none())))
-            || (job.progress == HubCreationProgress::Cancelled
-                && job.provider_attachment_id.is_some())
+                && job.ready_delivery == Some(HubCreationReadyDelivery::Confirmed)
+                && self
+                    .unused_creation_attachment(&job)?
+                    .is_some_and(|attachment| attachment.input_after.is_some()));
+        if !complete
+            || job.presented_revision.as_ref() != Some(&job.presentation_revision()?)
+            || job.ready_publication_pending()
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -4020,6 +3948,7 @@ fn same_lifecycle_ingress(left: &HubLifecycleJob, right: &HubLifecycleJob) -> bo
         && left.action == right.action
         && left.runtime_id == right.runtime_id
         && left.environment_id == right.environment_id
+        && left.creation_idempotency_key == right.creation_idempotency_key
         && left.profile_id == right.profile_id
         && left.profile_generation == right.profile_generation
         && left.expected_environment_generation == right.expected_environment_generation
@@ -4051,8 +3980,11 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
     }
     let environment_exists = state.environments.contains_key(&job.environment_id);
     let unavailable = state.unavailable_environments.contains(&job.environment_id);
-    let expected_availability =
-        environment_exists && unavailable != job.controller_capability_running;
+    let expected_availability = if job.creation_idempotency_key.is_some() {
+        !environment_exists || unavailable
+    } else {
+        environment_exists && unavailable != job.controller_capability_running
+    };
     match &job.result {
         None if !job.controller_outcome_unknown => {
             expected_availability || lifecycle_waits_for_quiescence(state, job)
@@ -4061,7 +3993,11 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
         Some(HubLifecycleResult::Controller {
             receipt,
             recovery_complete: true,
-        }) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
+        }) if matches!(
+            receipt.outcome,
+            RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted
+        ) =>
+        {
             environment_exists && !unavailable
         }
         Some(HubLifecycleResult::Controller { receipt, .. })
@@ -4087,9 +4023,6 @@ fn lifecycle_waits_for_quiescence(state: &HubState, job: &HubLifecycleJob) -> bo
 
 fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
     if !state.projects.contains_key(&job.project_id)
-        || job.profile_generation == 0
-        || job.expected_environment_generation == 0
-        || job.expected_app_server_process_generation == 0
         || job.controller_cycles > MAX_HUB_LIFECYCLE_CYCLES
         || job.mutation_request().is_err()
         || !lifecycle_capability_revision(job)
@@ -4133,6 +4066,13 @@ fn lifecycle_controller_outcome_matches(job: &HubLifecycleJob) -> bool {
 }
 
 fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> bool {
+    if job.creation_idempotency_key.is_some() {
+        return job.action == HubLifecycleAction::Delete
+            && state
+                .environments
+                .get(&job.environment_id)
+                .is_none_or(|route| route.project_id == job.project_id);
+    }
     if !latest_lifecycle_job_is(state, job) {
         return true;
     }
@@ -4151,15 +4091,19 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
     };
     match &job.result {
         Some(HubLifecycleResult::Controller { receipt, .. })
-            if receipt.outcome == RuntimeControllerOutcome::Restarted =>
+            if matches!(
+                receipt.outcome,
+                RuntimeControllerOutcome::Started | RuntimeControllerOutcome::Restarted
+            ) =>
         {
             receipt.environment_generation == Some(route.environment_generation)
                 && receipt.app_server_process_generation
                     == Some(route.app_server_process_generation)
         }
         _ => {
-            route.environment_generation == job.expected_environment_generation
-                && route.app_server_process_generation == job.expected_app_server_process_generation
+            Some(route.environment_generation) == job.expected_environment_generation
+                && Some(route.app_server_process_generation)
+                    == job.expected_app_server_process_generation
         }
     }
 }
@@ -4178,8 +4122,8 @@ fn completed_lifecycle_is_locally_revalidated(state: &HubState, job: &HubLifecyc
             .get(&job.environment_id)
             .filter(|route| route.project_id == job.project_id)
             .is_some_and(|route| {
-                route.environment_generation >= job.expected_environment_generation
-                    && route.app_server_process_generation
+                Some(route.environment_generation) >= job.expected_environment_generation
+                    && Some(route.app_server_process_generation)
                         >= job.expected_app_server_process_generation
             })
 }
@@ -4196,11 +4140,11 @@ fn terminal_unknown_lifecycle_is_superseded(state: &HubState, job: &HubLifecycle
             .get(&job.environment_id)
             .filter(|route| route.project_id == job.project_id)
             .is_some_and(|route| {
-                route.environment_generation >= job.expected_environment_generation
-                    && route.app_server_process_generation
+                Some(route.environment_generation) >= job.expected_environment_generation
+                    && Some(route.app_server_process_generation)
                         >= job.expected_app_server_process_generation
-                    && (route.environment_generation > job.expected_environment_generation
-                        || route.app_server_process_generation
+                    && (Some(route.environment_generation) > job.expected_environment_generation
+                        || Some(route.app_server_process_generation)
                             > job.expected_app_server_process_generation)
             })
 }
@@ -4223,7 +4167,7 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                         &RuntimeControllerOutcome::Pending | &RuntimeControllerOutcome::Deleted
                     ) | (
                         HubLifecycleAction::Restart,
-                        &RuntimeControllerOutcome::Restarted
+                        &RuntimeControllerOutcome::Started | &RuntimeControllerOutcome::Restarted
                     ) | (
                         _,
                         &RuntimeControllerOutcome::Failed | &RuntimeControllerOutcome::Uncertain
@@ -4232,24 +4176,34 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                 && match receipt.outcome {
                     RuntimeControllerOutcome::StoppedRetained => {
                         receipt.app_server_process_generation
-                            == Some(job.expected_app_server_process_generation)
+                            == job.expected_app_server_process_generation
                     }
+                    RuntimeControllerOutcome::Started => receipt
+                        .app_server_process_generation
+                        .is_some_and(|generation| {
+                            Some(generation) >= job.expected_app_server_process_generation
+                        }),
                     RuntimeControllerOutcome::Restarted => {
                         receipt.app_server_process_generation
-                            == job.expected_app_server_process_generation.checked_add(1)
+                            == job
+                                .expected_app_server_process_generation
+                                .and_then(|value| value.checked_add(1))
                     }
                     RuntimeControllerOutcome::Failed
                     | RuntimeControllerOutcome::Uncertain
                     | RuntimeControllerOutcome::Pending
                     | RuntimeControllerOutcome::Deleted => true,
-                    RuntimeControllerOutcome::Observed => false,
+                    RuntimeControllerOutcome::Observed | RuntimeControllerOutcome::Recreated => {
+                        false
+                    }
                 }
                 && (!recovery_complete
                     || matches!(
                         (job.action, &receipt.outcome),
                         (
                             HubLifecycleAction::Restart,
-                            &RuntimeControllerOutcome::Restarted
+                            &RuntimeControllerOutcome::Started
+                                | &RuntimeControllerOutcome::Restarted
                         )
                     ))
         }
@@ -4478,7 +4432,7 @@ fn sync_directory(path: &Path) {
 mod tests {
     use super::*;
     use spacesuit_core::runtime_control::{
-        CreateFreshOperation, FreshCancelReceipt, FreshReceipt, FreshReceiptOperation,
+        CreateFreshOperation, FreshReceipt, FreshReceiptOperation,
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerErrorCode,
     };
 
@@ -4488,6 +4442,91 @@ mod tests {
         state.register_project(project("p1")).unwrap();
         state.local_enable();
         state
+    }
+
+    #[test]
+    // TC-CON-RADIO-001: reconnection preserves replay evidence without new ingress.
+    fn project_setup_retains_delivery_receipts_after_channel_replacement() {
+        for retained_work in [false, true] {
+            let mut state = creation_state();
+            state.register_project(project("p2")).unwrap();
+            let original = state.project(&id("p1")).unwrap().clone();
+            let unrelated = state.project(&id("p2")).unwrap().clone();
+            let digest = Digest::of_text("accepted-before-reconnection");
+            for route in [&original, &unrelated] {
+                state
+                    .remember_event(
+                        &route.provider_registration_id,
+                        &route.conversation_id,
+                        id(format!("event-{}", route.project_id)),
+                        digest.clone(),
+                    )
+                    .unwrap();
+            }
+            if retained_work {
+                state
+                    .admit_creation(fresh_creation("retained-work"))
+                    .unwrap();
+            }
+            let receipts = state.event_dedup.clone();
+            state
+                .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")), None)
+                .unwrap();
+            state
+                .reconcile_setup_provider(&id("p1"), &provider().identity())
+                .unwrap();
+            state
+                .observe_setup_channel(&id("p1"), id("replacement-channel"))
+                .unwrap();
+            state.complete_project_setup(&id("p1")).unwrap();
+
+            let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(restored.project_setup(&id("p1")).unwrap().ready);
+            assert_eq!(restored.event_dedup, receipts);
+            assert_eq!(restored.project(&id("p2")), Some(&unrelated));
+            assert!(restored.historical_projects.contains(&original));
+            assert!(
+                restored
+                    .creation_seen(&original.provider_registration_id, &id("event-p1"), &digest)
+                    .unwrap()
+            );
+            assert_eq!(
+                restored
+                    .remember_event(
+                        &original.provider_registration_id,
+                        &original.conversation_id,
+                        id("new-old-channel-event"),
+                        digest.clone()
+                    )
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Binding,
+            );
+            assert!(
+                restored
+                    .remember_event(
+                        &original.provider_registration_id,
+                        &id("replacement-channel"),
+                        id("new-current-channel-event"),
+                        digest
+                    )
+                    .unwrap()
+            );
+            assert_eq!(restored.creation_jobs.len(), usize::from(retained_work));
+            let mut invalid = restored.clone();
+            invalid.event_dedup[0].conversation_id = id("unowned-channel");
+            assert!(invalid.bytes().is_err());
+            if !retained_work {
+                restored.detach_project(&id("p1")).unwrap();
+                assert_eq!(restored.event_dedup.len(), 1);
+                assert_eq!(restored.event_dedup[0], receipts[1]);
+                assert!(restored.historical_projects.is_empty());
+                assert_eq!(
+                    HubState::restore(&restored.bytes().unwrap()).unwrap(),
+                    restored
+                );
+            }
+        }
     }
 
     #[test]
@@ -4504,7 +4543,7 @@ mod tests {
         state.admit_creation(job.clone()).unwrap();
         let original_project = state.project(&id("p1")).unwrap().clone();
         state
-            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")), None)
             .unwrap();
         let identity = provider().identity();
         let registered = state
@@ -4528,8 +4567,24 @@ mod tests {
         assert_eq!(state.historical_projects, [original_project]);
         assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
         state
-            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .request_project_setup(
+                id("p1"),
+                id("configured-slack"),
+                None,
+                Some("Project Review & QA"),
+            )
             .unwrap();
+        let state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        assert_eq!(
+            state
+                .project_setup(&id("p1"))
+                .unwrap()
+                .channel_name
+                .as_deref(),
+            Some("project-review-qa")
+        );
+        assert!(!state.project_setup(&id("p1")).unwrap().ready);
+        let mut state = state;
         assert_eq!(
             state.project_setup(&id("p1")).unwrap().conversation_id,
             Some(id("replacement-channel"))
@@ -4552,7 +4607,7 @@ mod tests {
             state.register_provider(old).unwrap();
         }
         state
-            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")), None)
             .unwrap();
         state
             .reconcile_setup_provider(&id("p1"), &provider().identity())
@@ -4564,7 +4619,12 @@ mod tests {
         state.complete_project_setup(&id("p1")).unwrap();
         assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
         state
-            .request_project_setup(id("p1"), id("configured-slack"), Some(id("another-owner")))
+            .request_project_setup(
+                id("p1"),
+                id("configured-slack"),
+                Some(id("another-owner")),
+                None,
+            )
             .unwrap();
         assert_eq!(
             state
@@ -4576,7 +4636,7 @@ mod tests {
         let mut fresh = HubState::new();
         fresh.local_enable();
         fresh
-            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .request_project_setup(id("p1"), id("configured-slack"), None, None)
             .unwrap();
         assert_eq!(
             fresh
@@ -4593,398 +4653,6 @@ mod tests {
         fresh.enable_for_launch().unwrap();
         fresh.local_panic();
         assert!(fresh.enable_for_launch().is_err());
-    }
-
-    #[test]
-    fn project_setup_upgrade_reads_actual_v2_state_without_rewriting_work() {
-        let original: serde_json::Value =
-            serde_json::from_str(include_str!("fixtures/hub-v2.json")).unwrap();
-        let state = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
-        let current: serde_json::Value = serde_json::from_slice(&state.bytes().unwrap()).unwrap();
-        let mut expected = original;
-        expected["version"] = serde_json::json!(HUB_STATE_VERSION);
-        expected
-            .as_object_mut()
-            .unwrap()
-            .remove("lifecycleProfiles");
-        assert_eq!(current, expected);
-    }
-
-    #[test]
-    fn creation_queued_cancel_is_local_and_dispatch_marker_restores_possible_host_effects() {
-        for root_confirmed in [false, true] {
-            let mut state = creation_state();
-            let job = fresh_creation("creation-before-dispatch");
-            state.admit_creation(job.clone()).unwrap();
-            if root_confirmed {
-                state
-                    .record_creation_root(&job.job_id, id("before-dispatch-root"))
-                    .unwrap();
-                assert_eq!(
-                    state.creation_job(&job.job_id).unwrap().progress,
-                    HubCreationProgress::Queued
-                );
-            }
-            let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
-            let request = restored
-                .creation_job(&job.job_id)
-                .unwrap()
-                .controller_request()
-                .unwrap();
-            assert!(
-                restored
-                    .record_creation_result(
-                        &job.job_id,
-                        &request,
-                        RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                            &request,
-                            FreshOutcome::Created
-                        ))
-                    )
-                    .is_err()
-            );
-            restored
-                .request_creation_cancel(
-                    &job.job_id,
-                    HostControlId::new("unused-local-cancel").unwrap(),
-                )
-                .unwrap();
-            let cancelled = restored.creation_job(&job.job_id).unwrap();
-            assert_eq!(cancelled.progress, HubCreationProgress::Cancelled);
-            assert!(cancelled.cancel_key.is_none());
-            assert!(cancelled.environment_id.is_none());
-            assert!(restored.mark_creation_dispatched(&job.job_id).is_err());
-            assert!(
-                restored
-                    .record_creation_result(
-                        &job.job_id,
-                        &request,
-                        RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                            &request,
-                            FreshOutcome::Created
-                        ))
-                    )
-                    .is_err()
-            );
-            assert_eq!(
-                HubState::restore(&restored.bytes().unwrap()).unwrap(),
-                restored
-            );
-        }
-        let mut state = creation_state();
-        let job = fresh_creation("creation-marked-dispatched");
-        state.admit_creation(job.clone()).unwrap();
-        assert!(state.mark_creation_dispatched(&job.job_id).is_err());
-        state
-            .record_creation_root(&job.job_id, id("dispatched-root"))
-            .unwrap();
-        state.mark_creation_dispatched(&job.job_id).unwrap();
-        let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
-        assert_eq!(
-            restored.creation_job(&job.job_id).unwrap().progress,
-            HubCreationProgress::Preparing
-        );
-        restored
-            .request_creation_cancel(
-                &job.job_id,
-                HostControlId::new("possible-effects-cancel").unwrap(),
-            )
-            .unwrap();
-        assert!(
-            matches!(restored.creation_job(&job.job_id).unwrap().controller_request(), Some(RuntimeControllerRemoteRequest::CancelFresh(request))
-            if request.creation_idempotency_key.as_str() == "creation-marked-dispatched")
-        );
-    }
-
-    #[test]
-    fn creation_unadmitted_rejection_requires_a_new_form_and_cancels_locally() {
-        let mut state = creation_state();
-        let job = fresh_creation("creation-rejected");
-        state.admit_creation(job.clone()).unwrap();
-        state
-            .record_creation_root(&job.job_id, id("rejected-root"))
-            .unwrap();
-        state.mark_creation_dispatched(&job.job_id).unwrap();
-        let request = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        let mut receipt = fresh_result(&request, FreshOutcome::Failed);
-        receipt.operation_id = None;
-        receipt.environment_id = None;
-        receipt.attempt = None;
-        receipt.cancellation_requested = None;
-        state
-            .record_creation_result(
-                &job.job_id,
-                &request,
-                RuntimeControllerRemoteReceipt::Fresh(receipt),
-            )
-            .unwrap();
-        assert!(!state.creation_job(&job.job_id).unwrap().can_retry());
-        assert!(
-            state
-                .request_creation_retry(&job.job_id, HostControlId::new("invalid-retry").unwrap())
-                .is_err()
-        );
-        let mut uncertain = state.clone();
-        uncertain
-            .record_creation_client_failure(
-                &job.job_id,
-                RuntimeControllerClientErrorCode::OutcomeUnknown,
-            )
-            .unwrap();
-        assert!(uncertain.creation_job(&job.job_id).unwrap().can_retry());
-        uncertain
-            .request_creation_cancel(&job.job_id, HostControlId::new("uncertain-cancel").unwrap())
-            .unwrap();
-        assert_eq!(
-            uncertain.creation_job(&job.job_id).unwrap().progress,
-            HubCreationProgress::CancelPending
-        );
-        state
-            .request_creation_cancel(
-                &job.job_id,
-                HostControlId::new("unused-rejection-cancel").unwrap(),
-            )
-            .unwrap();
-        let cancelled = state.creation_job(&job.job_id).unwrap();
-        assert_eq!(cancelled.progress, HubCreationProgress::Cancelled);
-        assert!(cancelled.cancel_key.is_none());
-        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
-    }
-
-    #[test]
-    fn creation_cancelled_reuse_releases_only_its_unused_reserved_attachment_after_cleanup() {
-        let mut state = lifecycle_state();
-        state.local_enable();
-        let job = reuse_creation(&state, "creation-unused-reservation");
-        state.admit_creation(job.clone()).unwrap();
-        state
-            .record_creation_root(&job.job_id, id("unused-reservation-root"))
-            .unwrap();
-        let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
-        state
-            .reserve_creation_attachment(&job.job_id, attachment.clone())
-            .unwrap();
-        state
-            .set_environment_ready(&job.project_id, &attachment.environment_id, false)
-            .unwrap();
-        assert!(
-            state
-                .release_cancelled_creation_attachment(&job.job_id)
-                .is_err()
-        );
-        let unrelated = reservation("other-reservation", "p1", "environment-p1");
-        state
-            .reserve_provider_attachment(unrelated.clone())
-            .unwrap();
-        state
-            .bind_thread(
-                id("p1"),
-                id("environment-p1"),
-                id("other-thread"),
-                id("other-reservation"),
-                None,
-                1,
-                1,
-                RadioFence::new(1).unwrap(),
-            )
-            .unwrap();
-        state
-            .finalize_provider_attachment(&unrelated.provider_attachment_id, &id("other-thread"), 1)
-            .unwrap();
-        let environment = state
-            .environment(&attachment.environment_id)
-            .unwrap()
-            .clone();
-
-        assert!(state.creation_job(&job.job_id).unwrap().can_cancel());
-        state
-            .request_creation_cancel(
-                &job.job_id,
-                HostControlId::new("unused-reservation-cancel").unwrap(),
-            )
-            .unwrap();
-        assert_eq!(
-            state.provider_attachment(&attachment.provider_attachment_id),
-            Some(&attachment)
-        );
-        let revision = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .presentation_revision()
-            .unwrap();
-        state
-            .record_creation_presentation(&job.job_id, revision)
-            .unwrap();
-        assert!(state.settle_creation(&job.job_id).is_err());
-        let cancelled = HubState::restore(&state.bytes().unwrap()).unwrap();
-        for conflict in 0..4 {
-            let mut crossed = cancelled.clone();
-            match conflict {
-                0 => {
-                    crossed
-                        .attachments
-                        .get_mut(&attachment.provider_attachment_id)
-                        .unwrap()
-                        .provider_thread_id = id("crossed-root")
-                }
-                1 => {
-                    crossed
-                        .attachments
-                        .get_mut(&attachment.provider_attachment_id)
-                        .unwrap()
-                        .target = HubAttachmentTarget::Attached {
-                        codex_thread_id: id("other-thread"),
-                    }
-                }
-                2 => {
-                    crossed
-                        .threads
-                        .get_mut(&id("other-thread"))
-                        .unwrap()
-                        .driver_route_id = attachment.provider_attachment_id.clone()
-                }
-                _ => {
-                    crossed.outbox.insert(
-                        id("pending-output"),
-                        HubOutboxMetadata {
-                            presentation_id: id("pending-output"),
-                            provider_attachment_id: attachment.provider_attachment_id.clone(),
-                            environment_route_generation: 1,
-                            thread_route_generation: 1,
-                            delivery_attempts: 0,
-                            delivery_unknown: false,
-                        },
-                    );
-                }
-            }
-            let before = crossed.clone();
-            assert!(
-                crossed
-                    .release_cancelled_creation_attachment(&job.job_id)
-                    .is_err()
-            );
-            assert_eq!(crossed, before);
-        }
-        let mut restored = cancelled;
-        restored
-            .release_cancelled_creation_attachment(&job.job_id)
-            .unwrap();
-        restored
-            .release_cancelled_creation_attachment(&job.job_id)
-            .unwrap();
-        assert!(
-            restored
-                .provider_attachment(&attachment.provider_attachment_id)
-                .is_none()
-        );
-        assert!(
-            restored
-                .provider_attachment(&unrelated.provider_attachment_id)
-                .is_some()
-        );
-        assert!(restored.thread(&id("other-thread")).is_some());
-        assert_eq!(
-            restored.environment(&attachment.environment_id),
-            Some(&environment)
-        );
-
-        restored.settle_creation(&job.job_id).unwrap();
-        assert_eq!(
-            HubState::restore(&restored.bytes().unwrap()).unwrap(),
-            restored
-        );
-    }
-
-    #[test]
-    fn creation_fresh_cancel_after_reservation_retains_environment_and_releases_the_empty_task() {
-        let mut state = creation_state();
-        let job = fresh_creation("creation-fresh-reserved");
-        state.admit_creation(job.clone()).unwrap();
-        state
-            .record_creation_root(&job.job_id, id("fresh-reserved-root"))
-            .unwrap();
-        state.mark_creation_dispatched(&job.job_id).unwrap();
-        let original = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        state
-            .record_creation_result(
-                &job.job_id,
-                &original,
-                RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                    &original,
-                    FreshOutcome::Created,
-                )),
-            )
-            .unwrap();
-        state
-            .bind_environment(None, environment("p1", "fresh-environment", 1))
-            .unwrap();
-        let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
-        state
-            .reserve_creation_attachment(&job.job_id, attachment.clone())
-            .unwrap();
-        state
-            .set_environment_ready(&job.project_id, &attachment.environment_id, false)
-            .unwrap();
-        state
-            .request_creation_cancel(
-                &job.job_id,
-                HostControlId::new("fresh-reserved-cancel").unwrap(),
-            )
-            .unwrap();
-        let cancellation = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        state
-            .record_creation_result(
-                &job.job_id,
-                &cancellation,
-                RuntimeControllerRemoteReceipt::FreshCancel(fresh_cancel_result(
-                    &cancellation,
-                    FreshCancelOutcome::AlreadyTerminal,
-                )),
-            )
-            .unwrap();
-        state
-            .record_creation_result(
-                &job.job_id,
-                &original,
-                RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                    &original,
-                    FreshOutcome::Created,
-                )),
-            )
-            .unwrap();
-        assert_eq!(
-            state.creation_job(&job.job_id).unwrap().progress,
-            HubCreationProgress::Cancelled
-        );
-        assert!(
-            state
-                .provider_attachment(&attachment.provider_attachment_id)
-                .is_some()
-        );
-        state
-            .release_cancelled_creation_attachment(&job.job_id)
-            .unwrap();
-        assert!(
-            state
-                .provider_attachment(&attachment.provider_attachment_id)
-                .is_none()
-        );
-        assert!(state.environment(&attachment.environment_id).is_some());
-
-        assert!(state.thread_routes().next().is_none());
-        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
     }
 
     fn fresh_creation(name: &str) -> HubCreationJob {
@@ -5009,12 +4677,11 @@ mod tests {
                     contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
                     operation: CreateFreshOperation::CreateFreshEnvironment,
                     runtime_id: HostControlId::new("local-runtime").unwrap(),
-                    host_id: HostControlId::new("host-1").unwrap(),
-                    host_generation: 1,
                     project_id: HostControlId::new("p1").unwrap(),
                     template_id: HostControlId::new("template-1").unwrap(),
                     template_revision: Digest::of_text("template"),
                     idempotency_key: HostControlId::new(name).unwrap(),
+                    session_name: None,
                     source_ref: None,
                 }),
             },
@@ -5022,9 +4689,6 @@ mod tests {
             provider_thread_id: None,
             environment_id: None,
             provider_attachment_id: None,
-            retry_key: None,
-            cancel_key: None,
-            cancel_confirmed: false,
             receipt: None,
             client_failure: None,
             presented_revision: None,
@@ -5062,27 +4726,18 @@ mod tests {
         request: &RuntimeControllerRemoteRequest,
         outcome: FreshOutcome,
     ) -> FreshReceipt {
-        let (operation, creation_key, attempt) = match request {
-            RuntimeControllerRemoteRequest::CreateFresh(request) => (
-                FreshReceiptOperation::Create,
-                request.idempotency_key.clone(),
-                1,
-            ),
-            RuntimeControllerRemoteRequest::RetryFresh(request) => (
-                FreshReceiptOperation::Retry,
-                request.creation_idempotency_key.clone(),
-                2,
-            ),
-            _ => panic!("expected a Fresh attempt"),
+        let RuntimeControllerRemoteRequest::CreateFresh(create) = request else {
+            panic!("expected a Fresh launch");
         };
         FreshReceipt {
+            diagnostic: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation,
+            operation: FreshReceiptOperation::Create,
             idempotency_key: request.idempotency_key().clone(),
             runtime_id: request.runtime_id().clone(),
             project_id: HostControlId::new("p1").unwrap(),
             outcome,
-            creation_idempotency_key: creation_key,
+            creation_idempotency_key: create.idempotency_key.clone(),
             operation_id: Some(HostControlId::new("fresh-operation-1").unwrap()),
             environment_id: Some(HostControlId::new("fresh-environment").unwrap()),
             profile_id: (outcome == FreshOutcome::Created)
@@ -5092,7 +4747,6 @@ mod tests {
             app_server_process_generation: (outcome == FreshOutcome::Created).then_some(1),
             ownership_fingerprint: (outcome == FreshOutcome::Created)
                 .then(|| Digest::of_text("fresh-owned-resources")),
-            cancellation_requested: Some(false),
             error_code: match outcome {
                 FreshOutcome::Failed => Some(RuntimeControllerErrorCode::Runtime),
                 FreshOutcome::Uncertain => Some(RuntimeControllerErrorCode::Uncertain),
@@ -5100,27 +4754,19 @@ mod tests {
             },
             retryable: matches!(outcome, FreshOutcome::Failed | FreshOutcome::Uncertain)
                 .then_some(true),
-            attempt: Some(attempt),
-        }
-    }
-
-    fn fresh_cancel_result(
-        request: &RuntimeControllerRemoteRequest,
-        outcome: FreshCancelOutcome,
-    ) -> FreshCancelReceipt {
-        let RuntimeControllerRemoteRequest::CancelFresh(request) = request else {
-            panic!("expected cancellation")
-        };
-        FreshCancelReceipt {
-            contract_version: request.contract_version.clone(),
-            operation: request.operation,
-            idempotency_key: request.idempotency_key.clone(),
-            creation_idempotency_key: request.creation_idempotency_key.clone(),
-            runtime_id: request.runtime_id.clone(),
-            outcome,
-            operation_id: Some(HostControlId::new("fresh-operation-1").unwrap()),
-            error_code: None,
-            retryable: None,
+            connection: (outcome == FreshOutcome::Created).then(|| {
+                spacesuit_core::runtime_control::RuntimeConnectionFacts {
+                    ssh_host: "fresh-environment".to_owned(),
+                    ssh_port: 22,
+                    ssh_user: HostControlId::new("spacesuit").unwrap(),
+                    ssh_host_public_key: "test-host-key".to_owned(),
+                    session_public_key: None,
+                    plan_fingerprint: Digest::of_text("plan"),
+                    architecture: spacesuit_core::operations::TargetArchitecture::Amd64,
+                    codex_release: "1.0.0".to_owned(),
+                    codex_digest: Digest::of_text("codex"),
+                }
+            }),
         }
     }
 
@@ -5239,10 +4885,8 @@ mod tests {
             state.provider_attachment(&attachment.provider_attachment_id),
             Some(&attachment)
         );
-        assert!(state.creation_job(&job.job_id).unwrap().can_cancel());
         assert!(state.settle_creation(&job.job_id).is_err());
         state.mark_creation_ready(&job.job_id).unwrap();
-        assert!(state.creation_job(&job.job_id).unwrap().can_cancel());
         assert!(state.thread_routes().next().is_none());
         assert!(state.settle_creation(&job.job_id).is_err());
         state.begin_creation_ready_delivery(&job.job_id).unwrap();
@@ -5300,141 +4944,70 @@ mod tests {
     }
 
     #[test]
-    fn creation_cancel_retains_its_reservation_until_the_ready_reply_is_reconciled() {
-        for accepted in [false, true] {
-            let mut state = lifecycle_state();
-            state.local_enable();
-            let job = reuse_creation(&state, "cancel-publication");
+    fn reported_launch_failure_releases_setup_without_forgetting_delivery() {
+        for outcome in [
+            Ok(FreshOutcome::Failed),
+            Ok(FreshOutcome::Uncertain),
+            Err(RuntimeControllerClientErrorCode::Configuration),
+            Err(RuntimeControllerClientErrorCode::Unavailable),
+            Err(RuntimeControllerClientErrorCode::Rejected),
+            Err(RuntimeControllerClientErrorCode::OutcomeUnknown),
+            Err(RuntimeControllerClientErrorCode::Protocol),
+        ] {
+            let mut state = creation_state();
+            let job = fresh_creation("failed-creation");
             state.admit_creation(job.clone()).unwrap();
             state
-                .record_creation_root(&job.job_id, id("1700000000.000001"))
+                .record_creation_root(&job.job_id, id("failed-root"))
                 .unwrap();
-            let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
-            state
-                .reserve_creation_attachment(&job.job_id, attachment.clone())
-                .unwrap();
-            state.mark_creation_ready(&job.job_id).unwrap();
-            state.begin_creation_ready_delivery(&job.job_id).unwrap();
-            let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
-            restored
-                .request_creation_cancel(&job.job_id, HostControlId::new("cancel-ready").unwrap())
-                .unwrap();
-            assert_eq!(
-                restored.creation_job(&job.job_id).unwrap().progress,
-                HubCreationProgress::Cancelled
-            );
-            assert!(
-                restored
-                    .release_cancelled_creation_attachment(&job.job_id)
-                    .is_err()
-            );
-            assert_eq!(
-                restored.provider_attachment(&attachment.provider_attachment_id),
-                Some(&attachment)
-            );
-            assert!(restored.thread_routes().next().is_none());
-            if accepted {
-                let cutoff =
-                    crate::slack_transport::slack_timestamp(&id("1700000002.000003")).unwrap();
-                restored
-                    .confirm_creation_ready_delivery(&job.job_id, cutoff)
-                    .unwrap();
-            } else {
-                restored
-                    .reject_creation_ready_delivery(&job.job_id, false)
-                    .unwrap();
+            state.mark_creation_dispatched(&job.job_id).unwrap();
+            let request = job.controller_request().unwrap();
+            match outcome {
+                Ok(outcome) => state
+                    .record_creation_result(
+                        &job.job_id,
+                        &request,
+                        RuntimeControllerRemoteReceipt::Fresh(Box::new(fresh_result(
+                            &request, outcome,
+                        ))),
+                    )
+                    .unwrap(),
+                Err(failure) => state
+                    .record_creation_client_failure(&job.job_id, failure)
+                    .unwrap(),
             }
-            restored
-                .release_cancelled_creation_attachment(&job.job_id)
-                .unwrap();
-            let revision = restored
+            assert!(state.settle_creation(&job.job_id).is_err());
+            let revision = state
                 .creation_job(&job.job_id)
                 .unwrap()
                 .presentation_revision()
                 .unwrap();
-            restored
+            state
                 .record_creation_presentation(&job.job_id, revision)
                 .unwrap();
-            restored.settle_creation(&job.job_id).unwrap();
+            let mut state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            if matches!(
+                outcome,
+                Err(RuntimeControllerClientErrorCode::OutcomeUnknown
+                    | RuntimeControllerClientErrorCode::Protocol)
+            ) {
+                assert!(state.settle_creation(&job.job_id).is_err());
+                continue;
+            }
+            state.settle_creation(&job.job_id).unwrap();
+            assert!(state.creation_job(&job.job_id).is_none());
             assert!(
-                restored
-                    .provider_attachment(&attachment.provider_attachment_id)
-                    .is_none()
-            );
-            assert_eq!(
-                HubState::restore(&restored.bytes().unwrap()).unwrap(),
-                restored
-            );
-        }
-    }
-
-    #[test]
-    fn creation_upgrade_reconciles_the_retained_root_before_a_reply_or_cancellation() {
-        for cancel in [false, true] {
-            let mut state = lifecycle_state();
-            state.local_enable();
-            let job = reuse_creation(&state, "upgrade-ready-publication");
-            state.admit_creation(job.clone()).unwrap();
-            state
-                .record_creation_root(&job.job_id, id("1700000000.000001"))
-                .unwrap();
-            let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
-            state
-                .reserve_creation_attachment(&job.job_id, attachment.clone())
-                .unwrap();
-            state.mark_creation_ready(&job.job_id).unwrap();
-            state.creation_job_mut(&job.job_id).unwrap().ready_delivery =
-                Some(HubCreationReadyDelivery::Attempted);
-            let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
-            let cutoff = crate::slack_transport::slack_timestamp(&id("1700000000.000003")).unwrap();
-            assert!(restored.begin_creation_ready_delivery(&job.job_id).is_err());
-            assert!(
-                restored
-                    .confirm_creation_ready_delivery(&job.job_id, cutoff.clone())
-                    .is_err()
-            );
-            if cancel {
-                restored
-                    .request_creation_cancel(
+                state
+                    .creation_seen(
+                        &job.provider_registration_id,
                         &job.job_id,
-                        HostControlId::new("cancel-upgrade").unwrap(),
+                        &job.content_digest
                     )
-                    .unwrap();
-                assert!(
-                    restored
-                        .release_cancelled_creation_attachment(&job.job_id)
-                        .is_err()
-                );
-            }
-            restored.confirm_creation_ready_root(&job.job_id).unwrap();
-            let mut restored = HubState::restore(&restored.bytes().unwrap()).unwrap();
-            assert!(
-                restored
-                    .provider_attachment(&attachment.provider_attachment_id)
                     .unwrap()
-                    .input_after
-                    .is_none()
             );
-            if cancel {
-                assert!(restored.begin_creation_ready_delivery(&job.job_id).is_err());
-                restored
-                    .release_cancelled_creation_attachment(&job.job_id)
-                    .unwrap();
-            } else {
-                restored.begin_creation_ready_delivery(&job.job_id).unwrap();
-                let mut restored = HubState::restore(&restored.bytes().unwrap()).unwrap();
-                assert!(restored.begin_creation_ready_delivery(&job.job_id).is_err());
-                restored
-                    .confirm_creation_ready_delivery(&job.job_id, cutoff.clone())
-                    .unwrap();
-                assert_eq!(
-                    restored
-                        .provider_attachment(&attachment.provider_attachment_id)
-                        .unwrap()
-                        .input_after,
-                    Some(cutoff)
-                );
-            }
+            assert!(!state.admit_creation(job).unwrap());
+            assert!(state.admit_creation(fresh_creation("next-launch")).unwrap());
+            HubState::restore(&state.bytes().unwrap()).unwrap();
         }
     }
 
@@ -5470,7 +5043,7 @@ mod tests {
                     .record_creation_result(
                         &job.job_id,
                         &request,
-                        RuntimeControllerRemoteReceipt::Fresh(crossed)
+                        RuntimeControllerRemoteReceipt::Fresh(Box::new(crossed))
                     )
                     .is_err()
             );
@@ -5480,7 +5053,7 @@ mod tests {
             .record_creation_result(
                 &job.job_id,
                 &request,
-                RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+                RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone())),
             )
             .unwrap();
         assert_eq!(
@@ -5525,416 +5098,124 @@ mod tests {
     }
 
     #[test]
-    fn creation_retry_replays_unknown_transport_but_names_a_new_known_failed_attempt() {
-        let mut state = creation_state();
-        let job = fresh_creation("creation-retry");
-        state.admit_creation(job.clone()).unwrap();
-        state
-            .record_creation_root(&job.job_id, id("provider-retry-root"))
-            .unwrap();
-        state.mark_creation_dispatched(&job.job_id).unwrap();
-        let create_request = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        assert!(
+    fn cleanup_cancels_completed_creation_before_session_or_ready_publication() {
+        for ready in [false, true] {
+            let mut state = creation_state();
             state
-                .request_creation_retry(&job.job_id, HostControlId::new("too-early").unwrap())
-                .is_err()
-        );
-        state
-            .record_creation_client_failure(
-                &job.job_id,
-                RuntimeControllerClientErrorCode::OutcomeUnknown,
-            )
-            .unwrap();
-        assert_eq!(
-            state.creation_job(&job.job_id).unwrap().progress,
-            HubCreationProgress::Uncertain
-        );
-        assert!(state.creation_job(&job.job_id).unwrap().can_retry());
-        state
-            .request_creation_retry(&job.job_id, HostControlId::new("transport-retry").unwrap())
-            .unwrap();
-        assert_eq!(
+                .bind_environment(None, environment("p1", "environment-p1", 1))
+                .unwrap();
+            let job = fresh_creation("creation-to-remove");
+            state.admit_creation(job.clone()).unwrap();
             state
-                .creation_job(&job.job_id)
-                .unwrap()
-                .controller_request(),
-            Some(create_request.clone())
-        );
-        let failure = fresh_result(&create_request, FreshOutcome::Failed);
-        state
-            .record_creation_result(
-                &job.job_id,
-                &create_request,
-                RuntimeControllerRemoteReceipt::Fresh(failure),
-            )
-            .unwrap();
-        state
-            .request_creation_retry(&job.job_id, HostControlId::new("admitted-retry").unwrap())
-            .unwrap();
-        let retried = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        assert!(
-            matches!(&retried, RuntimeControllerRemoteRequest::RetryFresh(request) if request.creation_idempotency_key.as_str() == "creation-retry" && request.idempotency_key.as_str() == "admitted-retry")
-        );
-        assert_eq!(
-            state
-                .creation_job(&job.job_id)
-                .unwrap()
-                .environment_id
-                .as_ref(),
-            Some(&id("fresh-environment"))
-        );
-        assert!(
+                .record_creation_root(&job.job_id, id("creation-root"))
+                .unwrap();
+            state.mark_creation_dispatched(&job.job_id).unwrap();
+            let request = job.controller_request().unwrap();
+            let receipt = fresh_result(&request, FreshOutcome::Created);
             state
                 .record_creation_result(
                     &job.job_id,
-                    &create_request,
-                    RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                        &create_request,
-                        FreshOutcome::Created
-                    ))
+                    &request,
+                    RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt)),
                 )
-                .is_err()
-        );
-        state
-            .record_creation_result(
-                &job.job_id,
-                &retried,
-                RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                    &retried,
-                    FreshOutcome::Pending,
-                )),
-            )
-            .unwrap();
-        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
-    }
-
-    #[test]
-    fn creation_cancellation_is_exact_and_does_not_start_a_task() {
-        let mut state = creation_state();
-        let job = fresh_creation("creation-cancel");
-        state.admit_creation(job.clone()).unwrap();
-        state
-            .record_creation_root(&job.job_id, id("provider-cancel-root"))
-            .unwrap();
-        state.mark_creation_dispatched(&job.job_id).unwrap();
-        state
-            .request_creation_cancel(&job.job_id, HostControlId::new("cancel-1").unwrap())
-            .unwrap();
-        let cancellation = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        assert!(!state.creation_job(&job.job_id).unwrap().can_retry());
-        assert!(!state.creation_job(&job.job_id).unwrap().can_cancel());
-        assert!(
+                .unwrap();
+            let route = environment("p1", "fresh-environment", 1);
+            state.bind_environment(None, route.clone()).unwrap();
+            if ready {
+                let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
+                state
+                    .reserve_creation_attachment(&job.job_id, attachment)
+                    .unwrap();
+                state.mark_creation_ready(&job.job_id).unwrap();
+                state.begin_creation_ready_delivery(&job.job_id).unwrap();
+            }
+            let retained = state.environment(&id("environment-p1")).unwrap().clone();
             state
-                .request_creation_cancel(&job.job_id, HostControlId::new("cancel-2").unwrap())
-                .is_err()
-        );
-        let before = state.bytes().unwrap();
-        let mut crossed = fresh_cancel_result(&cancellation, FreshCancelOutcome::Cancelled);
-        crossed.creation_idempotency_key = HostControlId::new("other-creation").unwrap();
-        assert!(
-            state
-                .record_creation_result(
-                    &job.job_id,
-                    &cancellation,
-                    RuntimeControllerRemoteReceipt::FreshCancel(crossed)
-                )
-                .is_err()
-        );
-        assert_eq!(state.bytes().unwrap(), before);
-        state
-            .record_creation_result(
-                &job.job_id,
-                &cancellation,
-                RuntimeControllerRemoteReceipt::FreshCancel(fresh_cancel_result(
-                    &cancellation,
-                    FreshCancelOutcome::Cancelled,
-                )),
-            )
-            .unwrap();
-        assert_eq!(
-            state.creation_job(&job.job_id).unwrap().progress,
-            HubCreationProgress::Cancelled
-        );
-        assert!(state.provider_attachments().next().is_none());
-        assert!(state.thread_routes().next().is_none());
-        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
-    }
-
-    #[test]
-    fn creation_retry_receipt_cannot_change_the_original_project() {
-        let mut state = creation_state();
-        let job = fresh_creation("creation-project-fence");
-        state.admit_creation(job.clone()).unwrap();
-        state
-            .record_creation_root(&job.job_id, id("provider-project-fence-root"))
-            .unwrap();
-        state.mark_creation_dispatched(&job.job_id).unwrap();
-        let original = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        state
-            .record_creation_result(
-                &job.job_id,
-                &original,
-                RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                    &original,
-                    FreshOutcome::Failed,
-                )),
-            )
-            .unwrap();
-        state
-            .request_creation_retry(
-                &job.job_id,
-                HostControlId::new("project-fence-retry").unwrap(),
-            )
-            .unwrap();
-        let retry = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        let mut receipt = fresh_result(&retry, FreshOutcome::Created);
-        receipt.project_id = HostControlId::new("other-project").unwrap();
-        let before = state.bytes().unwrap();
-        assert!(
-            state
-                .record_creation_result(
-                    &job.job_id,
-                    &retry,
-                    RuntimeControllerRemoteReceipt::Fresh(receipt)
-                )
-                .is_err()
-        );
-        assert_eq!(state.bytes().unwrap(), before);
-        state
-            .record_creation_result(
-                &job.job_id,
-                &retry,
-                RuntimeControllerRemoteReceipt::Fresh(fresh_result(&retry, FreshOutcome::Pending)),
-            )
-            .unwrap();
-        let durable = serde_json::to_value(&state).unwrap();
-        for field in ["projectId", "environmentId"] {
-            let mut crossed = durable.clone();
-            crossed["creationJobs"][0]["receipt"][field] = serde_json::json!("crossed-identity");
-            assert!(HubState::restore(&serde_json::to_vec(&crossed).unwrap()).is_err());
-        }
-    }
-
-    #[test]
-    fn creation_failed_cancellation_does_not_replay_an_unadmitted_create() {
-        let mut state = creation_state();
-        let job = fresh_creation("creation-cancel-failed");
-        state.admit_creation(job.clone()).unwrap();
-        state
-            .record_creation_root(&job.job_id, id("provider-failed-cancel-root"))
-            .unwrap();
-        state.mark_creation_dispatched(&job.job_id).unwrap();
-        state
-            .request_creation_cancel(&job.job_id, HostControlId::new("failed-cancel-1").unwrap())
-            .unwrap();
-        let request = state
-            .creation_job(&job.job_id)
-            .unwrap()
-            .controller_request()
-            .unwrap();
-        let mut receipt = fresh_cancel_result(&request, FreshCancelOutcome::Failed);
-        receipt.operation_id = None;
-        receipt.error_code = Some(RuntimeControllerErrorCode::Runtime);
-        receipt.retryable = Some(true);
-        state
-            .record_creation_result(
-                &job.job_id,
-                &request,
-                RuntimeControllerRemoteReceipt::FreshCancel(receipt),
-            )
-            .unwrap();
-        let failed = state.creation_job(&job.job_id).unwrap();
-        assert_eq!(failed.progress, HubCreationProgress::Failed);
-        assert!(!failed.cancel_confirmed);
-        assert!(!failed.can_retry());
-        assert!(!failed.can_cancel());
-        assert_eq!(failed.controller_request(), Some(request));
-        assert!(state.provider_attachments().next().is_none());
-        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
-        let mut inconsistent = serde_json::to_value(&state).unwrap();
-        inconsistent["creationJobs"][0]["cancelConfirmed"] = serde_json::json!(true);
-        assert!(HubState::restore(&serde_json::to_vec(&inconsistent).unwrap()).is_err());
-    }
-
-    #[test]
-    fn creation_confirmed_cancel_reconciles_terminals_without_a_blank_attachment() {
-        for cancellation_outcome in [
-            FreshCancelOutcome::AlreadyTerminal,
-            FreshCancelOutcome::ReconciliationRequired,
-        ] {
-            for outcome in [
-                FreshOutcome::Created,
-                FreshOutcome::Failed,
-                FreshOutcome::Pending,
-                FreshOutcome::Uncertain,
+                .mark_environment_unavailable(&job.project_id, &route.environment_id, 1)
+                .unwrap();
+            let before = state.bytes().unwrap();
+            for (project, generation, credential) in [
+                (id("other-project"), 1, route.session.credential_ref.clone()),
+                (
+                    job.project_id.clone(),
+                    2,
+                    route.session.credential_ref.clone(),
+                ),
+                (job.project_id.clone(), 1, id("other-credential")),
             ] {
-                let mut state = creation_state();
-                let job = fresh_creation("creation-cancel-reconcile");
-                state.admit_creation(job.clone()).unwrap();
-                state
-                    .record_creation_root(&job.job_id, id("provider-cancel-reconcile-root"))
-                    .unwrap();
-                state.mark_creation_dispatched(&job.job_id).unwrap();
-                let original = state
-                    .creation_job(&job.job_id)
-                    .unwrap()
-                    .controller_request()
-                    .unwrap();
-                state
-                    .record_creation_result(
-                        &job.job_id,
-                        &original,
-                        RuntimeControllerRemoteReceipt::Fresh(fresh_result(
-                            &original,
-                            FreshOutcome::Pending,
-                        )),
-                    )
-                    .unwrap();
-                state
-                    .request_creation_cancel(
-                        &job.job_id,
-                        HostControlId::new("reconcile-cancel").unwrap(),
-                    )
-                    .unwrap();
-                let cancellation = state
-                    .creation_job(&job.job_id)
-                    .unwrap()
-                    .controller_request()
-                    .unwrap();
-                state
-                    .record_creation_result(
-                        &job.job_id,
-                        &cancellation,
-                        RuntimeControllerRemoteReceipt::FreshCancel(fresh_cancel_result(
-                            &cancellation,
-                            cancellation_outcome,
-                        )),
-                    )
-                    .unwrap();
-                assert!(state.creation_job(&job.job_id).unwrap().cancel_confirmed);
-                assert_eq!(
+                assert!(
                     state
-                        .creation_job(&job.job_id)
-                        .unwrap()
-                        .controller_request(),
-                    Some(original.clone())
+                        .begin_environment_cleanup(
+                            &project,
+                            &route.environment_id,
+                            generation,
+                            &credential
+                        )
+                        .is_err()
                 );
-                let mut receipt = fresh_result(&original, outcome);
-                receipt.cancellation_requested = Some(matches!(
-                    outcome,
-                    FreshOutcome::Pending | FreshOutcome::Uncertain
-                ));
-                state
-                    .record_creation_result(
-                        &job.job_id,
-                        &original,
-                        RuntimeControllerRemoteReceipt::Fresh(receipt),
-                    )
-                    .unwrap();
-                let result = state.creation_job(&job.job_id).unwrap();
-                assert_eq!(
-                    result.progress,
-                    if matches!(outcome, FreshOutcome::Created | FreshOutcome::Failed) {
-                        HubCreationProgress::Cancelled
-                    } else {
-                        HubCreationProgress::CancelPending
-                    }
-                );
-                assert!(!result.can_retry());
-                assert!(result.provider_attachment_id.is_none());
-                assert!(state.provider_attachments().next().is_none());
-                assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+                assert_eq!(state.bytes().unwrap(), before);
             }
-        }
-    }
-
-    #[test]
-    fn creation_and_legacy_controller_jobs_share_capacity_and_restore_original_versions() {
-        let mut state = lifecycle_state();
-        state.local_enable();
-        let mut retained = lifecycle_job(HubLifecycleAction::Stop);
-        retained.controller_contract_version = "1.0.0".to_owned();
-        let original_request = retained.mutation_request().unwrap();
-        state.accept_lifecycle_job(retained.clone()).unwrap();
-        for index in 0..MAX_HUB_LIFECYCLE_JOBS - 1 {
-            let mut creation = fresh_creation(&format!("creation-capacity-{index}"));
-            if index % 2 == 0
-                && let HubCreationTarget::Fresh { request, .. } = &mut creation.target
+            let mut unsettled = state.clone();
+            if let Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) =
+                unsettled.creation_jobs[0].receipt.as_deref_mut()
             {
-                request.contract_version = "2.0.0".to_owned();
+                **receipt = fresh_result(&request, FreshOutcome::Uncertain);
             }
-            assert!(state.admit_creation(creation).unwrap());
-        }
-        let original_creations = state
-            .creation_jobs()
-            .map(|job| job.controller_request())
-            .collect::<Vec<_>>();
-        let before = state.bytes().unwrap();
-        assert!(before.len() < MAX_STATE_BYTES as usize);
-        assert_eq!(
+            assert!(
+                unsettled
+                    .begin_environment_cleanup(
+                        &job.project_id,
+                        &route.environment_id,
+                        1,
+                        &route.session.credential_ref
+                    )
+                    .is_err()
+            );
+            assert!(
+                state
+                    .begin_environment_cleanup(
+                        &job.project_id,
+                        &route.environment_id,
+                        1,
+                        &route.session.credential_ref
+                    )
+                    .unwrap()
+            );
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(
+                !state
+                    .begin_environment_cleanup(
+                        &job.project_id,
+                        &route.environment_id,
+                        1,
+                        &route.session.credential_ref
+                    )
+                    .unwrap()
+            );
+            assert!(state.creation_job(&job.job_id).is_none());
+            assert!(
+                state
+                    .creation_seen(
+                        &job.provider_registration_id,
+                        &job.job_id,
+                        &job.content_digest
+                    )
+                    .unwrap()
+            );
+            assert!(!state.admit_creation(job.clone()).unwrap());
             state
-                .admit_creation(fresh_creation("creation-over-capacity"))
-                .unwrap_err()
-                .code,
-            RadioErrorCode::QueueFull
-        );
-        assert_eq!(state.bytes().unwrap(), before);
-        let mut legacy = serde_json::to_value(&state).unwrap();
-        legacy["lifecycleJobs"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("controllerContractVersion");
-        let restored = HubState::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert_eq!(restored.creation_jobs().count(), MAX_HUB_LIFECYCLE_JOBS - 1);
-        assert_eq!(
-            restored
-                .lifecycle_job(&retained.job_id)
-                .unwrap()
-                .mutation_request()
-                .unwrap(),
-            original_request
-        );
-        assert_eq!(
-            restored
-                .lifecycle_job(&retained.job_id)
-                .unwrap()
-                .mutation_request()
-                .unwrap()
-                .digest()
-                .unwrap(),
-            original_request.digest().unwrap()
-        );
-        assert_eq!(
-            restored
-                .creation_jobs()
-                .map(|job| job.controller_request())
-                .collect::<Vec<_>>(),
-            original_creations
-        );
-        assert_eq!(
-            HubState::restore(&restored.bytes().unwrap()).unwrap(),
-            restored
-        );
+                .unregister_environment(
+                    &job.project_id,
+                    &route.environment_id,
+                    Some(1),
+                    &route.session.credential_ref,
+                )
+                .unwrap();
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(state.environment(&route.environment_id).is_none());
+            assert_eq!(state.environment(&retained.environment_id), Some(&retained));
+            assert_eq!(state.attachment_count(), 0);
+        }
     }
 
     #[test]
@@ -5992,8 +5273,22 @@ mod tests {
         );
         assert_eq!(state.bytes().unwrap(), before_no_op);
 
+        for project in ["p1", "p2"] {
+            let route = state.project(&id(project)).unwrap().clone();
+            state
+                .remember_event(
+                    &route.provider_registration_id,
+                    &route.conversation_id,
+                    id(format!("event-{project}")),
+                    Digest::of_text(project),
+                )
+                .unwrap();
+        }
         state.detach_project(&id("p1")).unwrap();
         assert_eq!(state.notification_control_revision(), 5);
+        assert_eq!(state.event_dedup.len(), 1);
+        assert_eq!(state.event_dedup[0].event_id, id("event-p2"));
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
         let detached = state.bytes().unwrap();
         assert!(state.detach_project(&id("p1")).is_err());
         assert_eq!(state.bytes().unwrap(), detached);
@@ -6075,37 +5370,6 @@ mod tests {
         assert!(state.project(&id("p1")).is_none());
     }
 
-    #[test]
-    fn notification_policy_revision_defaults_only_when_legacy_state_omits_the_field() {
-        let mut original = populated();
-        let mut legacy = serde_json::to_value(&original).unwrap();
-        assert!(
-            legacy
-                .as_object_mut()
-                .unwrap()
-                .remove("notificationControlRevision")
-                .is_some()
-        );
-        let mut restored = HubState::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert_eq!(restored.notification_control_revision(), 0);
-        original.notification_control_revision = 0;
-        assert_eq!(restored, original);
-        assert_eq!(restored.version, HUB_STATE_VERSION);
-        restored
-            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
-            .unwrap();
-        assert_eq!(restored.notification_control_revision(), 1);
-        assert_eq!(
-            HubState::restore(&restored.bytes().unwrap()).unwrap(),
-            restored
-        );
-
-        legacy["notificationControlRevision"] = serde_json::json!(null);
-        assert!(HubState::restore(&serde_json::to_vec(&legacy).unwrap()).is_err());
-        legacy["notificationControlRevision"] = serde_json::json!(-1);
-        assert!(HubState::restore(&serde_json::to_vec(&legacy).unwrap()).is_err());
-    }
-
     fn id(value: impl Into<String>) -> RadioId {
         RadioId::new(value).unwrap()
     }
@@ -6158,6 +5422,7 @@ mod tests {
         HubEnvironmentRoute {
             project_id: id(project),
             environment_id: id(environment),
+            session_name: Some(EnvironmentInstanceId::default()),
             route_generation: generation,
             environment_generation: generation,
             app_server_instance_id: id(format!("app-{environment}")),
@@ -6178,10 +5443,11 @@ mod tests {
             action,
             runtime_id: id("local-runtime"),
             environment_id: id("environment-p1"),
-            profile_id: id("profile-p1-environment-p1"),
-            profile_generation: 1,
-            expected_environment_generation: 1,
-            expected_app_server_process_generation: 1,
+            profile_id: Some(id("profile-p1-environment-p1")),
+            profile_generation: Some(1),
+            expected_environment_generation: Some(1),
+            expected_app_server_process_generation: Some(1),
+            creation_idempotency_key: None,
             controller_capability_running: true,
             controller_capability_revision: Digest::of_text("pending-capability"),
             controller_cycles: 0,
@@ -6434,54 +5700,6 @@ mod tests {
         }
     }
 
-    // TC-ACC-RADIO-003 / FR-RADIO-009-CONCURRENT-AGENTS.
-    #[test]
-    fn retained_controller_jobs_preserve_original_request_and_receipt_versions() {
-        let mut state = lifecycle_state();
-        let mut job = lifecycle_job(HubLifecycleAction::Stop);
-        job.controller_contract_version = "1.0.0".to_owned();
-        state.accept_lifecycle_job(job.clone()).unwrap();
-        state.fence_lifecycle_environment(&job.job_id).unwrap();
-        state
-            .record_lifecycle_controller_cycle(&job.job_id)
-            .unwrap();
-        let original_request = job.mutation_request().unwrap();
-        let original_digest = original_request.digest().unwrap();
-        let without_version = |state: &HubState| {
-            let mut value = serde_json::to_value(state).unwrap();
-            value["lifecycleJobs"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("controllerContractVersion");
-            serde_json::to_vec(&value).unwrap()
-        };
-        let mut restored = HubState::restore(&without_version(&state)).unwrap();
-        let restored_job = restored.lifecycle_job(&job.job_id).unwrap();
-        assert_eq!(restored_job.mutation_request().unwrap(), original_request);
-        assert_eq!(
-            restored_job.mutation_request().unwrap().digest().unwrap(),
-            original_digest
-        );
-        assert_eq!(restored_job.controller_cycles, 1);
-        let receipt = controller_receipt(&job, RuntimeControllerOutcome::StoppedRetained, 1, 1);
-        restored
-            .apply_lifecycle_receipt(&job.job_id, receipt.clone())
-            .unwrap();
-        let settled = HubState::restore(&without_version(&restored)).unwrap();
-        assert!(matches!(
-            &settled.lifecycle_job(&job.job_id).unwrap().result,
-            Some(HubLifecycleResult::Controller { receipt: stored, .. }) if **stored == receipt
-        ));
-        assert_eq!(
-            settled
-                .lifecycle_job(&job.job_id)
-                .unwrap()
-                .mutation_request()
-                .unwrap(),
-            original_request
-        );
-    }
-
     fn reservation(name: &str, project: &str, environment: &str) -> HubProviderAttachment {
         HubProviderAttachment {
             input_after: None,
@@ -6541,6 +5759,45 @@ mod tests {
     }
 
     #[test]
+    // TC-CON-RADIO-001: session display metadata is validated without replacing
+    // the exact registered environment identity or its attachment coordinates.
+    fn environment_session_names_round_trip_and_refresh_on_the_same_route() {
+        let mut state = populated();
+        let attachments = state.provider_attachments().cloned().collect::<Vec<_>>();
+        let mut route = state.environment(&id("environment-p1")).unwrap().clone();
+        for name in ["default", "review.one"] {
+            let previous = route.route_generation;
+            route.route_generation += 1;
+            route.session_name = Some(EnvironmentInstanceId::new(name).unwrap());
+            state
+                .bind_environment(Some(previous), route.clone())
+                .unwrap();
+            let value = serde_json::to_value(&route).unwrap();
+            assert_eq!(value["sessionName"], name);
+            assert_eq!(
+                serde_json::from_value::<HubEnvironmentRoute>(value).unwrap(),
+                route
+            );
+            for attachment in &attachments {
+                assert_eq!(
+                    state.provider_attachment(&attachment.provider_attachment_id),
+                    Some(attachment)
+                );
+            }
+        }
+        let mut value = serde_json::to_value(&route).unwrap();
+        value.as_object_mut().unwrap().remove("sessionName");
+        assert!(
+            serde_json::from_value::<HubEnvironmentRoute>(value.clone())
+                .unwrap()
+                .session_name
+                .is_none()
+        );
+        value["sessionName"] = serde_json::json!("../other-session");
+        assert!(serde_json::from_value::<HubEnvironmentRoute>(value).is_err());
+    }
+
+    #[test]
     fn two_projects_and_six_threads_never_cross_routes() {
         let mut state = populated();
         assert_eq!(
@@ -6585,7 +5842,7 @@ mod tests {
     }
 
     #[test]
-    fn inventory_migration_preserves_original_work_and_rejects_corrupt_legacy_facts() {
+    fn lifecycle_work_survives_restart_and_rejects_corrupt_authority() {
         for phase in ["queued", "dispatched", "uncertain", "terminal", "delete"] {
             let mut state = lifecycle_state();
             let job = lifecycle_job(if phase == "delete" {
@@ -6631,16 +5888,8 @@ mod tests {
                 .unwrap()
                 .mutation_request()
                 .unwrap();
-            let mut historical = serde_json::to_value(&state).unwrap();
-            historical["version"] = serde_json::json!("3.0.0");
-            historical["lifecycleProfiles"] = serde_json::json!({"environment-p1": {
-                "projectId": "p1", "runtimeId": "local-runtime", "profileId": "profile-p1-environment-p1",
-                "profileGeneration": 27, "environmentId": "environment-p1",
-                "planFingerprint": Digest::of_text("plan"),
-                "resourceSetFingerprint": Digest::of_text("retained-resources"),
-                "environmentCredentialRef": "credential-environment-p1"
-            }});
-            let restored = HubState::restore(&serde_json::to_vec(&historical).unwrap()).unwrap();
+            let saved = serde_json::to_value(&state).unwrap();
+            let restored = HubState::restore(&serde_json::to_vec(&saved).unwrap()).unwrap();
             assert_eq!(restored, state, "{phase}");
             assert_eq!(
                 restored
@@ -6666,26 +5915,26 @@ mod tests {
                 "duplicate-credential",
                 "map-key",
             ] {
-                let mut corrupt = historical.clone();
+                let mut corrupt = saved.clone();
                 match corruption {
                     "generation" => {
-                        corrupt["lifecycleProfiles"]["environment-p1"]["profileGeneration"] =
+                        corrupt["environments"]["environment-p1"]["routeGeneration"] =
                             serde_json::json!(0)
                     }
                     "project" => {
-                        corrupt["lifecycleProfiles"]["environment-p1"]["projectId"] =
+                        corrupt["environments"]["environment-p1"]["projectId"] =
                             serde_json::json!("missing-project")
                     }
                     "unknown" => {
-                        corrupt["lifecycleProfiles"]["environment-p1"]["unexpected"] =
+                        corrupt["environments"]["environment-p1"]["unexpected"] =
                             serde_json::json!(true)
                     }
                     "duplicate-credential" | "map-key" => {
-                        let mut other = corrupt["lifecycleProfiles"]["environment-p1"].clone();
+                        let mut other = corrupt["environments"]["environment-p1"].clone();
                         if corruption == "duplicate-credential" {
                             other["environmentId"] = serde_json::json!("other");
                         }
-                        corrupt["lifecycleProfiles"]["other"] = other;
+                        corrupt["environments"]["other"] = other;
                     }
                     _ => unreachable!(),
                 }
@@ -6812,7 +6061,7 @@ mod tests {
 
         let mut crossed_profile = job.clone();
         crossed_profile.job_id = id("crossed-profile-job");
-        crossed_profile.profile_id = id("other-profile");
+        crossed_profile.profile_id = Some(id("other-profile"));
         assert_eq!(
             state
                 .accept_lifecycle_job(crossed_profile)
@@ -7177,8 +6426,8 @@ mod tests {
             state.accept_lifecycle_job(second.clone()).unwrap_err().code,
             RadioErrorCode::Authority
         );
-        second.expected_environment_generation = 2;
-        second.expected_app_server_process_generation = 2;
+        second.expected_environment_generation = Some(2);
+        second.expected_app_server_process_generation = Some(2);
         second.controller_capability_revision = lifecycle_capability_revision(&second).unwrap();
         assert!(state.accept_lifecycle_job(second).unwrap());
     }
@@ -7740,6 +6989,8 @@ mod tests {
                 }
                 RuntimeControllerOutcome::Observed
                 | RuntimeControllerOutcome::Pending
+                | RuntimeControllerOutcome::Started
+                | RuntimeControllerOutcome::Recreated
                 | RuntimeControllerOutcome::Deleted => {
                     unreachable!("this case covers retained lifecycle")
                 }
@@ -7851,7 +7102,7 @@ mod tests {
         p2_job.provider_thread_id = id("provider-thread-a2");
         p2_job.content_digest = Digest::of_text("stop-p2");
         p2_job.environment_id = id("environment-p2");
-        p2_job.profile_id = id("profile-p2-environment-p2");
+        p2_job.profile_id = Some(id("profile-p2-environment-p2"));
         p2_job.controller_capability_revision = lifecycle_capability_revision(&p2_job).unwrap();
         state.accept_lifecycle_job(p2_job.clone()).unwrap();
 
@@ -8394,36 +7645,5 @@ mod tests {
                 .environment_route_generation,
             2
         );
-    }
-    #[test]
-    fn historical_creation_metadata_preserves_admission_and_controller_version() {
-        let original: serde_json::Value =
-            serde_json::from_str(include_str!("fixtures/hub-v1.json")).unwrap();
-        let restored = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
-        let current: serde_json::Value =
-            serde_json::from_slice(&restored.bytes().unwrap()).unwrap();
-        assert_eq!(current["version"], HUB_STATE_VERSION);
-        let mut expected = original.clone();
-        expected["version"] = serde_json::json!(HUB_STATE_VERSION);
-        expected
-            .as_object_mut()
-            .unwrap()
-            .remove("lifecycleProfiles");
-        for job in expected["creationJobs"].as_array_mut().unwrap() {
-            let kind = job["provider"]
-                .as_object_mut()
-                .unwrap()
-                .remove("provider")
-                .unwrap();
-            job["provider"]["providerKind"] = kind;
-        }
-        assert_eq!(current, expected);
-        assert_eq!(
-            HubState::restore(&serde_json::to_vec(&current).unwrap()).unwrap(),
-            restored
-        );
-        let mut mixed = original;
-        mixed["creationJobs"][0]["provider"]["providerKind"] = serde_json::json!("slack");
-        assert!(HubState::restore(&serde_json::to_vec(&mixed).unwrap()).is_err());
     }
 }

@@ -154,9 +154,10 @@ impl fmt::Debug for ManagedCodexRequirementsIntent {
     }
 }
 
-/// One exact native host bind selected by the accepted projection plan.
-/// The source path is deliberately absent from Debug and serialized records.
-#[derive(Clone, Eq, PartialEq)]
+/// One exact host bind selected by the accepted projection plan.
+/// The source path is private registration data and is redacted in Debug.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectionMount {
     pub(crate) projection_id: Id,
     pub(crate) target_claim_id_digest: Digest,
@@ -175,6 +176,22 @@ impl ProjectionMount {
     #[must_use]
     pub fn source_path(&self) -> &std::path::Path {
         &self.source_path
+    }
+
+    /// Engine bindings retain the registering host's path syntax, even when
+    /// consumed by a Linux Controller on Docker Desktop.
+    #[must_use]
+    pub fn has_valid_engine_source(&self) -> bool {
+        self.source_path.to_str().is_some_and(|source| {
+            let bytes = source.as_bytes();
+            let absolute = source.starts_with('/')
+                || source.starts_with("\\\\")
+                || (bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'/' | b'\\'));
+            absolute && source.len() <= 4096 && !source.chars().any(char::is_control)
+        })
     }
 
     #[must_use]
@@ -214,11 +231,13 @@ impl fmt::Debug for ProjectionMount {
 
 /// One explicit environment binding. Its value is zeroed on drop and never
 /// appears in Debug output.
-#[derive(Eq, PartialEq)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectionEnvironment {
     pub(crate) projection_id: Id,
     pub(crate) target_claim_id_digest: Digest,
     pub(crate) name: String,
+    #[serde(with = "private_text")]
     pub(crate) value: Zeroizing<String>,
     pub(crate) value_digest: Digest,
 }
@@ -276,6 +295,8 @@ impl fmt::Debug for ProjectionEnvironment {
 
 /// One bounded file payload to publish atomically after the primary container
 /// is running. All bytes use the secret-safe buffer regardless of provenance.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectionFile {
     pub(crate) projection_id: Id,
     pub(crate) target_claim_id_digest: Digest,
@@ -283,18 +304,22 @@ pub struct ProjectionFile {
     pub(crate) permissions: u32,
     pub(crate) source_version: SourceVersion,
     pub(crate) integrity_digest: Digest,
+    #[serde(with = "private_bytes")]
     pub(crate) content: SecretBytes,
 }
 
 /// One trusted project context payload whose collision-safe workspace target
 /// is selected only after the managed workspace exists. Callers provide a
 /// source identity and safe name hint, never a target path.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextInjectionFile {
     pub(crate) projection_id: Id,
     pub(crate) source_identity: Digest,
     pub(crate) preferred_name: String,
     pub(crate) source_version: SourceVersion,
     pub(crate) integrity_digest: Digest,
+    #[serde(with = "private_bytes")]
     pub(crate) content: SecretBytes,
 }
 
@@ -489,12 +514,15 @@ impl fmt::Debug for BoundGitContext {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreparedProjectionSet {
     pub mounts: Vec<ProjectionMount>,
     pub environment: Vec<ProjectionEnvironment>,
     pub files: Vec<ProjectionFile>,
     pub context_injection: Vec<ContextInjectionFile>,
     pub forwarded_secrets: Vec<ForwardedSecret>,
+    #[serde(skip)]
     pub authentication: Option<AuthenticationIntent>,
     pub managed_codex_requirements: Option<PreparedManagedCodexRequirements>,
 }
@@ -518,8 +546,11 @@ impl fmt::Debug for PreparedProjectionSet {
 }
 
 /// Rendered managed requirements ready for the root-owned provider boundary.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreparedManagedCodexRequirements {
     pub(crate) integrity_digest: Digest,
+    #[serde(with = "private_bytes")]
     pub(crate) content: SecretBytes,
 }
 
@@ -545,11 +576,15 @@ impl fmt::Debug for PreparedManagedCodexRequirements {
 }
 
 /// One opaque value delivered only to a named provider-side consumer. The
-/// value is zeroed on drop and is never serializable or debug-printable.
+/// value is zeroed on drop and redacted in Debug. Serialization is exclusively
+/// for private prepared-project delivery and storage.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForwardedSecret {
     pub(crate) projection_id: Id,
     pub(crate) target_claim_id_digest: Digest,
     pub(crate) consumer: String,
+    #[serde(with = "private_bytes")]
     pub(crate) value: SecretBytes,
 }
 
@@ -593,7 +628,9 @@ impl fmt::Debug for ForwardedSecret {
 
 /// A selected official Codex authentication source. The host path is private
 /// and deliberately absent from Debug and serialized contracts.
+#[derive(Clone)]
 pub struct AuthenticationIntent {
+    pub(crate) delivery: AuthenticationDelivery,
     pub(crate) projection_id: Id,
     pub(crate) plan_fingerprint: Digest,
     pub(crate) target_claim_id_digest: Digest,
@@ -602,6 +639,11 @@ pub struct AuthenticationIntent {
 }
 
 impl AuthenticationIntent {
+    #[must_use]
+    pub fn delivery(&self) -> AuthenticationDelivery {
+        self.delivery
+    }
+
     #[must_use]
     pub fn projection_id(&self) -> &str {
         self.projection_id.as_str()
@@ -627,6 +669,7 @@ impl fmt::Debug for AuthenticationIntent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AuthenticationIntent")
+            .field("delivery", &self.delivery)
             .field("projection_id", &self.projection_id)
             .field("plan_fingerprint", &self.plan_fingerprint)
             .field("target_claim_id_digest", &self.target_claim_id_digest)
@@ -636,9 +679,29 @@ impl fmt::Debug for AuthenticationIntent {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
+/// How the selected auth file is delivered, independent of credential type.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthenticationDelivery {
+    Live,
+    Copy,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct SourceVersion(String);
+
+impl TryFrom<String> for SourceVersion {
+    type Error = ProjectionError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+impl From<SourceVersion> for String {
+    fn from(value: SourceVersion) -> Self {
+        value.0
+    }
+}
 
 impl SourceVersion {
     #[must_use]
@@ -677,6 +740,7 @@ impl SourceVersion {
 
 /// Secret bytes are always zeroed on drop and never render their length or
 /// content through Debug.
+#[derive(Clone)]
 pub struct SecretBytes(Zeroizing<Vec<u8>>);
 
 impl SecretBytes {
@@ -721,7 +785,7 @@ impl SecretBytes {
     }
 
     pub fn try_clone(&self) -> Result<Self, ProjectionError> {
-        self.expose(|bytes| Self::new(bytes.to_vec()))
+        Ok(self.clone())
     }
 }
 
@@ -880,6 +944,8 @@ impl RefreshWarning {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AuthenticationSnapshot {
     pub(crate) projection_id: Id,
     pub(crate) plan_fingerprint: Digest,
@@ -888,6 +954,7 @@ pub struct AuthenticationSnapshot {
     pub(crate) source_version: SourceVersion,
     pub(crate) prior_source_version: Option<SourceVersion>,
     pub(crate) integrity_digest: Digest,
+    #[serde(with = "private_bytes")]
     pub(crate) secret: SecretBytes,
 }
 
@@ -1196,3 +1263,59 @@ impl fmt::Display for ProjectionError {
 }
 
 impl std::error::Error for ProjectionError {}
+
+// Private input encoding does not make SecretBytes generally serializable.
+// The outer admin frame bounds aggregate input; each captured file retains its
+// existing 16 MiB bound. Zeroizing buffers also cover encoded credential text.
+mod private_bytes {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    pub fn serialize<S: serde::Serializer>(
+        value: &SecretBytes,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let encoded = value.expose(|bytes| Zeroizing::new(STANDARD.encode(bytes)));
+        serializer.serialize_str(&encoded)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<SecretBytes, D::Error> {
+        let encoded = Zeroizing::new(String::deserialize(deserializer)?);
+        if encoded.len() > MAX_SECRET_BYTES.div_ceil(3) * 4 {
+            return Err(serde::de::Error::custom(
+                "prepared file exceeds its byte bound",
+            ));
+        }
+        let bytes = Zeroizing::new(
+            STANDARD
+                .decode(encoded.as_bytes())
+                .map_err(|_| serde::de::Error::custom("prepared file encoding is invalid"))?,
+        );
+        if bytes.len() > MAX_SECRET_BYTES {
+            return Err(serde::de::Error::custom(
+                "prepared file exceeds its byte bound",
+            ));
+        }
+        Ok(SecretBytes::from_zeroizing(bytes))
+    }
+}
+mod private_text {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(
+        value: &Zeroizing<String>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(value)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Zeroizing<String>, D::Error> {
+        let value = Zeroizing::new(String::deserialize(deserializer)?);
+        if value.len() > 1024 * 1024 || value.contains('\0') {
+            return Err(serde::de::Error::custom(
+                "prepared environment value is invalid",
+            ));
+        }
+        Ok(value)
+    }
+}

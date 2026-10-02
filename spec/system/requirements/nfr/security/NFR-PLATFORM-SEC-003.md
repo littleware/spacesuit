@@ -36,13 +36,14 @@ Radio content SHALL NOT grant or change configuration, capabilities,
 credentials, network policy, destructive authority, Spacesuit outer approvals,
 escalation, arbitrary host execution, or any operation on an unbound route or
 environment. A native Codex inner approval SHALL be forwarded only after the
-Hub proves it stays within the frozen outer plan. If and only if a separate
-Runtime Controller was explicitly provisioned in advance, an authorized Hub
-route MAY request observe or retained stop for an exact environment registered
-by local `spacesuit launch`, plus restart when it uses default-allow networking;
-content SHALL NOT provision that
-controller, create an environment, widen a registration, request purge, or
-select arbitrary runtime or Kubernetes operations. Display names, email
+Hub proves it stays within the frozen outer plan. When remote lifecycle access
+is enabled, an authorized Hub control MAY select saved projects and exact
+environments through IFC-HOST-CONTROL-RUNTIME-002. The Controller SHALL own
+default-allow launch and lifecycle independently of native-client residency.
+Strong operations SHALL retain required native enforcement and admission.
+Provider content SHALL NOT provision authority, widen a registration, supply
+arbitrary runtime/Kubernetes policy or authorize unconfirmed destruction.
+Display names, email
 addresses, message contents, and provider-visible labels SHALL NOT establish
 identity or authority.
 

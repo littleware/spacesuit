@@ -1,4 +1,3 @@
-mod codex_update;
 mod completion;
 mod config;
 mod extensions;
@@ -50,6 +49,8 @@ enum Command {
     Init(foundation::InitCommand),
     /// Launch or reuse the project environment, Codex app-server, and durable thread.
     Launch(foundation::LaunchCommand),
+    /// Register and manage saved projects for runtime-owned launching.
+    Project(extensions::operations::ProjectCommand),
     /// Inspect the frozen Spacesuit configuration contract.
     Config(config::ConfigCommand),
     /// Generate native command completion from this exact command registry.
@@ -108,17 +109,18 @@ impl Cli {
             Command::NetworkController(command) => command.run(),
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Launch(command) => command.run(),
+            Command::Project(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),
             Command::Exec(command) => command.run(),
             Command::Policy(command) => command.run(),
-            Command::Status(command) => command.run().map_err(Into::into),
-            Command::List(command) => command.run().map_err(Into::into),
+            Command::Status(command) => command.run(),
+            Command::List(command) => command.run(),
             Command::Stop(command) => command.run(),
             Command::Sync(command) => command.run(),
             Command::Auth(command) => command.run(),
-            Command::Doctor(command) => command.run().map_err(Into::into),
+            Command::Doctor(command) => command.run(),
             Command::Logs(command) => command.run().map_err(Into::into),
             Command::Recover(command) => command.run().map_err(Into::into),
             Command::Export(command) => command.run(),

@@ -32,7 +32,9 @@ use spacesuit_core::{
         CancellationToken, OutputCapacityReason, SupervisedTermination, SupervisionLimits,
         supervise_child,
     },
-    projections::{AuthenticationSnapshot, RefreshDecision, SecretBytes, SourceVersion},
+    projections::{
+        AuthenticationSnapshot, ProjectionMount, RefreshDecision, SecretBytes, SourceVersion,
+    },
     workspace::{
         GitRemote, GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspacePlan,
         WorkspaceRef, WorkspaceRefKind,
@@ -105,6 +107,40 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
                 StorageMode::Container
             }
         };
+        // Keep the missing-source retry cell independent; the other storage
+        // combinations exercise live file and directory mounts during copy.
+        let live_mounts = index != 0;
+        let auth_source = temporary.join("synthetic-auth.json");
+        let directory_source = temporary.join("synthetic-directory");
+        fs::write(&auth_source, "synthetic-auth").unwrap();
+        fs::create_dir(&directory_source).unwrap();
+        fs::write(directory_source.join("sentinel"), "synthetic-directory").unwrap();
+        let mounts = if live_mounts {
+            [
+                (&auth_source, "/home/developer/.codex/auth.json", true),
+                (&directory_source, "/workspace/mounted", false),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (source, target, writable))| {
+                let mut source = source.to_str().unwrap().to_owned();
+                if cfg!(windows) {
+                    source.replace_range(..1, &source[..1].to_ascii_lowercase());
+                }
+                serde_json::from_value::<ProjectionMount>(json!({
+                    "projectionId": format!("synthetic-bind-{index}"),
+                    "targetClaimIdDigest": Digest::of_text(target),
+                    "sourcePath": source,
+                    "sourcePathDigest": Digest::of_text(&source),
+                    "targetPath": target,
+                    "writable": writable
+                }))
+                .unwrap()
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
         let base = EnsureWorkspaceRequest::new(
             owner,
             Id::new("environment-1").unwrap(),
@@ -114,7 +150,9 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
             PreparedWorkspace::Local(local_plan()),
         )
         .unwrap()
-        .with_unrestricted_network();
+        .with_unrestricted_network()
+        .with_projections(mounts, Vec::new())
+        .unwrap();
         let initial = workspace_response(invoke_operation(
             &mut provider,
             &mut journal,
@@ -312,6 +350,16 @@ fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
                 ],
             );
             assert_eq!(verified.exit_code, Some(0), "storage mode {storage:?}");
+            if live_mounts {
+                assert_eq!(fs::read_to_string(&auth_source).unwrap(), "synthetic-auth");
+                assert_eq!(
+                    fs::read_to_string(directory_source.join("sentinel")).unwrap(),
+                    "synthetic-directory"
+                );
+                assert_eq!(exec(&mut provider, &mut journal, &format!("live-bind-{iteration}"), current.clone(),
+                    ["sh", "-c", "test \"$(cat /home/developer/.codex/auth.json)\" = synthetic-auth && test \"$(cat /workspace/mounted/sentinel)\" = synthetic-directory && ! touch /workspace/mounted/denied"])
+                    .exit_code, Some(0));
+            }
         }
         current = workspace_response(invoke_operation(
             &mut provider,
@@ -3824,7 +3872,7 @@ fn start_and_prove_hub_session(
         .start_environment_ssh(
             resources,
             &process,
-            &desktop_key,
+            Some(&desktop_key),
             Some((&identity.public_key, environment_generation)),
         )
         .unwrap();

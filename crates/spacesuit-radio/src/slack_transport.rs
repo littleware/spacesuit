@@ -18,8 +18,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::contract::{ProviderRouteCandidate, QuestionAnswer};
 use crate::mission_control::{
     MissionControlCreationField, MissionControlCreationPage, MissionControlCreationTaskPage,
-    MissionControlCreationView, ProviderCreationMode, ProviderCreationProgress,
-    ProviderCreationSelection, ProviderCreationSource,
+    MissionControlCreationView, ProviderCreationMode, ProviderCreationSelection,
+    ProviderCreationSource,
 };
 use crate::slack::{
     MISSION_CONTROL_ANSWER_ACTION_ID, MISSION_CONTROL_ENVIRONMENT_ACTION_ID,
@@ -95,6 +95,8 @@ const NEW_TASK_MODE_BLOCK_ID: &str = "new_task_mode";
 const NEW_TASK_MODE_ACTION_ID: &str = "spacesuit_radio_new_task_mode";
 const NEW_TASK_TARGET_BLOCK_ID: &str = "new_task_target";
 const NEW_TASK_TARGET_ACTION_ID: &str = "spacesuit_radio_new_task_target";
+const NEW_TASK_SESSION_BLOCK_ID: &str = "new_task_session";
+const NEW_TASK_SESSION_ACTION_ID: &str = "spacesuit_radio_new_task_session";
 const NEW_TASK_SOURCE_BLOCK_ID: &str = "new_task_source";
 const NEW_TASK_SOURCE_ACTION_ID: &str = "spacesuit_radio_new_task_source";
 const NEW_TASK_BRANCH_BLOCK_ID: &str = "new_task_branch";
@@ -109,8 +111,6 @@ const NEW_TASK_SHARED_PREVIOUS_ACTION_ID: &str = "spacesuit_radio_new_task_share
 const NEW_TASK_SHARED_NEXT_ACTION_ID: &str = "spacesuit_radio_new_task_shared_next";
 const NEW_TASK_REFRESH_ACTION_ID: &str = "spacesuit_radio_new_task_refresh";
 const MAX_NEW_TASK_METADATA_BYTES: usize = 112;
-const CREATION_RETRY_ACTION_ID: &str = "spacesuit_radio_creation_retry";
-const CREATION_CANCEL_ACTION_ID: &str = "spacesuit_radio_creation_cancel";
 const MAX_SLACK_QUESTION_ANSWER_CHARACTERS: usize = 3_000;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 const APP_TOKEN_SERVICE: &str = "dev.spacesuit.radio-slack-app-token";
@@ -165,12 +165,6 @@ pub(crate) enum SlackNewTaskAction {
     Close {
         view_id: RadioId,
     },
-    Progress {
-        action: ProviderCreationProgress,
-        conversation_id: RadioId,
-        provider_thread_id: RadioId,
-        request_id: RadioId,
-    },
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -191,7 +185,6 @@ impl fmt::Debug for SlackNewTaskRequest {
             SlackNewTaskAction::Page { .. } => "Page",
             SlackNewTaskAction::Submit { .. } => "Submit",
             SlackNewTaskAction::Close { .. } => "Close",
-            SlackNewTaskAction::Progress { .. } => "Progress",
         };
         formatter
             .debug_struct("SlackNewTaskRequest")
@@ -586,8 +579,7 @@ pub struct SlackRoutableDelivery {
 }
 
 #[cfg(any(unix, test))]
-pub(crate) const SLACK_CREATION_READY_TEXT: &str =
-    "Ready — reply in this thread with your first message to start the task.";
+pub(crate) const SLACK_CREATION_READY_TEXT: &str = "Ready — reply in this thread with your first message to start the task. To set up Codex Remote for this environment, mention @Spacesuit with /remote pair here. Reuse this environment for more tasks on the same Remote connection.";
 
 #[cfg(any(unix, test))]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -630,6 +622,7 @@ pub struct SlackHubResumeDelivery {
 pub struct SlackRemotePairDelivery {
     pub delivery_id: RadioId,
     pub message_id: RadioId,
+    pub new_device: bool,
 }
 
 /// One App Home agent-card control after Socket Mode authentication and before
@@ -2180,8 +2173,11 @@ impl SlackConnection {
     pub(crate) fn ensure_project_channel(
         &self,
         project: &RadioId,
+        configured_name: Option<&str>,
         retained: Option<&RadioId>,
     ) -> Result<RadioId, RadioError> {
+        let name = slack_project_channel_name(project.as_str(), configured_name)?;
+        self.observed_provider_identity()?;
         if let Some(channel) = retained {
             let response = self.project_channel_call(
                 "conversations.info",
@@ -2190,103 +2186,140 @@ impl SlackConnection {
             )?;
             if let Some(value) = response.get("channel") {
                 self.validate_project_channel(value, Some(channel))?;
-                if value.get("is_member").and_then(Value::as_bool) != Some(false)
-                    && self.restore_project_channel(channel, value)?
+                if value.get("creator").and_then(Value::as_str)
+                    != Some(self.identity.bot_user_id.as_str())
                 {
+                    return Err(provider_error(
+                        RadioErrorCode::Authority,
+                        false,
+                        "the retained Slack channel was not created by this application",
+                    ));
+                }
+                if value.get("is_member").and_then(Value::as_bool) != Some(false) {
+                    if !self.restore_project_channel(channel, value)? {
+                        return Err(provider_error(
+                            RadioErrorCode::Conflict,
+                            false,
+                            "restore the archived project channel in Slack before reconnecting",
+                        ));
+                    }
+                    if value.get("name").and_then(Value::as_str) != Some(name.as_str()) {
+                        let response = self.project_channel_call(
+                            "conversations.rename",
+                            &json!({"channel": channel, "name": name}),
+                            &["name_taken"],
+                        )?;
+                        if response.get("error").and_then(Value::as_str) == Some("name_taken") {
+                            return Err(provider_error(
+                                RadioErrorCode::Conflict,
+                                false,
+                                "the requested project channel name is already occupied in Slack",
+                            ));
+                        }
+                        let renamed = response.get("channel").ok_or_else(|| {
+                            malformed_provider("Slack renamed channel is missing")
+                        })?;
+                        self.validate_project_channel(renamed, Some(channel))?;
+                        if renamed.get("name").and_then(Value::as_str) != Some(name.as_str())
+                            || renamed.get("creator").and_then(Value::as_str)
+                                != Some(self.identity.bot_user_id.as_str())
+                        {
+                            return Err(provider_error(
+                                RadioErrorCode::Identity,
+                                false,
+                                "Slack returned a different project channel after rename",
+                            ));
+                        }
+                    }
                     return Ok(channel.clone());
                 }
             }
         }
-        let provider = self.observed_provider_identity()?;
-        for collision in 0..8 {
-            let name = managed_project_channel_name(
-                &provider.installation_id,
-                project,
-                retained,
-                collision,
-            );
-            let mut cursor = String::new();
-            let mut found = None;
-            let mut complete = false;
-            for _ in 0..100 {
-                let response = self.project_channel_call("conversations.list", &json!({"types": "private_channel", "exclude_archived": false, "limit": 200, "cursor": cursor}), &[])?;
-                let channels = response
-                    .get("channels")
-                    .and_then(Value::as_array)
-                    .filter(|channels| channels.len() <= 200)
-                    .ok_or_else(|| malformed_provider("Slack channel list is invalid"))?;
-                found = channels
-                    .iter()
-                    .find(|channel| channel.get("name").and_then(Value::as_str) == Some(&name))
-                    .cloned();
-                cursor = response
-                    .pointer("/response_metadata/next_cursor")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                if cursor.len() > 2048 {
-                    return Err(malformed_provider("Slack channel cursor exceeds its bound"));
-                }
-                if found.is_some() || cursor.is_empty() {
-                    complete = true;
-                    break;
-                }
+        let mut cursor = String::new();
+        let mut found = None;
+        let mut complete = false;
+        for _ in 0..100 {
+            let response = self.project_channel_call("conversations.list", &json!({"types": "private_channel", "exclude_archived": false, "limit": 200, "cursor": cursor}), &[])?;
+            let channels = response
+                .get("channels")
+                .and_then(Value::as_array)
+                .filter(|channels| channels.len() <= 200)
+                .ok_or_else(|| malformed_provider("Slack channel list is invalid"))?;
+            found = channels
+                .iter()
+                .find(|channel| channel.get("name").and_then(Value::as_str) == Some(name.as_str()))
+                .cloned();
+            cursor = response
+                .pointer("/response_metadata/next_cursor")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if cursor.len() > 2048 {
+                return Err(malformed_provider("Slack channel cursor exceeds its bound"));
             }
-            if !complete {
-                return Err(provider_error(
-                    RadioErrorCode::QueueFull,
-                    false,
-                    "Slack channel discovery exceeds its bound",
-                ));
+            if found.is_some() || cursor.is_empty() {
+                complete = true;
+                break;
             }
-            if let Some(value) = found {
-                if value.get("creator").and_then(Value::as_str)
-                    != Some(self.identity.bot_user_id.as_str())
-                    || self.validate_project_channel(&value, None).is_err()
-                {
-                    continue;
-                }
-                let id = json_id(&value, "/id")?;
-                if self.restore_project_channel(&id, &value)? {
-                    return Ok(id);
-                }
-                continue;
-            }
-            let response = self.project_channel_call(
-                "conversations.create",
-                &json!({"name": name, "is_private": true}),
-                &["name_taken"],
-            )?;
-            if response.get("error").and_then(Value::as_str) == Some("name_taken") {
-                // The previous create may have succeeded before its reply was
-                // lost. Retry discovery of this identity, never create another.
-                return Err(provider_error(
-                    RadioErrorCode::ProviderUnavailable,
-                    true,
-                    "Slack project channel creation is awaiting reconciliation",
-                ));
-            }
-            let value = response
-                .get("channel")
-                .ok_or_else(|| malformed_provider("Slack created channel is missing"))?;
-            self.validate_project_channel(value, None)?;
-            if value.get("name").and_then(Value::as_str) != Some(&name)
-                || value.get("creator").and_then(Value::as_str)
-                    != Some(self.identity.bot_user_id.as_str())
+        }
+        if !complete {
+            return Err(provider_error(
+                RadioErrorCode::QueueFull,
+                false,
+                "Slack channel discovery exceeds its bound",
+            ));
+        }
+        if let Some(value) = found {
+            if value.get("creator").and_then(Value::as_str)
+                != Some(self.identity.bot_user_id.as_str())
+                || self.validate_project_channel(&value, None).is_err()
             {
                 return Err(provider_error(
-                    RadioErrorCode::Identity,
+                    RadioErrorCode::Conflict,
                     false,
-                    "Slack created a different project channel",
+                    "the project channel name is occupied by a Slack channel outside this application's authority",
                 ));
             }
-            return json_id(value, "/id");
+            let id = json_id(&value, "/id")?;
+            if self.restore_project_channel(&id, &value)? {
+                return Ok(id);
+            }
+            return Err(provider_error(
+                RadioErrorCode::Conflict,
+                false,
+                "restore the archived project channel in Slack before reconnecting",
+            ));
         }
-        Err(provider_error(
-            RadioErrorCode::Conflict,
-            false,
-            "Slack project channel names are occupied",
-        ))
+        let response = self.project_channel_call(
+            "conversations.create",
+            &json!({"name": name, "is_private": true}),
+            &["name_taken"],
+        )?;
+        if response.get("error").and_then(Value::as_str) == Some("name_taken") {
+            // Discovery found no channel this application can safely adopt.
+            // The occupied name may be hidden from this token. An explicit
+            // later registration may discover a concurrent owned create.
+            return Err(provider_error(
+                RadioErrorCode::Conflict,
+                false,
+                "the project channel name is occupied in Slack and this application cannot discover or adopt it",
+            ));
+        }
+        let value = response
+            .get("channel")
+            .ok_or_else(|| malformed_provider("Slack created channel is missing"))?;
+        self.validate_project_channel(value, None)?;
+        if value.get("name").and_then(Value::as_str) != Some(name.as_str())
+            || value.get("creator").and_then(Value::as_str)
+                != Some(self.identity.bot_user_id.as_str())
+        {
+            return Err(provider_error(
+                RadioErrorCode::Identity,
+                false,
+                "Slack created a different project channel",
+            ));
+        }
+        json_id(value, "/id")
     }
 
     #[cfg(unix)]
@@ -2339,9 +2372,8 @@ impl SlackConnection {
         value: &Value,
     ) -> Result<bool, RadioError> {
         if value.get("is_archived").and_then(Value::as_bool) == Some(true) {
-            // Slack currently rejects bot-token unarchive despite listing its
-            // scopes. An unavailable archive uses deterministic replacement;
-            // it must never require another token or an owner's intervention.
+            // Slack can reject bot-token unarchive. The caller then reports
+            // owner action for this exact channel instead of changing its name.
             let response = self.project_channel_call(
                 "conversations.unarchive",
                 &json!({"channel": channel}),
@@ -2937,7 +2969,7 @@ impl SlackConnection {
         request_id: &RadioId,
         text: &str,
     ) -> Result<RadioId, RadioError> {
-        self.post_creation_root(conversation_id, request_id, text, None, None)
+        self.post_creation_root(conversation_id, request_id, text)
     }
 
     #[cfg(unix)]
@@ -2946,10 +2978,8 @@ impl SlackConnection {
         conversation_id: &RadioId,
         request_id: &RadioId,
         text: &str,
-        retry: Option<&RadioId>,
-        cancel: Option<&RadioId>,
     ) -> Result<RadioId, RadioError> {
-        let mut body = render_slack_creation_progress(text, retry, cancel)?;
+        let mut body = render_slack_creation_progress(text)?;
         body["channel"] = json!(conversation_id);
         body["client_msg_id"] = json!(deterministic_client_message_id(request_id, 0));
         body["unfurl_links"] = json!(false);
@@ -2974,11 +3004,9 @@ impl SlackConnection {
         conversation_id: &RadioId,
         provider_thread_id: &RadioId,
         text: &str,
-        retry: Option<&RadioId>,
-        cancel: Option<&RadioId>,
     ) -> Result<(), RadioError> {
         validate_permalink_coordinates(conversation_id, provider_thread_id)?;
-        let mut body = render_slack_creation_progress(text, retry, cancel)?;
+        let mut body = render_slack_creation_progress(text)?;
         body["channel"] = json!(conversation_id);
         body["ts"] = json!(provider_thread_id);
         let response = self.transport.call_bot("chat.update", &body)?;
@@ -3003,7 +3031,7 @@ impl SlackConnection {
         marker: &str,
     ) -> Result<SlackCreationReadyUpdate, RadioError> {
         validate_permalink_coordinates(conversation_id, root)?;
-        let mut body = render_slack_creation_progress(SLACK_CREATION_READY_TEXT, None, None)?;
+        let mut body = render_slack_creation_progress(SLACK_CREATION_READY_TEXT)?;
         body["blocks"][0]["block_id"] = json!(marker);
         body["channel"] = json!(conversation_id);
         body["thread_ts"] = json!(root);
@@ -3022,32 +3050,6 @@ impl SlackConnection {
             application_id,
             marker,
             response.retry_after_seconds,
-        )
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn read_creation_ready_root(
-        &self,
-        conversation_id: &RadioId,
-        root: &RadioId,
-        application_id: &RadioId,
-        marker: &str,
-    ) -> Result<(), RadioError> {
-        validate_permalink_coordinates(conversation_id, root)?;
-        let response = self.transport.call_bot_history(
-            "conversations.replies",
-            &json!({
-                "channel": conversation_id, "ts": root, "oldest": root,
-                "inclusive": true, "limit": 1,
-            }),
-        )?;
-        confirmed_creation_ready_root(
-            &response.value,
-            conversation_id,
-            root,
-            &self.identity,
-            application_id,
-            marker,
         )
     }
 
@@ -3601,15 +3603,15 @@ impl SlackSocketDelivery {
             return Ok(None);
         }
         let event = &self.payload["event"];
-        if !crate::slack::is_remote_pair_command(
+        let Some(new_device) = crate::slack::remote_pair_new_device(
             event
                 .get("text")
                 .and_then(Value::as_str)
                 .unwrap_or_default(),
             bot_user_id,
-        ) {
+        ) else {
             return Ok(None);
-        }
+        };
         if self.retry
             || event.get("subtype").is_some()
             || event.get("edited").is_some()
@@ -3631,6 +3633,7 @@ impl SlackSocketDelivery {
         Ok(Some(SlackRemotePairDelivery {
             delivery_id: self.delivery_id.clone(),
             message_id: json_id_value(event, "ts")?,
+            new_device,
         }))
     }
 
@@ -4346,9 +4349,6 @@ impl SlackSocketDelivery {
         if self.kind != SlackSocketPayloadKind::Interactive {
             return Ok(None);
         }
-        if let Some(request) = self.new_task_progress_candidate(identity, application_id)? {
-            return Ok(Some(request));
-        }
         let action_id = self
             .payload
             .pointer("/actions/0/action_id")
@@ -4561,109 +4561,6 @@ impl SlackSocketDelivery {
             owner_user_id,
             launcher_correlation: metadata.launcher_correlation,
             action,
-        }))
-    }
-
-    fn new_task_progress_candidate(
-        &self,
-        identity: &SlackAuthIdentity,
-        application_id: &RadioId,
-    ) -> Result<Option<SlackNewTaskRequest>, RadioError> {
-        let action = match self
-            .payload
-            .pointer("/actions/0/action_id")
-            .and_then(Value::as_str)
-        {
-            Some(CREATION_RETRY_ACTION_ID) => ProviderCreationProgress::Retry,
-            Some(CREATION_CANCEL_ACTION_ID) => ProviderCreationProgress::Cancel,
-            _ => return Ok(None),
-        };
-        let team_id = json_id(&self.payload, "/team/id")?;
-        let api_app_id = json_id(&self.payload, "/api_app_id")?;
-        if team_id != identity.team_id || api_app_id != *application_id {
-            return Err(provider_error(
-                RadioErrorCode::Identity,
-                false,
-                "Slack creation control changed installation identity",
-            ));
-        }
-        let actions = self
-            .payload
-            .get("actions")
-            .and_then(Value::as_array)
-            .filter(|actions| actions.len() == 1)
-            .ok_or_else(|| interaction_error("Slack creation control is malformed"))?;
-        let conversation_id = json_id(&self.payload, "/container/channel_id")?;
-        let provider_thread_id = json_id(&self.payload, "/container/message_ts")?;
-        slack_timestamp(&provider_thread_id)?;
-        if self.payload.get("type").and_then(Value::as_str) != Some("block_actions")
-            || self
-                .payload
-                .pointer("/container/type")
-                .and_then(Value::as_str)
-                != Some("message")
-            || self
-                .payload
-                .pointer("/container/is_ephemeral")
-                .and_then(Value::as_bool)
-                == Some(true)
-            || json_id(&self.payload, "/channel/id")? != conversation_id
-            || json_id(&self.payload, "/message/ts")? != provider_thread_id
-            || self
-                .payload
-                .pointer("/message/type")
-                .and_then(Value::as_str)
-                != Some("message")
-            || json_id(&self.payload, "/message/bot_id")? != identity.bot_id
-            || self
-                .payload
-                .pointer("/message/user")
-                .is_some_and(|value| value.as_str() != Some(identity.bot_user_id.as_str()))
-            || self
-                .payload
-                .pointer("/message/app_id")
-                .is_some_and(|value| value.as_str() != Some(application_id.as_str()))
-            || self
-                .payload
-                .pointer("/message/thread_ts")
-                .is_some_and(|value| value.as_str() != Some(provider_thread_id.as_str()))
-            || actions[0].get("type").and_then(Value::as_str) != Some("button")
-            || actions[0].get("selected_option").is_some()
-        {
-            return Err(interaction_error(
-                "Slack creation control is not from its app-authored root",
-            ));
-        }
-        let launcher_correlation = new_task_correlation(actions[0].get("value"))?;
-        let action_timestamp = json_id_value(&actions[0], "action_ts")?;
-        slack_timestamp(&action_timestamp)?;
-        let owner_user_id = json_id(&self.payload, "/user/id")?;
-        let provider = crate::ProviderIdentity::slack(
-            stable_slack_id("installation", &[team_id.as_str(), application_id.as_str()])?,
-            team_id,
-            api_app_id,
-        );
-        let request_id = stable_slack_id(
-            "creation-progress",
-            &[
-                provider.installation_id.as_str(),
-                owner_user_id.as_str(),
-                conversation_id.as_str(),
-                provider_thread_id.as_str(),
-                action_timestamp.as_str(),
-            ],
-        )?;
-        Ok(Some(SlackNewTaskRequest {
-            delivery_id: self.delivery_id.clone(),
-            provider,
-            owner_user_id,
-            launcher_correlation,
-            action: SlackNewTaskAction::Progress {
-                action,
-                conversation_id,
-                provider_thread_id,
-                request_id,
-            },
         }))
     }
 
@@ -6386,6 +6283,11 @@ fn new_task_field(
         }
     }
     match block_id {
+        NEW_TASK_SESSION_BLOCK_ID => Ok((
+            NEW_TASK_SESSION_BLOCK_ID,
+            NEW_TASK_SESSION_ACTION_ID,
+            "plain_text_input",
+        )),
         NEW_TASK_MODE_BLOCK_ID => Ok((
             NEW_TASK_MODE_BLOCK_ID,
             NEW_TASK_MODE_ACTION_ID,
@@ -6509,7 +6411,9 @@ fn new_task_selection(
         }
     };
     if submission
-        && ((mode == ProviderCreationMode::Reuse && fields.contains_key(NEW_TASK_SOURCE_BLOCK_ID))
+        && ((mode == ProviderCreationMode::Reuse
+            && (fields.contains_key(NEW_TASK_SOURCE_BLOCK_ID)
+                || fields.contains_key(NEW_TASK_SESSION_BLOCK_ID)))
             || (fields.contains_key(NEW_TASK_BRANCH_BLOCK_ID)
                 && !matches!(source, ProviderCreationSource::Branch(_)))
             || (fields.contains_key(NEW_TASK_PR_BLOCK_ID)
@@ -6524,6 +6428,11 @@ fn new_task_selection(
         mode,
         target: correlation(NEW_TASK_TARGET_BLOCK_ID, NEW_TASK_TARGET_ACTION_ID)?,
         source,
+        session_name: if mode == ProviderCreationMode::Fresh {
+            text(NEW_TASK_SESSION_BLOCK_ID, NEW_TASK_SESSION_ACTION_ID, 64)?
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -6533,45 +6442,19 @@ fn new_task_text(value: &str) -> Value {
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn render_slack_creation_progress(
-    text: &str,
-    retry: Option<&RadioId>,
-    cancel: Option<&RadioId>,
-) -> Result<Value, RadioError> {
+pub(crate) fn render_slack_creation_progress(text: &str) -> Result<Value, RadioError> {
     crate::slack_render::render_provider_view(
-        crate::provider_requests::ProviderViewPresentation::CreationProgress {
-            text,
-            retry,
-            cancel,
-        },
+        crate::provider_requests::ProviderViewPresentation::CreationProgress { text },
     )
 }
 
-pub(crate) fn render_slack_creation_progress_native(
-    text: &str,
-    retry: Option<&RadioId>,
-    cancel: Option<&RadioId>,
-) -> Result<Value, RadioError> {
+pub(crate) fn render_slack_creation_progress_native(text: &str) -> Result<Value, RadioError> {
     if text.is_empty() || text.chars().count() > 1_500 {
         return Err(interaction_error(
             "Slack creation status is outside its native bound",
         ));
     }
-    let mut blocks = vec![json!({"type": "section", "text": new_task_text(text)})];
-    let mut actions = Vec::new();
-    for (token, action_id, label) in [
-        (retry, CREATION_RETRY_ACTION_ID, "Retry setup"),
-        (cancel, CREATION_CANCEL_ACTION_ID, "Cancel startup"),
-    ] {
-        if let Some(token) = token {
-            new_task_correlation(Some(&json!(token)))?;
-            actions.push(json!({"type": "button", "action_id": action_id, "text": new_task_text(label), "value": token}));
-        }
-    }
-    if !actions.is_empty() {
-        blocks.push(json!({"type": "actions", "elements": actions}));
-    }
-    Ok(json!({"text": text, "blocks": blocks}))
+    Ok(json!({"text": text, "blocks": [{"type": "section", "text": new_task_text(text)}]}))
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -6592,6 +6475,7 @@ fn new_task_error_payload(
         MissionControlCreationField::Project => NEW_TASK_PROJECT_BLOCK_ID,
         MissionControlCreationField::Mode => NEW_TASK_MODE_BLOCK_ID,
         MissionControlCreationField::Target => NEW_TASK_TARGET_BLOCK_ID,
+        MissionControlCreationField::Session => NEW_TASK_SESSION_BLOCK_ID,
         MissionControlCreationField::Source => NEW_TASK_SOURCE_BLOCK_ID,
     };
     let block = view
@@ -6806,6 +6690,23 @@ pub(crate) fn render_slack_new_task_view_native(
         "options": modes, "initial_option": modes[usize::from(!fresh)]}}));
     push_new_task_page(&mut blocks, &view.targets, false, view.selection.mode)?;
     if fresh {
+        if view.selection.session_name.len() > 64
+            || !view
+                .selection
+                .session_name
+                .bytes()
+                .all(|byte| (b' '..=b'~').contains(&byte))
+        {
+            return Err(interaction_error("Slack session name is outside its bound"));
+        }
+        let mut session = json!({"type": "plain_text_input", "action_id": NEW_TASK_SESSION_ACTION_ID,
+            "max_length": 64, "placeholder": new_task_text("default")});
+        if !view.selection.session_name.is_empty() {
+            session["initial_value"] = json!(view.selection.session_name);
+        }
+        blocks.push(json!({"type": "input", "block_id": NEW_TASK_SESSION_BLOCK_ID, "optional": true,
+            "label": new_task_text("Session name"), "element": session,
+            "hint": new_task_text("Leave blank for default. An existing session will be reported.")}));
         let options = [
             json!({"text": new_task_text("Use spacesuit.yaml at launch"), "value": "configured"}),
             json!({"text": new_task_text("Branch"), "value": "branch"}),
@@ -6857,7 +6758,9 @@ pub(crate) fn render_slack_new_task_view_native(
         }
         blocks.push(json!({"type": "context", "elements": [new_task_text("Clones the selected source into an independent workspace with fresh Codex history.")]}));
     } else {
-        if view.selection.source != ProviderCreationSource::Configured {
+        if view.selection.source != ProviderCreationSource::Configured
+            || !view.selection.session_name.is_empty()
+        {
             return Err(interaction_error(
                 "Slack Reuse cannot override the environment source",
             ));
@@ -6872,12 +6775,12 @@ pub(crate) fn render_slack_new_task_view_native(
         blocks.push(json!({"type": "section", "text": new_task_text(notice)}));
     }
     blocks.push(json!({"type": "actions", "elements": [{"type": "button", "action_id": NEW_TASK_REFRESH_ACTION_ID, "text": new_task_text("Refresh choices")}]}));
-    let mut result = json!({"type": "modal", "callback_id": NEW_TASK_MODAL_CALLBACK_ID,
+    // Slack requires a submit control whenever a modal contains input blocks.
+    // Incomplete selections are rejected by the existing submission handler.
+    let result = json!({"type": "modal", "callback_id": NEW_TASK_MODAL_CALLBACK_ID,
         "private_metadata": new_task_metadata_json(launcher_correlation)?, "notify_on_close": true,
-        "title": new_task_text("New task"), "close": new_task_text("Cancel"), "blocks": blocks});
-    if view.can_submit {
-        result["submit"] = new_task_text("Create task");
-    }
+        "title": new_task_text("New task"), "close": new_task_text("Cancel"),
+        "submit": new_task_text("Create task"), "blocks": blocks});
     Ok(result)
 }
 
@@ -7842,35 +7745,6 @@ fn ready_publication_unconfirmed() -> RadioError {
 }
 
 #[cfg(any(unix, test))]
-fn confirmed_creation_ready_root(
-    value: &Value,
-    conversation: &RadioId,
-    root: &RadioId,
-    identity: &SlackAuthIdentity,
-    application_id: &RadioId,
-    marker: &str,
-) -> Result<(), RadioError> {
-    let message = value
-        .get("messages")
-        .and_then(Value::as_array)
-        .filter(|messages| messages.len() == 1)
-        .and_then(|messages| messages.first())
-        .ok_or_else(ready_publication_unconfirmed)?;
-    validate_creation_ready_message(message, conversation, identity, application_id, marker)?;
-    if message.get("ts").and_then(Value::as_str) != Some(root.as_str())
-        || message
-            .get("thread_ts")
-            .and_then(Value::as_str)
-            .is_some_and(|thread| thread != root.as_str())
-        || message.pointer("/edited/user").and_then(Value::as_str)
-            != Some(identity.bot_user_id.as_str())
-    {
-        return Err(ready_publication_unconfirmed());
-    }
-    Ok(())
-}
-
-#[cfg(any(unix, test))]
 fn confirmed_creation_ready_reply(
     value: &Value,
     conversation: &RadioId,
@@ -8001,35 +7875,49 @@ fn stable_slack_id(namespace: &str, components: &[&str]) -> Result<RadioId, Radi
     RadioId::new(format!("{namespace}:{}", &digest.as_str()[7..]))
 }
 
-#[cfg(unix)]
-fn managed_project_channel_name(
-    installation: &RadioId,
-    project: &RadioId,
-    unavailable: Option<&RadioId>,
-    collision: u8,
-) -> String {
-    let slug: String = project
-        .as_str()
-        .chars()
-        .take(40)
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
-            } else {
-                '-'
+/// Resolve the configured Slack display name without changing project identity.
+pub fn slack_project_channel_name(
+    project: &str,
+    configured: Option<&str>,
+) -> Result<String, RadioError> {
+    let source = configured.unwrap_or("project-${project.name}");
+    if !(1..=256).contains(&source.chars().count()) {
+        return Err(provider_error(
+            RadioErrorCode::Unsupported,
+            false,
+            "radio.slack.channel_name must contain 1 to 256 characters",
+        ));
+    }
+    let source = source.replace("${project.name}", project);
+    if source.contains("${") {
+        return Err(provider_error(
+            RadioErrorCode::Unsupported,
+            false,
+            "radio.slack.channel_name supports only complete ${project.name} references",
+        ));
+    }
+    let mut name = String::new();
+    let mut separator = false;
+    for character in source.chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+            if separator {
+                name.push('-');
             }
-        })
-        .collect();
-    let digest = Digest::of_bytes(
-        format!(
-            "spacesuit.project-channel/v1\0{}\0{}\0{}\0{collision}",
-            installation.as_str(),
-            project.as_str(),
-            unavailable.map_or("", RadioId::as_str)
-        )
-        .as_bytes(),
-    );
-    format!("spacesuit-{slug}-{}", &digest.as_str()[7..31])
+            name.push(character.to_ascii_lowercase());
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    let name = name.trim_matches('-').to_owned();
+    if name.len() > 80 || !name.bytes().any(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(provider_error(
+            RadioErrorCode::Unsupported,
+            false,
+            "radio.slack.channel_name must normalize to at most 80 lowercase letters, digits, hyphens or underscores, including a letter or digit",
+        ));
+    }
+    Ok(name)
 }
 
 #[cfg(all(test, unix))]
@@ -8627,7 +8515,7 @@ pub(crate) fn creation_job_identity(
     owner: &RadioId,
     native_view_id: &RadioId,
 ) -> Result<RadioId, RadioError> {
-    let digest = Digest::of_json(&json!({"kind": "spacesuit-new-task/v1", "provider": crate::storage_compat::creation_provider_identity(provider)?, "owner": owner, "nativeSubmission": native_view_id}))
+    let digest = Digest::of_json(&json!({"kind": "spacesuit-new-task/v1", "provider": provider, "owner": owner, "nativeSubmission": native_view_id}))
         .map_err(|_| provider_error(RadioErrorCode::Integrity, false, "creation identity cannot be canonicalized"))?;
     RadioId::new(format!("creation-{}", &digest.as_str()[7..]))
 }
@@ -8636,12 +8524,7 @@ pub(crate) fn creation_job_identity(
 impl SlackNewTaskRequest {
     pub(crate) fn owner_request(&self) -> Result<ProviderInteractionRequest, RadioError> {
         let correlation = OpaqueRef::new(self.launcher_correlation.as_str())?;
-        let intent = if let SlackNewTaskAction::Progress { action, .. } = &self.action {
-            ProviderInteractionIntent::CreationProgress {
-                interaction_correlation_ref: correlation,
-                operation: *action,
-            }
-        } else {
+        let intent = {
             let operation = match &self.action {
                 SlackNewTaskAction::Open { context, .. } => {
                     ProviderCreationOperation::Open { context: *context }
@@ -8666,7 +8549,6 @@ impl SlackNewTaskRequest {
                     selection: selection.clone(),
                 },
                 SlackNewTaskAction::Close { .. } => ProviderCreationOperation::Close,
-                SlackNewTaskAction::Progress { .. } => unreachable!(),
             };
             ProviderInteractionIntent::NewTask {
                 interaction_correlation_ref: correlation,
@@ -8859,7 +8741,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn project_setup_recovers_lost_create_and_verifies_owner_without_another_channel() {
-        let name = "spacesuit-project-1-37ffb4873bc5b08719d368a2";
+        let name = "project-project-1";
         let channel = setup_channel(name);
         let (connection, server) = super::project_setup_test_connection(vec![
             ("conversations.list", json!({"ok": true, "channels": []})),
@@ -8887,12 +8769,12 @@ mod tests {
         ]);
         assert!(
             connection
-                .ensure_project_channel(&id("project-1"), None)
+                .ensure_project_channel(&id("project-1"), None, None)
                 .unwrap_err()
                 .retryable
         );
         let channel = connection
-            .ensure_project_channel(&id("project-1"), None)
+            .ensure_project_channel(&id("project-1"), None, None)
             .unwrap();
         assert_eq!(channel, id("CSETUP"));
         connection
@@ -8915,7 +8797,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn project_setup_recovers_archive_and_rejects_shared_or_foreign_channel_adoption() {
-        let mut archived = setup_channel("retained-project-channel");
+        let mut archived = setup_channel("project-project-1");
         archived["is_archived"] = json!(true);
         let (connection, server) = super::project_setup_test_connection(vec![
             (
@@ -8926,36 +8808,27 @@ mod tests {
         ]);
         assert_eq!(
             connection
-                .ensure_project_channel(&id("project-1"), Some(&id("CSETUP")))
+                .ensure_project_channel(&id("project-1"), None, Some(&id("CSETUP")))
                 .unwrap(),
             id("CSETUP")
         );
         assert_eq!(server.join().unwrap()[1]["channel"], "CSETUP");
 
-        let first_name = "spacesuit-project-1-37ffb4873bc5b08719d368a2";
-        let second_name = super::managed_project_channel_name(
-            &binding().provider.installation_id,
-            &id("project-1"),
-            None,
-            1,
-        );
+        let first_name = "project-project-1";
         let mut foreign = setup_channel(first_name);
         foreign["creator"] = json!("UOTHER");
-        let (connection, server) = super::project_setup_test_connection(vec![
-            (
-                "conversations.list",
-                json!({"ok": true, "channels": [foreign]}),
-            ),
-            ("conversations.list", json!({"ok": true, "channels": []})),
-            (
-                "conversations.create",
-                json!({"ok": true, "channel": setup_channel(&second_name)}),
-            ),
-        ]);
-        connection
-            .ensure_project_channel(&id("project-1"), None)
-            .unwrap();
-        assert_eq!(server.join().unwrap()[2]["name"], second_name);
+        let (connection, server) = super::project_setup_test_connection(vec![(
+            "conversations.list",
+            json!({"ok": true, "channels": [foreign]}),
+        )]);
+        assert_eq!(
+            connection
+                .ensure_project_channel(&id("project-1"), None, None)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
 
         let mut shared = setup_channel(first_name);
         shared["is_ext_shared"] = json!(true);
@@ -8965,7 +8838,7 @@ mod tests {
         )]);
         assert_eq!(
             connection
-                .ensure_project_channel(&id("project-1"), Some(&id("CSETUP")))
+                .ensure_project_channel(&id("project-1"), None, Some(&id("CSETUP")))
                 .unwrap_err()
                 .code,
             RadioErrorCode::Authority
@@ -8975,18 +8848,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn project_setup_replaces_archives_when_slack_rejects_bot_unarchive() {
+    fn project_setup_requires_owner_restore_when_slack_rejects_bot_unarchive() {
         for retained in [None, Some(id("CSETUP"))] {
-            let mut archived = setup_channel("spacesuit-project-1-37ffb4873bc5b08719d368a2");
+            let mut archived = setup_channel("project-project-1");
             archived["is_archived"] = json!(true);
-            let replacement_name = super::managed_project_channel_name(
-                &binding().provider.installation_id,
-                &id("project-1"),
-                retained.as_ref(),
-                u8::from(retained.is_none()),
-            );
-            let mut replacement = setup_channel(&replacement_name);
-            replacement["id"] = json!("CREPLACEMENT");
             let initial = if retained.is_some() {
                 (
                     "conversations.info",
@@ -9004,36 +8869,24 @@ mod tests {
                     "conversations.unarchive",
                     json!({"ok": false, "error": "not_allowed_token_type"}),
                 ),
-                ("conversations.list", json!({"ok": true, "channels": []})),
-                (
-                    "conversations.create",
-                    json!({"ok": true, "channel": replacement}),
-                ),
             ]);
             assert_eq!(
                 connection
-                    .ensure_project_channel(&id("project-1"), retained.as_ref())
-                    .unwrap(),
-                id("CREPLACEMENT")
+                    .ensure_project_channel(&id("project-1"), None, retained.as_ref())
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Conflict
             );
             let requests = server.join().unwrap();
+            assert_eq!(requests.len(), 2);
             assert_eq!(requests[1]["channel"], "CSETUP");
-            assert_eq!(
-                requests[3],
-                json!({"name": replacement_name, "is_private": true})
-            );
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn project_setup_recovers_an_unavailable_channel_and_retains_retry_after() {
-        let replacement_name = super::managed_project_channel_name(
-            &binding().provider.installation_id,
-            &id("project-1"),
-            Some(&id("COLD")),
-            0,
-        );
+        let replacement_name = "project-project-1";
         let (connection, server) = super::project_setup_test_connection(vec![
             (
                 "conversations.info",
@@ -9042,7 +8895,7 @@ mod tests {
             ("conversations.list", json!({"ok": true, "channels": []})),
             (
                 "conversations.create",
-                json!({"ok": true, "channel": setup_channel(&replacement_name)}),
+                json!({"ok": true, "channel": setup_channel(replacement_name)}),
             ),
             (
                 "conversations.invite",
@@ -9050,7 +8903,7 @@ mod tests {
             ),
         ]);
         let channel = connection
-            .ensure_project_channel(&id("project-1"), Some(&id("COLD")))
+            .ensure_project_channel(&id("project-1"), None, Some(&id("COLD")))
             .unwrap();
         assert_eq!(channel, id("CSETUP"));
         let error = connection
@@ -9058,16 +8911,229 @@ mod tests {
             .unwrap_err();
         assert!(error.retryable);
         assert_eq!(error.retry_after_seconds(), Some(7));
-        assert_ne!(
-            replacement_name,
-            "spacesuit-project-1-37ffb4873bc5b08719d368a2"
-        );
         server.join().unwrap();
+    }
+
+    // TC-ACC-RADIO-003: configured display text resolves before provider I/O.
+    #[test]
+    fn project_channel_templates_expand_before_normalization_and_enforce_slack_bounds() {
+        for (project, configured, expected) in [
+            ("alpha", None, "project-alpha"),
+            ("Beta.App", None, "project-beta-app"),
+            ("alpha", Some("project-${project.name}"), "project-alpha"),
+            ("beta", Some("project-${project.name}"), "project-beta"),
+            (
+                "Beta.App",
+                Some("Team ${project.name} & QA"),
+                "team-beta-app-qa",
+            ),
+            (
+                "alpha",
+                Some("${project.name}-${project.name}"),
+                "alpha-alpha",
+            ),
+            ("unused", Some("Project Spacesuit"), "project-spacesuit"),
+            ("unused", Some("  Team @ & QA!  "), "team-qa"),
+            ("unused", Some("My_Project--2"), "my_project--2"),
+            ("unused", Some("Project 🚀 Review"), "project-review"),
+        ] {
+            assert_eq!(
+                super::slack_project_channel_name(project, configured).unwrap(),
+                expected
+            );
+        }
+        for invalid in [
+            "",
+            "   ",
+            "!!!",
+            "___",
+            "🚀",
+            "project-${unknown}",
+            "project-${project.name",
+            "project-${}",
+            "${${project.name}}",
+        ] {
+            assert!(super::slack_project_channel_name("alpha", Some(invalid)).is_err());
+        }
+        assert!(super::slack_project_channel_name("alpha", Some(&"a".repeat(80))).is_ok());
+        assert!(super::slack_project_channel_name("alpha", Some(&"a".repeat(81))).is_err());
+        assert_eq!(
+            super::slack_project_channel_name(&"a".repeat(72), Some("project-${project.name}"))
+                .unwrap()
+                .len(),
+            80
+        );
+        assert!(
+            super::slack_project_channel_name(&"a".repeat(73), Some("project-${project.name}"))
+                .is_err()
+        );
+        assert!(
+            super::slack_project_channel_name("alpha", Some(&format!("a{}", "!".repeat(256))))
+                .is_err()
+        );
     }
 
     #[cfg(unix)]
     #[test]
-    fn project_setup_name_taken_retries_discovery_and_requires_configured_human() {
+    fn project_setup_uses_default_and_configured_normalized_names() {
+        for (project, configured, expected) in [
+            ("project-one", None, "project-project-one"),
+            ("another_project", None, "project-another_project"),
+            ("spacesuit", None, "project-spacesuit"),
+            ("alpha", Some("team-${project.name}"), "team-alpha"),
+            ("beta", Some("team-${project.name}"), "team-beta"),
+            (
+                "any-project",
+                Some("Project Review & QA"),
+                "project-review-qa",
+            ),
+        ] {
+            let (connection, server) = super::project_setup_test_connection(vec![
+                ("conversations.list", json!({"ok": true, "channels": []})),
+                (
+                    "conversations.create",
+                    json!({"ok": true, "channel": setup_channel(expected)}),
+                ),
+            ]);
+            connection
+                .ensure_project_channel(&id(project), configured, None)
+                .unwrap();
+            assert_eq!(server.join().unwrap()[1]["name"], expected);
+        }
+        for invalid in ["!!!", "project-${unknown}", "project-${project.name"] {
+            let (connection, server) = super::project_setup_test_connection(vec![]);
+            assert_eq!(
+                connection
+                    .ensure_project_channel(&id("alpha"), Some(invalid), None)
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Unsupported
+            );
+            assert!(server.join().unwrap().is_empty());
+        }
+    }
+
+    // TC-ACC-RADIO-003: rename and lost replies retain immutable conversation identity.
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_renames_retained_channel_and_recovers_lost_rename_reply() {
+        for lost_reply in [false, true] {
+            let renamed = setup_channel("project-review-qa");
+            let response = if lost_reply {
+                Value::Null
+            } else {
+                json!({"ok": true, "channel": renamed.clone()})
+            };
+            let (connection, server) = super::project_setup_test_connection(vec![
+                (
+                    "conversations.info",
+                    json!({"ok": true, "channel": setup_channel("project-original")}),
+                ),
+                ("conversations.rename", response),
+                (
+                    "conversations.info",
+                    json!({"ok": true, "channel": renamed}),
+                ),
+            ]);
+            let first = connection.ensure_project_channel(
+                &id("alpha"),
+                Some("Project Review & QA"),
+                Some(&id("CSETUP")),
+            );
+            if lost_reply {
+                assert!(first.unwrap_err().retryable);
+            } else {
+                assert_eq!(first.unwrap(), id("CSETUP"));
+            }
+            assert_eq!(
+                connection
+                    .ensure_project_channel(
+                        &id("alpha"),
+                        Some("Project Review & QA"),
+                        Some(&id("CSETUP"))
+                    )
+                    .unwrap(),
+                id("CSETUP")
+            );
+            let requests = server.join().unwrap();
+            assert_eq!(requests.len(), 3);
+            assert_eq!(
+                requests[1],
+                json!({"channel": "CSETUP", "name": "project-review-qa"})
+            );
+        }
+    }
+
+    // TC-SEC-RADIO-004: names cannot grant authority or redirect retained channels.
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_rename_rejects_foreign_channels_collisions_and_wrong_replies() {
+        for (field, value) in [
+            ("creator", json!("UOTHER")),
+            ("is_private", json!(false)),
+            ("is_ext_shared", json!(true)),
+            ("id", json!("COTHER")),
+        ] {
+            let mut foreign = setup_channel("project-original");
+            foreign[field] = value;
+            let (connection, server) = super::project_setup_test_connection(vec![(
+                "conversations.info",
+                json!({"ok": true, "channel": foreign}),
+            )]);
+            assert_eq!(
+                connection
+                    .ensure_project_channel(
+                        &id("alpha"),
+                        Some("Project Rename"),
+                        Some(&id("CSETUP"))
+                    )
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Authority
+            );
+            assert_eq!(server.join().unwrap().len(), 1);
+        }
+        let mut wrong_id = setup_channel("project-rename");
+        wrong_id["id"] = json!("COTHER");
+        for (response, expected_code) in [
+            (
+                json!({"ok": false, "error": "name_taken"}),
+                RadioErrorCode::Conflict,
+            ),
+            (
+                json!({"ok": true, "channel": wrong_id}),
+                RadioErrorCode::Authority,
+            ),
+            (
+                json!({"ok": true, "channel": setup_channel("different-name")}),
+                RadioErrorCode::Identity,
+            ),
+        ] {
+            let (connection, server) = super::project_setup_test_connection(vec![
+                (
+                    "conversations.info",
+                    json!({"ok": true, "channel": setup_channel("project-original")}),
+                ),
+                ("conversations.rename", response),
+            ]);
+            assert_eq!(
+                connection
+                    .ensure_project_channel(
+                        &id("alpha"),
+                        Some("Project Rename"),
+                        Some(&id("CSETUP"))
+                    )
+                    .unwrap_err()
+                    .code,
+                expected_code
+            );
+            assert_eq!(server.join().unwrap().len(), 2);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_setup_name_taken_reports_conflict_and_requires_configured_human() {
         let (connection, server) = super::project_setup_test_connection(vec![
             ("conversations.list", json!({"ok": true, "channels": []})),
             (
@@ -9075,12 +9141,11 @@ mod tests {
                 json!({"ok": false, "error": "name_taken"}),
             ),
         ]);
-        assert!(
-            connection
-                .ensure_project_channel(&id("project-1"), None)
-                .unwrap_err()
-                .retryable
-        );
+        let error = connection
+            .ensure_project_channel(&id("project-1"), None, None)
+            .unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::Conflict);
+        assert!(!error.retryable);
         assert_eq!(
             connection
                 .ensure_project_owner(&id("CSETUP"), &id("UBOT"))
@@ -9183,53 +9248,6 @@ mod tests {
         let message = value["messages"][0].clone();
         assert!(read(&json!({"messages": [message.clone(), message.clone()]})).is_err());
         assert!(read(&json!({"messages": vec![message.clone(); 101]})).is_err());
-
-        // A retained root marker confirms the old edit only. Its rounded edit
-        // timestamp cannot replace the precise boundary from the new reply.
-        let mut old_root = message.clone();
-        old_root["ts"] = json!(root);
-        old_root["edited"] = json!({"user":"U-BOT", "ts":"1700000000.000000"});
-        let legacy = json!({"messages":[old_root.clone()]});
-        assert!(
-            super::confirmed_creation_ready_root(
-                &legacy,
-                &id("C123"),
-                &root,
-                &identity,
-                &id("A123"),
-                marker,
-            )
-            .is_ok()
-        );
-        assert!(read(&legacy).is_err());
-        assert_eq!(
-            read(&json!({"messages":[old_root.clone(), message]})).unwrap(),
-            read(&value).unwrap()
-        );
-        for path in [
-            "/user",
-            "/edited/user",
-            "/bot_id",
-            "/app_id",
-            "/ts",
-            "/thread_ts",
-            "/blocks/0/block_id",
-        ] {
-            let mut crossed = old_root.clone();
-            *crossed.pointer_mut(path).unwrap() = json!("crossed");
-            assert!(
-                super::confirmed_creation_ready_root(
-                    &json!({"messages":[crossed]}),
-                    &id("C123"),
-                    &root,
-                    &identity,
-                    &id("A123"),
-                    marker,
-                )
-                .is_err(),
-                "{path}"
-            );
-        }
     }
 
     #[test]
@@ -9362,6 +9380,26 @@ mod tests {
         assert_eq!(notice["text"], "Use your temporary code");
         assert_eq!(notice["mrkdwn"], false);
         assert_eq!(notice.as_object().unwrap().len(), 5);
+        for (text, new_device) in [
+            ("<@B123> /remote pair", false),
+            ("<@B123> /remote pair new", true),
+        ] {
+            let mut request = frame.clone();
+            request["payload"]["event"]["text"] = text.into();
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&request.to_string()).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                delivery
+                    .remote_pair(&id("B123"))
+                    .unwrap()
+                    .unwrap()
+                    .new_device,
+                new_device
+            );
+        }
         for text in [
             "please /remote pair",
             "<@OTHER> /remote pair",
@@ -9398,6 +9436,7 @@ mod tests {
         let binding = binding();
         let result = normalize_history_messages(vec![
             json!({"type":"message","user":"U123","ts":"1700000000.000001","text":"<@B123> /remote pair"}),
+            json!({"type":"message","user":"U123","ts":"1700000000.000002","text":"<@B123> /remote pair new"}),
         ], &binding, &id("B123"), &binding.provider_thread_id, true,
             RadioTimestamp::new("2026-09-04T00:00:00Z").unwrap()).unwrap();
         let ProviderReconciliation::Complete { items, watermark } = result else {
@@ -10229,11 +10268,15 @@ mod tests {
             .find(|block| block["block_id"] == "new_task_mode")
             .unwrap();
         assert_eq!(mode["element"]["initial_option"]["value"], "fresh");
-        assert!(
-            !blocks
-                .iter()
-                .any(|block| block["element"]["type"] == "plain_text_input")
-        );
+        let session = blocks
+            .iter()
+            .find(|block| block["block_id"] == "new_task_session")
+            .unwrap();
+        assert_eq!(session["optional"], true);
+        assert_eq!(session["element"]["type"], "plain_text_input");
+        assert_eq!(session["element"]["max_length"], 64);
+        assert_eq!(session["element"]["placeholder"]["text"], "default");
+        assert!(session["element"].get("initial_value").is_none());
         assert!(rendered.to_string().contains(
             "Last registered source: Repository default. Launch reads the current spacesuit.yaml."
         ));
@@ -10248,6 +10291,15 @@ mod tests {
                 .filter_map(|block| block["block_id"].as_str())
                 .any(|block| block == format!("new_task_target_{}", new_task_token(2)))
         );
+        selection.session_name = "review".to_owned();
+        let named = new_task_render_fixture(&selection, &choices, true).unwrap();
+        let session = named["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|block| block["block_id"] == "new_task_session")
+            .unwrap();
+        assert_eq!(session["element"]["initial_value"], "review");
         for (source, block_id, bound) in [
             (
                 ProviderCreationSource::Branch("feature/source".to_owned()),
@@ -10274,6 +10326,8 @@ mod tests {
         }
         selection.mode = ProviderCreationMode::Reuse;
         selection.source = ProviderCreationSource::Configured;
+        assert!(new_task_render_fixture(&selection, &choices, true).is_err());
+        selection.session_name.clear();
         let rendered = new_task_render_fixture(&selection, &choices, true).unwrap();
         assert!(
             rendered
@@ -10285,12 +10339,40 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|block| block["block_id"] == "new_task_source")
+                .any(|block| matches!(
+                    block["block_id"].as_str(),
+                    Some("new_task_source" | "new_task_session")
+                ))
         );
         selection.target = None;
         let rendered = new_task_render_fixture(&selection, &[], false).unwrap();
-        assert!(rendered.get("submit").is_none());
+        assert_eq!(rendered["submit"]["text"], "Create task");
         assert!(rendered.to_string().contains("Refresh choices"));
+    }
+
+    #[test]
+    // TC-ACC-HOST-CONTROL-002: Slack requires submit for every form with inputs.
+    fn new_task_unselected_project_form_has_required_submit_control() {
+        use crate::mission_control::{MissionControlCreationChoice, ProviderCreationSelection};
+        let choices = (0..3)
+            .map(|index| MissionControlCreationChoice {
+                label: format!("Project {index}"),
+                value: new_task_token(index),
+                description: None,
+                selected: false,
+            })
+            .collect::<Vec<_>>();
+        let rendered =
+            new_task_render_fixture(&ProviderCreationSelection::default(), &choices, false)
+                .unwrap();
+        assert!(
+            rendered["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|block| block["type"] == "input")
+        );
+        assert_eq!(rendered["submit"]["text"], "Create task");
     }
 
     #[test]
@@ -10360,6 +10442,47 @@ mod tests {
             ProviderCreationSource::Branch("feature/source".to_owned())
         );
         assert!(!format!("{first:?}").contains("mcc."));
+    }
+
+    #[test]
+    fn new_task_session_input_is_optional_bounded_and_only_valid_for_creation() {
+        for value in [
+            Value::Null,
+            json!(""),
+            json!("review"),
+            json!("a".repeat(64)),
+        ] {
+            let mut frame = new_task_submission_frame();
+            frame["payload"]["view"]["state"]["values"]["new_task_session"] = json!({
+                "spacesuit_radio_new_task_session": {"type": "plain_text_input", "value": value}
+            });
+            let parsed = parse_new_task_frame(&frame).unwrap();
+            let super::SlackNewTaskAction::Submit { selection, .. } = parsed.action else {
+                unreachable!()
+            };
+            assert_eq!(selection.session_name, value.as_str().unwrap_or(""));
+        }
+        for value in ["a".repeat(65), "line\nbreak".to_owned()] {
+            let mut frame = new_task_submission_frame();
+            frame["payload"]["view"]["state"]["values"]["new_task_session"] = json!({
+                "spacesuit_radio_new_task_session": {"type": "plain_text_input", "value": value}
+            });
+            assert!(parse_new_task_frame(&frame).is_err());
+        }
+        let mut frame = new_task_submission_frame();
+        let fields = frame["payload"]["view"]["state"]["values"]
+            .as_object_mut()
+            .unwrap();
+        fields.remove("new_task_source");
+        fields["new_task_mode"]["spacesuit_radio_new_task_mode"]["selected_option"]["value"] =
+            json!("reuse");
+        fields.insert(
+            "new_task_session".to_owned(),
+            json!({
+                "spacesuit_radio_new_task_session": {"type": "plain_text_input", "value": "review"}
+            }),
+        );
+        assert!(parse_new_task_frame(&frame).is_err());
     }
 
     #[test]
@@ -10483,62 +10606,11 @@ mod tests {
     }
 
     #[test]
-    fn new_task_progress_controls_bind_to_the_app_authored_root_and_native_action_event() {
-        use crate::mission_control::ProviderCreationProgress;
-        let mut frame = json!({"type": "interactive", "envelope_id": "progress-1", "payload": {
-            "type": "block_actions", "api_app_id": "A123", "team": {"id": "T123"}, "user": {"id": "U123"},
-            "container": {"type": "message", "channel_id": "C123", "message_ts": "1700000000.000001", "is_ephemeral": false},
-            "channel": {"id": "C123"}, "message": {"type": "message", "ts": "1700000000.000001", "bot_id": "BOT123", "user": "B123", "app_id": "A123"},
-            "actions": [{"type": "button", "action_id": "spacesuit_radio_creation_retry", "action_ts": "1700000001.000001", "value": new_task_token(6)}]
-        }});
-        let request = parse_new_task_frame(&frame).unwrap();
-        let super::SlackNewTaskAction::Progress {
-            request_id,
-            action,
-            provider_thread_id,
-            ..
-        } = request.action
-        else {
-            panic!("expected progress control")
-        };
-        assert_eq!(action, ProviderCreationProgress::Retry);
-        assert_eq!(provider_thread_id, id("1700000000.000001"));
-        frame["envelope_id"] = json!("progress-redelivery");
-        frame["payload"]["actions"][0]["action_id"] = json!("spacesuit_radio_creation_cancel");
-        frame["payload"]["actions"][0]["value"] = json!(new_task_token(7));
-        assert!(
-            matches!(parse_new_task_frame(&frame).unwrap().action, super::SlackNewTaskAction::Progress { request_id: same_event, .. } if same_event == request_id)
-        );
-        for (path, value) in [
-            ("/payload/message/bot_id", json!("BOTOTHER")),
-            ("/payload/message/ts", json!("1700000000.000002")),
-            ("/payload/channel/id", json!("COTHER")),
-            ("/payload/message/app_id", json!("AOTHER")),
-            ("/payload/container/is_ephemeral", json!(true)),
-            ("/payload/actions/0/type", json!("static_select")),
-        ] {
-            let mut forged = frame.clone();
-            *forged.pointer_mut(path).unwrap() = value;
-            assert!(
-                parse_new_task_frame(&forged).is_err(),
-                "accepted forged control {path}"
-            );
-        }
-        let rendered = super::render_slack_creation_progress(
-            "Setup failed. Retry or cancel startup.",
-            Some(&new_task_token(6)),
-            Some(&new_task_token(7)),
-        )
-        .unwrap();
-        assert_eq!(
-            rendered["blocks"][1]["elements"].as_array().unwrap().len(),
-            2
-        );
-        assert!(super::render_slack_creation_progress(&"a".repeat(1_501), None, None).is_err());
-        assert!(
-            super::render_slack_creation_progress("Starting", None, Some(&id("not-a-token")))
-                .is_err()
-        );
+    fn creation_progress_renders_status_within_slack_text_limit() {
+        let text = "Starting the environment.";
+        let rendered = super::render_slack_creation_progress(text).unwrap();
+        assert_eq!(rendered["text"], text);
+        assert!(super::render_slack_creation_progress(&"a".repeat(1_501)).is_err());
     }
 
     #[test]

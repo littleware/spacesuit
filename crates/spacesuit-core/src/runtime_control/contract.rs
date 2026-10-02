@@ -7,12 +7,9 @@ use crate::{
     host_control::{HostControlError, Id, OwnershipProof},
 };
 
-pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "3.0.0";
-pub(crate) fn retained_version(version: &str) -> bool {
-    matches!(version, "1.0.0" | "2.0.0" | "3.0.0")
-}
-pub(crate) fn fresh_version(version: &str) -> bool {
-    matches!(version, "2.0.0" | "3.0.0")
+pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "5.0.0";
+pub(crate) fn current_version(version: &str) -> bool {
+    version == RUNTIME_CONTROLLER_CONTRACT_VERSION
 }
 pub(crate) const MAX_RUNTIME_CONTROLLER_ENVIRONMENTS: usize = 4_096;
 
@@ -21,8 +18,6 @@ pub(crate) const MAX_RUNTIME_CONTROLLER_ENVIRONMENTS: usize = 4_096;
 pub enum RuntimeControllerRemoteRequest {
     Retained(RuntimeControllerRequest),
     CreateFresh(CreateFreshRequest),
-    RetryFresh(RetryFreshRequest),
-    CancelFresh(CancelFreshRequest),
 }
 
 impl RuntimeControllerRemoteRequest {
@@ -31,8 +26,6 @@ impl RuntimeControllerRemoteRequest {
         match self {
             Self::Retained(value) => &value.contract_version,
             Self::CreateFresh(value) => &value.contract_version,
-            Self::RetryFresh(value) => &value.contract_version,
-            Self::CancelFresh(value) => &value.contract_version,
         }
     }
 }
@@ -41,8 +34,7 @@ impl RuntimeControllerRemoteRequest {
 #[serde(untagged)]
 pub enum RuntimeControllerRemoteReceipt {
     Retained(RuntimeControllerReceipt),
-    Fresh(FreshReceipt),
-    FreshCancel(FreshCancelReceipt),
+    Fresh(Box<FreshReceipt>),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -51,21 +43,9 @@ pub enum CreateFreshOperation {
     CreateFreshEnvironment,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum RetryFreshOperation {
-    #[serde(rename = "retry-fresh-environment")]
-    RetryFreshEnvironment,
-}
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum CancelFreshOperation {
-    #[serde(rename = "cancel-fresh-environment")]
-    CancelFreshEnvironment,
-}
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum FreshReceiptOperation {
     #[serde(rename = "create-fresh-environment")]
     Create,
-    #[serde(rename = "retry-fresh-environment")]
-    Retry,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -74,34 +54,14 @@ pub struct CreateFreshRequest {
     pub contract_version: String,
     pub operation: CreateFreshOperation,
     pub runtime_id: Id,
-    pub host_id: Id,
-    pub host_generation: u64,
     pub project_id: Id,
     pub template_id: Id,
     pub template_revision: Digest,
     pub idempotency_key: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<crate::environment::EnvironmentInstanceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<crate::workspace::WorkspaceRef>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RetryFreshRequest {
-    pub contract_version: String,
-    pub operation: RetryFreshOperation,
-    pub runtime_id: Id,
-    pub creation_idempotency_key: Id,
-    pub idempotency_key: Id,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CancelFreshRequest {
-    pub contract_version: String,
-    pub operation: CancelFreshOperation,
-    pub runtime_id: Id,
-    pub creation_idempotency_key: Id,
-    pub idempotency_key: Id,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -128,22 +88,12 @@ pub struct FreshHostRegistration {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FreshHostCapability {
-    pub host_id: Id,
-    pub host_generation: u64,
-    pub available: bool,
-    pub templates: Vec<FreshTemplateCapability>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FreshClaimFence {
     pub operation_id: Id,
     pub request_digest: Digest,
     pub runtime_id: Id,
     pub host_id: Id,
     pub host_generation: u64,
-    pub attempt: u8,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -160,9 +110,6 @@ pub struct FreshClaim {
     pub template_revision: Digest,
     pub environment_instance_id: crate::environment::EnvironmentInstanceId,
     pub environment_id: Id,
-    pub cancellation_requested: bool,
-    pub attempt: u8,
-    pub attempt_idempotency_key: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<crate::workspace::WorkspaceRef>,
 }
@@ -176,7 +123,6 @@ impl FreshClaim {
             runtime_id: self.runtime_id.clone(),
             host_id: self.host_id.clone(),
             host_generation: self.host_generation,
-            attempt: self.attempt,
         }
     }
 }
@@ -230,6 +176,7 @@ impl DeleteClaim {
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.fence().validate()?;
         if self.request.operation != RuntimeControllerOperation::DeleteEnvironment
+            || self.request.creation_idempotency_key.is_some()
             || self.request.runtime_id != self.runtime_id
             || self.request.digest()? != self.request_digest
         {
@@ -267,22 +214,15 @@ fn delete_no_effect_code<'de, D: serde::Deserializer<'de>>(
 pub enum FreshOutcome {
     Pending,
     Created,
-    Cancelled,
     Failed,
     Uncertain,
-}
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FreshCancelOutcome {
-    Cancelled,
-    ReconciliationRequired,
-    AlreadyTerminal,
-    Failed,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FreshReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<String>,
     pub contract_version: String,
     pub operation: FreshReceiptOperation,
     pub idempotency_key: Id,
@@ -305,30 +245,80 @@ pub struct FreshReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ownership_fingerprint: Option<Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cancellation_requested: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<RuntimeControllerErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retryable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attempt: Option<u8>,
+    pub connection: Option<RuntimeConnectionFacts>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FreshCancelReceipt {
-    pub contract_version: String,
-    pub operation: CancelFreshOperation,
-    pub idempotency_key: Id,
-    pub creation_idempotency_key: Id,
-    pub runtime_id: Id,
-    pub outcome: FreshCancelOutcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation_id: Option<Id>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_code: Option<RuntimeControllerErrorCode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retryable: Option<bool>,
+pub struct RuntimeConnectionFacts {
+    pub ssh_host: String,
+    pub ssh_port: u16,
+    pub ssh_user: Id,
+    pub ssh_host_public_key: String,
+    #[serde(deserialize_with = "required_nullable")]
+    pub session_public_key: Option<String>,
+    pub plan_fingerprint: Digest,
+    pub architecture: crate::operations::TargetArchitecture,
+    pub codex_release: String,
+    pub codex_digest: Digest,
+}
+
+impl RuntimeConnectionFacts {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        fn bounded(value: &str, max: usize) -> bool {
+            !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+        }
+        if !bounded(&self.ssh_host, 253)
+            || self.ssh_port == 0
+            || !bounded(&self.ssh_host_public_key, 1024)
+            || self
+                .session_public_key
+                .as_ref()
+                .is_some_and(|key| !bounded(key, 1024))
+            || !bounded(&self.codex_release, 128)
+        {
+            return Err(HostControlError::invalid(
+                "runtime connection facts are invalid",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeProjectLaunchMode {
+    Runtime,
+    NativeStrong,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeProjectCapability {
+    pub project_id: Id,
+    pub template_id: Id,
+    pub template_revision: Digest,
+    pub project_quota: RuntimeControllerQuota,
+    #[serde(deserialize_with = "required_nullable")]
+    pub configured_ref: Option<crate::workspace::WorkspaceRef>,
+    pub launch_mode: RuntimeProjectLaunchMode,
+    pub available: bool,
+}
+
+impl RuntimeProjectCapability {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        self.project_quota.validate()?;
+        if let Some(reference) = &self.configured_ref {
+            reference
+                .validate()
+                .map_err(|_| HostControlError::invalid("project source ref is invalid"))?;
+        }
+        fresh_bound(self, 4096)
+    }
 }
 
 pub(crate) fn fresh_bound(
@@ -378,9 +368,9 @@ fn validate_fresh_templates(
 
 impl FreshHostRegistration {
     pub fn validate(&self) -> Result<(), HostControlError> {
-        if !fresh_version(&self.contract_version) {
+        if !current_version(&self.contract_version) {
             return Err(HostControlError::invalid(
-                "Fresh requires contract v2 or v3",
+                "runtime request requires the current contract",
             ));
         }
         fresh_bound(self, 64 * 1024)?;
@@ -389,19 +379,72 @@ impl FreshHostRegistration {
 }
 
 impl FreshReceipt {
+    pub fn for_recreation(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        self.validate()?;
+        if request.operation != RuntimeControllerOperation::RecreateEnvironment
+            || self.idempotency_key != request.idempotency_key
+            || self.runtime_id != request.runtime_id
+            || Some(&self.project_id) != request.project_id.as_ref()
+            || self
+                .environment_id
+                .as_ref()
+                .is_some_and(|id| id != &request.environment_id)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        let ready = self.outcome == FreshOutcome::Created;
+        let receipt = RuntimeControllerReceipt {
+            contract_version: request.contract_version.clone(),
+            idempotency_key: request.idempotency_key.clone(),
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
+            environment_id: request.environment_id.clone(),
+            outcome: match self.outcome {
+                FreshOutcome::Pending => RuntimeControllerOutcome::Pending,
+                FreshOutcome::Created => RuntimeControllerOutcome::Recreated,
+                FreshOutcome::Failed => RuntimeControllerOutcome::Failed,
+                FreshOutcome::Uncertain => RuntimeControllerOutcome::Uncertain,
+            },
+            environment_generation: if ready {
+                self.environment_generation
+            } else {
+                request.expected_environment_generation
+            },
+            app_server_process_generation: self.app_server_process_generation.filter(|_| ready),
+            running: ready.then_some(true),
+            retained_workspace: ready.then_some(true),
+            retained_codex_home: ready.then_some(true),
+            ownership_fingerprint: self.ownership_fingerprint.clone().filter(|_| ready),
+            error_code: self.error_code,
+            retryable: self.retryable,
+        };
+        receipt.validate_for_request(request)?;
+        Ok(receipt)
+    }
+
     pub fn validate(&self) -> Result<(), HostControlError> {
-        fresh_bound(self, 2048)?;
-        let admitted = self.operation_id.is_some()
-            && self.environment_id.is_some()
-            && self
-                .attempt
-                .is_some_and(|attempt| (1..=3).contains(&attempt))
-            && self.cancellation_requested.is_some();
+        fresh_bound(self, 8192)?;
+        if let Some(diagnostic) = &self.diagnostic
+            && (!matches!(self.outcome, FreshOutcome::Failed | FreshOutcome::Uncertain)
+                || diagnostic.is_empty()
+                || diagnostic.len() > 512
+                || !diagnostic.bytes().all(|byte| (b' '..=b'~').contains(&byte)))
+        {
+            return Err(HostControlError::invalid("launch diagnostic is invalid"));
+        }
+        let admitted = self.operation_id.is_some() && self.environment_id.is_some();
+        if let Some(connection) = &self.connection {
+            connection.validate()?;
+        }
         let created = self.profile_id.is_some()
             && self.profile_generation.is_some_and(|v| v > 0)
             && self.environment_generation.is_some_and(|v| v > 0)
             && self.app_server_process_generation.is_some_and(|v| v > 0)
-            && self.ownership_fingerprint.is_some();
+            && self.ownership_fingerprint.is_some()
+            && self.connection.is_some();
         let error = match self.outcome {
             FreshOutcome::Failed => {
                 self.error_code
@@ -414,7 +457,7 @@ impl FreshReceipt {
             }
             _ => self.error_code.is_none() && self.retryable.is_none(),
         };
-        if !fresh_version(&self.contract_version)
+        if !current_version(&self.contract_version)
             || !error
             || (self.outcome != FreshOutcome::Failed && !admitted)
             || (self.operation_id.is_some() && !admitted)
@@ -431,31 +474,27 @@ impl RuntimeControllerRemoteRequest {
         match self {
             Self::Retained(v) => &v.idempotency_key,
             Self::CreateFresh(v) => &v.idempotency_key,
-            Self::RetryFresh(v) => &v.idempotency_key,
-            Self::CancelFresh(v) => &v.idempotency_key,
         }
     }
     pub fn runtime_id(&self) -> &Id {
         match self {
             Self::Retained(v) => &v.runtime_id,
             Self::CreateFresh(v) => &v.runtime_id,
-            Self::RetryFresh(v) => &v.runtime_id,
-            Self::CancelFresh(v) => &v.runtime_id,
         }
     }
     pub fn validate(&self) -> Result<(), HostControlError> {
         let version = match self {
             Self::Retained(request) => {
+                if request.operation == RuntimeControllerOperation::SyncGenerated {
+                    return Err(HostControlError::invalid(
+                        "generated sync requires private administration",
+                    ));
+                }
                 return request
                     .validate()
                     .map_err(|_| HostControlError::invalid("retained request is invalid"));
             }
             Self::CreateFresh(request) => {
-                if request.host_generation == 0 {
-                    return Err(HostControlError::invalid(
-                        "Fresh host generation is invalid",
-                    ));
-                }
                 if let Some(source) = &request.source_ref {
                     source
                         .validate()
@@ -463,12 +502,10 @@ impl RuntimeControllerRemoteRequest {
                 }
                 &request.contract_version
             }
-            Self::RetryFresh(request) => &request.contract_version,
-            Self::CancelFresh(request) => &request.contract_version,
         };
-        if !fresh_version(version) {
+        if !current_version(version) {
             return Err(HostControlError::invalid(
-                "Fresh requires contract v2 or v3",
+                "runtime request requires the current contract",
             ));
         }
         fresh_bound(self, 4096)
@@ -489,34 +526,18 @@ impl RuntimeControllerRemoteReceipt {
         match self {
             Self::Retained(v) => &v.idempotency_key,
             Self::Fresh(v) => &v.idempotency_key,
-            Self::FreshCancel(v) => &v.idempotency_key,
         }
     }
     pub fn runtime_id(&self) -> &Id {
         match self {
             Self::Retained(v) => &v.runtime_id,
             Self::Fresh(v) => &v.runtime_id,
-            Self::FreshCancel(v) => &v.runtime_id,
         }
     }
     pub fn validate(&self) -> Result<(), HostControlError> {
         match self {
             Self::Retained(v) => v.validate(),
             Self::Fresh(v) => v.validate(),
-            Self::FreshCancel(v) => {
-                fresh_bound(v, 2048)?;
-                let valid = if v.outcome == FreshCancelOutcome::Failed {
-                    v.error_code.is_some() && v.retryable.is_some()
-                } else {
-                    v.operation_id.is_some() && v.error_code.is_none() && v.retryable.is_none()
-                };
-                if !fresh_version(&v.contract_version) || !valid {
-                    return Err(HostControlError::invalid(
-                        "Fresh cancellation receipt is invalid",
-                    ));
-                }
-                Ok(())
-            }
         }
     }
     pub fn digest(&self) -> Result<Digest, HostControlError> {
@@ -541,13 +562,6 @@ impl RuntimeControllerRemoteReceipt {
                 receipt.operation == FreshReceiptOperation::Create
                     && receipt.creation_idempotency_key == request.idempotency_key
                     && receipt.project_id == request.project_id
-            }
-            (Self::Fresh(receipt), RuntimeControllerRemoteRequest::RetryFresh(request)) => {
-                receipt.operation == FreshReceiptOperation::Retry
-                    && receipt.creation_idempotency_key == request.creation_idempotency_key
-            }
-            (Self::FreshCancel(receipt), RuntimeControllerRemoteRequest::CancelFresh(request)) => {
-                receipt.creation_idempotency_key == request.creation_idempotency_key
             }
             _ => false,
         };
@@ -591,8 +605,8 @@ pub enum RuntimeControllerControlResponse {
 }
 
 /// The exact locally registered lifecycle authority advertised by a healthy
-/// Runtime Controller. The snapshot contains no provider realization or
-/// creation fields and therefore cannot broaden the closed lifecycle API.
+/// Runtime Controller. Unfinished creation exposes only its existing receipt;
+/// provider realization and host inputs remain private.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeControllerCapabilitySnapshot {
@@ -600,27 +614,44 @@ pub struct RuntimeControllerCapabilitySnapshot {
     pub runtime_id: Id,
     pub installation_quota: RuntimeControllerQuota,
     pub environments: Vec<RuntimeControllerEnvironmentCapability>,
-    #[serde(deserialize_with = "required_nullable")]
-    pub fresh_host: Option<FreshHostCapability>,
+    pub projects: Vec<RuntimeProjectCapability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished_launch: Option<FreshReceipt>,
 }
 
 impl RuntimeControllerCapabilitySnapshot {
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.installation_quota.validate()?;
-        if let Some(host) = &self.fresh_host {
-            fresh_bound(host, 64 * 1024)?;
-            validate_fresh_templates(host.host_generation, &host.templates)?;
-            if host.templates.iter().any(|template| {
-                template.project_quota.max_environments > self.installation_quota.max_environments
-                    || template.project_quota.max_running_environments
-                        > self.installation_quota.max_running_environments
-            }) {
+        if let Some(launch) = &self.unfinished_launch {
+            launch.validate()?;
+            if launch.runtime_id != self.runtime_id
+                || launch.environment_id.is_none()
+                || launch.outcome == FreshOutcome::Created
+                || self.environments.iter().any(|environment| {
+                    Some(&environment.environment_id) == launch.environment_id.as_ref()
+                })
+            {
                 return Err(HostControlError::invalid(
-                    "Fresh capability exceeds installation quota",
+                    "unfinished launch capability is crossed",
                 ));
             }
         }
-        if !fresh_version(&self.contract_version)
+
+        let mut project_ids = BTreeSet::new();
+        for project in &self.projects {
+            project.validate()?;
+            if !project_ids.insert(&project.project_id)
+                || project.project_quota.max_environments > self.installation_quota.max_environments
+                || project.project_quota.max_running_environments
+                    > self.installation_quota.max_running_environments
+            {
+                return Err(HostControlError::invalid(
+                    "project capability exceeds installation authority",
+                ));
+            }
+        }
+        if !current_version(&self.contract_version)
+            || self.projects.len() > 64
             || self.installation_quota.max_environments as usize
                 > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
             || self.environments.len() > self.installation_quota.max_environments as usize
@@ -641,15 +672,6 @@ impl RuntimeControllerCapabilitySnapshot {
         for environment in &self.environments {
             environment.validate()?;
             if environment.runtime_id != self.runtime_id
-                || (environment.delete_supported
-                    && (self.contract_version != "3.0.0"
-                        || self.fresh_host.as_ref().is_none_or(|host| {
-                            !host.available
-                                || !host
-                                    .templates
-                                    .iter()
-                                    .any(|template| template.project_id == environment.project_id)
-                        })))
                 || previous_environment_id
                     .is_some_and(|previous| previous >= &environment.environment_id)
                 || !profile_ids.insert(&environment.profile_id)
@@ -721,8 +743,14 @@ pub enum RuntimeControllerControlFailure {
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerOperation {
     ObserveEnvironment,
+    StartEnvironment,
     StopEnvironment,
     RestartEnvironment,
+    RecreateEnvironment,
+    RefreshAuthentication,
+    UpdateCodex,
+    /// Captured generated files are accepted only through private administration.
+    SyncGenerated,
     DeleteEnvironment,
 }
 
@@ -743,6 +771,8 @@ pub struct RuntimeControllerRequest {
     pub profile_generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_environment_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_idempotency_key: Option<Id>,
     pub idempotency_key: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retain_state: Option<bool>,
@@ -750,9 +780,11 @@ pub struct RuntimeControllerRequest {
 
 impl RuntimeControllerRequest {
     pub fn validate(&self) -> Result<(), RuntimeControllerError> {
-        if !retained_version(&self.contract_version)
+        if !current_version(&self.contract_version)
             || self.profile_generation == Some(0)
             || self.expected_environment_generation == Some(0)
+            || (self.creation_idempotency_key.is_some()
+                && self.operation != RuntimeControllerOperation::DeleteEnvironment)
         {
             return Err(RuntimeControllerError::new(
                 RuntimeControllerErrorCode::Forbidden,
@@ -773,18 +805,30 @@ impl RuntimeControllerRequest {
                     && self.expected_environment_generation.is_some()
                     && self.retain_state == Some(true)
             }
-            RuntimeControllerOperation::RestartEnvironment => {
+            RuntimeControllerOperation::StartEnvironment
+            | RuntimeControllerOperation::RestartEnvironment
+            | RuntimeControllerOperation::RecreateEnvironment
+            | RuntimeControllerOperation::RefreshAuthentication
+            | RuntimeControllerOperation::UpdateCodex
+            | RuntimeControllerOperation::SyncGenerated => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::DeleteEnvironment => {
-                self.contract_version == "3.0.0"
-                    && self.project_id.is_some()
-                    && self.profile_generation.is_some()
-                    && self.expected_environment_generation.is_some()
+                self.project_id.is_some()
                     && self.retain_state == Some(false)
+                    && match &self.creation_idempotency_key {
+                        Some(_) => {
+                            self.profile_generation.is_none()
+                                && self.expected_environment_generation.is_none()
+                        }
+                        None => {
+                            self.profile_generation.is_some()
+                                && self.expected_environment_generation.is_some()
+                        }
+                    }
             }
         };
         if valid {
@@ -851,8 +895,10 @@ impl RuntimeControllerError {
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerOutcome {
     Observed,
+    Started,
     StoppedRetained,
     Restarted,
+    Recreated,
     Pending,
     Deleted,
     Failed,
@@ -908,7 +954,9 @@ impl RuntimeControllerReceipt {
                         && self.ownership_fingerprint.is_none())
                         || (present && self.running.is_some()))
             }
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Started
+            | RuntimeControllerOutcome::Restarted
+            | RuntimeControllerOutcome::Recreated => {
                 no_error
                     && present
                     && self.running == Some(true)
@@ -924,10 +972,9 @@ impl RuntimeControllerReceipt {
             }
             RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Deleted => {
                 let deleted = self.outcome == RuntimeControllerOutcome::Deleted;
-                self.contract_version == "3.0.0"
+                current_version(&self.contract_version)
                     && no_error
                     && self.project_id.is_some()
-                    && self.environment_generation.is_some()
                     && self.app_server_process_generation.is_none()
                     && self.ownership_fingerprint.is_none()
                     && self.running == deleted.then_some(false)
@@ -954,7 +1001,7 @@ impl RuntimeControllerReceipt {
                     && self.ownership_fingerprint.is_none()
             }
         };
-        if retained_version(&self.contract_version)
+        if current_version(&self.contract_version)
             && self.environment_generation != Some(0)
             && self.app_server_process_generation != Some(0)
             && state_shape
@@ -981,6 +1028,26 @@ impl RuntimeControllerReceipt {
         &self,
         request: &RuntimeControllerRequest,
     ) -> Result<(), HostControlError> {
+        self.validate_removal_or_request(request, false)
+    }
+
+    /// The private component-removal operation returns the retained inventory,
+    /// while the public Delete operation requires complete removal.
+    pub fn validate_for_component_removal(
+        &self,
+        request: &RuntimeControllerRequest,
+    ) -> Result<(), HostControlError> {
+        if request.operation != RuntimeControllerOperation::DeleteEnvironment {
+            return Err(HostControlError::destructive_refused());
+        }
+        self.validate_removal_or_request(request, true)
+    }
+
+    fn validate_removal_or_request(
+        &self,
+        request: &RuntimeControllerRequest,
+        component_removal: bool,
+    ) -> Result<(), HostControlError> {
         request.validate().map_err(|_| {
             HostControlError::invalid("runtime-controller request is outside its closed contract")
         })?;
@@ -997,12 +1064,13 @@ impl RuntimeControllerReceipt {
                 self.project_id == request.project_id
             };
         let generation_matches = match self.outcome {
-            RuntimeControllerOutcome::StoppedRetained
+            RuntimeControllerOutcome::Started
+            | RuntimeControllerOutcome::StoppedRetained
             | RuntimeControllerOutcome::Pending
             | RuntimeControllerOutcome::Deleted => {
                 self.environment_generation == request.expected_environment_generation
             }
-            RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Restarted | RuntimeControllerOutcome::Recreated => {
                 self.environment_generation
                     == request
                         .expected_environment_generation
@@ -1011,7 +1079,16 @@ impl RuntimeControllerReceipt {
             RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {
                 self.environment_generation == request.expected_environment_generation
             }
-            RuntimeControllerOutcome::Observed => true,
+            RuntimeControllerOutcome::Observed => {
+                (!component_removal
+                    && !matches!(
+                        request.operation,
+                        RuntimeControllerOperation::RefreshAuthentication
+                            | RuntimeControllerOperation::UpdateCodex
+                            | RuntimeControllerOperation::SyncGenerated
+                    ))
+                    || self.environment_generation == request.expected_environment_generation
+            }
         };
         let identity_matches = self.contract_version == request.contract_version
             && self.idempotency_key == request.idempotency_key
@@ -1025,11 +1102,22 @@ impl RuntimeControllerReceipt {
                 RuntimeControllerOperation::ObserveEnvironment,
                 RuntimeControllerOutcome::Observed
             ) | (
+                RuntimeControllerOperation::RefreshAuthentication
+                    | RuntimeControllerOperation::UpdateCodex
+                    | RuntimeControllerOperation::SyncGenerated,
+                RuntimeControllerOutcome::Observed
+            ) | (
+                RuntimeControllerOperation::StartEnvironment,
+                RuntimeControllerOutcome::Started
+            ) | (
                 RuntimeControllerOperation::StopEnvironment,
                 RuntimeControllerOutcome::StoppedRetained
             ) | (
                 RuntimeControllerOperation::RestartEnvironment,
                 RuntimeControllerOutcome::Restarted
+            ) | (
+                RuntimeControllerOperation::RecreateEnvironment,
+                RuntimeControllerOutcome::Recreated | RuntimeControllerOutcome::Pending
             ) | (
                 RuntimeControllerOperation::DeleteEnvironment,
                 RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Deleted
@@ -1038,6 +1126,11 @@ impl RuntimeControllerReceipt {
                 RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain
             )
         );
+        let outcome_matches = if component_removal {
+            self.outcome == RuntimeControllerOutcome::Observed || is_failure
+        } else {
+            outcome_matches
+        };
         if identity_matches && outcome_matches {
             Ok(())
         } else {
@@ -1114,7 +1207,7 @@ pub struct RegisteredEnvironmentProfile {
 impl RegisteredEnvironmentProfile {
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.project_quota.validate()?;
-        if !retained_version(&self.contract_version) || self.generation == 0 {
+        if !current_version(&self.contract_version) || self.generation == 0 {
             Err(HostControlError::invalid(
                 "registered runtime profile is invalid or unsupported",
             ))
@@ -1146,8 +1239,7 @@ impl RuntimeEnvironmentRecord {
         if self.profile_generation == 0
             || self.environment_generation == 0
             || self.app_server_process_generation == 0
-            || !self.retained_workspace
-            || !self.retained_codex_home
+            || self.running && (!self.retained_workspace || !self.retained_codex_home)
             || self.ownership.owner_id != self.project_id
         {
             Err(HostControlError::invalid(
@@ -1187,13 +1279,16 @@ pub struct RuntimeBackendFailure {
 
 /// The complete backend seam. A concrete adapter owns its typed realization
 /// addressed by `RegisteredEnvironmentProfile::realization_digest`; no
-/// provider payload crosses the Runtime Controller request. A mutation backend
-/// must durably record its own intent before its first provider effect or any
-/// possibly-mutated failure, and `observe` must reconcile that intent. If no
-/// backend intent or effect survived, an exact observation of the recorded
-/// pre-mutation state permits the controller to replay the same durable request
-/// and idempotency identity.
+/// provider payload crosses the Runtime Controller request. The Controller journals
+/// intent before invoking effects. Backends preserve exact resource facts so the
+/// same durable request can inspect and reconcile an interrupted operation.
 pub trait RuntimeBackend {
+    fn registered_project(
+        &self,
+        runtime_id: &Id,
+        project_id: &Id,
+    ) -> Result<RuntimeProjectCapability, HostControlError>;
+
     /// The immutable locally imported set, not caller-selected resource handles.
     fn registered_resource_set_fingerprint(
         &self,
@@ -1208,7 +1303,39 @@ pub trait RuntimeBackend {
         recorded: Option<&RuntimeEnvironmentRecord>,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 
+    fn requires_native_delete(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+    ) -> Result<bool, RuntimeBackendFailure>;
+
+    /// Idempotent selected cleanup; None selects complete removal. Resource
+    /// facts remain until cleanup finishes. Some returns the retained inventory.
+    fn remove(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+        selection: Option<&crate::operations::DestructivePreview>,
+    ) -> Result<Option<RuntimeEnvironmentRecord>, RuntimeBackendFailure>;
+
+    /// Remove resources belonging to admitted attempts at one unfinished environment.
+    /// The Controller supplies these requests from its journal, never from the caller.
+    fn remove_creation(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        instance: &crate::environment::EnvironmentInstanceId,
+        attempts: &[CreateFreshRequest],
+    ) -> Result<(), RuntimeBackendFailure>;
+
     fn stop_retained(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
+
+    fn start(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
@@ -1220,6 +1347,14 @@ pub trait RuntimeBackend {
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
+
+    fn maintain(
+        &mut self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+        prepared_input_digest: Option<&Digest>,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 }
 
@@ -1240,6 +1375,7 @@ mod tests {
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: id("restart-1"),
             retain_state: None,
         }
@@ -1296,6 +1432,7 @@ mod tests {
 
     fn capability_snapshot() -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
+            unfinished_launch: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: id("runtime-1"),
             installation_quota: RuntimeControllerQuota {
@@ -1303,7 +1440,7 @@ mod tests {
                 max_running_environments: 2,
             },
             environments: vec![capability("environment-1", "profile-1")],
-            fresh_host: None,
+            projects: Vec::new(),
         }
     }
 

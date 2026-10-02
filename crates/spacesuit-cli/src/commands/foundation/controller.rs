@@ -17,6 +17,7 @@ use spacesuit_core::{
     configuration::{ConfigurationDocument, Digest, ProjectConfigurationOverrides},
     environment::EnvironmentInstanceId,
     host_control::HostControlError,
+    projections::{AuthenticationCapture, SourceVersion},
 };
 use spacesuit_provider_docker::{
     AppServerProcess, CodexRuntimeIdentity, DockerFoundationProvider, DockerResourceSet,
@@ -172,7 +173,7 @@ impl ControllerHandle {
     pub(crate) fn refresh_authentication(
         &self,
         state_digest: Digest,
-        source_version: String,
+        source_version: Option<SourceVersion>,
     ) -> Result<serde_json::Value, CommandError> {
         let response = send_control_response(&self.record, ControlRequest {
             token: self.record.control_token.clone(),
@@ -233,7 +234,7 @@ enum ControlAction {
     RecordRemotePairingOffer,
     RefreshAuthentication {
         state_digest: Digest,
-        source_version: String,
+        source_version: Option<SourceVersion>,
     },
 }
 
@@ -550,7 +551,7 @@ fn controller_loop(
                         tunnel,
                         configuration,
                         state_digest,
-                        source_version,
+                        source_version.as_ref(),
                     );
                     // A caller that disconnects during refresh does not own
                     // the network admission or the other attached clients.
@@ -678,7 +679,7 @@ fn refresh_controller_authentication(
     tunnel: &RemoteTunnel,
     configuration: &ConfigurationDocument,
     state_digest: &Digest,
-    source_version: &str,
+    source_version: Option<&SourceVersion>,
 ) -> Result<serde_json::Value, CommandError> {
     let _environment_set = launched.active.lock_unchanged_environment()?;
     let prior = launched
@@ -689,18 +690,20 @@ fn refresh_controller_authentication(
         launched.active.plan_fingerprint().clone(),
         prior,
     )?;
-    let spacesuit_core::projections::AuthenticationCapture::Available(snapshot) = capture else {
-        return Err(HostControlError::invalid(
-            "the authentication source became unavailable before refresh",
-        )
-        .into());
+    let snapshot = match (capture, source_version) {
+        (None, None) => None, // Live delivery uses the already selected binding.
+        (Some(AuthenticationCapture::Available(snapshot)), Some(expected))
+            if snapshot.source_version() == expected =>
+        {
+            Some(snapshot)
+        }
+        _ => {
+            return Err(HostControlError::invalid(
+                "the selected authentication source or mode changed before refresh; retry",
+            )
+            .into());
+        }
     };
-    if snapshot.source_version().as_str() != source_version {
-        return Err(HostControlError::invalid(
-            "the authentication source changed before refresh; retry the selected source",
-        )
-        .into());
-    }
     launched
         .active
         .provider

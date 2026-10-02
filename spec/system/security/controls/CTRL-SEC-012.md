@@ -6,7 +6,7 @@ title: Bounded and Hub-authoritative Radio delivery
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-30'
+updated: '2026-09-28'
 satisfies_nfrs: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 compliance: []
 scope: system
@@ -66,9 +66,8 @@ attachment escape, or false claims about execution.
   network loss, host sleep, Hub restart, full spool, restricted-session or app-
   server transport loss, environment unavailability, or enforcement loss.
   Hub failure affects Radio only; failure of one environment session affects
-  only its routes; failure of the separately optional Runtime Controller blocks
-  only observe/retained-stop for locally registered environments and restart
-  for default-allow environments, and
+  only its routes; failure of the Runtime Controller blocks its registration
+  and lifecycle operations, and
   does not stop the Hub, running environments, app-server threads, or official
   Codex clients.
 - Recover replaced compute only as the same stable environment over retained
@@ -81,7 +80,7 @@ attachment escape, or false claims about execution.
   retained work, close Hub provider and environment sessions without deleting
   the canonical app-server thread, release Radio writer leases, and delete only exact
   owned ephemeral content under declared retention. Disabling Radio neither
-  invokes nor stops the optional Runtime Controller or any environment.
+  invokes nor stops the Runtime Controller or any environment.
 
 ## Verification
 

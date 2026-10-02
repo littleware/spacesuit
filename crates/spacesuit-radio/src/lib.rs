@@ -27,9 +27,8 @@ mod runtime_controller_client;
 mod service;
 pub use provider_requests::{
     ProviderCreationContext, ProviderCreationMode, ProviderCreationOperation,
-    ProviderCreationProgress, ProviderCreationSelection, ProviderCreationSource,
-    ProviderInteractionIntent, ProviderInteractionRequest, ProviderSetting,
-    ProviderSettingsOperation,
+    ProviderCreationSelection, ProviderCreationSource, ProviderInteractionIntent,
+    ProviderInteractionRequest, ProviderSetting, ProviderSettingsOperation,
 };
 mod slack;
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -37,7 +36,6 @@ mod slack_render;
 mod slack_transport;
 mod spool;
 mod state;
-mod storage_compat;
 mod store;
 
 pub use attachment::{
@@ -117,7 +115,7 @@ pub use slack_transport::{
     SlackCredentials, SlackHubLifecycleDelivery, SlackHubResumeDelivery,
     SlackMissionControlAgentAction, SlackMissionControlAgentControl, SlackReceive,
     SlackRoutableDelivery, SlackRouteReceive, SlackSocket, SlackSocketDelivery, SlackSocketFrame,
-    SlackSocketPayloadKind, SlackTransport,
+    SlackSocketPayloadKind, SlackTransport, slack_project_channel_name,
 };
 pub use spool::{
     ContentKeyStore, EncryptedSpool, OsContentKeyStore, SpoolRecordIdentity, SpoolScope,

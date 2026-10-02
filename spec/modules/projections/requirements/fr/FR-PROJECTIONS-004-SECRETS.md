@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-07-20'
-updated: '2026-08-15'
+updated: '2026-09-29'
 derived_from: [HLR-PLATFORM-002, HLR-PLATFORM-003]
 depends_on: []
 applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
@@ -19,8 +19,9 @@ applies_nfr: [NFR-PLATFORM-PRIV-001, NFR-PLATFORM-REL-001, NFR-PLATFORM-SEC-001]
 
 ## Requirement statement
 
-The system SHALL synchronize only the official host Codex authentication file
-one way into restrictive owned secret storage and deliver all secret values
+The system SHALL share only the selected official host Codex authentication file
+through its dedicated live read/write binding by default, or an explicit one-way
+copy into restrictive owned secret storage, and deliver all other secret values
 exclusively through configured opaque runtime channels. A command-backed
 secret SHALL execute only on the host controller after the owner has accepted
 the exact typed command source in the plan, without a shell, and SHALL consume
@@ -33,9 +34,9 @@ the host controller at the declared credential boundary.
 
 ## Scenarios / acceptance criteria (source of truth)
 
-### AC-1: One-way auth
+### AC-1: Explicit copy auth
 ```gherkin
-Given the official host authentication file exists and credential capability is enabled
+Given copy mode is selected and the official host authentication file exists and credential capability is enabled
 When a session creates, starts, reconnects, or explicitly refreshes
 Then only an opaque owned snapshot reaches the environment and host changes can replace it one way
 ```
@@ -43,20 +44,20 @@ Then only an opaque owned snapshot reaches the environment and host changes can 
 ### AC-2: Host auth is unavailable with a prior snapshot
 ```gherkin
 Given the configured host authentication file is missing empty unreadable partial concurrently changing or unstable and a prior complete owned snapshot exists
-When auth synchronization runs
+When copy-mode auth synchronization runs
 Then the system warns visibly, preserves the prior complete snapshot, injects no empty replacement, and lets the official client determine whether the retained authentication is usable
 ```
 
 ### AC-3: Host auth is unavailable without a prior snapshot
 ```gherkin
 Given the configured host authentication file is missing empty unreadable partial concurrently changing or unstable and no prior complete owned snapshot exists
-When auth synchronization runs
+When copy-mode auth synchronization runs
 Then the system warns visibly, injects no authentication file, and lets the official client report its unauthenticated state
 ```
 
 ### AC-4: Secret exposure attempt
 ```gherkin
-Given a secret would enter argv logs plan image layer export diagnostic or reverse sync
+Given a secret would enter argv logs plan image layer export diagnostic or an unselected host write
 When materialization is evaluated
 Then PRJ_SECRET_EXPOSURE blocks the operation and sentinel scans remain empty
 ```
@@ -112,6 +113,14 @@ Then the exact value is delivered only through its configured opaque channel
 And neither the token nor its reference appears in canonical configuration plan logs diagnostics generated project files or evidence
 ```
 
+### AC-11: Live authentication binding
+```gherkin
+Given live Codex authentication is selected and its exact source file is available
+When synthetic file contents are changed through the host or environment binding
+Then both see the updated contents and no adjacent host file is exposed
+And removing the environment preserves the host source
+```
+
 ## Data requirements
 
 - Inputs: Explicit secret or authentication capability, a kind-specific opaque
@@ -136,9 +145,10 @@ And neither the token nor its reference appears in canonical configuration plan 
   every other mode; forbid `permissions` on
   `runtime-secret-environment`, `runtime-forward`, and
   `provider-secret-store`. Resolve secret bytes only at delivery time after
-  readiness and negative probes; synchronize only the official authentication
-  file one way; never parse token freshness, import adjacent host state,
-  serialize a value, reverse-sync, or create an empty replacement. Execute a
+  readiness and applicable negative probes. Share only the selected auth file:
+  live permits writes through that binding; copy never writes back. Never parse
+  token freshness, import adjacent host state, serialize values or publish an
+  empty copy replacement. Live source failure is visible without copy fallback. Execute a
   command source only after plan acceptance, only on the host, by direct argv
   invocation without a shell. Reject project-controlled commands by default.
   Before acceptance, render the complete non-secret command source and
@@ -161,7 +171,11 @@ And neither the token nor its reference appears in canonical configuration plan 
 
 ## Error handling
 
-- `PRJ_SECRET_EXPOSURE` is non-retryable until the channel changes. `PRJ_AUTH_UNAVAILABLE` is a visible retryable synchronization warning that retains a prior complete snapshot or continues with none.
+- `PRJ_SECRET_EXPOSURE` is non-retryable until the channel changes.
+- In copy mode, `PRJ_AUTH_UNAVAILABLE` warns visibly and retains a prior complete
+  snapshot or continues with none. In live mode, it fails launch or refresh
+  visibly until the exact selected binding is available; it never falls back
+  to copying or exposes an adjacent host path.
 - Authentication integrity, ownership, permission, target-publication, and
   secret-exposure failures block launch or refresh; they are not source-
   unavailability warnings and cannot retain a newly unverified replacement.
@@ -174,7 +188,7 @@ And neither the token nor its reference appears in canonical configuration plan 
 
 ## Edge cases to test
 
-1. secret sentinel attempts to enter argv, logs, plan, layer, export, diagnostics, or reverse sync.
+1. secret sentinel attempts to enter argv, logs, plan, layer, export, diagnostics, or unselected host writes.
 2. authentication-file permission or inode changes between source capture and publish.
 3. environment mutation of its snapshot followed by start, reconnect, and explicit refresh.
 4. credential gate becomes unhealthy after staging but before delivery.

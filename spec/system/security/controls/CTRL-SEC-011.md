@@ -6,7 +6,7 @@ title: Outbound-only Radio and Hub-isolated provider credentials
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-30'
+updated: '2026-09-28'
 satisfies_nfrs: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
 compliance: []
 scope: system
@@ -19,7 +19,7 @@ scope: system
 Keep the Radio internet boundary outbound-only, isolate provider credentials
 to restrictive files mounted only into the unprivileged Radio Hub, constrain
 each Hub-to-environment path to a private authenticated session, keep runtime
-authority in a separately enabled optional Runtime Controller, and make Slack
+authority in the separate Runtime Controller with locally enabled Hub access, and make Slack
 disclosure explicit.
 
 ## Implementation guidance
@@ -48,13 +48,12 @@ disclosure explicit.
   one private authenticated generation-fenced session in the selected
   environment. Never publish an app-server container port or general
   forwarding path.
-- Deploy the Runtime Controller only when remote environment lifecycle was
-  explicitly enabled in advance. It alone may receive the selected engine
-  endpoint, and its authenticated interface accepts only observe or retained
-  stop for exact environments registered by local launch, plus restart for
-  default-allow environments. Give it no remote environment-
-  creation operation, provider secret, provider listener, project mount,
-  arbitrary command, or arbitrary runtime option.
+- Use the existing Runtime Controller for default-allow lifecycle independently
+  of Radio. Enable Hub access locally; its closed authenticated requests select
+  saved projects or owned environments under IFC-HOST-CONTROL-RUNTIME-002.
+  Only private administration accepts prepared launch inputs. The Controller
+  holds the selected engine endpoint, with no provider secret, public listener,
+  whole-project host mount, arbitrary remote command or runtime option.
 - Consume only the exact generated documented app-server schema accepted by
   G1R. Do not parse or drive the native TUI, kill an inferred process, use a
   private method, persist raw frames as a product contract, or implement the
@@ -80,7 +79,7 @@ disclosure explicit.
 - Inspect live local-container definitions to prove the Hub has no engine
   endpoint, runtime-management credential, project mount, or
   privileged capability; every agent session has neither provider nor runtime
-  credentials; and the optional Runtime Controller has only its selected
+  credentials; and the Runtime Controller has only its selected
   bounded runtime credential and no provider secret, listener, or project
   mount.
 - Scan redacted canonical configuration, process arguments, environments,

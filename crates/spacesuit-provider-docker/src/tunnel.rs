@@ -15,7 +15,9 @@ use std::{
 
 use getrandom::getrandom;
 use serde_json::Value;
-use spacesuit_core::codex::{CodexError, CodexErrorCode};
+use spacesuit_core::codex::{
+    CodexError, CodexErrorCode, RemoteSetup, RemoteSetupRequest, RemoteSetupStep, RemoteSetupUpdate,
+};
 use spacesuit_core::{codex::ArgumentPassthrough, process::NativeCommand};
 use tungstenite::{
     Error as WebSocketError, Message, accept_hdr_with_config,
@@ -41,6 +43,102 @@ pub fn app_server_requests(
     process: &AppServerProcess,
     requests: &[(&str, Value)],
 ) -> Result<Vec<Value>, CodexError> {
+    with_app_server_socket(provider, resources, process, |socket| {
+        requests
+            .iter()
+            .enumerate()
+            .map(|(index, (method, params))| request_response(socket, index + 1, method, params))
+            .collect()
+    })
+}
+
+/// Drive guided setup on one connection so login notifications cannot be lost
+/// between requests. Only selected private updates are passed to the owner UI.
+pub fn pair_remote(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    process: &AppServerProcess,
+    new_device: bool,
+    mut display: impl FnMut(RemoteSetupUpdate) -> Result<(), CodexError>,
+) -> Result<(), CodexError> {
+    with_app_server_socket(provider, resources, process, |socket| {
+        let (mut setup, first) = RemoteSetup::start(new_device, Instant::now());
+        let outcome = drive_remote_setup(socket, &mut setup, first, &mut display);
+        if outcome.is_err()
+            && let Some(cancel) = setup.cancel()
+        {
+            // Do not wait for cancellation or retry a lost request. The login ID
+            // came only from this connection's successful login/start response.
+            let _ = socket.send(Message::Text(
+                serde_json::json!({
+                    "id":"spacesuit-remote-cancel", "method":cancel.method, "params":cancel.params,
+                })
+                .to_string()
+                .into(),
+            ));
+        }
+        outcome
+    })
+}
+
+fn drive_remote_setup(
+    socket: &mut tungstenite::WebSocket<ProxyStream>,
+    setup: &mut RemoteSetup,
+    first: RemoteSetupRequest,
+    display: &mut impl FnMut(RemoteSetupUpdate) -> Result<(), CodexError>,
+) -> Result<(), CodexError> {
+    let mut step = RemoteSetupStep::Request(first);
+    let mut request_id = 0_u32;
+    let mut pending_id = None;
+    loop {
+        match step {
+            RemoteSetupStep::Request(request) => {
+                request_id = request_id
+                    .checked_add(1)
+                    .ok_or_else(|| transport_error("Remote setup request limit reached"))?;
+                pending_id = Some(request_id);
+                socket
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "id":request_id,"method":request.method,"params":request.params,
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .map_err(|_| transport_error("Remote setup request could not be sent"))?;
+            }
+            RemoteSetupStep::Update(update) => display(update)?,
+            RemoteSetupStep::Waiting => {}
+        }
+        if !setup.pending() {
+            return Ok(());
+        }
+        setup.check_deadline(Instant::now())?;
+        socket.get_mut().deadline = Some(setup.deadline());
+        let frame = socket.read().map_err(|_| transport_error("Remote setup timed out or disconnected. Request setup again; your workspace and tasks are preserved"))?;
+        step = RemoteSetupStep::Waiting;
+        if let Message::Text(text) = frame {
+            let value: Value = serde_json::from_str(&text)
+                .map_err(|_| transport_error("Remote setup response is invalid"))?;
+            if pending_id
+                .is_some_and(|id| value.get("id").and_then(Value::as_u64) == Some(u64::from(id)))
+                && value.get("method").is_none()
+            {
+                pending_id = None;
+                step = setup.response(&value, Instant::now())?;
+            } else if value.get("method").is_some() && value.get("id").is_none() {
+                step = setup.notification(&value, Instant::now())?;
+            }
+        }
+    }
+}
+
+fn with_app_server_socket<T>(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    process: &AppServerProcess,
+    operation: impl FnOnce(&mut tungstenite::WebSocket<ProxyStream>) -> Result<T, CodexError>,
+) -> Result<T, CodexError> {
     let mut connection = provider
         .open_app_server_proxy(resources, process)
         .map_err(|_| transport_error("the running app-server is unavailable"))?;
@@ -81,11 +179,7 @@ pub fn app_server_requests(
                     .into(),
             ))
             .map_err(|_| transport_error("app-server initialization failed"))?;
-        let mut results = Vec::with_capacity(requests.len());
-        for (index, (method, params)) in requests.iter().enumerate() {
-            results.push(request_response(&mut socket, index + 1, method, params)?);
-        }
-        Ok(results)
+        operation(&mut socket)
     })();
     connection.terminate();
     let _ = stdout_worker.join();

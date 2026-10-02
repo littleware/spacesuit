@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-09-29'
 level: contract
 verifies: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -25,7 +25,8 @@ automated_by: []
 
 ## Preconditions
 
-- The Radio provider bundle is fixed at major version 4, the Codex provider
+- The Radio provider bundle is fixed at major version 6, with owner interaction
+  requests at version 6 and conversation-work records at version 5; the Codex provider
   bundle at major version 7, the Codex-provided driver contract at major
   version 5, the environment-session bundle at major version
   1, and every declared consumer revision is fixed.
@@ -34,6 +35,25 @@ automated_by: []
    fixtures exist for all three contracts.
 
 ## Steps
+
+Project/session presentation amendment: round-trip validated session metadata
+through existing native and Controller registration, including default/named
+sessions and retained absence. Check Fresh selection and Reuse route labels in
+initial, Ready, failed and unavailable root text, including literal rendering.
+Unknown metadata is explicit, never guessed; labels never select route identity
+or replace the independent Codex task title. Preserve Ready reply confirmation
+and its input cutoff unchanged.
+
+Guided Remote setup amendment: drive both adapters through the shared flow with
+synthetic RPC responses. Verify existing-pair reuse, explicit additional device,
+missing auth and MFA recovery, exact login completion, rejected/unsupported
+device login, failed login, per-step expiry, no second-login loop, malformed URL
+and code rejection, redacted diagnostics, unrelated notification isolation and
+disconnect without replay. Exercise Slack owner/route revalidation, per-environment
+pending admission, Ready reservation before the first agent turn,
+replay/history exclusion for both exact command forms and
+private-delivery failure. No credential may enter ordinary Radio events or
+durable output. Check CLI registration/launch instructions and Slack Ready help.
 
 1. Validate all three bundles against JSON Schema Draft 2020-12 and resolve
    every internal reference; prove the Radio bundle cannot change a
@@ -102,25 +122,33 @@ automated_by: []
    stale turn, stale request, stale Radio fence, and stale signed correlation;
    do not reject client presence or reconnect. Make no connected-client
    enumeration, eviction, exclusion, or reconnection-prevention assertion.
-6. Run old-reader/new-writer and new-reader/old-writer fixtures for each
-   boundary and compare independent fingerprints and generated bindings.
+6. Round-trip current records through each reader/writer boundary and compare
+   independent fingerprints and generated bindings.
 7. Exercise every frozen `RadioV1Limits` boundary and reject a changed constant,
    over-count/size/aggregate set, 101st queued job, over-cap spool, expired
    ingress/staging/outbound item, or too-frequent progress post.
 
 ## Expected results
 
+- New Radio threads explicitly select the app-server's unique `/workspace`
+  project and verify its returned project ID before starting a turn. Repeated
+  tasks in one environment share that project; missing, malformed, ambiguous
+  catalogs and mismatched returned assignments fail without starting a turn.
+
+- Round-trip optional session-name input in current owner interaction requests.
+  Empty input is omitted, explicit input remains bound to the selection digest,
+  and malformed or out-of-mode submission fails before Controller dispatch.
 - TC-CON-RADIO-001 provider v5 continuation: validate actual Rust serialization
   against the canonical schema and decode canonical records with strict Rust
   readers. Include generic non-Slack identities, both ingress transports,
   duplicate capabilities, camelCase controls, text model/effort/new-thread
   inputs, model catalogs, pre-command rejection and signed lifecycle intent.
-- Recover literal historical metadata, queued v3/v4 ingress, attachment intent,
-  partly delivered output, terminal deduplication and pending Settings with
-  original IDs/expiry/digests. Test corrupted digests, mixed old/new fields,
-  interrupted atomic replacements, old-reader/new-writer refusal and actual
-  controller dispatch/delivery after upgrade. Preserve uncertain operations
-  without replay and keep driver/session/Controller versions independent.
+- Reopen current metadata, queued ingress, attachment intent, partly delivered
+  output, terminal deduplication and pending Settings with original IDs/expiry/
+  digests. Test corrupted digests, interrupted atomic replacements and actual
+  dispatch/delivery after restart. Preserve uncertain operations without replay
+  and keep driver/session/Controller versions independent. Historical-format
+  conversion fixtures are outside the current contract.
 
 - Every reader accepts exactly the same canonical values and fails closed on
   ambiguous immutable route, provider attachment, session identity, authority,
@@ -156,9 +184,15 @@ automated_by: []
 
 ## Automatic launch contract continuation (2026-09-10)
 
+Registration recovery regression (2026-10-01): reconnect a project to its
+verified replacement channel after the previous channel has delivery receipts.
+Require a serializable Ready state, unchanged receipts and unrelated routes,
+and exact replay recognition after restart. Retained channel ownership does not
+authorize new ingress through the previous channel.
+
 Exercise config owner identity, private ensure/get setup requests, pending setup
-and historical channel metadata. Restore literal pre-continuation Hub v1/v2
-metadata and preserve all routes/jobs/receipts. Test actual provider grant sets,
+and retained channel metadata. Restore current Hub metadata and preserve all
+routes/jobs/receipts. Test actual provider grant sets,
 create/discover/unarchive/invite responses (including bot-token unarchive
 rejection followed by deterministic replacement), repeated and interrupted setup,
 readiness after commit, and complete private-admin responsiveness during stalled

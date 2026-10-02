@@ -1,22 +1,34 @@
 use std::io::{self, Read, Write};
 
 use serde::{Serialize, de::DeserializeOwned};
+use zeroize::Zeroizing;
 
 pub const MAX_RUNTIME_CONTROLLER_FRAME_BYTES: usize = 1024 * 1024;
+pub const MAX_PREPARED_PROJECT_BYTES: usize = 384 * 1024 * 1024;
 
 /// Reads one bounded, length-prefixed JSON value from the private controller
 /// channel. The four-byte length is encoded in network byte order.
-pub fn read_runtime_controller_frame<T: DeserializeOwned>(mut reader: impl Read) -> io::Result<T> {
+pub fn read_runtime_controller_frame<T: DeserializeOwned>(reader: impl Read) -> io::Result<T> {
+    read_frame(reader, MAX_RUNTIME_CONTROLLER_FRAME_BYTES)
+}
+
+pub fn read_runtime_controller_admin_frame<T: DeserializeOwned>(
+    reader: impl Read,
+) -> io::Result<T> {
+    read_frame(reader, MAX_PREPARED_PROJECT_BYTES)
+}
+
+fn read_frame<T: DeserializeOwned>(mut reader: impl Read, maximum: usize) -> io::Result<T> {
     let mut length = [0_u8; 4];
     reader.read_exact(&mut length)?;
     let length = u32::from_be_bytes(length) as usize;
-    if length == 0 || length > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+    if length == 0 || length > maximum {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "runtime controller frame is outside its bound",
         ));
     }
-    let mut bytes = vec![0_u8; length];
+    let mut bytes = Zeroizing::new(vec![0_u8; length]);
     reader.read_exact(&mut bytes)?;
     serde_json::from_slice(&bytes).map_err(|_| {
         io::Error::new(
@@ -29,18 +41,29 @@ pub fn read_runtime_controller_frame<T: DeserializeOwned>(mut reader: impl Read)
 /// Writes one bounded, length-prefixed JSON value to the private controller
 /// channel.
 pub fn write_runtime_controller_frame(
-    mut writer: impl Write,
+    writer: impl Write,
     value: &impl Serialize,
 ) -> io::Result<()> {
-    let bytes = serde_json::to_vec(value).map_err(|_| {
+    write_frame(writer, value, MAX_RUNTIME_CONTROLLER_FRAME_BYTES)
+}
+
+pub fn write_runtime_controller_admin_frame(
+    writer: impl Write,
+    value: &impl Serialize,
+) -> io::Result<()> {
+    write_frame(writer, value, MAX_PREPARED_PROJECT_BYTES)
+}
+
+fn write_frame(mut writer: impl Write, value: &impl Serialize, maximum: usize) -> io::Result<()> {
+    let bytes = Zeroizing::new(serde_json::to_vec(value).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "runtime controller response cannot serialize",
         )
-    })?;
+    })?);
     let length = u32::try_from(bytes.len())
         .ok()
-        .filter(|length| *length > 0 && *length as usize <= MAX_RUNTIME_CONTROLLER_FRAME_BYTES)
+        .filter(|length| *length > 0 && *length as usize <= maximum)
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -55,14 +78,24 @@ pub fn write_runtime_controller_frame(
 /// Reads one unframed JSON value from a bounded local input stream. This is
 /// used only by the controller's local command-line adapter.
 pub fn read_bounded_runtime_controller_json<T: DeserializeOwned>(
-    mut reader: impl Read,
+    reader: impl Read,
 ) -> io::Result<T> {
-    let mut bytes = Vec::new();
+    read_json(reader, MAX_RUNTIME_CONTROLLER_FRAME_BYTES)
+}
+
+pub fn read_bounded_runtime_controller_admin_json<T: DeserializeOwned>(
+    reader: impl Read,
+) -> io::Result<T> {
+    read_json(reader, MAX_PREPARED_PROJECT_BYTES)
+}
+
+fn read_json<T: DeserializeOwned>(mut reader: impl Read, maximum: usize) -> io::Result<T> {
+    let mut bytes = Zeroizing::new(Vec::new());
     reader
         .by_ref()
-        .take((MAX_RUNTIME_CONTROLLER_FRAME_BYTES + 1) as u64)
+        .take((maximum + 1) as u64)
         .read_to_end(&mut bytes)?;
-    if bytes.is_empty() || bytes.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+    if bytes.is_empty() || bytes.len() > maximum {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "runtime controller input is outside its bound",
@@ -132,13 +165,21 @@ mod tests {
     }
 
     #[test]
-    fn retained_frames_preserve_v1_and_v2_request_versions_and_digests() {
-        for version in ["1.0.0", "2.0.0"] {
-            let value = serde_json::json!({"kind":"runtime", "request": {
-                "contractVersion":version, "operation":"stop-environment", "runtimeId":"runtime-1",
-                "projectId":"project-1", "environmentId":"environment-1", "registrationGeneration":1,
-                "expectedEnvironmentGeneration":1, "idempotencyKey":"stop-1", "retainState":true
-            }});
+    fn runtime_requests_round_trip_with_their_exact_digest() {
+        let version = crate::runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION;
+        let create = serde_json::json!({"contractVersion":version,
+            "operation":"create-fresh-environment", "runtimeId":"runtime-1",
+            "projectId":"project-1", "templateId":"template-1",
+            "templateRevision":crate::configuration::Digest::of_text("template"),
+            "idempotencyKey":"create-1", "sourceRef":{"kind":"branch", "value":"main"}});
+        let stop = serde_json::json!({"contractVersion":version,
+            "operation":"stop-environment", "runtimeId":"runtime-1",
+            "projectId":"project-1", "environmentId":"environment-1", "registrationGeneration":1,
+            "expectedEnvironmentGeneration":1, "idempotencyKey":"stop-1", "retainState":true});
+        let mut named = create.clone();
+        named["sessionName"] = serde_json::json!("review");
+        for request in [create.clone(), named, stop] {
+            let value = serde_json::json!({"kind":"runtime", "request": request});
             let mut frame = Vec::new();
             write_runtime_controller_frame(&mut frame, &value).unwrap();
             let decoded: RuntimeControllerControlRequest =
@@ -153,26 +194,15 @@ mod tests {
                 crate::configuration::Digest::of_json(&value["request"]).unwrap()
             );
         }
-    }
-
-    #[test]
-    fn fresh_frames_round_trip_the_closed_union_without_new_envelopes() {
-        let create = serde_json::json!({"contractVersion":"2.0.0", "operation":"create-fresh-environment", "runtimeId":"runtime-1", "hostId":"host-1", "hostGeneration":1, "projectId":"project-1", "templateId":"template-1", "templateRevision":crate::configuration::Digest::of_text("template"), "idempotencyKey":"create-1", "sourceRef":{"kind":"branch", "value":"main"}});
-        let retry = serde_json::json!({"contractVersion":"2.0.0", "operation":"retry-fresh-environment", "runtimeId":"runtime-1", "creationIdempotencyKey":"create-1", "idempotencyKey":"retry-1"});
-        let mut cancel = retry.clone();
-        cancel["operation"] = serde_json::json!("cancel-fresh-environment");
-        cancel["idempotencyKey"] = serde_json::json!("cancel-1");
-        for request in [create.clone(), retry, cancel] {
-            let value = serde_json::json!({"kind":"runtime", "request":request});
-            let mut frame = Vec::new();
-            write_runtime_controller_frame(&mut frame, &value).unwrap();
-            let decoded: RuntimeControllerControlRequest =
-                read_runtime_controller_frame(Cursor::new(frame)).unwrap();
-            let RuntimeControllerControlRequest::Runtime { request } = &decoded else {
-                panic!("expected runtime request");
-            };
-            request.validate().unwrap();
-            assert_eq!(serde_json::to_value(&decoded).unwrap(), value);
+        for name in ["", "Uppercase", "../outside", "two words", &"a".repeat(65)] {
+            let mut request = create.clone();
+            request["sessionName"] = serde_json::json!(name);
+            assert!(
+                serde_json::from_value::<crate::runtime_control::RuntimeControllerRemoteRequest>(
+                    request
+                )
+                .is_err()
+            );
         }
         for field in [
             "prompt",
@@ -196,14 +226,5 @@ mod tests {
                 "{field}"
             );
         }
-        let mut request = create;
-        request["contractVersion"] = serde_json::json!("1.0.0");
-        let decoded: RuntimeControllerControlRequest =
-            serde_json::from_value(serde_json::json!({"kind":"runtime", "request":request}))
-                .unwrap();
-        let RuntimeControllerControlRequest::Runtime { request } = decoded else {
-            panic!("expected runtime request");
-        };
-        assert!(request.validate().is_err());
     }
 }

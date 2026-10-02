@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-09-06'
+updated: '2026-09-28'
 derived_from: [HLR-PLATFORM-008]
 depends_on: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -29,14 +29,28 @@ Threads in one environment share its mutable workspace and `CODEX_HOME`; the UI
 SHALL disclose that they are not isolated concurrent writers. Genuine parallel
 agents SHALL use separately identified environments with separate workspaces,
 Codex volumes, credentials, networks, generations, and Radio writer leases.
-The owner-approved Fresh action SHALL create one such environment from an
-exact locally registered host/project/template revision and configured source
-or existing typed source override
-through IFC-HOST-CONTROL-RUNTIME-002 and the opted-in native launch worker.
-The worker SHALL reuse ordinary launch and its required native network
-admission. Local launch remains available. Fresh SHALL never fall back to an
-existing shared environment.
+The Fresh action SHALL create an independent environment from the selected
+registered project/template and configured or typed override source through
+IFC-HOST-CONTROL-RUNTIME-002. The Controller owns default-allow launch without a
+native client; strong mode retains required native admission. Fresh SHALL never
+fall back to a shared environment.
+
+Fresh SHALL offer an optional session name. Omission selects `default`; an
+explicit name uses the existing project-local session identifier rules. The
+Controller SHALL resolve the default, check whether that session exists or is
+reserved, and use the same launch path as native requests. An occupied session
+SHALL produce a clear "Session already exists" result in the existing project
+channel. Slack SHALL only submit the input and display the result; it SHALL not
+allocate an alternative name, reuse compute or create another channel. Exact
+delivery replay SHALL retain the original operation and result.
+
 Cross-agent orchestration remains outside this requirement.
+
+Fresh and Reuse provider roots SHALL visibly identify the configured project
+name and selected session, including literal `default`, during startup, Ready,
+unavailability and failure. These labels SHALL use validated selection or
+registration metadata, never inferred opaque identities. They SHALL remain
+independent of Codex task titles and SHALL grant no routing authority.
 
 Creation SHALL take no prompt. Fresh prepares the environment and its blank
 provider conversation; Reuse prepares a blank conversation for the exact ready
@@ -52,11 +66,12 @@ separate Codex history. It SHALL display the project's configured source by
 default and allow the existing typed ref override, including branch and PR
 number, within that same repository. Ordinary Git/GitHub workflows inside the
 workspace manage later branches and PRs. Starting,
-failure, cancellation and retry SHALL retain one operation and its allocated
-environment identity and exact resolved source. Ready requires successful workspace preparation,
-required security admission, healthy exact session/app-server and committed
-Hub registration. Retry reconciles owned state before further effects; cancel
-stops further startup and never implies destructive cleanup or proven absence.
+failure and lost replies SHALL preserve the admitted environment identity.
+Ordinary launch after correction inspects that selected environment before effects;
+ordinary confirmed removal discards unwanted partial state. Ready requires
+workspace preparation, required admission, healthy exact session/app-server and
+committed Hub registration. Cancelling a view is not runtime cleanup authority.
+
 Messages arriving before readiness SHALL receive not-ready guidance and SHALL
 NOT be retained for automatic execution after startup.
 
@@ -121,9 +136,9 @@ And never silently shares a writable target or broadens runtime authority
 ### AC-3a: Create first, then send prompts
 
 ```gherkin
-Given one project has an enabled registered Fresh host and template and no running environment
+Given one project has a saved default-allow launch definition and no running environment
 When the owner opens New task and accepts the default Fresh choice without a prompt
-Then one operation reserves capacity and prepares one independent environment through the common native launch flow
+Then one operation reserves capacity and prepares one independent environment through the shared Controller lifecycle
 And the same blank conversation shows Starting then Ready only after exact session and registration proof
 And creation and readiness issue no model turn
 When the owner sends the first ordinary message after Ready
@@ -133,15 +148,15 @@ Then a blank conversation in the selected ready environment discloses shared fil
 And Reuse needs no Runtime Controller operation
 ```
 
-### AC-3b: Startup recovery and cancellation
+### AC-3b: Startup recovery and ordinary launch
 
 ```gherkin
 Given a Fresh operation has reserved its exact environment and source selection
-When delivery repeats or the Hub Controller or native worker restarts
+When delivery repeats or the Hub or Controller restarts
 Then its original operation and owned resources are reconciled before further creation
 And changed selections under the same operation conflict
-When the owner cancels startup
-Then further startup is stopped at safe points and no model turn is started
+When the owner corrects the failure and launches the selected environment again
+Then its owned partial state is inspected before further effects and no model turn is started
 And unknown partial resources remain visibly uncertain until exact reconciliation
 And no retained files are purged and no shared-environment fallback occurs
 ```
@@ -158,6 +173,27 @@ And a restart retaining Codex authentication and enrollment restores Remote acce
 And expired unconsumed codes can be replaced by a new request without restarting the environment
 And unauthorized or replayed Slack messages never create pairing codes
 And strong networking admits the required explicit relay and authentication origins while preserving other denials
+```
+
+```gherkin
+Given CLI or the authorized Slack task owner requests Remote setup for one existing environment
+When its ChatGPT sign-in is missing or Remote requires renewed sign-in or MFA
+Then the same app-server starts its documented device-code login
+And only the requesting owner receives the verified OpenAI URL and temporary user code
+And the owner completes sign-in and MFA on OpenAI's page
+And a matching successful login completion resumes pairing once on the same app-server
+And a failed or expired login preserves workspace threads and configured auth-sharing mode
+And rejected enrollment after that login stops visibly without another login loop
+```
+
+```gherkin
+Given the environment already has a paired Remote device
+When the owner requests setup without selecting another device
+Then the existing connection is enabled and reused without creating another code
+When the owner explicitly requests another device
+Then a fresh temporary pairing code is created for that same environment
+And reused tasks are separate threads under its existing Codex workspace project
+And fresh environments retain separate projects and Remote connections
 ```
 
 ### AC-5: Client-neutral continuity within one environment

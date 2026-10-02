@@ -300,6 +300,7 @@ mod tests {
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
+            creation_idempotency_key: None,
             idempotency_key: id("restart-1"),
             retain_state: None,
         }
@@ -326,9 +327,10 @@ mod tests {
 
     fn capability() -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
+            unfinished_launch: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: id("runtime-1"),
-            fresh_host: None,
+            projects: Vec::new(),
             installation_quota: RuntimeControllerQuota {
                 max_environments: 2,
                 max_running_environments: 1,

@@ -44,9 +44,32 @@ new checkout.
 
 `--session NAME` selects a named independent environment for the project;
 omitting it selects the default. Session selection changes runtime and
-workspace identity, not the project image. Container names include a readable
-project/session prefix plus a short derived identity suffix so different valid
-project/session pairs cannot produce the same name.
+workspace identity, not the project image. Primary container names start with
+`spacesuit-<project name>-<session name>`, including `default`. A name occupied by
+another environment gets a short random hex suffix. Existing owned containers
+are reused. Uncertain ownership or unsupported names fail explicitly.
+Slack Fresh sends an optional session name to the Controller. Omission selects
+`default`; an occupied session reports "Session already exists" without creating
+or selecting another environment. Native launch still reuses its selected session.
+The complete Docker name must fit 63 ASCII letters, digits, dots, underscores
+or hyphens.
+Registering the same name from a different canonical project root fails; updates
+from the original root remain allowed.
+The managed Slack channel defaults to the template `project-${project.name}`.
+Set `radio.slack.channel_name: "project-${project.name}"` to make that explicit,
+or use a custom template such as `"team-${project.name}"`. `${project.name}`
+resolves from the current project before normalization. Static overrides such
+as `"Project Spacesuit"` remain valid and become `project-spacesuit`. Unknown or
+unfinished `${...}` references are errors; this field does not read environment
+variables or secrets. ASCII uppercase becomes lowercase; runs of spaces
+or special characters become hyphens; outer hyphens are removed. Underscores
+are preserved. The result must contain an ASCII letter or digit and fit 80
+characters; Spacesuit rejects invalid results without truncation. Use lowercase
+letters, digits and hyphens for project/session names that work cleanly across
+Slack and Docker. Keep the `project-` prefix in channel overrides to group them
+alphabetically. Changing the setting renames the verified owned channel while
+preserving ID/history; a foreign name collision fails. Names never replace
+immutable ownership and authorization checks.
 
 ## Storage
 

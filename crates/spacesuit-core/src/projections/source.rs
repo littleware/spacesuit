@@ -8,11 +8,35 @@ use crate::configuration::Digest;
 use zeroize::Zeroizing;
 
 use super::{
-    AuthenticationCapture, AuthenticationIntent, AuthenticationSnapshot, AuthenticationWarning,
-    RefreshDecision, SecretBytes, SourceVersion,
+    AuthenticationCapture, AuthenticationDelivery, AuthenticationIntent, AuthenticationSnapshot,
+    AuthenticationWarning, ProjectionError, ProjectionMount, RefreshDecision, SecretBytes,
+    SourceVersion,
 };
 
 const MAX_AUTHENTICATION_BYTES: usize = 16 * 1024 * 1024;
+
+/// Validate and bind only the selected file; live delivery never copies its bytes.
+pub fn prepare_authentication_mount(
+    intent: &AuthenticationIntent,
+) -> Result<Option<ProjectionMount>, ProjectionError> {
+    if intent.delivery != AuthenticationDelivery::Live {
+        return Ok(None);
+    }
+    inspect_authentication_source(intent)
+        .map_err(|_| ProjectionError::authentication_unavailable())?;
+    let source_path = fs::canonicalize(&intent.source_path)
+        .map_err(|_| ProjectionError::authentication_unavailable())?;
+    let source_path_digest =
+        Digest::of_text(&super::prepare::host_path_identity_text(&source_path)?);
+    Ok(Some(ProjectionMount {
+        projection_id: intent.projection_id.clone(),
+        target_claim_id_digest: intent.target_claim_id_digest.clone(),
+        source_path_digest,
+        source_path,
+        target_path: intent.target_path.clone(),
+        writable: true,
+    }))
+}
 
 /// Inspect whether the selected authentication source is a bounded readable
 /// regular file without reading or returning any of its bytes.
@@ -290,7 +314,8 @@ mod tests {
         configuration::Digest,
         host_control::{Id, test_support::TestDirectory},
         projections::{
-            AuthenticationCapture, AuthenticationIntent, AuthenticationWarning, SecretBytes,
+            AuthenticationCapture, AuthenticationDelivery, AuthenticationIntent,
+            AuthenticationWarning, SecretBytes,
         },
     };
 
@@ -305,6 +330,7 @@ mod tests {
         fs::write(&source, b"opaque-canary").unwrap();
         let capture = |path| {
             let intent = AuthenticationIntent {
+                delivery: AuthenticationDelivery::Copy,
                 projection_id: Id::new("codex-owner").unwrap(),
                 plan_fingerprint: Digest::of_text("plan"),
                 target_claim_id_digest: Digest::of_text("claim"),
@@ -343,6 +369,7 @@ mod tests {
         let source = directory.path().join("auth.json");
         fs::write(&source, b"opaque-canary").unwrap();
         let intent = AuthenticationIntent {
+            delivery: AuthenticationDelivery::Copy,
             projection_id: Id::new("codex-owner").unwrap(),
             plan_fingerprint: Digest::of_text("plan"),
             target_claim_id_digest: Digest::of_text("claim"),

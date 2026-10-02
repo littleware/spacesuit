@@ -57,11 +57,23 @@
     "project": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "properties": {
         "name": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+        },
+        "registration": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "autoUpdate": {
+              "type": "boolean",
+              "default": true
+            }
+          }
         }
       }
     },
@@ -258,19 +270,35 @@
       "properties": {
         "codex": {
           "oneOf": [
-            { "const": "host" },
+            {
+              "const": "host"
+            },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["file"],
-              "properties": { "file": { "$ref": "#/$defs/non_empty" } }
+              "properties": {
+                "file": {
+                  "$ref": "#/$defs/non_empty"
+                },
+                "mode": {
+                  "enum": [
+                    "live",
+                    "copy"
+                  ],
+                  "default": "live"
+                }
+              }
             }
           ]
         },
         "hosts": {
           "type": "object",
-          "propertyNames": { "pattern": "^[^\\s/]+$" },
-          "additionalProperties": { "$ref": "#/$defs/host_authentication" }
+          "propertyNames": {
+            "pattern": "^[^\\s/]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/host_authentication"
+          }
         }
       }
     },
@@ -542,6 +570,7 @@
           "properties": {
             "app_token": { "type": "string", "minLength": 7 },
             "bot_token": { "type": "string", "minLength": 7 },
+            "channel_name": { "type": "string", "minLength": 1, "maxLength": 256 },
             "owner_user_id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$" },
             "statusline": { "$ref": "#/$defs/codex_statusline" }
           }

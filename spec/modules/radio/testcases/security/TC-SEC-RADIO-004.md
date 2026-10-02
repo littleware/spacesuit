@@ -214,6 +214,11 @@ Delete requests, claims, receipts or evidence.
 For WP-021 T011, cross configured owner, authenticated bot/workspace/app,
 project ID, registered channel and managed-name collision. Reject shared/public,
 foreign-created or wrong-project channel adoption and bot-as-human ownership.
+Require the normalized configured name, defaulting to `project-` plus project.name.
+Reject rename of a retained foreign-created, public, shared or wrong-ID channel.
+An occupied rename target must fail without changing routes or channel identity.
+A foreign collision or an archive that cannot be restored fails without creating
+another name or broadening access.
 Only the protected local launch can request setup; provider events cannot.
 Test interrupted creation/invitation, stale aliases and concurrent requests without
 extra channels or duplicate work. Preserve historic destinations and other-project

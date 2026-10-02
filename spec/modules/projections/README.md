@@ -1,6 +1,6 @@
 # Projections module
 
-This module owns typed copied snapshots, generated inputs, read-only live host
+This module owns typed copied snapshots, generated inputs, read-only/read-write live host
 views, environment data injection, target claims, opaque secret handles and
 snapshots, Git/SSH/cloud/Kubernetes context projection, instructions, skills,
 MCP and Codex configuration projection, and the host Codex authentication-file
@@ -14,10 +14,10 @@ host path, authentication handle, overlay, or refresh rule.
 
 Its records of truth are projection plans, copy manifests, secret handles,
 authentication snapshots, refresh decisions, and materialization receipts.
-Each realization mechanism remains distinct. Live views are read-only; copied
+Each realization mechanism remains distinct. Live views preserve their selected read-only/read-write access; copied
 inputs replace owned targets transactionally only on create or explicit
 recreate; no whole home or ambient environment is inherited; Codex auth moves
-one way from host to owned secret storage and never grants a network route.
+through its exact live RW binding or explicit one-way copy and never grants a network route.
 Secret bytes never appear in plans, command arguments, images, ordinary logs,
 dry runs, or diagnostics.
 

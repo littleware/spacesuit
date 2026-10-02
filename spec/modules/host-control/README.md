@@ -11,7 +11,7 @@ ownership proofs, retention decisions, resource receipts, and run records.
 Only this module authorizes controller-owned mutation or cleanup, and it
 does so only with exact ownership evidence. Model-generated commands never enter
 the host runner. Durability classification is not destructive authority. The
-controller journal remains host-owned and is never delegated to a provider. V1
+controller journal remains Controller-owned and is never delegated to a provider. V1
 exposes no recursive managed-environment API.
 
 The module provides operational request/outcome, lifecycle, ownership,
@@ -21,19 +21,13 @@ observations, not cleanup authority.
 
 When Radio is explicitly enabled, this module owns ephemeral local bootstrap
 and administration of the installation Hub, provider/project registration,
-panic/uninstall controls, and the optional Runtime Controller. Hub routing,
+panic/uninstall controls, and Controller bootstrap. Hub routing,
 provider credentials, delivery state, and content remain owned by Radio.
 
-The same closed Rust runtime-control library serves the native launcher and the
-resident Controller. The privileged Controller is deployed only after explicit
-local enablement and exposes observe and retained stop for exact
-environments registered by local `spacesuit launch`, plus restart for
-default-allow environments, plus Fresh creation/cancellation under a current
-locally registered host/project/template permission through
-`IFC-HOST-CONTROL-RUNTIME-002`. It has no provider credential, provider
-listener, project mount, arbitrary runtime request, or remote purge. Fresh uses
-one separately enabled ordinary-user native worker and the common native
-launcher; ordinary Radio setup and administration remain ephemeral. When
-disabled, no privileged resident process
-or engine socket mount exists. Provider events, Hub content, and agent processes
-cannot call the local administration surface or grant Controller authority.
+ADR-025 assigns default-allow project registration, inventory and lifecycle to
+the existing resident Controller. Native commands prepare selected inputs/images,
+submit requests and attach clients, independently of Radio enablement. The Hub
+uses the same closed lifecycle interface and retains provider/session credentials.
+Only strong-mode enforcement/admission requires the existing native authority.
+Private administration accepts selected prepared inputs; provider events and
+agent processes cannot supply arbitrary runtime policy or grant that authority.

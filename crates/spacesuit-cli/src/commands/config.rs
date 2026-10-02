@@ -23,8 +23,11 @@ enum ConfigAction {
         format: OutputFormat,
     },
 
-    /// Print the exact JSON Schema embedded in this binary.
-    Schema,
+    /// Describe the configuration schema, or export it with --format json.
+    Schema {
+        #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
+        format: OutputFormat,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -57,9 +60,55 @@ impl ConfigCommand {
                 }
                 Ok(())
             }
-            ConfigAction::Schema => {
-                print!("{PUBLIC_SCHEMA}");
+            ConfigAction::Schema { format } => {
+                print!("{}", render_schema(format));
                 Ok(())
+            }
+        }
+    }
+}
+
+fn render_schema(format: OutputFormat) -> &'static str {
+    match format {
+        OutputFormat::Human => {
+            "Spacesuit project configuration schema.\nUse spacesuit config validate to check .devcontainer/spacesuit.yaml.\nUse spacesuit config schema --format json to export the embedded JSON Schema.\n"
+        }
+        OutputFormat::Json => PUBLIC_SCHEMA,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn schema_is_human_by_default_and_exports_the_exact_schema_explicitly() {
+        for (args, machine) in [
+            (vec!["spacesuit", "config", "schema"], false),
+            (
+                vec!["spacesuit", "config", "schema", "--format", "json"],
+                true,
+            ),
+        ] {
+            let crate::commands::Command::Config(command) =
+                crate::commands::Cli::try_parse_from(args)
+                    .unwrap()
+                    .command
+                    .unwrap()
+            else {
+                panic!("expected config")
+            };
+            let ConfigAction::Schema { format } = command.action else {
+                panic!("expected schema")
+            };
+            let rendered = render_schema(format);
+            if machine {
+                assert_eq!(rendered, PUBLIC_SCHEMA);
+                assert!(serde_json::from_str::<serde_json::Value>(rendered).is_ok());
+            } else {
+                assert!(rendered.starts_with("Spacesuit project configuration schema."));
+                assert!(rendered.contains("--format json"));
             }
         }
     }

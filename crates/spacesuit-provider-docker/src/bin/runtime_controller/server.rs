@@ -23,6 +23,7 @@ const QUEUE_LIMIT: usize = 2 * CONNECTION_LIMIT;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 const DISCONNECT_CHECK: Duration = Duration::from_millis(100);
+const SERVICE_RECOVERY_IDLE_INTERVAL: Duration = Duration::from_secs(5);
 
 enum Work {
     Control(
@@ -46,6 +47,8 @@ struct Published {
     // A snapshot must not extend connection authority or retain a true liveness
     // bit while Docker blocks the next publication.
     lease: Weak<FreshWaitLease>,
+    native_environments: std::collections::BTreeSet<Id>,
+    launch: Option<spacesuit_core::runtime_control::FreshReceipt>,
 }
 
 impl Published {
@@ -54,11 +57,18 @@ impl Published {
             Ok(capability) => {
                 let mut capability = capability.clone();
                 if self.lease.strong_count() == 0 {
-                    if let Some(host) = &mut capability.fresh_host {
-                        host.available = false;
+                    for project in &mut capability.projects {
+                        if project.launch_mode == spacesuit_core::runtime_control::RuntimeProjectLaunchMode::NativeStrong {
+                            project.available = false;
+                        }
                     }
                     for environment in &mut capability.environments {
-                        environment.delete_supported = false;
+                        if self
+                            .native_environments
+                            .contains(&environment.environment_id)
+                        {
+                            environment.delete_supported = false;
+                        }
                     }
                 }
                 RuntimeControllerControlResponse::Healthy {
@@ -106,6 +116,8 @@ impl Owner {
             .map_err(|_| io::Error::other("controller publication failed"))? = Published {
             capability,
             lease: self.lease.clone(),
+            native_environments: self.service.native_environment_ids(),
+            launch: self.service.pending_launch_receipt(),
         };
         Ok(())
     }
@@ -136,15 +148,11 @@ impl Owner {
                         claim: Box::new(claim),
                     }));
                 }
-                let available =
-                    self.service
-                        .capability_snapshot()?
-                        .fresh_host
-                        .is_some_and(|host| {
-                            host.host_id == wait.host_id
-                                && host.host_generation == wait.host_generation
-                                && host.available
-                        });
+                let available = self.service.native_host_available(
+                    &wait.runtime_id,
+                    &wait.host_id,
+                    wait.host_generation,
+                );
                 Ok((!available).then_some(DockerControllerAdminResponse::FreshEmpty))
             })();
             match claim {
@@ -242,6 +250,8 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     let published = Arc::new(RwLock::new(Published {
         capability: Ok(service.capability_snapshot()?),
         lease: Weak::new(),
+        native_environments: service.native_environment_ids(),
+        launch: service.pending_launch_receipt(),
     }));
     let (work, requests) = mpsc::sync_channel(QUEUE_LIMIT);
     let connections = Connections {
@@ -264,9 +274,14 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
     loop {
+        // Admission replies/published snapshots precede long provider effects.
+        // A persisted pending creation is also picked up after Controller restart.
+        if owner.service.execute_pending_runtime_launch()?.is_some() {
+            owner.publish()?;
+        }
         // Queued requests run before the next recovery tick. Nothing in the
         // acceptors or health/quota path waits for this loop or for Docker.
-        match requests.recv_timeout(Duration::from_secs(1)) {
+        match requests.recv_timeout(SERVICE_RECOVERY_IDLE_INTERVAL) {
             Ok(work) => owner.handle(work)?,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other("controller listeners stopped").into());
@@ -408,34 +423,57 @@ impl Connections {
     }
 
     fn admin(&self, stream: &mut UnixStream) -> io::Result<()> {
-        let response =
-            match read_runtime_controller_frame::<DockerControllerAdminRequest>(&mut *stream) {
-                Ok(DockerControllerAdminRequest::QueryInstallationQuota) => {
-                    DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
-                }
-                Ok(request) => {
-                    let waiting = matches!(
-                        request,
-                        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
-                            | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
-                    );
-                    match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
-                        Ok(reply) if waiting => {
-                            return wait_for_host(stream, reply, Instant::now() + WAIT_TIMEOUT);
-                        }
-                        Ok(reply) => match reply.recv() {
-                            Ok(AdminReply::Complete(response)) => *response,
-                            _ => DockerControllerAdminResponse::Failed {
-                                failure: RuntimeControllerControlFailure::Unavailable,
+        let response = match spacesuit_core::runtime_control::read_runtime_controller_admin_frame::<
+            DockerControllerAdminRequest,
+        >(&mut *stream)
+        {
+            Ok(DockerControllerAdminRequest::QueryInstallationQuota) => {
+                DockerControllerAdminResponse::InstallationQuota { quota: self.quota }
+            }
+            Ok(request) => {
+                // Long Docker effects run on the owner, but pending status is
+                // already committed and can be read without queuing behind them.
+                if let DockerControllerAdminRequest::QueryLaunch { idempotency_key } = &request {
+                    let receipt = self
+                        .published
+                        .read()
+                        .map_err(|_| io::Error::other("controller publication failed"))?
+                        .launch
+                        .as_ref()
+                        .filter(|receipt| receipt.idempotency_key == *idempotency_key)
+                        .cloned();
+                    if let Some(receipt) = receipt {
+                        return write_runtime_controller_frame(
+                            stream,
+                            &DockerControllerAdminResponse::Launch {
+                                receipt,
+                                connection: None,
                             },
-                        },
-                        Err(failure) => DockerControllerAdminResponse::Failed { failure },
+                        );
                     }
                 }
-                Err(_) => DockerControllerAdminResponse::Failed {
-                    failure: RuntimeControllerControlFailure::Invalid,
-                },
-            };
+                let waiting = matches!(
+                    request,
+                    DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+                        | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+                );
+                match self.submit(|reply| Work::Admin(Box::new(request), reply)) {
+                    Ok(reply) if waiting => {
+                        return wait_for_host(stream, reply, Instant::now() + WAIT_TIMEOUT);
+                    }
+                    Ok(reply) => match reply.recv() {
+                        Ok(AdminReply::Complete(response)) => *response,
+                        _ => DockerControllerAdminResponse::Failed {
+                            failure: RuntimeControllerControlFailure::Unavailable,
+                        },
+                    },
+                    Err(failure) => DockerControllerAdminResponse::Failed { failure },
+                }
+            }
+            Err(_) => DockerControllerAdminResponse::Failed {
+                failure: RuntimeControllerControlFailure::Invalid,
+            },
+        };
         write_runtime_controller_frame(stream, &response)
     }
 }

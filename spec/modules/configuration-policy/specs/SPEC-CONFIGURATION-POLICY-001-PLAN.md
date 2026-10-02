@@ -310,3 +310,10 @@ credential or a value inferred from repository authors/provider messages. Fresh
 automatic setup requires it; a matching retained installation can retain its
 existing owner when omitted. The two token fields retain their existing secret
 resolution and redaction rules. Launch resolves the actual project automatically.
+
+Optional `radio.slack.channel_name` expands to the bounded non-secret
+`capabilities.radio.slack.channelName` string and is exposed to local Hub setup.
+The Radio boundary interpolates `${project.name}` from the current project,
+then applies FR-RADIO-001-BINDING normalization. The default template is
+`project-${project.name}`; static names remain valid. This setting does not alter
+project identity or authority or resolve environment/secret references.
