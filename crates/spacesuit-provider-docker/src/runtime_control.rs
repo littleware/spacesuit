@@ -3860,12 +3860,15 @@ impl DockerRuntimeControllerService {
             }
         };
         let kind = if let Some(notice) = environment.codex_live.notice {
+            self.live_worker.reset(&id);
             WorkKind::Notice(notice)
         } else {
             let Some(release) = self.backend.state.codex_preparation.candidate.clone() else {
+                self.live_worker.reset(&id);
                 return Ok(());
             };
             if environment.readiness.app_server_runtime_digest == release.package_digest {
+                self.live_worker.reset(&id);
                 self.finish_manual_codex_check(&id)?;
                 return Ok(());
             }
@@ -9829,6 +9832,7 @@ mod tests {
     #[test]
     fn codex_manual_check_is_consumed_when_current_without_enabling_future_updates() {
         let (root, mut service, fake, mut activity) = live_codex_fixture();
+        idle_event(&mut service, &activity, std::time::Instant::now());
         codex_policy(&mut service, false, "between-turns");
         let candidate = service
             .backend
@@ -9875,6 +9879,13 @@ mod tests {
                 .codex_auto_update_enabled()
         );
         assert!(!service.live_worker.busy());
+        let waiting = Id::new("zz-waiting-environment").unwrap();
+        assert_eq!(
+            service
+                .live_worker
+                .next_environment([id, waiting.clone()].iter()),
+            Some(waiting)
+        );
         assert!(!fake.lock().unwrap().calls.contains(&"hup-codex"));
         drop(service);
         fs::remove_dir_all(root).unwrap();
