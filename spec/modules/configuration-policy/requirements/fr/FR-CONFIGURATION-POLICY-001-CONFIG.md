@@ -195,7 +195,9 @@ And an unknown field or storage value is rejected before provider mutation
   untouched.
 - `agents.codex.auto_update` defaults true when omitted; explicit false survives.
   `update_interval_hours` is integer 1 through 168, default 24. `update_activation`
-  is `between-turns` (default) or `on-start`. The optional image builder is enabled
+  is `between-turns` (default) or `on-start`. `update_idle_seconds` is an integer
+  from 1 through 86400, default 60, governing the observed idle interval before a
+  best-effort live swap. The optional image builder is enabled
   independently at installation level. Project policy supplies no version or
   builder image. `statusline` applies
   only to native CLI launches owned by Spacesuit and to Slack's derived status

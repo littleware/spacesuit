@@ -25,11 +25,16 @@ probe; a failed probe is reported separately from an absent executable.
 
 With `agents.codex.auto_update` enabled, the Controller prepares a newer official
 stable Codex package in the background. Ordinary launch performs no release
-lookup. Configurable activation consumes that cached package at a qualified
-boundary; an unsupported live drain is visibly deferred. Reconnect checks
+lookup. Live activation prepares an inactive package and waits for a configurable
+idle interval, defaulting to one minute, before requesting graceful shutdown.
+Known activity and uncertain observations defer the swap. Independent requests
+can race it and require recovery; Spacesuit never escalates the shutdown.
+An update notice is retained in the existing thread after service recovery.
+The `on-start` alternative consumes the cached package at an admitted start.
+Reconnect checks
 the active runtime directly; it does not scan workspace changes or require
 the original image's Codex version. Native clients stay current through their
-normal platform update channel. Neither path hot-swaps active work.
+normal platform update channel.
 
 ## Transport
 

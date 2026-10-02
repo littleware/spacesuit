@@ -32,8 +32,8 @@ code. PR #166's open Remote/phone acceptance does not become evidence here.
    prepared inputs, durable operation intent, and service/Hub recovery. Extending
    that owner avoids adding a competing scheduler, service, or state authority.
 5. An idle observation cannot fence native CLI, Desktop, Remote and Hub requests.
-   The Codex IFC explicitly permits independent clients; a Radio-only mutex
-   cannot establish the required boundary.
+   The owner now accepts this race; detect known activity, wait a configurable
+   idle interval and prove recovery instead of adding a universal client gate.
 
 ## Upstream qualification
 
@@ -55,13 +55,14 @@ and admission counts reach zero. A live direct command with no assistant turn
 therefore defeats the proposed safety argument. An idle or process precheck
 cannot serialize a command arriving after that check.
 
-The owner-selected live behavior remains required. Replacing the server and
-resuming its existing task is possible and was demonstrated below. SIGHUP alone
-must not be implemented as if it also protects independent background work. A
-source-qualified upstream mechanism
-covering all required work, followed by race and continuation acceptance, is an
-entry condition for live activation. A new protocol proxy, patched Codex build,
-forced timeout or reduced guarantee would require separate owner direction.
+Replacing the server and resuming its existing task was demonstrated below.
+SIGHUP does not protect every independent background command. On 2026-10-02 the
+owner explicitly accepted best-effort idle activation and recovery, rejected an
+upstream dependency or fork, and required a configurable one-minute idle default,
+asynchronous preparation and an owner-visible completion notice. This replaces
+the earlier all-operation drain entry condition. Known activity and unavailable
+observations still defer; a timeout never authorizes escalation. No general
+protocol proxy is proposed.
 The built-in daemon updater is also unsuitable: its README documents a bounded
 shutdown grace (maximum five minutes) and possible active/queued-work interruption.
 
@@ -82,19 +83,19 @@ https://learn.chatgpt.com/docs/app-server.
 
 | Item | Proposed change and bound |
 | --- | --- |
-| Runtime processes | One preparation thread inside the existing Rust Controller and, when separately enabled, at most one short-lived image-builder container. No additional resident Spacesuit service or scheduler. |
+| Runtime processes | Bounded release preparation and environment staging/observation workers inside the existing Rust Controller and, when separately enabled, at most one short-lived image-builder container. No additional resident Spacesuit service or scheduler. |
 | Ownership | The Controller owns runtime policy, package staging and activation. An independent image-builder command owns only the fixed image transformation. Existing modules retain their data of record. |
 | Persistent state | Bounded runtime update metadata and package cache reuse the existing Controller store. The builder retains no application state; its outputs and ordinary cache live in the existing engine image store. |
 | Images | One immutable Codex layer over the exact eligible parent image. Key reuse by parent ID, package digest, architecture and layer format; a changed parent invalidates reuse. Never snapshot a running container. |
-| Public configuration | Existing boolean defaults true; explicit false survives. Bounded cadence and `between-turns`/`on-start` activation are separate controls. The optional image builder is enabled separately at installation level. No version selector. |
+| Public configuration | Existing boolean defaults true; explicit false survives. Bounded cadence, `between-turns`/`on-start` activation and `update_idle_seconds` (1–86400, default 60) are separate controls. The optional image builder is enabled separately at installation level. No version selector. |
 | User actions | Existing manual update requests immediate preparation; add read-only update status through existing private administration. |
 | Dependencies | Reuse Rust, serde, existing HTTP/Docker adapters, package verification, digests and test seams. One separate Rust binary and builder image are proposed, using the existing provider crate; no new crate or third-party library. |
 | Retention | At most working/candidate archives and one incomplete download. Retain only required generated image variants; Docker in-use protection and exact ownership prohibit force cleanup. |
 
-The owner selected configurable live activation between turns. The default
-proposal is `between-turns`; `on-start` is an explicit alternative. Keeping a
-candidate staged is a visible blocked result when the selected live mechanism
-cannot preserve all admitted work. It is not successful live-update acceptance.
+The default is `between-turns`; `on-start` is an explicit alternative. A staged
+candidate waits for continuously observed idle activity and a fresh final check.
+The owner accepts independent-client races; continuation and visible recovery
+are acceptance requirements, not assumed consequences of a successful restart.
 
 ## Optional image-builder boundary
 
@@ -163,17 +164,20 @@ credential store, project-source watcher or resident Spacesuit builder daemon.
    contract and installed runtime before publishing the variant. Preserve the
    source reference and project dependency layers. Explicit pinned/custom images
    report their fixed policy; no hidden replacement or rebuild occurs.
-3. For `between-turns`, require the fully qualified upstream drain, close new-work
-   admission and wait without escalation for all admitted work and pending
-   interactions. For `on-start`, wait until an existing lifecycle operation has
+3. Prepare the inactive runtime package asynchronously while serving continues.
+   For `between-turns`, wait for the configured observed-idle interval, recheck,
+   then send non-escalating SIGHUP to the exact process. New independent work can
+   race and fail; never replay unknown effects. For `on-start`, wait until an existing lifecycle operation has
    stopped the old server. Recheck policy, ownership, candidate, retained data,
    process absence and package/lifecycle locks before one activation through
-   existing operation intent. Missing drain coverage, a headless process, unknown
+   existing operation intent. Known activity, a headless process, unknown
    observation or unproven strong-network admission blocks activation visibly.
 4. After restart, reconcile durable intent with exact installed/image identities.
    Never replay unknown agent work. Do not mark applied until runtime readiness
    and the affected route are restored. Keep the prior verified package until
    success is proven; an uncertain startup is visible, not a blind downgrade.
+   Deliver a concise prior/current-version notice through a supported client
+   surface after readiness, including on reconnect, without starting a model turn.
 5. Reuse the working runtime offline. Record one concise actionable failure and
    the next due time. Check policy changes before committing an automatic result.
    Remove only abandoned, ownership-proven incomplete artifacts and unused
@@ -206,10 +210,29 @@ single publication, image reuse/pins, interruption recovery and retention.
 
 Verify the builder alone with a fixed immutable parent and verified archive;
 then verify disabled/missing/failing builder behavior through the runtime. Check
-that builder inputs and mounts exclude runtime state and user data. Live drain
+that builder inputs and mounts exclude runtime state and user data. Live recovery
 qualification must include `command/exec` and `process/spawn` racing with shutdown,
 long-running background commands, active turns, approvals and pending input.
-The current source counterexample is not a passing live test.
+The source counterexample defines an accepted possible interruption, not evidence
+that a client or agent automatically recovers. Measure candidate preparation and
+the final downtime separately, and prove the user-visible notice.
+
+### Bounded idle/notice feasibility screen
+
+Before selecting the exact notification and activity implementation, use one
+temporary driver of at most 250 authored lines and one disposable labeled
+container, with synthetic files, no accounts and no user mounts. Reuse the
+official verified 0.160.0 archive (maximum 256 MiB) and existing base image. Check
+official thread activity, hooks, background-command observations and whether an
+update notice appears in client events/history without inference. Retain only
+commands and concise outcomes here, remove the driver/archive and the exact
+owned container after validation, and leave ordinary build cache disposable.
+
+The amendment stays in the existing Controller/provider/configuration modules.
+Expected footprint is one focused runtime-update module, existing worker and
+package-script extensions, bounded environment metadata/hooks if needed, adjacent
+tests and directly affected contracts/docs. No new resident process or service,
+third-party dependency, queue, database or bulk evidence store is expected.
 
 Run workspace formatting, focused updater/configuration/provider tests, workspace
 tests and relevant Clippy checks. Use one disposable Docker project for the five
@@ -218,186 +241,118 @@ Hub/Remote route; process start or a mocked handshake is not that evidence.
 Phone/account-dependent and physical Mac checks remain explicitly unverified
 unless actually performed. Retain commands and concise outcomes only.
 
-## Validation and implementation evidence
+## Implementation and concise evidence
 
-### Canonical entry
+### Canonical entry and base
 
-Before Rust edits, the reconciled contract at
-`5e90d06019a530c198f03b95ab44d7512b88903b` passed all full-suite steps:
-336 tooling tests and every schema, trace, architecture, task, readiness,
-front-door, workflow, coverage, code-linkage, drift and interface gate. An early
-all-in-one invocation had a mistyped base argument; the complete gate set was
-rerun with the correct immutable base. It is not reported as one passing command.
-The original checkout's local amendments were preserved. Only two mismatched
-files in this task's ignored tooling copy were restored from approved revision
-`2ec37f5`; all 166 tool files then matched it. The unchanged trusted root was
-`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+The preparation/builder contract at `5e90d06019a530c198f03b95ab44d7512b88903b`
+passed all required specification gates and 336 tooling tests before its Rust
+implementation. The idle amendment was fully checked at `f4238ba656efcc4235f9f2b2532516e17deffe15`
+with local canonical changes. All 336 tooling tests passed; the front-door delta
+list was corrected and the directly affected gates passed. Full validation still
+failed on the inherited WP-024 plan placeholders at lines 123–124. Those failures
+were preserved rather than changing another package or weakening its gates.
 
-The exact corrected gate invocation was:
+PR #166 merged on 2026-10-02 as main `f20ea30`. Its final tree differs from the
+previous selected base `8df98124fe656260c7f9730e8d98f39193e644d0` only in the
+WP-024 plan/tasks evidence. Draft #168 now targets main. No other checkout's
+local amendments have been modified.
 
-```text
-python -I -B bin/spec-tools validate --profile agent --base-ref 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --head-ref 5e90d06019a530c198f03b95ab44d7512b88903b --expected-base-commit 0ed0d74fa62fcb1edca94cc9db9e0e9cc63dc9d4 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e <gate>
-python -I -B bin/spec-tools traces generate
-```
+### Implemented behavior
 
-`<gate>` was each of schema, traces, arbitrations, modules, codeowners,
-clarifications, semantics, tasks, work-package-readiness, sensitive-changes,
-work-packages, work-package-front-door, workflow-policy, coverage, code-linkage,
-drift and interfaces. The unchanged OPS-004 Windows default-encoding warning
-was cleared with the same drift checker through Python `-X utf8` and `runpy`.
-No enforcement tool or trust anchor was changed.
+The Controller owns default-on periodic preparation, shared verified archives,
+explicit-disable preservation, bounded cadence and the optional independent
+image-builder job. Launch performs no release lookup. The closed builder adds
+only the verified Codex package over an exact eligible parent and preserves its
+project dependencies. Its standalone container/reuse/corruption canary passed in
+the earlier implementation; no Controller, account or user mount was required.
+The working/candidate archives and one incomplete preparation remain bounded;
+image records and attempts are capped at 128 with ownership-checked cleanup.
 
-### Actual across-version continuation and drain counterexample
+The idle amendment adds one focused provider module and extends the existing
+configuration, package script and Controller journal. One bounded environment
+worker transfers/verifies/extracts an inactive package and observes official
+loaded-thread status, modification timestamps and known background terminals.
+A monotonic idle interval defaults to 60 seconds and accepts 1–86400 seconds.
+Known activity, observation loss, process/policy changes and Controller restart
+reset it. No custom hook installation, upstream fork, generic protocol gate,
+new dependency, service, database or evidence store is introduced.
 
-A disposable offline container using existing image
-`sha256:8f927adb9a10cce962d2b1999d75bc56fc05c94554e22015137e54e44ae79238`
-then exercised the actual update from Codex 0.157.0 to 0.160.0. The official
-0.160.0 amd64 package was 160727443 bytes with SHA-256
-`4fcc47ab57f52ff75363951a8761146cd10c8288bd86fed45487dbb204a16b71`.
-No account, credential or user workspace was mounted or copied.
+The lifecycle owner repeats the activity check, records exact process/proxy
+lifetimes before SIGHUP, and recovers the same intent after interruption. HUP
+never escalates. Captured proxies are closed only after listener exit and a
+fresh executable/UID/lifetime check. Publication verifies the inactive package
+and switches the active link without download or extraction. Recovery restores
+app-server/SSH/Hub readiness with one new process generation and the same
+container and durable state. A policy disabled before publication restores the
+verified prior package; an already published exact package is reconciled.
 
-The bounded temporary Node driver used the existing official app-server Unix
-socket and `codex app-server proxy`, and extracted the repository's unchanged
-package inspection/update/quiescence scripts rather than reimplementing them.
-Its command was `node reconnect.mjs <provider.rs> <verified-package.tar.gz>`.
-Exact exercised operations were:
+After readiness, an asynchronous official `thread/shellCommand` prints a fixed
+version notice in the retained thread without model inference. History confirms
+successful `userShell` output, including after a lost acknowledgement. The
+notice remains pending while a thread is active or delivery is unavailable.
+Codex normalizes the command text in history; tests use its actual output and
+completion fields. No conversation content is retained in Controller metadata.
 
-1. `initialize`, `thread/start`, and `thread/shellCommand` wrote a synthetic file;
-   `thread/read` verified that the completed shell turn was in durable history.
-2. `kill -HUP <owned-pid>` stopped the server without force. After all Codex
-   processes exited, the existing update script installed the verified package.
-3. Restart with the same container and Codex home; `thread/resume` returned the
-   same thread and earlier history. A new shell turn checked and extended the
-   original workspace file. **Passed.** This is genuine across-version task
-   continuation, not a handshake-only check; it does not prove model or Remote
-   account/phone acceptance.
-4. During a three-second `thread/shellCommand`, SIGHUP waited for the command's
-   completion marker before server exit. **Passed.**
-5. During an independent four-second `command/exec` with no assistant turn,
-   SIGHUP exited the server and the completion marker remained absent after
-   the command's expected completion time. **Counterexample confirmed.**
+### Direct qualification
 
-Initial driver attempts failed from transport framing, missing test-home
-creation, CRLF script extraction and waiting for proxy exit. Those setup errors
-were corrected; the final complete run exited 0 and reproduced both positive
-continuation and the negative direct-command result. Each test container was
-removed only after its task-specific ownership label was verified. The temporary
-driver, archive and synthetic transcripts are not repository evidence or product
-deliverables. Source confirmation uses official commit
-`a956835d020762cb2b570053af06f643a11c0ecc` (`rust-v0.160.0`).
+One temporary driver and one labeled, account-free container tested official
+0.157.0 and 0.160.0 activity/hooks. Managed hooks were available, but SessionStart
+and UserPromptSubmit fired on the first prompt rather than simple attach/resume;
+they were not selected as the idle authority. An independent `command/exec`
+remained invisible to thread status/background-terminal observations. This
+confirms the owner-accepted observation gap; it does not prove automatic agent
+recovery. The earlier SIGHUP probe demonstrated that such a command can be
+interrupted while an active thread shell turn drains successfully.
 
-### Implemented scope
+The staged-swap driver reused the existing verified 0.160.0 archive with SHA-256
+`4fcc47ab57f52ff75363951a8761146cd10c8288bd86fed45487dbb204a16b71` and executed the
+current package and process scripts directly from this checkout. It began
+transfer/extraction during a 12-second active synthetic shell turn, confirmed
+that the active link/version stayed unchanged, and observed completion of that
+work. A wrong process lifetime was rejected without signaling the listener.
+After graceful exit, publication received no archive bytes. The same durable
+thread and history resumed on 0.160.0; a subsequent shell turn verified and
+extended the original workspace canary. The version notice appeared in live
+client events and retained history with successful completion. Its exact output
+was usable to reconcile delivery without another notice. The two completed
+runs measured 2,929 and 3,148 ms from shutdown request through reconnect and
+notice delivery. These are local synthetic observations, not a service-latency
+promise or Hub/phone measurement. Every probe container was removed after exact
+label/identity verification. Temporary drivers/archive are removed at handoff.
 
-The Rust Controller now persists the due time before one background package
-worker starts. It shares verified stable archives, keeps two retained archives
-and one partial download, and recovers interrupted preparation without a restart
-retry loop. Engine observation and release/download I/O run off the lifecycle
-loop. Cached activation uses existing lifecycle intent and provider locks;
-`on-start` reconciles exact installed identity after publication, including cache
-loss or a subsequent explicit disable. Connection-time release discovery is
-removed. `between-turns` defers without signaling until complete upstream drain
-coverage is qualified.
-
-The separate `spacesuit-codex-image-builder` binary and Dockerfile target accept
-the closed package/parent job. No new crate, library, resident service, database
-or raw evidence store was added. The Controller dispatches at most one optional
-image job, records deterministic provenance before selection, retains uncertain
-cleanup leases, and recovers a completed output after a lost response. Image
-records and attempts are bounded at 128; package and image capacity failures are
-visible. Fresh launch selection is durable before effects. Existing containers,
-custom/pinned images and explicit false values retain their selected behavior.
-
-Adjacent tests cover cadence/disablement, coalescing, verified reuse, corrupt
-cache replacement, interrupted preparation, retained package protection, every
-image key field, closed job inputs, serving-process preservation and interrupted
-on-start activation with policy changes. The implementation adds two modules and
-one binary in the existing Docker provider crate, focused CLI/configuration
-changes, the optional image target/wiring, and direct documentation. Dockerfile
-LF checkout is enforced because CRLF broke its existing Linux heredoc on Windows.
-
-### Implementation validation
+Commands for the directly qualified surfaces were:
 
 ```text
-cargo fmt --all -- --check
-cargo test -p spacesuit-provider-docker --lib codex_
-cargo test -p spacesuit-core codex_update_policy
+node probe.mjs --baseline
+node probe.mjs
+node staged-swap.mjs
+cargo test -p spacesuit-provider-docker codex_idle -- --nocapture
+cargo test -p spacesuit-provider-docker --lib -- --nocapture
+cargo test -p spacesuit-core codex_update_policy_preserves_explicit_disable_and_bounds_cadence -- --nocapture
 cargo test --workspace --quiet
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The 17 focused Codex tests and the policy test passed. Workspace tests passed:
-1,047 passed and 21 pre-existing manual/environment tests stayed ignored after
-refreshing the stack to PR #166 revision
-`8df98124fe656260c7f9730e8d98f39193e644d0`. Strict
-`cargo clippy --workspace --all-targets -- -D warnings` passed. The earlier
-baseline had eight Clippy warnings; their fixes came from the dependency.
-The merge retains its combined launch inspection and adds only cached activation.
-The final status correction reports the actual shortest shared check cadence;
-its regression test also verifies that disabled projects report no next check.
+The idle/unknown-activity/final-check and interrupted drain/publication/readiness
+cases pass. The provider suite passed 213 tests with one existing ignored test.
+The workspace suite passed 1,053 tests with 21 existing ignored tests before the
+last manual-no-op regression fix; current final validation is recorded below.
+Strict workspace Clippy passed. A parallel fixture path collision in the added
+manual test was fixed by adding a test-only sequence to its temporary name.
 
-The standalone Linux builder was built with:
+### Remaining acceptance and final gates
 
-```text
-docker build --file images/runtime-controller/Dockerfile --target codex-image-builder --label dev.spacesuit.wp025-test=builder-20261002 --tag spacesuit-wp025-builder:validation-20261002 .
-python image_probe.py <inspected-immutable-builder-id> container
-```
+Real model streaming, pending approvals/input, automatic recovery of interrupted
+independent tools, Controller-to-Hub/Remote/phone continuation, selected-auth and
+pairing preservation through those clients, strong-network native admission and
+physical arm64/Mac behavior remain unverified. Deterministic tests exercise
+unknown and active observations but do not replace those account/client journeys.
+Controller-driven fresh-image selection has contract/unit coverage and a real
+standalone builder result; the complete multi-environment journey is unverified.
+The owner-approved race policy removes the prior all-client drain blocker; it
+does not turn these unperformed acceptance scenarios into passes.
 
-The temporary Python driver supplied only the existing engine socket and stdin
-job to a read-only, no-network builder container with capabilities dropped. It
-used a unique synthetic parent over the existing verified 0.157.0 image, adding
-one dependency sentinel and environment value. A new container from the output
-reported Codex 0.160.0 and preserved both. Repeating the same request returned
-the identical immutable image. Corrupt package input was rejected before output.
-All three checks passed without a Controller, Hub, project runtime, account or
-user-content mount. Probe containers and image tags were removed only after
-exact task-label/identity checks. Ordinary build caches remain disposable.
-
-### Remaining acceptance
-
-Issue journey 2 remains blocked: the real direct-command drain counterexample
-prevents qualified live replacement. Model streaming, pending approvals/input,
-concurrent independent-client races, actual Controller-to-Hub/Remote continuation,
-phone pairing, strong-network native admission and physical arm64/Mac behavior
-are not established by these unit tests or standalone probes. Controller-driven
-fresh image selection has contract/unit coverage; the standalone image result
-is real, but the complete multi-environment user journey remains unverified.
-These are visible draft limitations, not waived acceptance or completed issue
-journeys. No update-triggered signal, protocol proxy, modified Codex package or
-release verdict is introduced.
-
-### Final draft gate result
-
-The refreshed implementation is based on PR #166 at
-`8df98124fe656260c7f9730e8d98f39193e644d0`; the merged code revision is
-`20e460072245d52ddc57288cb4a3337c7ce9d0e4`, with the status correction at
-`baa31b676f1609bd3c30a147988a35295edfb67d`.
-The full trusted command was:
-
-```powershell
-$env:GITHUB_BASE_REF = 'codex/runtime-launch-minimal'
-python -I -B -X utf8 bin/spec-tools validate --profile agent --base-ref 8df98124fe656260c7f9730e8d98f39193e644d0 --head-ref 20e460072245d52ddc57288cb4a3337c7ce9d0e4 --expected-base-commit 8df98124fe656260c7f9730e8d98f39193e644d0 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
-```
-
-The 336 tooling tests passed in 394.497 seconds. Full validation **failed** at
-work-package readiness because the dependency's review-status WP-024 plan has
-`<existing-owner-project>` placeholders on lines 123 and 124. That file is
-unchanged from the selected #166 base and is outside WP-025's scope.
-All 17 gates were then run individually, using the same command with head
-`baa31b676f1609bd3c30a147988a35295edfb67d` and each gate name after the options.
-Sixteen passed; work-package readiness reproduced only those two failures.
-This is a blocked full-suite result, not a passing release or package gate.
-
-The explicit PR-base environment is required by the existing interface checker.
-An earlier run without it selected an unrelated history comparison for the
-unchanged projections interface and failed; the correctly based interface check
-passed without an interface amendment or tooling change. The recurring Windows
-OPS-004 encoding warning was checked separately using the existing UTF-8 drift
-command. No validator, trust anchor or failure override was changed.
-
-The merged revision's Linux image build and standalone container canary passed
-again, including dependency preservation, identical image reuse and corrupt-input
-rejection. The actual version-swap continuation/drain probe also passed its
-positive checks and reproduced the direct-command counterexample. Every retained
-builder/probe image and container was removed by exact identity/label checks;
-ordinary build caches remain disposable. The draft remains blocked on full live
-qualification, manual journeys above and the inherited WP-024 readiness error.
+Final full specification validation, current workspace checks, Linux build and
+review of the merged-main delta are pending the final handoff record. Keep the
+PR in draft and the issue open while required manual qualification remains.

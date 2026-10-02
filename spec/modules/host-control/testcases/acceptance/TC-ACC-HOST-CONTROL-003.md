@@ -16,6 +16,10 @@ automated_by:
   - crates/spacesuit-provider-docker/src/codex_preparation.rs::tests::worker_coalesces_checks_reuses_verified_bytes_and_rejects_corruption
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_on_start_recovers_publication_and_obeys_disable_before_publication
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_between_turns_leaves_the_serving_process_untouched
+  - crates/spacesuit-provider-docker/src/codex_live_update.rs::tests::codex_idle_observation_requires_complete_idle_threads_and_no_background_commands
+  - crates/spacesuit-provider-docker/src/codex_live_update.rs::tests::codex_idle_interval_resets_on_activity_policy_gaps_and_restart
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_idle_activation_waits_then_restores_one_generation_and_queues_notice
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_idle_update_recovers_drain_publication_and_readiness_without_replaying_publication
 ---
 
 # Update journeys
@@ -27,12 +31,14 @@ Source-qualified failures remain failures; do not replace them with mocks.
 | Journey | Required evidence |
 | --- | --- |
 | Prepare while working | Discover and verify a candidate during streaming and a pending interaction; finish the interaction without restarting the server. Test offline, corrupt and interrupted download with unchanged working runtime. |
-| Activate and continue | Race new turns, direct commands, background processes, approvals and lifecycle requests with the defined boundary. Require one activation, no discarded admitted work and no timer-forced stop. Continue the same file-producing task through the restored Hub/Remote route; verify workspace, live/copy auth and pairing. An unsupported drain must visibly defer with no signal or process replacement. |
+| Activate and continue | Require the configured idle interval (default 60 seconds) and a final fresh observation. Active turns, approvals, background commands, new activity and missing observations reset the timer. Race independent-client commands with the final check/shutdown: interruption is an accepted possibility and must be visible; never blindly replay uncertain work. Require one non-escalating activation and continue the same file-producing task through the restored Hub/Remote route, preserving workspace/auth/pairing. Verify a user-visible completed-update notice after readiness and on reconnect without starting a model turn. |
 | Reuse images | Run the optional builder alone from an exact parent; execute the preserved project sentinel and new Codex binary. A later container reuses the result without download/install. Changed parent/package/recipe invalidates reuse; explicit pins/custom images are preserved. Check builder inputs and mounts exclude runtime state. |
-| Honor policy | Omitted policy is enabled, explicit false stays disabled, cadence changes apply on the next tick, and manual preparation leaves policy unchanged. Test both activation modes. Disabled/missing/failed builder does not prevent runtime launch, preparation or serving. |
+| Honor policy | Omitted policy is enabled, explicit false stays disabled, cadence changes apply on the next tick, and manual preparation leaves policy unchanged. Test both activation modes, the 60-second idle default, valid overrides, invalid bounds and timer reset on policy change. Disabled/missing/failed builder does not prevent runtime launch, preparation or serving. |
 | Recover within bounds | Race environments and duplicate requests; interrupt preparation, publication, activation and startup. Inspect exact identities, preserve the usable runtime, never replay unknown work, retain only the bounded required artifacts and clean only owned unused objects. |
 
 Use adjacent Rust tests for deterministic policy, metadata, cache and builder
 contract behavior. Real continuation and phone/account acceptance require real
 observations and are reported separately. No evidence from WP-024 is accepted
-implicitly. A retained unsupported live boundary leaves issue #167 incomplete.
+implicitly. Compare preparation and swap timings; prove that download, transfer,
+archive extraction and executable checks precede shutdown. The accepted race
+tolerance does not count untested automatic agent or Remote recovery as proven.

@@ -402,6 +402,15 @@ impl ConfigurationDocument {
             .unwrap_or(24)
     }
 
+    /// Required duration of continuously observed idle activity before a swap.
+    #[must_use]
+    pub fn codex_update_idle_seconds(&self) -> u64 {
+        self.resolved_value
+            .pointer("/codex/updateIdleSeconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(60)
+    }
+
     /// Explicitly wait for an independently requested lifecycle start.
     #[must_use]
     pub fn codex_update_on_start(&self) -> bool {

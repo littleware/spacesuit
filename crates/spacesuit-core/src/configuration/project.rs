@@ -39,6 +39,7 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
     let mut codex = json!({
         "autoUpdate": optional_bool(value, "/agents/codex/auto_update").unwrap_or(true),
         "updateIntervalHours": value.pointer("/agents/codex/update_interval_hours").and_then(Value::as_u64).unwrap_or(24),
+        "updateIdleSeconds": value.pointer("/agents/codex/update_idle_seconds").and_then(Value::as_u64).unwrap_or(60),
         "updateActivation": optional_text(value, "/agents/codex/update_activation").unwrap_or("between-turns"),
         "configuration": codex_configuration
     });
@@ -1510,12 +1511,14 @@ container:
         let defaults = ConfigurationDocument::from_yaml_bytes(MINIMAL_PROJECT.as_bytes()).unwrap();
         assert!(defaults.codex_auto_update_enabled());
         assert_eq!(defaults.codex_update_interval_hours(), 24);
+        assert_eq!(defaults.codex_update_idle_seconds(), 60);
         assert!(!defaults.codex_update_on_start());
         for hours in [1, 168] {
-            let source = MINIMAL_PROJECT.replace("  codex:\n", &format!("  codex:\n    auto_update: false\n    update_interval_hours: {hours}\n    update_activation: on-start\n"));
+            let source = MINIMAL_PROJECT.replace("  codex:\n", &format!("  codex:\n    auto_update: false\n    update_interval_hours: {hours}\n    update_idle_seconds: 120\n    update_activation: on-start\n"));
             let configured = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
             assert!(!configured.codex_auto_update_enabled());
             assert_eq!(configured.codex_update_interval_hours(), hours);
+            assert_eq!(configured.codex_update_idle_seconds(), 120);
             assert!(configured.codex_update_on_start());
             assert!(
                 configured
@@ -1528,6 +1531,9 @@ container:
         for setting in [
             "update_interval_hours: 0",
             "update_interval_hours: 169",
+            "update_idle_seconds: 0",
+            "update_idle_seconds: 86401",
+            "update_idle_seconds: 1.5",
             "update_activation: immediate",
         ] {
             let source =

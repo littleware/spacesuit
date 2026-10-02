@@ -22,8 +22,8 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 - Steps:
   1. Record the selected configurable live policy and reconcile fixed-image and
      managed-package identities in the directly affected canonical artifacts.
-  2. Record the tested direct-command drain failure and require visible deferral;
-     retain full live qualification as T003 acceptance.
+  2. Record the tested direct-command race and the owner's 2026-10-02 approval
+     of best-effort idle updates; retain live recovery as T003 acceptance.
   3. Record the owner's approved existing-engine builder authority, then author
      its closed contract and direct architecture, security and test amendments.
   4. Run full trusted `./bin/spec-tools validate` in this checkout before Rust edits.
@@ -33,8 +33,13 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 - Status: complete for independent implementation entry. Canonical amendments at
   5e90d06019a530c198f03b95ab44d7512b88903b passed all full-suite gates and 336
   tooling tests, with the corrected base command recorded in plan.md. Preparation,
-  configuration and optional builder implementation are eligible. Live safety
-  remains unqualified and must defer without an update-driven stop.
+  configuration and optional builder implementation are eligible. The new
+  idle/recovery amendment was validated at f4238ba with local canonical amendments
+  on 2026-10-02: all 336 tooling tests and all directly affected gates pass after
+  the front-door delta correction. Full validation retains the same inherited
+  WP-024 plan placeholders at lines 123–124; it is not reported as passing. The
+  owner-approved bounded idle amendment is eligible for implementation without
+  accepting or modifying those unrelated gates.
 
 ### T002 - Implement background preparation and image reuse
 
@@ -67,20 +72,23 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - Specs: [SPEC-CODEX-001-SESSION, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
   - Tests: [TC-CON-CODEX-001, TC-ACC-HOST-CONTROL-002]
 - Steps:
-  1. Reuse lifecycle admission, durable intent and exact provider checks. Qualify
-     complete upstream drain coverage before enabling live process replacement;
-     an unsupported boundary must return deferred without a signal.
+  1. Reuse lifecycle admission, durable intent and exact provider checks. Require
+     the configured observed-idle interval and a fresh check; use a non-escalating
+     shutdown and test the accepted independent-client interruption race.
   2. Implement configurable activation, manual preparation/status, service/route
      recovery, retained packages, bounded cleanup and actionable failures.
   3. Test new-work races, pending interactions and interrupted activation.
 - Definition of done:
-  - Races and interruption preserve owned state without forced swaps, uncertain
-    effect replay, unrelated cleanup or unbounded retries.
+  - Asynchronous transfer/extraction leaves only prepared-package publication and
+    service recovery in the swap. Races preserve owned state without forced swaps,
+    uncertain effect replay, unrelated cleanup or unbounded retries. The owner
+    receives the completed-update notice without a model turn.
 
-- Status: cached on-start activation, durable recovery and explicit live deferral
-  are implemented. Interruption, cache-loss and disable-before-publication tests
-  pass. Complete live drain and Hub/Remote continuation remain blocked by the
-  documented upstream direct-command counterexample.
+- Status: reopening for the owner-approved idle amendment. Existing on-start
+  activation and durable recovery tests pass. Qualify observation/notice surfaces,
+  implement asynchronous staging and the idle timer, then verify actual
+  continuation and visible notice. The direct-command race is accepted, not
+  evidence of successful automatic recovery.
 
 ### T004 - Validate and open the implementation draft
 

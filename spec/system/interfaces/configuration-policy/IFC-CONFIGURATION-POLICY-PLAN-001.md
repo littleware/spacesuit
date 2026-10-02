@@ -164,8 +164,10 @@ on an absent native host. Running environments keep their applied inputs.
   must be present in the pinned app-server's live supported model/config data.
   `agents.codex.auto_update` is an optional boolean defaulting true; explicit
   false is preserved. `update_interval_hours` is integer 1 through 168, default
-  24; `update_activation` is `between-turns` (default) or `on-start`. They expand
-  to private `codex.autoUpdate`, `updateIntervalHours` and `updateActivation`.
+  24; `update_activation` is `between-turns` (default) or `on-start`;
+  `update_idle_seconds` is integer 1 through 86400, default 60. They expand
+  to private `codex.autoUpdate`, `updateIntervalHours`, `updateActivation` and
+  `updateIdleSeconds`.
   They govern periodic preparation and safe activation, without a version
   selector or connection-time lookup. `agents.codex.statusline` is retained only for a
   Spacesuit-launched native CLI and Slack's derived presentation; it conveys

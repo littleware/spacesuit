@@ -2474,6 +2474,7 @@
             "autoUpdate": { "type": "boolean", "default": true },
             "updateIntervalHours": { "type": "integer", "minimum": 1, "maximum": 168, "default": 24 },
             "updateActivation": { "enum": ["between-turns", "on-start"], "default": "between-turns" },
+            "updateIdleSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 60 },
             "commitAttribution": { "$ref": "#/$defs/CodexCommitAttribution" },
             "configuration": { "$ref": "#/$defs/CodexConfiguration" },
             "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }

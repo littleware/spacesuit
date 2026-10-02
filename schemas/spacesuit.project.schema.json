@@ -169,6 +169,7 @@
         },
         "update_interval_hours": { "type": "integer", "minimum": 1, "maximum": 168, "default": 24 },
         "update_activation": { "enum": ["between-turns", "on-start"], "default": "between-turns" },
+        "update_idle_seconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 60 },
         "model": { "$ref": "#/$defs/non_empty" },
         "reasoning_effort": { "$ref": "#/$defs/non_empty" },
         "reasoning_summary": { "$ref": "#/$defs/non_empty" },

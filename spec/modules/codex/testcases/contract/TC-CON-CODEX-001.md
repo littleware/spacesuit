@@ -35,9 +35,10 @@ automated_by: []
 ## Steps
 
 Verify immutable baseline identity and the active verified package identity
-independently. TC-ACC-HOST-CONTROL-003 owns managed-update acceptance; an
-unsupported live drain must defer without interrupting work. Connecting clients
-never select the candidate release.
+independently. TC-ACC-HOST-CONTROL-003 owns managed-update acceptance, including
+the configured observed-idle interval, accepted independent-client race,
+continuation and user-visible notice. Connecting clients never select the
+candidate release.
 
 1. Validate the provider-root schema against Draft 2020-12 and resolve every internal reference.
 2. Round-trip canonical positive and boundary fixtures through every provider and consumer implementation.

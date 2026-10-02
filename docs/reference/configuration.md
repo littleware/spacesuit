@@ -154,9 +154,15 @@ check. Launch and connection do not discover or download releases.
 
 `agents.codex.update_activation` defaults to `between-turns`; `on-start` consumes
 only an already cached package during an admitted start with no active Codex
-process. Live activation requires a qualified drain covering both assistant
-turns and direct commands. Codex 0.160.0 does not provide that complete drain,
-so `between-turns` currently reports deferred and preserves the serving process.
+process. `agents.codex.update_idle_seconds` accepts 1 through 86400 and defaults
+to 60. Live activation requires that interval of observed idle activity across
+the managed app-server's loaded threads and known background commands. New work,
+pending interactions, missing observations, a policy change or a Controller
+restart resets the interval. Preparation transfers and verifies an inactive
+package while Codex keeps running; the swap publishes it after graceful shutdown.
+Independent requests can race the final check and may need recovery. A shutdown
+timeout never forces the swap. After services recover, a concise version notice
+appears as command output in the existing Codex thread, without a model turn.
 Use `spacesuit codex status` to inspect the selected session and `spacesuit codex
 update` to request preparation immediately, including when automatic updates
 are disabled. See [update and rollback](../operations/update-and-rollback.md)

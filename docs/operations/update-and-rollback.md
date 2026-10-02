@@ -46,9 +46,14 @@ one verified official stable package in the background at the configured
 `agents.codex.update_interval_hours` cadence (24 hours by default, 1–168 allowed).
 An offline or failed preparation does not put a network lookup on launch.
 
-`agents.codex.update_activation: between-turns` is the default. It currently
-defers live activation: Codex 0.160.0's graceful stop drains assistant turns but
-terminates independent direct commands. `on-start` can apply a cached package
+`agents.codex.update_activation: between-turns` is the default. The Controller
+waits for `agents.codex.update_idle_seconds` of observed idle activity (60 seconds
+by default, 1–86400 allowed), then checks activity again before graceful shutdown.
+It transfers, extracts and verifies the candidate asynchronously before that
+shutdown. Publication performs no download or archive extraction. Known activity
+or an unavailable observation restarts the idle interval. Independent requests
+can race the check and may be interrupted; this is a best-effort update boundary.
+`on-start` can apply a cached package
 under existing lifecycle admission after the old process is absent. It retains
 the workspace and Codex home and restores the ordinary client services. Neither
 mode authorizes a forced update-driven stop. Use:
@@ -63,6 +68,13 @@ The update command requests immediate background preparation. Status reports
 the selected session's current release, available release, cadence, deferral or
 failure reason, and optional image work. A retained package is not proof that
 activation or continuation has completed.
+
+After the app-server and existing client routes recover, Spacesuit prints a
+short notice with the previous and new versions in the existing Codex thread.
+The notice stays in thread history for reconnect and does not invoke the model.
+If delivery is interrupted, status keeps the notice pending while Spacesuit
+checks retained history before trying again. Workspace, Codex home, selected
+authentication and Remote enrollment remain in the same environment.
 
 ## Optional prepared images
 

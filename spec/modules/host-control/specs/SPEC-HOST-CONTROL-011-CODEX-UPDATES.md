@@ -41,16 +41,39 @@ require its existing native admission; this package does not activate WP-023.
 
 Activation uses the existing lifecycle journal and updater's exclusive lock.
 Recheck ownership, policy, exact candidate and current package before mutation.
-The selected `between-turns` mode requires a source-qualified mechanism that
-fences and drains all required work, including direct commands. If unavailable,
-report deferred and retain the serving process; do not issue a speculative
-signal or silently switch modes. Codex 0.160.0's SIGHUP fails this condition as
-recorded in WP-025. `on-start` consumes only a cached candidate while the owning
+The selected `between-turns` mode uses the owner-approved best-effort idle
+boundary. Observe the whole managed app-server's loaded threads, active work,
+pending interactions and known background commands through official surfaces;
+supported hook activity may supplement those observations. Require the configured
+`update_idle_seconds` (default 60) of continuously observed idle state. Measure
+the interval with monotonic time and reset it after activity, changed thread or
+process identity, lost observation, Controller restart or policy change. Unknown
+activity is not idle. Recheck just before sending non-escalating SIGHUP to the
+exact owned process. The existing upstream turn drain handles a racing turn;
+independent commands can still race and fail. Record and test this accepted
+limitation rather than claiming an atomic all-client admission boundary.
+
+Prepare the candidate inside the retained environment asynchronously before
+requesting shutdown: verify bytes, extract into a bounded root-owned inactive
+package directory, check metadata and executables, and record the exact digest.
+Never change the active link during preparation. Hold the existing package lock
+for preparation/publication and preserve the active package. After graceful
+process exit, publication verifies the staged identity and switches the link
+without network I/O or archive extraction. A shutdown that has not completed
+remains pending without TERM/KILL escalation; continue servicing Controller
+administration and recovery while waiting.
+
+`on-start` consumes only a cached candidate while the owning
 lifecycle already holds admission and proves the old process absent. Package
 installation does not download on that path. Restore the existing app-server,
 SSH and Hub/session routes with a new process generation and the same durable
 thread. Uncertain effects remain unresolved until exact inspection; no blind
-retry, timeout escalation or unverified rollback.
+retry, timeout escalation or unverified rollback. Emit one concise update notice
+per activation through an existing supported user-visible client surface after
+readiness is restored, and make it available on reconnect. Include prior/current
+versions without user content. Notice delivery cannot trigger model inference,
+replay work, or convert a failed startup into an applied result. Qualify the exact
+upstream presentation behavior before selecting the notification mechanism.
 
 ## Optional image preparation
 
@@ -84,7 +107,8 @@ sentinel and no Controller, Hub, Codex account or runtime state.
 
 Adjacent tests inject time, official metadata, package bytes and Docker outcomes.
 TC-ACC-HOST-CONTROL-003 owns the real continuation and independent builder
-journeys, including the expected nonmutating deferral for an unsupported drain.
+journeys, including idle reset, preparation during activity, racing interruption,
+continuation, notice presentation and non-escalating shutdown recovery.
 
 ## Observability
 

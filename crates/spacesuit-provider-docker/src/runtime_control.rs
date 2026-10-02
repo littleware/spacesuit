@@ -331,6 +331,8 @@ struct DockerEnvironmentState {
     resources: DockerResourceSet,
     authentication_source_version: Option<SourceVersion>,
     last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
+    #[serde(default)]
+    codex_live: crate::codex_live_update::EnvironmentUpdate,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -397,6 +399,7 @@ impl DockerRuntimeBackendState {
             }
         }
         for (environment_id, environment) in &self.environments {
+            environment.codex_live.validate()?;
             validate_environment_state(self, environment_id, environment)?;
         }
         if let Some(pending) = &self.pending {
@@ -650,6 +653,34 @@ pub struct DockerLaunchedEnvironment {
 }
 
 trait DockerLifecycle: Send {
+    fn observe_codex_activity(
+        &mut self,
+        _: &DockerResourceSet,
+        _: &AppServerProcess,
+    ) -> Result<crate::codex_live_update::Activity, HostControlError> {
+        Err(HostControlError::backend_failure(false))
+    }
+    fn capture_codex_drain(
+        &mut self,
+        _: &DockerResourceSet,
+        _: &AppServerProcess,
+    ) -> Result<crate::codex_live_update::DrainIdentity, HostControlError> {
+        Err(HostControlError::backend_failure(false))
+    }
+    fn drain_codex(
+        &mut self,
+        _: &DockerResourceSet,
+        _: &crate::codex_live_update::DrainIdentity,
+    ) -> Result<bool, HostControlError> {
+        Err(HostControlError::backend_failure(false))
+    }
+    fn publish_codex_package(
+        &mut self,
+        _: &DockerResourceSet,
+        _: &crate::codex_live_update::PreparedPackage,
+    ) -> Result<crate::CodexRuntimeIdentity, HostControlError> {
+        Err(HostControlError::backend_failure(false))
+    }
     fn observe_engine(
         &mut self,
     ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure>;
@@ -786,6 +817,38 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn observe_codex_activity(
+        &mut self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<crate::codex_live_update::Activity, HostControlError> {
+        crate::codex_live_update::observe(self, resources, process)
+            .map_err(HostControlError::backend_rejected)
+    }
+    fn capture_codex_drain(
+        &mut self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<crate::codex_live_update::DrainIdentity, HostControlError> {
+        DockerFoundationProvider::capture_codex_drain(self, resources, process)
+            .map_err(crate::lifecycle::effect_failure)
+    }
+    fn drain_codex(
+        &mut self,
+        resources: &DockerResourceSet,
+        drain: &crate::codex_live_update::DrainIdentity,
+    ) -> Result<bool, HostControlError> {
+        DockerFoundationProvider::drain_codex(self, resources, drain)
+            .map_err(crate::lifecycle::effect_failure)
+    }
+    fn publish_codex_package(
+        &mut self,
+        resources: &DockerResourceSet,
+        package: &crate::codex_live_update::PreparedPackage,
+    ) -> Result<crate::CodexRuntimeIdentity, HostControlError> {
+        DockerFoundationProvider::publish_codex_package(self, resources, package)
+            .map_err(crate::lifecycle::effect_failure)
+    }
     fn observe_engine(
         &mut self,
     ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
@@ -820,7 +883,7 @@ impl DockerLifecycle for DockerFoundationProvider {
         };
         Ok(crate::codex_update::PreparedCodexUpdate::Retained {
             result: crate::codex_update::CodexUpdateResult::retained(&current, Some(
-                "preparation requested; live activation is deferred because upstream direct commands cannot be drained safely".to_owned(),
+                "preparation requested; activation will follow the configured idle or start policy".to_owned(),
             )),
             current,
         })
@@ -1476,6 +1539,24 @@ impl DockerRuntimeBackend {
                 "Docker runtime environment registry is full",
             ));
         }
+        let mut codex_live = self
+            .state
+            .environments
+            .get(&observed.environment_id)
+            .filter(|entry| entry.resources.container_ownership == observed.container_ownership)
+            .map(|entry| entry.codex_live.clone())
+            .unwrap_or_default();
+        if let Some(result) = &last_launch_codex_update
+            && result.disposition == crate::codex_update::CodexUpdateDisposition::Updated
+            && result.previous_release != result.release
+            && codex_live.notice.is_none()
+        {
+            codex_live.notice = Some(crate::codex_live_update::UpdateNotice {
+                previous_release: result.previous_release.clone(),
+                release: result.release.clone(),
+                threads: Vec::new(),
+            });
+        }
         let environment = DockerEnvironmentState {
             realization_digest: digest.clone(),
             environment_generation,
@@ -1483,6 +1564,7 @@ impl DockerRuntimeBackend {
             resources: observed,
             authentication_source_version,
             last_launch_codex_update,
+            codex_live,
         };
         let previous_realization = self
             .state
@@ -1741,6 +1823,12 @@ impl DockerRuntimeBackend {
                 .environments
                 .get(&pending.request.environment_id)
                 .and_then(|entry| entry.last_launch_codex_update.clone()),
+            codex_live: self
+                .state
+                .environments
+                .get(&pending.request.environment_id)
+                .map(|entry| entry.codex_live.clone())
+                .unwrap_or_default(),
         };
         let mut next = self.state.clone();
         next.environments
@@ -1802,6 +1890,203 @@ impl DockerRuntimeBackend {
             DockerFoundationResponse::Workspace(resources) if !resources.running => Ok(*resources),
             _ => Err(uncertain_failure()),
         }
+    }
+
+    fn save_live_environment(
+        &mut self,
+        environment: &DockerEnvironmentState,
+    ) -> Result<(), RuntimeBackendFailure> {
+        let mut next = self.state.clone();
+        next.environments.insert(
+            environment.resources.environment_id.clone(),
+            environment.clone(),
+        );
+        self.store.save(&next).map_err(|_| uncertain_failure())?;
+        self.state = next;
+        Ok(())
+    }
+
+    fn maintain_live_codex(
+        &mut self,
+        mut environment: DockerEnvironmentState,
+        recorded: &RuntimeEnvironmentRecord,
+        request: &RuntimeControllerRequest,
+        activation: &crate::codex_live_update::Activation,
+    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+        use crate::codex_live_update::UpdateNotice;
+        use crate::codex_update::{CodexUpdateDisposition, CodexUpdateResult, PreparedCodexUpdate};
+        if request.operation != RuntimeControllerOperation::UpdateCodex
+            || environment.resources.network_access != crate::DockerNetworkAccess::Unrestricted
+            || activation.package.current.primary_container_id
+                != environment.resources.container_ownership.resource_id
+            || !activation.package.release.valid()
+        {
+            return Err(definitive_failure());
+        }
+        // A backend commit can outlive its Controller receipt. Do not allocate
+        // another process generation or notice while reconciling that commit.
+        if environment.readiness.app_server_runtime_digest
+            == activation.package.release.package_digest
+            && environment.readiness.app_server_process_generation
+                > activation.process.process_generation
+            && environment.codex_live.drain.is_none()
+        {
+            return Ok(observation(
+                &environment,
+                environment.readiness.app_server_process_generation,
+            ));
+        }
+        let project = self
+            .prepared_project(&request.runtime_id, &environment.resources.owner_id)
+            .map_err(|_| definitive_failure())?;
+        let eligible = (project.configuration.codex_auto_update_enabled()
+            || environment.codex_live.manual)
+            && !project.configuration.codex_update_on_start()
+            && live_policy(&project, environment.codex_live.manual)
+                .map_err(|_| definitive_failure())?
+                == activation.policy;
+        if environment.codex_live.drain.is_none() {
+            let reason = if !eligible {
+                Some("the update policy changed; the serving runtime was retained")
+            } else if environment.codex_live.prepared.as_ref() != Some(&activation.package)
+                || self.state.codex_preparation.candidate.as_ref()
+                    != Some(&activation.package.release)
+            {
+                Some("the prepared Codex candidate changed; a new idle interval is required")
+            } else {
+                let current = self
+                    .provider
+                    .observe_codex_activity(&environment.resources, &activation.process);
+                if current.as_ref().is_ok_and(|current| {
+                    current.fingerprint == activation.activity
+                        && current.process == activation.process
+                        && current.threads == activation.threads
+                }) {
+                    None
+                } else {
+                    Some(
+                        "Codex activity changed or became unavailable; the idle interval will restart",
+                    )
+                }
+            };
+            if let Some(reason) = reason {
+                environment.codex_live.reason = Some(reason.to_owned());
+                self.save_live_environment(&environment)?;
+                return Ok(observation(
+                    &environment,
+                    environment.readiness.app_server_process_generation,
+                ));
+            }
+            // Persist exact listener/proxy lifetimes before a signal. HUP is
+            // repeatable during recovery and never escalates to TERM or KILL.
+            environment.codex_live.drain = Some(
+                self.provider
+                    .capture_codex_drain(&environment.resources, &activation.process)
+                    .map_err(|_| definitive_failure())?,
+            );
+            environment.codex_live.reason =
+                Some("waiting for Codex to finish its graceful shutdown".to_owned());
+            self.save_live_environment(&environment)?;
+        }
+        if environment.codex_live.restoring.is_none() {
+            let PreparedCodexUpdate::Retained { current, .. } = self
+                .provider
+                .prepare_codex_update(&environment.resources)
+                .map_err(|_| uncertain_failure())?
+            else {
+                return Err(uncertain_failure());
+            };
+            let runtime = if current == activation.package.requested() {
+                current
+            } else {
+                if current != activation.package.current {
+                    return Err(uncertain_failure());
+                }
+                if !self
+                    .provider
+                    .drain_codex(
+                        &environment.resources,
+                        environment
+                            .codex_live
+                            .drain
+                            .as_ref()
+                            .ok_or_else(uncertain_failure)?,
+                    )
+                    .map_err(|_| uncertain_failure())?
+                {
+                    return Err(uncertain_failure());
+                }
+                if eligible {
+                    self.provider
+                        .publish_codex_package(&environment.resources, &activation.package)
+                        .map_err(|_| uncertain_failure())?
+                } else {
+                    // A changed policy cannot publish a candidate. The already
+                    // drained, verified old package is started again unchanged.
+                    current
+                }
+            };
+            environment.codex_live.restoring = Some(runtime);
+            environment.codex_live.reason =
+                Some("restoring Codex and its existing client routes".to_owned());
+            self.save_live_environment(&environment)?;
+        }
+        let runtime = environment
+            .codex_live
+            .restoring
+            .clone()
+            .ok_or_else(uncertain_failure)?;
+        let generation = activation
+            .process
+            .process_generation
+            .checked_add(1)
+            .ok_or_else(uncertain_failure)?;
+        environment.readiness.app_server_runtime_digest = runtime.runtime_digest.clone();
+        environment.readiness = self.restore_registered_readiness(
+            request,
+            &environment.resources,
+            &environment.readiness,
+            recorded.environment_generation,
+            generation,
+        )?;
+        if environment.readiness.radio_authorized_public_key.is_some() {
+            self.provider
+                .refresh_hub_route(
+                    &environment.resources,
+                    recorded.environment_generation,
+                    &environment.readiness,
+                )
+                .map_err(|_| uncertain_failure())?;
+        }
+        let updated = runtime == activation.package.requested();
+        environment.last_launch_codex_update = Some(CodexUpdateResult {
+            disposition: if updated {
+                CodexUpdateDisposition::Updated
+            } else {
+                CodexUpdateDisposition::Deferred
+            },
+            previous_release: activation.package.current.release.clone(),
+            release: runtime.release.clone(),
+            reason: (!updated).then(|| {
+                "the update policy changed before publication; the prior package was restored"
+                    .to_owned()
+            }),
+        });
+        environment.codex_live.drain = None;
+        environment.codex_live.restoring = None;
+        environment.codex_live.manual = false;
+        environment.codex_live.prepared = None;
+        environment.codex_live.reason =
+            (!updated).then(|| "the update policy changed before publication".to_owned());
+        if updated {
+            environment.codex_live.notice = Some(UpdateNotice {
+                previous_release: activation.package.current.release.clone(),
+                release: runtime.release,
+                threads: activation.threads.clone(),
+            });
+        }
+        self.save_live_environment(&environment)?;
+        Ok(observation(&environment, generation))
     }
 
     fn start(
@@ -1920,7 +2205,12 @@ impl DockerRuntimeBackend {
             .prepared_project(&request.runtime_id, &resources.owner_id)
             .ok();
         let enabled = policy.as_ref().is_some_and(|project| {
-            project.configuration.codex_auto_update_enabled()
+            (project.configuration.codex_auto_update_enabled()
+                || self
+                    .state
+                    .environments
+                    .get(&request.environment_id)
+                    .is_some_and(|entry| entry.codex_live.manual))
                 && project.configuration.codex_update_on_start()
         });
         let mut pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
@@ -1950,6 +2240,16 @@ impl DockerRuntimeBackend {
             if crate::codex_update::is_newer(&release.release, &current.release) != Some(true)
                 || release.architecture != current.architecture
             {
+                if !self.state.codex_preparation.manual_check
+                    && !matches!(
+                        self.state.codex_preparation.phase,
+                        crate::CodexUpdatePhase::Downloading | crate::CodexUpdatePhase::Available
+                    )
+                    && let Some(environment) =
+                        self.state.environments.get_mut(&request.environment_id)
+                {
+                    environment.codex_live.manual = false;
+                }
                 return Ok(readiness);
             }
             self.state.codex_preparation.working = Some(release.package_digest.clone());
@@ -1976,6 +2276,7 @@ impl DockerRuntimeBackend {
         } else {
             None
         };
+        let previous_release = current.release.clone();
         // Even when subsequently disabled, reconcile an already installed exact
         // package. Inspection never grants permission for a new replacement.
         let prepared = if !enabled {
@@ -2011,6 +2312,14 @@ impl DockerRuntimeBackend {
             .map_err(|_| uncertain_failure())?;
         readiness.app_server_runtime_digest = runtime.runtime_digest;
         if let Some(environment) = self.state.environments.get_mut(&request.environment_id) {
+            if runtime.release != previous_release {
+                environment.codex_live.notice = Some(crate::codex_live_update::UpdateNotice {
+                    previous_release,
+                    release: runtime.release,
+                    threads: Vec::new(),
+                });
+                environment.codex_live.manual = false;
+            }
             environment.last_launch_codex_update = Some(result);
         }
         Ok(readiness)
@@ -2686,6 +2995,29 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
+        let input: Option<DockerMaintenanceInput> = if let Some(digest) = prepared_input_digest {
+            let input = crate::project::read(&maintenance_input_path(
+                &self.store.root,
+                &request.idempotency_key,
+            ))
+            .map_err(|_| definitive_failure())?;
+            if &maintenance_input_digest(&input).map_err(|_| definitive_failure())? != digest {
+                return Err(definitive_failure());
+            }
+            Some(input)
+        } else {
+            None
+        };
+        if let Some(DockerMaintenanceInput::CodexLiveUpdate(input)) = &input {
+            if input.request != *request {
+                return Err(definitive_failure());
+            }
+            let resources = self.inspect(request, environment.resources.clone())?;
+            if !resources.running || !realization.accepts_resources(&resources) {
+                return Err(definitive_failure());
+            }
+            return self.maintain_live_codex(environment, recorded, request, &input.activation);
+        }
         let path = self
             .store
             .root
@@ -2701,19 +3033,9 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
-        let input: DockerMaintenanceInput = if let Some(digest) = prepared_input_digest {
-            let input = crate::project::read(&maintenance_input_path(
-                &self.store.root,
-                &request.idempotency_key,
-            ))
-            .map_err(|_| definitive_failure())?;
-            if &maintenance_input_digest(&input).map_err(|_| definitive_failure())? != digest {
-                return Err(definitive_failure());
-            }
-            input
-        } else {
+        let input = input.unwrap_or_else(|| {
             DockerMaintenanceInput::Authentication(applied.project.authentication.clone())
-        };
+        });
         if let DockerMaintenanceInput::CodexUpdate(prepared) = &input {
             if request.operation != RuntimeControllerOperation::UpdateCodex {
                 return Err(definitive_failure());
@@ -2971,11 +3293,26 @@ impl RuntimeBackend for DockerRuntimeBackend {
 )]
 enum DockerMaintenanceInput {
     CodexUpdate(crate::codex_update::PreparedCodexUpdate),
+    CodexLiveUpdate(Box<CodexLiveMaintenance>),
     Authentication(Option<AuthenticationSnapshot>),
     Generated {
         configuration_digest: Digest,
         files: Vec<spacesuit_core::projections::ProjectionFile>,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CodexLiveMaintenance {
+    request: RuntimeControllerRequest,
+    activation: crate::codex_live_update::Activation,
+}
+
+fn live_policy(project: &DockerPreparedProject, manual: bool) -> Result<Digest, HostControlError> {
+    Digest::of_json(&serde_json::json!({
+        "configuration":project.configuration.configuration_digest(), "manual":manual,
+    }))
+    .map_err(|_| HostControlError::provider_contract_mismatch())
 }
 
 fn maintenance_input_path(root: &Path, key: &Id) -> PathBuf {
@@ -3210,6 +3547,7 @@ pub struct DockerRuntimeControllerService {
     // of frequent health publication reads.
     projects: BTreeMap<Id, RuntimeProjectCapability>,
     package_worker: crate::codex_preparation::PackageWorker,
+    live_worker: crate::codex_live_update::Worker,
 }
 
 impl DockerRuntimeControllerService {
@@ -3271,6 +3609,9 @@ impl DockerRuntimeControllerService {
                 .due(now, self.package_worker.interval())
         {
             self.backend.state.codex_preparation.begin(now);
+            for environment in self.backend.state.environments.values_mut() {
+                environment.codex_live.attempted = None;
+            }
             self.backend.store.save(&self.backend.state)?;
             let started = (|| {
                 ensure_private_directory(&root)?;
@@ -3289,7 +3630,306 @@ impl DockerRuntimeControllerService {
             }
         }
         self.tick_codex_images(&root)?;
+        self.tick_codex_environments(&root, std::time::Instant::now())?;
         Ok(())
+    }
+
+    fn live_reason(&mut self, id: &Id, reason: Option<&str>) -> Result<(), HostControlError> {
+        let Some(environment) = self.backend.state.environments.get_mut(id) else {
+            return Ok(());
+        };
+        if environment.codex_live.reason.as_deref() != reason {
+            environment.codex_live.reason = reason.map(str::to_owned);
+            self.backend.store.save(&self.backend.state)?;
+        }
+        Ok(())
+    }
+
+    fn finish_manual_codex_check(&mut self, id: &Id) -> Result<(), HostControlError> {
+        if !self.package_worker.busy()
+            && !self.backend.state.codex_preparation.manual_check
+            && let Some(environment) = self.backend.state.environments.get_mut(id)
+            && environment.codex_live.manual
+        {
+            environment.codex_live.manual = false;
+            self.backend.store.save(&self.backend.state)?;
+        }
+        Ok(())
+    }
+
+    fn accept_live_event(
+        &mut self,
+        event: crate::codex_live_update::Event,
+        now: std::time::Instant,
+    ) -> Result<(), HostControlError> {
+        use crate::codex_live_update::{Activation, WorkResult};
+        let id = &event.work.resources.environment_id;
+        let Some(environment) = self.backend.state.environments.get(id).cloned() else {
+            return Ok(());
+        };
+        let project = self.prepared_project(&environment.resources.owner_id)?;
+        if environment.resources.container_ownership != event.work.resources.container_ownership
+            || live_policy(&project, environment.codex_live.manual)? != event.work.policy
+            || environment.readiness.app_server_process_generation
+                != event.work.process.process_generation
+            || environment.readiness.app_server_runtime_digest != event.work.process.runtime_digest
+        {
+            self.live_worker.reset(id);
+            return Ok(());
+        }
+        match event.result {
+            Err(reason) => {
+                self.live_worker.reset(id);
+                self.live_reason(id, Some(reason))?;
+            }
+            Ok(WorkResult::Staged(package)) => {
+                self.live_worker.reset(id);
+                let entry = self
+                    .backend
+                    .state
+                    .environments
+                    .get_mut(id)
+                    .expect("observed environment");
+                entry.codex_live.prepared = Some(package);
+                entry.codex_live.reason =
+                    Some("package prepared; waiting for the configured idle interval".to_owned());
+                self.backend.store.save(&self.backend.state)?;
+            }
+            Ok(WorkResult::Notified(remaining)) => {
+                if let Some(remaining) = remaining {
+                    let entry = self
+                        .backend
+                        .state
+                        .environments
+                        .get_mut(id)
+                        .expect("observed environment");
+                    if remaining.is_empty() {
+                        entry.codex_live.notice = None;
+                        entry.codex_live.reason = None;
+                    } else if let Some(notice) = &mut entry.codex_live.notice {
+                        notice.threads = remaining;
+                    }
+                    self.backend.store.save(&self.backend.state)?;
+                }
+            }
+            Ok(WorkResult::Observed(activity)) => {
+                if now.saturating_duration_since(event.started) > std::time::Duration::from_secs(15)
+                    || self.backend.state.pending.is_some()
+                    || self.controller.pending_maintenance_input().is_some()
+                {
+                    self.live_worker.reset(id);
+                    self.live_reason(
+                        id,
+                        Some(
+                            "activity observation was interrupted; the idle interval will restart",
+                        ),
+                    )?;
+                    return Ok(());
+                }
+                let elapsed =
+                    self.live_worker
+                        .idle_for(id, &event.work.policy, activity.clone(), now);
+                if elapsed.as_secs() < project.configuration.codex_update_idle_seconds() {
+                    self.live_reason(id, Some("waiting for the configured idle interval"))?;
+                    return Ok(());
+                }
+                let Some(package) = environment.codex_live.prepared else {
+                    self.live_worker.reset(id);
+                    return Ok(());
+                };
+                let capability = self.controller.capability_snapshot()?;
+                let Some(selected) = capability.environments.iter().find(|entry| {
+                    &entry.environment_id == id && entry.running && entry.restart_supported
+                }) else {
+                    self.live_worker.reset(id);
+                    return Ok(());
+                };
+                let mut nonce = [0_u8; 16];
+                getrandom::getrandom(&mut nonce)
+                    .map_err(|_| HostControlError::backend_failure(true))?;
+                let key = Digest::of_bytes(&nonce);
+                let request = RuntimeControllerRequest {
+                    contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                    operation: RuntimeControllerOperation::UpdateCodex,
+                    runtime_id: capability.runtime_id,
+                    project_id: Some(selected.project_id.clone()),
+                    environment_id: id.clone(),
+                    profile_generation: Some(selected.profile_generation),
+                    expected_environment_generation: Some(selected.environment_generation),
+                    creation_idempotency_key: None,
+                    idempotency_key: Id::new(format!("codex-idle-{}", &key.as_str()[7..39]))?,
+                    retain_state: None,
+                };
+                let activation = Activation {
+                    package,
+                    process: activity.process,
+                    activity: activity.fingerprint,
+                    threads: activity.threads,
+                    policy: event.work.policy,
+                };
+                self.live_worker.reset(id);
+                self.maintain_with_input(
+                    request.clone(),
+                    DockerMaintenanceInput::CodexLiveUpdate(Box::new(CodexLiveMaintenance {
+                        request,
+                        activation,
+                    })),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn tick_codex_environments(
+        &mut self,
+        root: &Path,
+        now: std::time::Instant,
+    ) -> Result<(), HostControlError> {
+        use crate::codex_live_update::{POLL_INTERVAL, PreparedPackage, Work, WorkKind};
+        self.live_worker
+            .retain_environments(|id| self.backend.state.environments.contains_key(id));
+        if let Some(event) = self.live_worker.poll()? {
+            self.accept_live_event(event, now)?;
+        }
+        // Resume the original durable maintenance request before generic service
+        // recovery can mistake a gracefully drained listener for a crash.
+        if let Some(key) = self.controller.pending_maintenance_input().cloned() {
+            let input: DockerMaintenanceInput =
+                crate::project::read(&maintenance_input_path(&self.backend.store.root, &key))?;
+            if let DockerMaintenanceInput::CodexLiveUpdate(ref pending) = input {
+                let request = pending.request.clone();
+                let digest = maintenance_input_digest(&input)?;
+                self.controller
+                    .maintain(request, digest, &mut self.backend)?;
+                self.cleanup_maintenance_inputs()?;
+            }
+            return Ok(());
+        }
+        if self.live_worker.busy()
+            || self.backend.state.pending.is_some()
+            || self.live_worker.next_poll.is_some_and(|next| now < next)
+        {
+            return Ok(());
+        }
+        let Some(id) = self
+            .backend
+            .state
+            .environments
+            .keys()
+            .find(|id| {
+                self.live_worker
+                    .cursor
+                    .as_ref()
+                    .is_none_or(|after| *id > after)
+            })
+            .or_else(|| self.backend.state.environments.keys().next())
+            .cloned()
+        else {
+            return Ok(());
+        };
+        self.live_worker.cursor = Some(id.clone());
+        self.live_worker.next_poll = Some(now + POLL_INTERVAL);
+        let environment = self
+            .backend
+            .state
+            .environments
+            .get(&id)
+            .cloned()
+            .expect("selected environment");
+        if !environment.resources.running
+            || environment.resources.network_access != crate::DockerNetworkAccess::Unrestricted
+        {
+            self.live_worker.reset(&id);
+            return Ok(());
+        }
+        let project = match self.prepared_project(&environment.resources.owner_id) {
+            Ok(project) => project,
+            Err(_) => {
+                self.live_worker.reset(&id);
+                return Ok(());
+            }
+        };
+        let policy = live_policy(&project, environment.codex_live.manual)?;
+        let enabled =
+            project.configuration.codex_auto_update_enabled() || environment.codex_live.manual;
+        if environment.codex_live.notice.is_none()
+            && (!enabled || project.configuration.codex_update_on_start())
+        {
+            self.live_worker.reset(&id);
+            return Ok(());
+        }
+        let process = match self
+            .backend
+            .discover_registered_app_server(&environment.resources, &environment.readiness)
+        {
+            Ok(Some(process)) => process,
+            _ => {
+                self.live_worker.reset(&id);
+                self.live_reason(&id, Some("the serving Codex process could not be observed"))?;
+                return Ok(());
+            }
+        };
+        let kind = if let Some(notice) = environment.codex_live.notice {
+            WorkKind::Notice(notice)
+        } else {
+            let Some(release) = self.backend.state.codex_preparation.candidate.clone() else {
+                return Ok(());
+            };
+            if environment.readiness.app_server_runtime_digest == release.package_digest {
+                self.finish_manual_codex_check(&id)?;
+                return Ok(());
+            }
+            if environment
+                .codex_live
+                .prepared
+                .as_ref()
+                .is_some_and(|prepared| {
+                    prepared.release == release
+                        && prepared.current.runtime_digest == process.runtime_digest
+                })
+            {
+                WorkKind::Observe
+            } else {
+                self.live_worker.reset(&id);
+                if environment.codex_live.attempted.as_ref() == Some(&release.package_digest) {
+                    return Ok(());
+                }
+                let crate::codex_update::PreparedCodexUpdate::Retained { current, .. } = self
+                    .backend
+                    .provider
+                    .prepare_codex_update(&environment.resources)?
+                else {
+                    return Err(HostControlError::provider_contract_mismatch());
+                };
+                if current.architecture != release.architecture
+                    || crate::codex_update::is_newer(&release.release, &current.release)
+                        != Some(true)
+                {
+                    self.finish_manual_codex_check(&id)?;
+                    return Ok(());
+                }
+                let entry = self
+                    .backend
+                    .state
+                    .environments
+                    .get_mut(&id)
+                    .expect("selected environment");
+                entry.codex_live.attempted = Some(release.package_digest.clone());
+                entry.codex_live.reason =
+                    Some("preparing the inactive package while Codex continues running".to_owned());
+                self.backend.store.save(&self.backend.state)?;
+                WorkKind::Stage(PreparedPackage { current, release }, root.to_owned())
+            }
+        };
+        self.live_worker.start(
+            self.backend.state.target.clone(),
+            Work {
+                resources: environment.resources,
+                process,
+                policy,
+                kind,
+            },
+        )
     }
 
     fn tick_codex_images(&mut self, root: &Path) -> Result<(), HostControlError> {
@@ -3511,14 +4151,19 @@ impl DockerRuntimeControllerService {
         } else if state.reason.is_some() {
             state.reason.clone()
         } else if staged && current {
-            None
+            self.backend.state.environments.get(environment_id)
+                .and_then(|entry| entry.codex_live.notice.as_ref().map(|_| {
+                    entry.codex_live.reason.clone().unwrap_or_else(|| "Codex was updated; its completion notice is awaiting an idle conversation".to_owned())
+                }))
         } else if staged && project.configuration.codex_update_on_start() {
             Some("a verified package is staged for the next admitted start".to_owned())
         } else if staged {
-            Some(
-                "live activation is deferred: upstream direct commands cannot be drained safely"
-                    .to_owned(),
-            )
+            self.backend
+                .state
+                .environments
+                .get(environment_id)
+                .and_then(|entry| entry.codex_live.reason.clone())
+                .or_else(|| Some("preparing for the configured idle interval".to_owned()))
         } else {
             state.reason.clone()
         };
@@ -3987,6 +4632,7 @@ impl DockerRuntimeControllerService {
             backend: DockerRuntimeBackend::open_mounted_engine(root.join("docker"), target)?,
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
         };
         service.load_project_capabilities()?;
         service.package_worker.builder = std::env::var(crate::codex_preparation::BUILDER_IMAGE_ENV)
@@ -4944,6 +5590,15 @@ impl DockerRuntimeControllerService {
                 .get(&selected.environment_id)
                 .ok_or_else(HostControlError::provider_contract_mismatch)?;
             let resources = environment.resources.clone();
+            let live = &mut self
+                .backend
+                .state
+                .environments
+                .get_mut(&selected.environment_id)
+                .ok_or_else(HostControlError::provider_contract_mismatch)?
+                .codex_live;
+            live.manual = true;
+            live.attempted = None;
             self.backend.state.codex_preparation.manual_check = !self.package_worker.busy();
             self.backend.store.save(&self.backend.state)?;
             DockerMaintenanceInput::CodexUpdate(
@@ -5545,6 +6200,13 @@ impl DockerRuntimeControllerService {
         &mut self,
         after: &mut Option<Id>,
     ) -> Result<Option<RuntimeControllerReceipt>, HostControlError> {
+        if let Some(key) = self.controller.pending_maintenance_input() {
+            let input: DockerMaintenanceInput =
+                crate::project::read(&maintenance_input_path(&self.backend.store.root, key))?;
+            if matches!(input, DockerMaintenanceInput::CodexLiveUpdate(_)) {
+                return Ok(None);
+            }
+        }
         if let Some(pending) = &self.backend.state.pending {
             return if pending.recovery_only {
                 self.controller
@@ -6753,6 +7415,8 @@ mod tests {
         codex_runtime: Option<crate::CodexRuntimeIdentity>,
         fail_codex_before_publish: bool,
         fail_codex_after_publish: bool,
+        codex_activity: Option<crate::codex_live_update::Activity>,
+        codex_drain_ticks: usize,
     }
 
     struct FakeDockerLifecycle {
@@ -6760,6 +7424,74 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn observe_codex_activity(
+            &mut self,
+            resources: &DockerResourceSet,
+            process: &AppServerProcess,
+        ) -> Result<crate::codex_live_update::Activity, HostControlError> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("observe-codex-activity");
+            assert_eq!(
+                state.app_servers.get(&resources.environment_id),
+                Some(process)
+            );
+            state
+                .codex_activity
+                .clone()
+                .ok_or_else(HostControlError::partial_state)
+        }
+        fn capture_codex_drain(
+            &mut self,
+            resources: &DockerResourceSet,
+            process: &AppServerProcess,
+        ) -> Result<crate::codex_live_update::DrainIdentity, HostControlError> {
+            let state = self.state.lock().unwrap();
+            assert_eq!(
+                state.app_servers.get(&resources.environment_id),
+                Some(process)
+            );
+            Ok(crate::codex_live_update::DrainIdentity {
+                process: process.clone(),
+                listener: crate::codex_live_update::ProcessLifetime {
+                    pid: process.pid.unwrap(),
+                    start_time: 100,
+                },
+                proxies: Vec::new(),
+            })
+        }
+        fn drain_codex(
+            &mut self,
+            resources: &DockerResourceSet,
+            _: &crate::codex_live_update::DrainIdentity,
+        ) -> Result<bool, HostControlError> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("hup-codex");
+            if state.codex_drain_ticks > 0 {
+                state.codex_drain_ticks -= 1;
+                return Ok(false);
+            }
+            state.app_servers.remove(&resources.environment_id);
+            Ok(true)
+        }
+        fn publish_codex_package(
+            &mut self,
+            resources: &DockerResourceSet,
+            package: &crate::codex_live_update::PreparedPackage,
+        ) -> Result<crate::CodexRuntimeIdentity, HostControlError> {
+            let mut state = self.state.lock().unwrap();
+            assert!(!state.app_servers.contains_key(&resources.environment_id));
+            assert_eq!(state.codex_runtime.as_ref(), Some(&package.current));
+            if state.fail_codex_before_publish {
+                return Err(HostControlError::partial_state());
+            }
+            state.calls.push("publish-prepared-codex");
+            let updated = package.requested();
+            state.codex_runtime = Some(updated.clone());
+            if state.fail_codex_after_publish {
+                return Err(HostControlError::partial_state());
+            }
+            Ok(updated)
+        }
         fn observe_engine(
             &mut self,
         ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
@@ -6807,6 +7539,9 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             state.calls.push("inspect-codex");
             let current = state.codex_runtime.clone().expect("explicit Codex fixture");
+            if state.fail_codex_after_publish && current.release != "1.0.0" {
+                return Err(HostControlError::partial_state());
+            }
             Ok(crate::codex_update::PreparedCodexUpdate::Retained {
                 result: crate::codex_update::CodexUpdateResult::retained(&current, None),
                 current,
@@ -7441,6 +8176,7 @@ mod tests {
             let mut service = DockerRuntimeControllerService {
                 projects: BTreeMap::new(),
                 package_worker: crate::codex_preparation::PackageWorker::default(),
+                live_worker: crate::codex_live_update::Worker::default(),
                 controller: RuntimeController::open(
                     root.join("controller"),
                     runtime.clone(),
@@ -7508,6 +8244,7 @@ mod tests {
             self.service = DockerRuntimeControllerService {
                 projects: BTreeMap::new(),
                 package_worker: crate::codex_preparation::PackageWorker::default(),
+                live_worker: crate::codex_live_update::Worker::default(),
                 controller: RuntimeController::open(
                     self.root.join("controller"),
                     Id::new("runtime-1").unwrap(),
@@ -8716,6 +9453,7 @@ mod tests {
         DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -8743,10 +9481,13 @@ mod tests {
         DockerRuntimeControllerService,
         Arc<Mutex<FakeDockerState>>,
     ) {
+        static FIXTURE_SEQUENCE: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "spacesuit-service-recovery-{}-{}",
+            "spacesuit-service-recovery-{}-{}-{}",
             std::process::id(),
-            jiff::Timestamp::now().as_nanosecond()
+            jiff::Timestamp::now().as_nanosecond(),
+            FIXTURE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         ));
         let mut resources = fake_resources(&target(), false);
         let mut readiness = readiness(&resources, 3);
@@ -8899,6 +9640,335 @@ mod tests {
                     .filter(|call| **call == "publish-codex")
                     .count(),
                 usize::from(published)
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "start-app")
+                    .count(),
+                1
+            );
+            assert!(!state.calls.contains(&"stop"));
+            drop(state);
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    fn live_codex_fixture() -> (
+        PathBuf,
+        DockerRuntimeControllerService,
+        Arc<Mutex<FakeDockerState>>,
+        crate::codex_live_update::Activity,
+    ) {
+        let (root, mut service, fake) = recovery_fixture(false);
+        register_native_project(&mut service, &root);
+        codex_policy(&mut service, true, "between-turns");
+        let release = stage_codex_test_package(&mut service, &fake);
+        service
+            .handle(request(
+                RuntimeControllerOperation::StartEnvironment,
+                "start-before-update",
+                Some(1),
+            ))
+            .unwrap();
+        let mut state = fake.lock().unwrap();
+        let process = state.app_servers.values().next().unwrap().clone();
+        let activity = crate::codex_live_update::Activity {
+            process,
+            fingerprint: Digest::of_text("observed-idle"),
+            threads: vec!["thread-1".into()],
+        };
+        state.codex_activity = Some(activity.clone());
+        let package = crate::codex_live_update::PreparedPackage {
+            current: state.codex_runtime.clone().unwrap(),
+            release,
+        };
+        service
+            .backend
+            .state
+            .environments
+            .values_mut()
+            .next()
+            .unwrap()
+            .codex_live
+            .prepared = Some(package);
+        service.backend.store.save(&service.backend.state).unwrap();
+        state.calls.clear();
+        drop(state);
+        (root, service, fake, activity)
+    }
+
+    fn idle_event(
+        service: &mut DockerRuntimeControllerService,
+        activity: &crate::codex_live_update::Activity,
+        now: std::time::Instant,
+    ) {
+        let environment = service.backend.state.environments.values().next().unwrap();
+        let project = service
+            .prepared_project(&environment.resources.owner_id)
+            .unwrap();
+        let work = crate::codex_live_update::Work {
+            resources: environment.resources.clone(),
+            process: activity.process.clone(),
+            policy: live_policy(&project, environment.codex_live.manual).unwrap(),
+            kind: crate::codex_live_update::WorkKind::Observe,
+        };
+        service
+            .accept_live_event(
+                crate::codex_live_update::Event {
+                    work,
+                    started: now,
+                    result: Ok(crate::codex_live_update::WorkResult::Observed(
+                        activity.clone(),
+                    )),
+                },
+                now,
+            )
+            .unwrap();
+    }
+
+    // TC-ACC-HOST-CONTROL-003: a complete idle interval precedes one admitted
+    // prepared-package publication. No archive is needed during downtime.
+    #[test]
+    fn codex_idle_activation_waits_then_restores_one_generation_and_queues_notice() {
+        let (root, mut service, fake, activity) = live_codex_fixture();
+        let original = service
+            .backend
+            .state
+            .environments
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let candidate = service
+            .backend
+            .state
+            .codex_preparation
+            .candidate
+            .clone()
+            .unwrap();
+        crate::codex_preparation::remove_archive(
+            &crate::codex_preparation::cache_root(&service.backend.store.root),
+            &candidate,
+        )
+        .unwrap();
+        let now = std::time::Instant::now();
+        for seconds in 0..60 {
+            idle_event(
+                &mut service,
+                &activity,
+                now + std::time::Duration::from_secs(seconds),
+            );
+        }
+        assert!(!fake.lock().unwrap().calls.contains(&"hup-codex"));
+        idle_event(
+            &mut service,
+            &activity,
+            now + std::time::Duration::from_secs(60),
+        );
+        assert!(service.controller.pending_maintenance_input().is_none());
+        let environment = service.backend.state.environments.values().next().unwrap();
+        assert_eq!(environment.resources, original.resources);
+        assert_eq!(
+            environment.readiness.app_server_process_generation,
+            activity.process.process_generation + 1
+        );
+        assert_eq!(
+            environment.readiness.app_server_runtime_digest,
+            candidate.package_digest
+        );
+        let notice = environment.codex_live.notice.as_ref().unwrap();
+        assert_eq!(notice.previous_release, "1.0.0");
+        assert_eq!(notice.release, "1.2.3");
+        assert_eq!(notice.threads, ["thread-1"]);
+        let calls = &fake.lock().unwrap().calls;
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| **call == "publish-prepared-codex")
+                .count(),
+            1
+        );
+        assert_eq!(calls.iter().filter(|call| **call == "start-app").count(), 1);
+        assert!(!calls.contains(&"stop"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn codex_idle_final_activity_check_keeps_new_work_running() {
+        let (root, mut service, fake, activity) = live_codex_fixture();
+        let now = std::time::Instant::now();
+        for seconds in 0..60 {
+            idle_event(
+                &mut service,
+                &activity,
+                now + std::time::Duration::from_secs(seconds),
+            );
+        }
+        fake.lock().unwrap().codex_activity = None;
+        idle_event(
+            &mut service,
+            &activity,
+            now + std::time::Duration::from_secs(60),
+        );
+        assert!(service.controller.pending_maintenance_input().is_none());
+        assert_eq!(
+            fake.lock().unwrap().app_servers.values().next().unwrap(),
+            &activity.process
+        );
+        assert!(!fake.lock().unwrap().calls.contains(&"hup-codex"));
+        assert!(
+            service
+                .backend
+                .state
+                .environments
+                .values()
+                .next()
+                .unwrap()
+                .codex_live
+                .reason
+                .as_ref()
+                .unwrap()
+                .contains("activity changed")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn codex_manual_check_is_consumed_when_current_without_enabling_future_updates() {
+        let (root, mut service, fake, mut activity) = live_codex_fixture();
+        codex_policy(&mut service, false, "between-turns");
+        let candidate = service
+            .backend
+            .state
+            .codex_preparation
+            .candidate
+            .clone()
+            .unwrap();
+        let environment = service
+            .backend
+            .state
+            .environments
+            .values_mut()
+            .next()
+            .unwrap();
+        environment.readiness.app_server_runtime_digest = candidate.package_digest.clone();
+        environment.codex_live.manual = true;
+        let id = environment.resources.environment_id.clone();
+        activity.process.runtime_digest = candidate.package_digest.clone();
+        fake.lock()
+            .unwrap()
+            .app_servers
+            .insert(id.clone(), activity.process);
+        service.backend.store.save(&service.backend.state).unwrap();
+        let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+        service
+            .tick_codex_environments(&cache, std::time::Instant::now())
+            .unwrap();
+        assert!(
+            !service
+                .backend
+                .state
+                .environments
+                .get(&id)
+                .unwrap()
+                .codex_live
+                .manual
+        );
+        assert!(
+            !service
+                .prepared_project(&Id::new("project-1").unwrap())
+                .unwrap()
+                .configuration
+                .codex_auto_update_enabled()
+        );
+        assert!(!service.live_worker.busy());
+        assert!(!fake.lock().unwrap().calls.contains(&"hup-codex"));
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn codex_idle_update_recovers_drain_publication_and_readiness_without_replaying_publication() {
+        for failure in ["drain", "publication", "readiness", "disabled"] {
+            let (root, mut service, fake, activity) = live_codex_fixture();
+            {
+                let mut state = fake.lock().unwrap();
+                state.codex_drain_ticks = 2 * usize::from(matches!(failure, "drain" | "disabled"));
+                state.fail_codex_after_publish = failure == "publication";
+                state.ssh_failures_remaining = 2 * usize::from(failure == "readiness");
+            }
+            let now = std::time::Instant::now();
+            for seconds in 0..=60 {
+                idle_event(
+                    &mut service,
+                    &activity,
+                    now + std::time::Duration::from_secs(seconds),
+                );
+            }
+            assert!(
+                service.controller.pending_maintenance_input().is_some(),
+                "{failure}"
+            );
+            assert!(
+                service
+                    .backend
+                    .state
+                    .environments
+                    .values()
+                    .next()
+                    .unwrap()
+                    .codex_live
+                    .notice
+                    .is_none()
+            );
+            if failure == "disabled" {
+                codex_policy(&mut service, false, "between-turns");
+            }
+            assert!(
+                service
+                    .recover_next_environment(&mut None)
+                    .unwrap()
+                    .is_none()
+            );
+            drop(service);
+            fake.lock().unwrap().fail_codex_after_publish = false;
+            let mut service = open_recovery_service(&root, &fake);
+            let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+            service
+                .tick_codex_environments(&cache, std::time::Instant::now())
+                .unwrap();
+            assert!(
+                service.controller.pending_maintenance_input().is_none(),
+                "{failure}"
+            );
+            let environment = service.backend.state.environments.values().next().unwrap();
+            assert_eq!(
+                environment.readiness.app_server_process_generation,
+                activity.process.process_generation + 1
+            );
+            assert_eq!(
+                environment.codex_live.notice.is_some(),
+                failure != "disabled"
+            );
+            let state = fake.lock().unwrap();
+            assert_eq!(
+                state.codex_runtime.as_ref().unwrap().release,
+                if failure == "disabled" {
+                    "1.0.0"
+                } else {
+                    "1.2.3"
+                }
+            );
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|call| **call == "publish-prepared-codex")
+                    .count(),
+                usize::from(failure != "disabled")
             );
             assert_eq!(
                 state
@@ -9466,6 +10536,7 @@ mod tests {
         let reopen = || DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -9727,6 +10798,7 @@ mod tests {
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -9848,6 +10920,7 @@ mod tests {
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -9971,6 +11044,7 @@ mod tests {
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -10216,6 +11290,7 @@ mod tests {
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -10336,6 +11411,7 @@ mod tests {
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -10486,6 +11562,7 @@ mod tests {
         let mut service = DockerRuntimeControllerService {
             projects: BTreeMap::new(),
             package_worker: crate::codex_preparation::PackageWorker::default(),
+            live_worker: crate::codex_live_update::Worker::default(),
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),

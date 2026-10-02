@@ -41,8 +41,10 @@ current, available, downloading, staged, deferred, applied and failed, with
 bounded release strings and reason; image preparation has independent status.
 No remote image/build authority is added. The existing Controller owns cadence,
 one bounded worker, cache and activation through its lifecycle journal. Ordinary
-launch performs no release discovery/download. Unsupported live drain defers
-without signaling the server; `on-start` uses only a verified cached candidate
+launch performs no release discovery/download. Live activation requires the
+configured observed-idle interval, a final fresh check and a prepared local
+candidate; independent work racing with graceful shutdown may fail. Restore
+readiness and issue a user-visible completion notice. `on-start` uses a cached candidate
 at an already authorized stopped-process boundary. See
 SPEC-HOST-CONTROL-011-CODEX-UPDATES for exact policy, retention and recovery.
 

@@ -109,7 +109,9 @@ carry both selections unchanged in the fingerprinted lifecycle plan.
    Expand omitted `agents.codex.auto_update` to true, preserving explicit false.
    Expand `update_interval_hours` (integer 1 through 168, default 24) to private
    `codex.updateIntervalHours`; expand `update_activation` (`between-turns` or
-   `on-start`, default `between-turns`) to `codex.updateActivation`. Reject invalid
+   `on-start`, default `between-turns`) to `codex.updateActivation`. Expand
+   `update_idle_seconds` (integer 1 through 86400, default 60) to private
+   `codex.updateIdleSeconds`. Reject invalid
    values before registration. The Controller owns periodic preparation and safe
    activation; launch does not query or download releases. No version is authored.
    Retain `agents.codex.statusline` only for a Spacesuit-launched native CLI and

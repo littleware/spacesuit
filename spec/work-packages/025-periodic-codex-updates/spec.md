@@ -28,14 +28,18 @@ The owner selected live activation between turns on 2026-10-01, required that
 activation be configurable, and then required image rebuilding to be decoupled
 from the rest of Spacesuit, suggesting an optional container. Normal-start-only
 activation is no longer the recommended default. This draft incorporates those
-decisions and separates the remaining upstream safety and builder-authority
-questions from that settled direction.
+decisions. On 2026-10-02 the owner rejected an upstream dependency or Codex fork
+and selected best-effort idle activation with recovery, a configurable idle
+interval defaulting to one minute, asynchronous preparation before the swap,
+and a user-visible notice after a successful update. This supersedes the prior
+all-command admission guarantee; racing independent work may be interrupted.
 
 Direct canonical amendments now define preparation, activation and the optional
 builder. Trusted full validation of these amendments is required before Rust
 implementation. Preparation and the builder do not depend on live shutdown.
-The current upstream drain fails the live boundary; retain a visible deferred
-result until that requirement is met. No existing gate is accepted or waived.
+The earlier direct-command counterexample defines an accepted race for the new
+policy; it is not proof of automatic recovery. Validate this bounded amendment
+and test continuation and notification behavior before claiming completion.
 
 ## Proposed behavior
 
@@ -51,17 +55,21 @@ result until that requirement is met. No existing gate is accepted or waived.
   requests an update-driven stop. Explicit `auto_update: false` disables every
   automatic runtime update regardless of activation policy.
 - Prepare packages and immutable Codex-only image layers while work continues.
-  Separate preparation from activation. No timer can authorize interruption.
-- Live activation must close upstream admission atomically, finish every already
-  admitted turn, command, tool and pending interaction, and then replace exactly
-  one stopped managed process under the existing lifecycle owner. New work is
-  rejected with a retryable draining result before admission; never acknowledge
-  work and then discard it. An idle sample and a timer are not sufficient.
+  Transfer, extract and validate a root-owned inactive package asynchronously
+  before the swap. The downtime path uses a prepared local candidate and performs
+  no release lookup, download or archive extraction.
+- Add `agents.codex.update_idle_seconds`, integer 1 through 86400, default 60.
+  Require continuously observed idle state, resetting on known turns, approvals,
+  background commands, new activity, uncertain observation, changed process or
+  policy, and Controller restart. Recheck immediately before a non-escalating
+  shutdown request. Existing lifecycle admission serializes Spacesuit operations;
+  independent requests may race with shutdown and fail. Recovery must expose an
+  uncertain outcome without blindly replaying work. No timeout authorizes force.
 - The `on-start` alternative applies after an existing lifecycle operation has
   already stopped the managed app-server and holds admission before its successor
   starts. An always-running environment can remain staged indefinitely in this
-  explicitly selected mode. An unqualified live drain is a visible blocker; it
-  does not silently switch the selected policy to `on-start`.
+  explicitly selected mode. Unknown activity visibly defers a live swap and does
+  not silently switch the selected policy to `on-start`.
 - Manual `spacesuit codex update` requests immediate preparation regardless of
   the periodic switch; it does not change that switch or override the boundary.
   A read-only status reports current, available, downloading, staged, deferred,
@@ -69,6 +77,8 @@ result until that requirement is met. No existing gate is accepted or waived.
 - Preserve the container, workspace, complete Codex home, selected live/copy auth
   binding, and retained Remote enrollment. Restore existing app-server/SSH/Hub
   readiness through the owning lifecycle. Prove actual same-task continuation.
+  Emit a concise user-visible prior/current-version notice after successful
+  readiness recovery, including on reconnect, without starting a model turn.
 - Refresh managed floating baselines and eligible project-derived images with a
   Codex-only layer over the exact original image ID. Preserve project layers and
   record parent ID, official package digest, architecture, and resulting image ID.
@@ -102,10 +112,11 @@ And that conversation still accepts its required interaction and completes
 
 ```gherkin
 Given a verified candidate is staged
-When the selected safe activation boundary is reached under lifecycle admission
+When the configured idle interval and final fresh check pass under lifecycle admission
 Then exactly one activation rechecks the current identities and boundary
 And the existing task continues through the restored Hub and Remote routes
 And its workspace authentication selection and enrollment are preserved
+And the owner sees the completed-update notice
 ```
 
 ```gherkin
@@ -143,7 +154,8 @@ Then one preparation is requested without changing the switch or safety rules
 ```gherkin
 Given concurrent work lifecycle operations or an interrupted update
 When the Controller reconciles the exact owned environment
-Then it neither interrupts admitted work nor replays an uncertain mutation
+Then known activity defers activation and uncertain mutations are never blindly replayed
+And independent work racing with shutdown may fail visibly and can be reconciled
 And retained artifacts remain bounded and failures remain actionable
 ```
 
@@ -157,13 +169,15 @@ TC-ACC-HOST-CONTROL-003 own behavior and acceptance. ADR-026, ARC-SYS-0001,
 the Docker provider IFC/job schema and direct security amendments define the
 owner-approved optional builder. The image FR permits its Codex-only layer.
 
-## Outstanding live qualification
+## Owner-approved idle policy and outstanding qualification
 
-The selected live boundary must protect independent direct/background commands.
 The actual 0.157.0 to 0.160.0 probe preserves the same thread/history and workspace,
-but SIGHUP terminates an independent command. An idle sample cannot close that
-race. Current releases therefore defer without signaling. This remains failed
-live acceptance, not an approved reduced guarantee, substitute proxy or fork.
+but SIGHUP can terminate an independent command. The owner explicitly accepted
+this race on 2026-10-02 in exchange for a small implementation using official
+Codex. Wait for the configured idle period and avoid known activity. Hooks and
+official status are observations, not a complete admission fence. Complete the
+recovery, asynchronous staging and user-visible notification tests; do not infer
+automatic LLM recovery from a successful synthetic shell continuation.
 
 The owner approved existing-engine access for the optional builder on
 2026-10-01. No engine-authority decision is pending. The original implementation
@@ -181,6 +195,9 @@ validation; their completion does not complete the live-update requirement.
 
 ## MODIFIED
 
+- ADR-026, FR-HOST-CONTROL-011-CODEX-UPDATES,
+  SPEC-HOST-CONTROL-011-CODEX-UPDATES and TC-ACC-HOST-CONTROL-003 record the
+  owner-approved observed-idle policy, asynchronous staging and visible notice.
 - HLR-PLATFORM-002, FR-CODEX-001-PAIR, SPEC-CODEX-001-SESSION,
   IFC-CODEX-SESSION-001 and TC-CON-CODEX-001 distinguish baseline and active
   package identities while preserving official clients and task continuation.
