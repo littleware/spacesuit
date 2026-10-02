@@ -124,8 +124,61 @@ Implementation qualification at `e0d7ead` with the local amendment:
   enforcement source or anchor changed. The final contract gates use the pinned
   base/digest below and the existing UTF-8 drift invocation.
 
-Release build/install and owner sign-in/phone observations follow separately.
-The latter remain unproven by synthetic and offline app-server checks.
+Release source `7d6915ce3377357d9a44d26a5af400bcc31fa5c4` is installed:
+
+- `cargo build --release --locked -p spacesuit-cli --bin spacesuit -j 2` and
+  bounded Linux `cargo build --release --locked -p spacesuit-radio --bin
+  spacesuit-radio-hub -j 2` pass with explicit source revision and build ID
+  `pr166-7d6915c-remote`. The CLI version and `remote pair --help` verify that
+  identity and `--new-device`; the Hub image passes its CLI startup check.
+- Atomic CLI replacement preserves a verified prior executable in ignored
+  scratch and removes installation staging. Installed CLI SHA-256 is
+  `bc0f2bb2d928eb2a2b6b7b69e9ec18e1f0164377a5a048a9e4b3ddd5c86a141e`.
+  The Hub-only image retains the existing runtime/dependencies/notices and has
+  the matching binary SHA-256
+  `f908597ac90376e4273fca8f1ac38f18a6836bf9b87ef9d2f9af6d48d1db7aaf`.
+- `spacesuit radio ensure --image spacesuit-radio-hub:pr166-7d6915c` succeeds.
+  Before replacement, the current task has no active turn, queue, pending
+  interaction or outbound item. Afterward, `spacesuit radio status --format
+  json` reports Ready/enabled, panic unlocked, one project, environment, thread
+  and attachment, and zero outbox items. The installed Hub hash matches.
+- `spacesuit remote status --session default` succeeds and reports Disabled.
+  No owner login was initiated or credential inspected. The default environment,
+  existing Controller (including its image) and all unrelated running containers
+  retain their IDs, start times and restart counts. Disposable test/build/schema
+  containers exited and were removed; only ordinary ignored build artifacts
+  and the verified prior CLI remain.
+
+Owner acceptance remains: invoke `@Spacesuit /remote pair` in the existing task,
+complete OpenAI sign-in/MFA, pair the phone, create another task with Reuse and
+observe its project grouping, then check retained stop/relaunch and continuation.
+Actual account persistence/renewal and phone behavior are not proven by the
+synthetic and offline checks. These observations do not complete broader T004.
+
+Files in this bounded amendment:
+
+- CLI: `crates/spacesuit-cli/src/commands/remote.rs` and
+  `crates/spacesuit-cli/src/commands/extensions/operations/project.rs`.
+- Core: `crates/spacesuit-core/src/codex/mod.rs`,
+  `crates/spacesuit-core/src/codex/remote_setup.rs` and
+  `crates/spacesuit-core/src/codex/project.rs` (existing bootstrap parsing moved
+  from the provider so task creation uses the same validation).
+- Provider: `crates/spacesuit-provider-docker/src/lib.rs`,
+  `crates/spacesuit-provider-docker/src/lifecycle.rs` and
+  `crates/spacesuit-provider-docker/src/tunnel.rs`.
+- Radio: `crates/spacesuit-radio/src/driver.rs`,
+  `crates/spacesuit-radio/src/hub.rs`, `crates/spacesuit-radio/src/slack.rs` and
+  `crates/spacesuit-radio/src/slack_transport.rs`.
+- User documentation: `docs/reference/cli.md` and
+  `docs/guides/radio-and-slack.md`.
+- Canonical contract: WP-024 `spec.md`, `plan.md`, `tasks.md`;
+  `spec/modules/radio/requirements/fr/FR-RADIO-009-CONCURRENT-AGENTS.md`;
+  `spec/modules/radio/specs/SPEC-RADIO-003-MISSION-CONTROL.md`;
+  `spec/modules/codex/specs/SPEC-CODEX-001-SESSION.md`;
+  `spec/modules/radio/testcases/contract/TC-CON-RADIO-001.md`;
+  `spec/modules/radio/testcases/acceptance/TC-ACC-RADIO-003.md`;
+  `spec/modules/host-control/testcases/acceptance/TC-ACC-HOST-CONTROL-002.md`;
+  `spec/system/security/threat-models/TM-RADIO-001.md`.
 
 ## Owner acceptance repair, 2026-10-01
 

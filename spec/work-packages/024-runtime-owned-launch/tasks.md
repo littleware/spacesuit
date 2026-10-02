@@ -304,11 +304,15 @@ This does not complete the remaining owner journeys.
      explicit additional device and Codex-managed device login with exact
      completion, deadlines, private output and no login loop.
   3. Explain environment/project/task scope at registration and launch/readiness;
-     keep optional auth sharing and existing project bootstrap unchanged.
+     keep optional auth sharing and project bootstrap behavior unchanged; assign
+     new Radio threads explicitly to that environment's workspace project.
   4. Test both adapters, privacy, failure and recovery boundaries; build and
      install matching CLI/Hub; record real owner sign-in/phone acceptance separately.
 - Definition of done:
   - CLI and Slack implement the specified flow on the same existing environment;
     automated evidence and remaining owner-only acceptance are explicit.
-- Status: owner-approved contract and full validation complete at `125660d`
-  with the amendment; implementation in progress. Entry evidence is in plan.md.
+- Status: implementation and matching CLI/Hub installation complete at source
+  `7d6915c`. Windows/Linux suites and contract gates pass; strict Clippy remains
+  failed on pre-existing warnings. Real MFA, phone grouping and retained Remote
+  continuation remain owner-run acceptance. Exact evidence and file list are in
+  plan.md; broader T004 remains incomplete.
