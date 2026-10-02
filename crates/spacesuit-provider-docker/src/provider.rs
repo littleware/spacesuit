@@ -398,7 +398,7 @@ exec "$3" --version
 
 // Both publication and interrupted-update confirmation use this inspection
 // while holding the same package lock. No unprivileged process can rewrite it.
-const CODEX_PACKAGE_INSPECTION_SCRIPT: &str = r#"
+pub(crate) const CODEX_PACKAGE_INSPECTION_SCRIPT: &str = r#"
 inspect_active_codex() {
     inspect_release=$1
     inspect_arch=$2
@@ -412,6 +412,14 @@ inspect_active_codex() {
             test "$inspect_link" = "codex-package-runtime-$(printf '%s' "$inspect_digest" | cut -c8-31)" || return 1 ;;
         *) return 1 ;;
     esac
+    inspect_codex_package "$active" "$inspect_release" "$inspect_arch" "$inspect_digest" "$inspect_target"
+}
+inspect_codex_package() {
+    active=$1
+    inspect_release=$2
+    inspect_arch=$3
+    inspect_digest=$4
+    inspect_target=$5
     jq -e --arg release "$inspect_release" --arg architecture "$inspect_arch" --arg digest "$inspect_digest" \
         '.kind == "spacesuit-codex-runtime" and .contractVersion == 1 and .release == $release and .architecture == $architecture and .packageDigest == $digest' \
         "$active/.spacesuit-runtime.json" >/dev/null || return 1
@@ -429,7 +437,7 @@ inspect_active_codex() {
     test "$("$active/bin/codex" --version)" = "codex-cli $inspect_release"
 }
 "#;
-const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
+pub(crate) const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
 release=$1
 target_triple=$2
 architecture=$3
@@ -439,11 +447,13 @@ suffix=$6
 quiescence=$7
 previous_release=$8
 previous_digest=$9
+mode=${10:-install}
+case "$mode" in install|stage|publish) ;; *) exit 76 ;; esac
 root=/opt/spacesuit
 active=$root/codex-package
 target=$root/$target_name
 stage=$root/.codex-update-$suffix
-archive=/tmp/spacesuit-codex-update-$suffix.tar.gz
+archive=$root/.codex-archive-$suffix.tar.gz
 link=$root/.codex-link-$suffix
 
 umask 077
@@ -456,7 +466,32 @@ if inspect_active_codex "$release" "$architecture" "sha256:$expected_digest" "$t
     exit 0
 fi
 if ! inspect_active_codex "$previous_release" "$architecture" "$previous_digest" "$target_triple"; then cat >/dev/null; exit 76; fi
-if ! /bin/sh -c "$quiescence"; then cat >/dev/null; exit 75; fi
+# The inspection helper uses shell variables; restore the publication path.
+active=$root/codex-package
+previous_target=$(readlink "$active")
+if test "$mode" != stage && ! /bin/sh -c "$quiescence"; then cat >/dev/null; exit 75; fi
+
+publish_codex() {
+    inspect_codex_package "$target" "$release" "$architecture" "sha256:$expected_digest" "$target_triple"
+    active=$root/codex-package
+    /bin/sh -c "$quiescence"
+    ln -s -- "$target_name" "$link"
+    mv -Tf -- "$link" "$active"
+    sync -f "$root"
+}
+if test "$mode" = publish; then
+    cat >/dev/null
+    publish_codex
+    exit 0
+fi
+# An already verified inactive candidate needs no transfer or extraction.
+if test ! -L "$target" && inspect_codex_package "$target" "$release" "$architecture" "sha256:$expected_digest" "$target_triple"; then
+    cat >/dev/null
+    active=$root/codex-package
+    if test "$mode" = install; then publish_codex; fi
+    exit 0
+fi
+active=$root/codex-package
 
 publication_started=false
 cleanup() {
@@ -475,6 +510,22 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
+# Only updater-owned, root-controlled paths are eligible for cleanup. Keep the
+# active package while preparing one candidate. A crashed extraction
+# cannot accumulate a new directory on each attempt.
+for old in "$root"/codex-package-runtime-* "$root"/.codex-update-*; do
+    test "$old" = "$root/$previous_target" && continue
+    test ! -L "$old"
+    test -d "$old" || continue
+    chmod -R u+w -- "$old"
+    rm -rf -- "$old"
+done
+for old in "$root"/.codex-archive-*.tar.gz; do
+    test ! -L "$old"
+    test -f "$old" || continue
+    test "$(stat -c %u -- "$old")" = 0
+    rm -f -- "$old"
+done
 umask 077
 cat > "$archive"
 printf '%s  %s\n' "$expected_digest" "$archive" | sha256sum --check --strict
@@ -568,7 +619,7 @@ if test -f "$stage/codex-resources/voice/bin/codex-voice-host"; then
     chmod 0555 "$stage/codex-resources/voice/bin/codex-voice-host"
 fi
 
-/bin/sh -c "$quiescence"
+if test "$mode" != stage; then /bin/sh -c "$quiescence"; fi
 publication_started=true
 if test -e "$target" || test -L "$target"; then
     test ! -L "$target"
@@ -578,16 +629,9 @@ if test -e "$target" || test -L "$target"; then
     rm -rf -- "$target"
 fi
 mv -T -- "$stage" "$target"
-ln -s -- "$target_name" "$link"
-mv -Tf -- "$link" "$active"
+sync -f "$root"
+if test "$mode" != stage; then publish_codex; fi
 
-for old in "$root"/codex-package-runtime-*; do
-    test "$old" = "$target" && continue
-    test ! -L "$old"
-    test -d "$old" || continue
-    chmod -R u+w -- "$old"
-    rm -rf -- "$old"
-done
 "#;
 const PROJECTION_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1
@@ -6271,6 +6315,258 @@ done
             return Ok(false);
         }
         self.confirm_codex_runtime_owned(&resources, expected)
+    }
+
+    /// Prepare only an inactive root-owned package. The worker cannot publish
+    /// it or stop a serving process through this entry point.
+    pub(crate) fn prepare_codex_package(
+        &mut self,
+        recorded: &DockerResourceSet,
+        package: &crate::codex_live_update::PreparedPackage,
+        archive: Vec<u8>,
+    ) -> Result<(), ProviderFailure> {
+        if archive.is_empty()
+            || archive.len() > crate::codex_update::MAXIMUM_PACKAGE_BYTES
+            || Digest::of_bytes(&archive) != package.release.package_digest
+        {
+            return Err(provider_contract());
+        }
+        self.execute_prepared_codex_package(recorded, package, archive, "stage")
+    }
+
+    pub(crate) fn publish_codex_package(
+        &mut self,
+        recorded: &DockerResourceSet,
+        package: &crate::codex_live_update::PreparedPackage,
+    ) -> Result<CodexRuntimeIdentity, ProviderFailure> {
+        self.execute_prepared_codex_package(recorded, package, Vec::new(), "publish")?;
+        Ok(package.requested())
+    }
+
+    fn execute_prepared_codex_package(
+        &mut self,
+        recorded: &DockerResourceSet,
+        package: &crate::codex_live_update::PreparedPackage,
+        archive: Vec<u8>,
+        mode: &str,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !package.release.valid()
+            || package.current.primary_container_id != resources.container_ownership.resource_id
+            || package.current.architecture != package.release.architecture
+        {
+            return Err(provider_contract());
+        }
+        let current = self
+            .current_codex_runtime(&resources)?
+            .ok_or_else(provider_contract)?;
+        if current == package.requested() {
+            return Ok(());
+        }
+        if current != package.current {
+            return Err(provider_contract());
+        }
+        if mode == "publish" && !self.codex_runtime_is_quiescent_owned(&resources)? {
+            return Err(uncertain());
+        }
+        let digest = &package.release.package_digest.as_str()[7..];
+        let target_name = format!("{CODEX_RUNTIME_PACKAGE_PREFIX}{}", &digest[..24]);
+        let (target, architecture) = match package.release.architecture {
+            DockerHostArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
+            DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
+        };
+        let suffix = random_suffix()?;
+        let script = [CODEX_PACKAGE_INSPECTION_SCRIPT, CODEX_UPDATE_SCRIPT].concat();
+        let arguments = strings([
+            "--context",
+            self.execution_context.as_str(),
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            "root",
+            resources.container_ownership.resource_id.as_str(),
+            "/bin/sh",
+            "-c",
+            &script,
+            "spacesuit-codex-updater",
+            &package.release.release,
+            target,
+            architecture,
+            digest,
+            &target_name,
+            &suffix,
+            CODEX_QUIESCENCE_SCRIPT,
+            &package.current.release,
+            package.current.runtime_digest.as_str(),
+            mode,
+        ]);
+        let mut outcome = self
+            .runner
+            .run_with_input(&arguments, archive)
+            .map_err(|()| uncertain())?;
+        let success = outcome.exit_code == Some(0);
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        if !success {
+            return Err(uncertain());
+        }
+        let expected = if mode == "publish" {
+            package.requested()
+        } else {
+            package.current.clone()
+        };
+        if !self.confirm_codex_runtime_owned(&resources, &expected)? {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn codex_process_lifetime(
+        &mut self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<crate::codex_live_update::ProcessLifetime, ProviderFailure> {
+        let pid = process.pid.ok_or_else(provider_contract)?;
+        self.checked_codex_process(
+            resources,
+            pid,
+            None,
+            "listener",
+            &process.socket_path,
+            "observe",
+        )
+    }
+
+    fn checked_codex_process(
+        &mut self,
+        resources: &DockerResourceSet,
+        pid: u32,
+        start_time: Option<u64>,
+        role: &str,
+        socket: &str,
+        action: &str,
+    ) -> Result<crate::codex_live_update::ProcessLifetime, ProviderFailure> {
+        let expected = start_time
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        let outcome = self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            [
+                "/bin/sh",
+                "-c",
+                CODEX_PROCESS_ACTION_SCRIPT,
+                "spacesuit-codex-process",
+                CODEX_INSTALL_PATH,
+                &pid.to_string(),
+                &expected,
+                role,
+                socket,
+                action,
+            ],
+            action != "observe",
+        )?;
+        let start_time = std::str::from_utf8(&outcome.stdout)
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .ok_or_else(provider_contract)?;
+        Ok(crate::codex_live_update::ProcessLifetime { pid, start_time })
+    }
+
+    pub(crate) fn capture_codex_drain(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<crate::codex_live_update::DrainIdentity, ProviderFailure> {
+        let resources = self.validate_app_server_proxy_target(recorded, process)?;
+        let (listeners, proxies) = self.observe_codex_process_inventory(&resources)?;
+        if listeners.as_slice()
+            != [ObservedAppServer {
+                pid: process.pid.ok_or_else(provider_contract)?,
+                socket_path: process.socket_path.clone(),
+            }]
+            || proxies.len() > 128
+        {
+            return Err(provider_contract());
+        }
+        let listener = self.codex_process_lifetime(&resources, process)?;
+        let proxies = proxies
+            .into_iter()
+            .map(|pid| {
+                self.checked_codex_process(
+                    &resources,
+                    pid,
+                    None,
+                    "proxy",
+                    &process.socket_path,
+                    "observe",
+                )
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(crate::codex_live_update::DrainIdentity {
+            process: process.clone(),
+            listener,
+            proxies,
+        })
+    }
+
+    /// Repeated HUP remains non-escalating. Once the listener has exited, close
+    /// only captured proxies whose exact executable, UID and lifetime still
+    /// match; never signal an unrecognized process or a replacement listener.
+    pub(crate) fn drain_codex(
+        &mut self,
+        recorded: &DockerResourceSet,
+        drain: &crate::codex_live_update::DrainIdentity,
+    ) -> Result<bool, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if resources.container_ownership.resource_id != drain.process.primary_container_id {
+            return Err(provider_contract());
+        }
+        let outcome = self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["ps", "--no-headers", "-eo", "pid,args"],
+            false,
+        )?;
+        let (listeners, proxies) =
+            parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())?;
+        match listeners.as_slice() {
+            [listener]
+                if listener.pid == drain.listener.pid
+                    && listener.socket_path == drain.process.socket_path =>
+            {
+                self.checked_codex_process(
+                    &resources,
+                    drain.listener.pid,
+                    Some(drain.listener.start_time),
+                    "listener",
+                    &drain.process.socket_path,
+                    "hup",
+                )?;
+                Ok(false)
+            }
+            [] => {
+                for pid in proxies {
+                    let identity = drain
+                        .proxies
+                        .iter()
+                        .find(|identity| identity.pid == pid)
+                        .ok_or_else(uncertain)?;
+                    self.checked_codex_process(
+                        &resources,
+                        pid,
+                        Some(identity.start_time),
+                        "proxy",
+                        &drain.process.socket_path,
+                        "close",
+                    )?;
+                }
+                self.codex_runtime_is_quiescent_owned(&resources)
+            }
+            _ => Err(uncertain()),
+        }
     }
 
     fn confirm_codex_runtime_owned(
@@ -14882,7 +15178,9 @@ check_processes() {
     test "$(/usr/bin/stat -c %u -- "/proc/$listener")" = "$(/usr/bin/id -u)"
     test "$(/usr/bin/readlink -- "/proc/$proxy/exe")" = "$runtime"
     test "$(/usr/bin/readlink -- "/proc/$listener/exe")" = "$runtime"
-    test "$(/usr/bin/tr '\000' '\n' <"/proc/$proxy/cmdline")" = "$(printf 'codex\napp-server\nproxy')"
+    proxy_args=$(/usr/bin/tr '\000' '\n' <"/proc/$proxy/cmdline")
+    test "$proxy_args" = "$(printf 'codex\napp-server\nproxy')" \
+        || test "$proxy_args" = "$(printf '%s\napp-server\nproxy\n--sock\n%s' "$1" "$socket")"
     test "$(/usr/bin/tr '\000' '\n' <"/proc/$listener/cmdline")" = "$(printf '%s\napp-server\n--listen\nunix://%s' "$1" "$socket")"
 }
 proxy_start=$(start_time "$proxy")
@@ -14894,6 +15192,39 @@ check_processes "$1"
 test "$proxy_start" = "$(start_time "$proxy")"
 test "$listener_start" = "$(start_time "$listener")"
 printf '%s\n' "$resolved_socket" "$peers"
+"#;
+
+const CODEX_PROCESS_ACTION_SCRIPT: &str = r#"set -eu
+runtime=$(readlink -f -- "$1")
+pid=$2
+expected=$3
+role=$4
+socket=$5
+action=$6
+start_time() { awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$pid/stat"; }
+before=$(start_time)
+case "$before" in ''|*[!0-9]*) exit 1 ;; esac
+test -z "$expected" || test "$expected" = "$before"
+test "/proc/$pid/exe" -ef "$runtime"
+test "$(readlink -- "/proc/$pid/exe")" = "$runtime"
+test "$(stat -c %u -- "/proc/$pid")" = "$(id -u)"
+case "$role" in
+    listener) argv=$(printf '%s\napp-server\n--listen\nunix://%s' "$1" "$socket") ;;
+    proxy)
+        argv=$(tr '\000' '\n' <"/proc/$pid/cmdline")
+        test "$argv" = "$(printf 'codex\napp-server\nproxy')" \
+            || test "$argv" = "$(printf '%s\napp-server\nproxy\n--sock\n%s' "$1" "$socket")" ;;
+    *) exit 1 ;;
+esac
+test "$(tr '\000' '\n' <"/proc/$pid/cmdline")" = "$argv"
+test "$before" = "$(start_time)"
+case "$role:$action" in
+    listener:hup) kill -HUP "$pid" ;;
+    proxy:close) kill -TERM "$pid" ;;
+    listener:observe|proxy:observe) ;;
+    *) exit 1 ;;
+esac
+printf '%s\n' "$before"
 "#;
 
 fn app_server_proxy_peer_matches(
@@ -14970,6 +15301,7 @@ fn parse_app_servers(output: &[u8]) -> Result<(Vec<ObservedAppServer>, Vec<u32>)
             && tokens[3] == "--sock"
             && is_managed_app_server_socket(tokens[4])
         {
+            proxies.push(pid);
             continue;
         }
         if tokens.len() != 4 || tokens[2] != "--listen" {

@@ -76,13 +76,22 @@ container:
   #   functions: [compute, utility] # compute, utility, graphics, video, display
 
 # Optional agent defaults. Schema version 1 supports Codex; future agent types
-# will use sibling keys under agents. The selected image owns the installed
-# Codex release; Spacesuit never mutates that release inside a running container.
+# will use sibling keys under agents. The selected image supplies the Codex
+# baseline; verified updates can advance the runtime inside the same container.
 agents:
   codex:
-    # Permit a managed connection-time check for the latest verified official
-    # Codex release. This cannot select a version and defaults to false.
-    auto_update: false
+    # Prepare the latest verified official stable Codex release in the
+    # background. Defaults to true; an explicit false disables automatic updates.
+    auto_update: true
+    # Background check cadence in hours (1 through 168; default 24).
+    update_interval_hours: 24
+    # Activate after observed idle time, or wait for an ordinary lifecycle start.
+    update_activation: between-turns # between-turns | on-start
+    # Continuous observed idle time before live activation (1 through 86400;
+    # default 60). Known work or uncertain activity resets this interval.
+    # Independent requests can race shutdown and may need recovery. A completed
+    # update adds a version notice to the existing conversation.
+    update_idle_seconds: 60
     # Typed conveniences for common upstream Codex settings.
     # model: gpt-5.6-codex
     # reasoning_effort: high

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:codex-image-job:1.0.0",
+  "title": "Fixed optional Codex image transformation",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/result" }
+  ],
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "release": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "maxLength": 64 },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parent", "release", "architecture", "packageDigest", "recipeVersion"],
+      "properties": {
+        "parent": { "$ref": "#/$defs/digest" },
+        "release": { "$ref": "#/$defs/release" },
+        "architecture": { "enum": ["amd64", "arm64"] },
+        "packageDigest": { "$ref": "#/$defs/digest" },
+        "recipeVersion": { "const": 1 }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "image"],
+      "properties": {
+        "input": { "$ref": "#/$defs/request" },
+        "image": { "$ref": "#/$defs/digest" }
+      }
+    }
+  }
+}

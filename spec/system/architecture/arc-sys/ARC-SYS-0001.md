@@ -48,6 +48,14 @@ lifecycle for CLI and Hub under ADR-025, independently of Radio. CLI prepares
 selected inputs/images and submits requests. Only strong-mode launch/admission
 and required enforcement cleanup retain the existing native authority/worker;
 ordinary lifecycle effects are shared. No additional listener or service is added.
+
+ADR-026 adds one bounded preparation thread to the Controller and an optional
+independent Rust image-builder command in backend-docker. At most one ephemeral
+builder container uses the existing engine. Host-control owns update policy,
+packages and activation in its existing store. The builder owns only the fixed
+immutable transformation and provenance, with no runtime-data mounts, application
+state or lifecycle API. Existing modules retain ownership. The Docker provider
+IFC defines the closed job seam; TC-ACC-HOST-CONTROL-003 verifies independence.
 ```mermaid
 flowchart LR
   User["Developer"] --> Host["host-control"]

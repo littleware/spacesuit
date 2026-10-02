@@ -39,22 +39,23 @@ RUN install -d -m 0755 /notices/spacesuit \
     && cp LICENSE /notices/spacesuit/LICENSE \
     && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/spacesuit/RUST_LIBRARY_LICENSES.html \
     && chmod 0444 /notices/spacesuit/*
-RUN cargo build --locked --release --package spacesuit-provider-docker --bin spacesuit-runtime-controller
+RUN cargo build --locked --release --package spacesuit-provider-docker --bin spacesuit-runtime-controller --bin spacesuit-codex-image-builder
 RUN install -d -m 0700 /state
 
 FROM docker.io/library/docker:29.8.1-cli@sha256:018edbc908e08fcc9dbf029c812c34251e9b4719e6f71ca0e5eae2a987d014ca AS docker-cli
 
-FROM cgr.dev/chainguard/glibc-dynamic@sha256:94ec8c23c45c7aad22b6ab400dc7e1b46dd36f4c71d6c7a3976c8ad4e36ca266 AS runtime
+FROM cgr.dev/chainguard/glibc-dynamic@sha256:94ec8c23c45c7aad22b6ab400dc7e1b46dd36f4c71d6c7a3976c8ad4e36ca266 AS runtime-base
 
 USER 0:0
 
-COPY --from=build --chmod=0700 /state /var/lib/spacesuit/runtime-controller
-
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=build /src/target/release/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller
 COPY --from=build /notices/ /usr/share/licenses/
 
 LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
+
+FROM runtime-base AS runtime
+COPY --from=build --chmod=0700 /state /var/lib/spacesuit/runtime-controller
+COPY --from=build /src/target/release/spacesuit-runtime-controller /usr/local/bin/spacesuit-runtime-controller
 LABEL org.opencontainers.image.title="Spacesuit Runtime Controller"
 
 ENTRYPOINT ["/usr/local/bin/spacesuit-runtime-controller"]
@@ -128,6 +129,12 @@ find /notices/os -type f -exec chmod 0444 '{}' +
 test "$(find /notices -type f -printf '%s\n' | awk '{sum += $1} END {print sum}')" -lt 5242880
 rm -rf /os /var/lib/apt/lists/*
 SH
+
+FROM runtime-base AS codex-image-builder
+COPY --from=build /src/target/release/spacesuit-codex-image-builder /usr/local/bin/spacesuit-codex-image-builder
+COPY --from=os-notice-builder /notices/os/ /usr/share/licenses/os/
+LABEL org.opencontainers.image.title="Spacesuit Codex Image Builder"
+ENTRYPOINT ["/usr/local/bin/spacesuit-codex-image-builder"]
 
 FROM runtime
 COPY --from=os-notice-builder /notices/os/ /usr/share/licenses/os/

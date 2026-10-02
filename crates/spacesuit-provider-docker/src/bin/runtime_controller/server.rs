@@ -273,7 +273,19 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
     };
     let mut recovery_cursor = None;
     let mut reported_recovery_failure = false;
+    let mut reported_update_failure = false;
     loop {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let update_failed = owner.service.tick_codex_preparation(now).is_err();
+        if update_failed && !reported_update_failure {
+            eprintln!(
+                "Codex preparation is blocked; inspect update status and Controller storage."
+            );
+        }
+        reported_update_failure = update_failed;
         // Admission replies/published snapshots precede long provider effects.
         // A persisted pending creation is also picked up after Controller restart.
         if owner.service.execute_pending_runtime_launch()?.is_some() {

@@ -1,12 +1,12 @@
-version: "10.0.0"
+version: "11.0.0"
 status: "draft"
 owner: "@emyhrer"
 updated: "2026-09-30"
 
 template:
   id: "spacesuit-default"
-  version: "10"
-  operationValue: "spacesuit-default/10"
+  version: "11"
+  operationValue: "spacesuit-default/11"
   encoding: "utf-8"
   lineEnding: "lf"
   finalLineFeed: true
@@ -24,7 +24,7 @@ manifest:
             host: raw
         agents:
           codex:
-            auto_update: false
+            auto_update: true
             configuration:
               approval_policy: never
               sandbox_mode: danger-full-access

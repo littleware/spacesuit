@@ -61,6 +61,13 @@ project data of record.
 
 ## Detailed behavior
 
+Periodic preparation and activation follow SPEC-HOST-CONTROL-011-CODEX-UPDATES.
+Use its cached verified package through the existing updater; ordinary launch
+does not discover/download releases. Preserve the package lock and fresh
+process-absence check below. The selected idle policy waits for the configured
+observed idle interval and uses a non-escalating restart. Independent work can
+race with shutdown; recovery and an owner-visible update notice are required.
+
 1. Read the initial release, Linux digest, architecture, and protocol and
    configuration-schema identities from verified immutable image metadata.
    An authorized managed update may install a verified official standalone

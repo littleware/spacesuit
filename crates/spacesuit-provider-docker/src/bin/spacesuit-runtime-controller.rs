@@ -229,6 +229,15 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::CodexUpdateStatus {
+            project_id,
+            environment_id,
+        } => match service.codex_update_status(&project_id, &environment_id) {
+            Ok(status) => DockerControllerAdminResponse::CodexUpdateStatus { status },
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
         DockerControllerAdminRequest::UpdateCodex { request } => {
             match service.update_codex(request) {
                 Ok(response) => response,

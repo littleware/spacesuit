@@ -52,6 +52,27 @@ pub fn app_server_requests(
     })
 }
 
+/// A bounded group of official administrative requests over one connection.
+/// The caller consumes only selected metadata; no general protocol proxy or
+/// model turn is introduced for Controller update observations.
+pub(crate) fn app_server_session<T>(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    process: &AppServerProcess,
+    operation: impl FnOnce(
+        &mut dyn FnMut(&str, &Value) -> Result<Value, CodexError>,
+    ) -> Result<T, CodexError>,
+) -> Result<T, CodexError> {
+    with_app_server_socket(provider, resources, process, |socket| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut id = 0;
+        operation(&mut |method, params| {
+            id += 1;
+            request_response_until(socket, id, method, params, deadline)
+        })
+    })
+}
+
 /// Drive guided setup on one connection so login notifications cannot be lost
 /// between requests. Only selected private updates are passed to the owner UI.
 pub fn pair_remote(
@@ -193,7 +214,26 @@ fn request_response(
     method: &str,
     params: &Value,
 ) -> Result<Value, CodexError> {
-    socket.get_mut().deadline = Some(Instant::now() + Duration::from_secs(30));
+    request_response_until(
+        socket,
+        id,
+        method,
+        params,
+        Instant::now() + Duration::from_secs(30),
+    )
+}
+
+fn request_response_until(
+    socket: &mut tungstenite::WebSocket<ProxyStream>,
+    id: usize,
+    method: &str,
+    params: &Value,
+    deadline: Instant,
+) -> Result<Value, CodexError> {
+    if Instant::now() >= deadline {
+        return Err(transport_error("app-server request deadline elapsed"));
+    }
+    socket.get_mut().deadline = Some(deadline);
     socket
         .send(Message::Text(
             serde_json::json!({"id":id,"method":method,"params":params})

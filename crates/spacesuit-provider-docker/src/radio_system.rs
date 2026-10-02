@@ -74,6 +74,7 @@ const RUNTIME_CONTROLLER_ENDPOINT_KIND_ENV: &str = "SPACESUIT_DOCKER_ENDPOINT_KI
 const COMPOSE_FILE: &str = "spacesuit-system.compose.yaml";
 const RADIO_HUB_IMAGE_FILE: &str = "radio-hub.image";
 const RUNTIME_CONTROLLER_IMAGE_FILE: &str = "runtime-controller.image";
+const CODEX_BUILDER_IMAGE_FILE: &str = "codex-image-builder.image";
 const PROJECT_CONTROL_CHECKPOINT: &str = "radio-hub-project-controls.checkpoint";
 const COMPOSE_BYTES: &[u8] = include_bytes!("../../../images/system/spacesuit-system.compose.yaml");
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -281,6 +282,15 @@ impl DockerRadioSystem {
         validate_image_reference(image, "Runtime Controller")?;
         if let Some(image) = image {
             publish_configured_image(&self.root.join(RUNTIME_CONTROLLER_IMAGE_FILE), image)?;
+        }
+        if let Ok(builder) = std::env::var(crate::codex_preparation::BUILDER_IMAGE_ENV) {
+            let path = self.root.join(CODEX_BUILDER_IMAGE_FILE);
+            if builder.is_empty() {
+                remove_regular_file_if_present(&path, "configured optional builder image")?;
+            } else {
+                crate::ContainerImage::new(builder.clone())?;
+                publish_configured_image(&path, &builder)?;
+            }
         }
         let command = self
             .compose_command(RUNTIME_CONTROLLER_UP_ARGUMENTS)?
@@ -920,6 +930,11 @@ fn configured_image_environment(
             RUNTIME_CONTROLLER_IMAGE_ENV,
             root.join(RUNTIME_CONTROLLER_IMAGE_FILE),
             "Runtime Controller",
+        ),
+        (
+            crate::codex_preparation::BUILDER_IMAGE_ENV,
+            root.join(CODEX_BUILDER_IMAGE_FILE),
+            "Codex image builder",
         ),
     ] {
         if let Some(image) = read_configured_image(&path, component)? {

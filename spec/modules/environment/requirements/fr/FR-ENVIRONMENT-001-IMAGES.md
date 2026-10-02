@@ -24,8 +24,10 @@ amd64/arm64 base image and use the committed Compose `spacesuit` service as the
 sole project-image authority for native launch and VS Code Dev Containers. The
 base SHALL contain Codex and broadly useful development utilities, but no
 language, compiler, Docker, Kubernetes, or project-specific toolchain. A
-project Dockerfile SHALL add the exact project toolchain as the only layer above
-that base. Ordinary launch SHALL never build. A project may opt into a Compose
+project Dockerfile SHALL add the exact project toolchain above that base.
+The optional WP-025 builder MAY add a verified Codex-only layer over an exact
+eligible parent ID, preserving dependencies and the owner's reference. Ordinary
+launch SHALL never build. A project may opt into a Compose
 build only when its stable project image is missing, and may explicitly force
 one rebuild.
 

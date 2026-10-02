@@ -23,12 +23,18 @@ Connection preserves the native configuration home and platform bootstrap
 environment. The first executable on PATH is inspected with a bounded version
 probe; a failed probe is reported separately from an absent executable.
 
-With `agents.codex.auto_update` enabled, launch checks for a newer official
-Codex release and can update a quiescent environment. Otherwise ordinary
-launch uses the installed runtime without a release lookup. Reconnect checks
+With `agents.codex.auto_update` enabled, the Controller prepares a newer official
+stable Codex package in the background. Ordinary launch performs no release
+lookup. Live activation prepares an inactive package and waits for a configurable
+idle interval, defaulting to one minute, before requesting graceful shutdown.
+Known activity and uncertain observations defer the swap. Independent requests
+can race it and require recovery; Spacesuit never escalates the shutdown.
+An update notice is retained in the existing thread after service recovery.
+The `on-start` alternative consumes the cached package at an admitted start.
+Reconnect checks
 the active runtime directly; it does not scan workspace changes or require
 the original image's Codex version. Native clients stay current through their
-normal platform update channel. Neither path hot-swaps active work.
+normal platform update channel.
 
 ## Transport
 

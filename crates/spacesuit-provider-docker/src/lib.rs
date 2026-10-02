@@ -1,4 +1,8 @@
 mod codex_image;
+pub mod codex_image_job;
+mod codex_live_update;
+mod codex_preparation;
+pub use codex_preparation::{CodexUpdatePhase, CodexUpdateStatus};
 pub mod codex_update;
 mod contract;
 mod environment_build;

@@ -29,6 +29,7 @@ before G0 authorizes implementation.
 | [ADR-022](ADR-022.md) | Active | Separate the unprivileged Radio Hub, authenticated environment sessions, and separate Runtime Controller authority with locally enabled Hub access. |
 | [ADR-023](ADR-023.md) | Active | Allow any supported client to connect to the authoritative app-server thread at any time without a Spacesuit presence gate or handoff ceremony. |
 | [ADR-025](ADR-025.md) | Active | One Controller-owned default-allow lifecycle; native strong enforcement remains the phase-one exception. |
+| [ADR-026](ADR-026.md) | Active | Controller-owned background Codex preparation, qualified activation and a separate optional existing-engine image builder. |
 
 New decisions must use the next stable numeric ID. Retired IDs are never
 reused; this directory contains only the decisions that define the current

@@ -400,14 +400,39 @@ impl ConfigurationDocument {
         }
     }
 
-    /// Whether each Spacesuit-managed connection should check for a newer
-    /// verified official standalone Codex release in the environment.
+    /// Whether the Controller may prepare and activate verified Codex updates.
     #[must_use]
     pub fn codex_auto_update_enabled(&self) -> bool {
         self.resolved_value
             .pointer("/codex/autoUpdate")
             .and_then(Value::as_bool)
-            .unwrap_or(false)
+            .unwrap_or(true)
+    }
+
+    #[must_use]
+    pub fn codex_update_interval_hours(&self) -> u64 {
+        self.resolved_value
+            .pointer("/codex/updateIntervalHours")
+            .and_then(Value::as_u64)
+            .unwrap_or(24)
+    }
+
+    /// Required duration of continuously observed idle activity before a swap.
+    #[must_use]
+    pub fn codex_update_idle_seconds(&self) -> u64 {
+        self.resolved_value
+            .pointer("/codex/updateIdleSeconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(60)
+    }
+
+    /// Explicitly wait for an independently requested lifecycle start.
+    #[must_use]
+    pub fn codex_update_on_start(&self) -> bool {
+        self.resolved_value
+            .pointer("/codex/updateActivation")
+            .and_then(Value::as_str)
+            == Some("on-start")
     }
 
     /// Optional Spacesuit-owned Git identity for managed Codex commit attribution.

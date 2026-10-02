@@ -174,9 +174,14 @@ on an absent native host. Running environments keep their applied inputs.
   optional objects are omitted; explicit values override these defaults.
   The outer environment remains the authority boundary. Model and effort values
   must be present in the pinned app-server's live supported model/config data.
-  `agents.codex.auto_update` is an optional boolean defaulting false. It
-  authorizes a managed connection-time latest-official-release check but
-  cannot carry a version. `agents.codex.statusline` is retained only for a
+  `agents.codex.auto_update` is an optional boolean defaulting true; explicit
+  false is preserved. `update_interval_hours` is integer 1 through 168, default
+  24; `update_activation` is `between-turns` (default) or `on-start`;
+  `update_idle_seconds` is integer 1 through 86400, default 60. They expand
+  to private `codex.autoUpdate`, `updateIntervalHours`, `updateActivation` and
+  `updateIdleSeconds`.
+  They govern periodic preparation and safe activation, without a version
+  selector or connection-time lookup. `agents.codex.statusline` is retained only for a
   Spacesuit-launched native CLI and Slack's derived presentation; it conveys
   no Desktop or Remote rendering guarantee.
 - INV-5a: `spacesuit_context.injection` is closed and optional. Its `enabled`
