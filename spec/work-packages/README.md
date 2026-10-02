@@ -52,9 +52,10 @@ WP-025 is the owner-requested issue-167 update package, stacked on the selected
 WP-024 implementation revision without accepting WP-024's remaining journeys.
 Its canonical reconciliation and trusted full validation precede implementation.
 Preparation and the optional builder can be implemented independently of live
-drain qualification. Live activation remains blocked for upstream releases that
-cannot fence/drain all admitted work; this is not package completion or a waived
-gate. See the exact evidence and remaining acceptance in its plan.
+activation qualification. The owner-approved observed-idle policy supersedes the
+earlier all-command admission guarantee: independent commands may race shutdown,
+with visible failure and recovery that does not blindly replay uncertain work.
+See its plan for exact qualification evidence and remaining platform limits.
 
 WP-024 is the owner-approved 2026-09-28 focused replacement of PR #165, starting
 from merged main. It reuses the existing implementation baseline without changing
