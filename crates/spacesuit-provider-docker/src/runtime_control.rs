@@ -6113,6 +6113,7 @@ mod tests {
 
     #[derive(Default)]
     struct FakeDockerState {
+        collaboration: CollaborationFake,
         hub_attachment_missing: bool,
         calls: Vec<&'static str>,
         environments: BTreeMap<Id, DockerResourceSet>,
@@ -6132,7 +6133,409 @@ mod tests {
         state: Arc<Mutex<FakeDockerState>>,
     }
 
+    struct CollaborationFake {
+        configuration: Option<spacesuit_collaboration_protocol::Configuration>,
+        generation: u64,
+        release: Option<String>,
+        failure: Option<&'static str>,
+        agent_available: bool,
+        payloads: Vec<(Option<Id>, bool, u64)>,
+        registered: BTreeMap<Id, serde_json::Value>,
+    }
+    impl Default for CollaborationFake {
+        fn default() -> Self {
+            Self {
+                configuration: None,
+                generation: 0,
+                release: None,
+                failure: None,
+                agent_available: true,
+                payloads: Vec::new(),
+                registered: BTreeMap::new(),
+            }
+        }
+    }
+    impl CollaborationFake {
+        fn payload(
+            &mut self,
+            resources: Option<&DockerResourceSet>,
+            bundle: &spacesuit_collaboration_protocol::payload::Bundle,
+            configuration: &spacesuit_collaboration_protocol::Configuration,
+            generation: u64,
+        ) -> Result<spacesuit_collaboration_protocol::payload::Descriptor, ProviderFailure>
+        {
+            use spacesuit_collaboration_protocol::payload::Architecture;
+            self.payloads.push((
+                resources.map(|r| r.environment_id.clone()),
+                configuration.enabled,
+                generation,
+            ));
+            if resources.is_some() && !self.agent_available
+                || resources.is_none() && self.failure == Some("hub-stage")
+            {
+                self.failure = None;
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
+            Ok(bundle
+                .descriptor(if resources.is_some() {
+                    Architecture::Aarch64
+                } else {
+                    Architecture::X86_64
+                })
+                .unwrap())
+        }
+
+        fn hub(
+            &mut self,
+            action: &str,
+            body: serde_json::Value,
+        ) -> Result<serde_json::Value, HostControlError> {
+            use serde_json::json;
+            match action {
+                "set-collaboration-payload" => {
+                    if self.release.as_deref() != body["release"].as_str() {
+                        self.registered.clear();
+                    }
+                    self.release = body["release"].as_str().map(str::to_owned);
+                }
+                "configure-collaboration" => {
+                    let configuration =
+                        serde_json::from_value(body["configuration"].clone()).unwrap();
+                    if self.configuration.as_ref() != Some(&configuration) {
+                        self.generation += 1;
+                        self.registered.clear();
+                    }
+                    self.configuration = Some(configuration);
+                    // The Hub committed but its acknowledgement was lost.
+                    if self.failure == Some(action) {
+                        self.failure = None;
+                        return Err(HostControlError::backend_failure(true));
+                    }
+                }
+                "register-collaboration-environment" => {
+                    assert_eq!(body["configurationGeneration"], self.generation);
+                    assert_eq!(
+                        body["descriptor"]["release"].as_str(),
+                        self.release.as_deref()
+                    );
+                    self.registered.insert(
+                        Id::new(body["environmentId"].as_str().unwrap()).unwrap(),
+                        body,
+                    );
+                }
+                "get-collaboration" => {}
+                _ => panic!("unexpected collaboration operation"),
+            }
+            Ok(json!({
+                "generation": self.generation,
+                "enabled": self.configuration.as_ref().is_some_and(|c| c.enabled),
+                "radioEnabled": true,
+                "readyEnvironments": self.registered.values().filter(|v| v["ready"] == true).count(),
+                "cleanupPending": 0, "pendingContent": 0, "workerRunning": false,
+            }))
+        }
+    }
+
+    fn collaboration_bundle(marker: &str) -> spacesuit_collaboration_protocol::payload::Bundle {
+        use spacesuit_collaboration_protocol::{self as wire, payload::*};
+        let mut bundle = Bundle {
+            manifest: Manifest {
+                version: wire::VERSION,
+                release_version: env!("CARGO_PKG_VERSION").into(),
+                targets: Vec::new(),
+            },
+            files: Vec::new(),
+        };
+        for architecture in [Architecture::X86_64, Architecture::Aarch64] {
+            // Minimal static ELF headers are data fixtures only; the fake
+            // provider never executes or installs these bytes.
+            let mut elf = vec![0; 120];
+            elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+            elf[16] = 2;
+            elf[18] = if architecture == Architecture::X86_64 {
+                62
+            } else {
+                183
+            };
+            elf[32] = 64;
+            elf[54] = 56;
+            elf[56] = 1;
+            elf[64] = 1;
+            let mut target = Target {
+                architecture,
+                artifacts: Vec::new(),
+            };
+            for (name, mode, bytes) in [
+                (WORKER_NAME, 0o500, elf.as_slice()),
+                (COMMAND_NAME, 0o555, elf.as_slice()),
+                (SKILL_NAME, 0o444, marker.as_bytes()),
+            ] {
+                target.artifacts.push(Artifact {
+                    name: name.into(),
+                    mode,
+                    bytes: bytes.len() as u64,
+                    sha256: wire::digest(bytes),
+                });
+                bundle.files.push(File {
+                    architecture,
+                    name: name.into(),
+                    data: general_purpose::STANDARD.encode(bytes),
+                });
+            }
+            bundle.manifest.targets.push(target);
+        }
+        bundle.validate().unwrap();
+        bundle
+    }
+
+    fn deployment(service: &DockerRuntimeControllerService) -> serde_json::Value {
+        serde_json::to_value(&service.backend.state.collaboration).unwrap()
+    }
+
+    // TC-CON-RADIO-004 D1-A11: the durable intent recovers both interrupted
+    // transfer and lost Hub acknowledgement through the real Controller store.
+    #[test]
+    fn collaboration_activation_intent_survives_controller_restart() {
+        use spacesuit_collaboration_protocol::Configuration;
+        for failure in ["hub-stage", "configure-collaboration"] {
+            let (root, mut service, fake) = recovery_fixture(true);
+            let original = serde_json::to_value(&service.backend.state.environments).unwrap();
+            let project = Id::new("project-1").unwrap();
+            let config = Configuration {
+                enabled: true,
+                ..Default::default()
+            };
+            fake.lock().unwrap().collaboration.failure = Some(failure);
+            assert!(
+                service
+                    .configure_collaboration(
+                        &project,
+                        &Digest::of_text("config"),
+                        &config,
+                        Some(&collaboration_bundle("first"))
+                    )
+                    .is_err()
+            );
+            assert!(deployment(&service)["pendingRelease"].is_string());
+            assert!(deployment(&service)["release"].is_null());
+            drop(service);
+            let mut service = open_recovery_service(&root, &fake);
+            service.reconcile_collaboration().unwrap();
+            assert!(deployment(&service)["pendingRelease"].is_null());
+            assert_eq!(
+                deployment(&service)["projects"]["project-1"]["generation"],
+                1
+            );
+            assert_eq!(
+                serde_json::to_value(&service.backend.state.environments).unwrap(),
+                original
+            );
+            let state = fake.lock().unwrap();
+            assert_eq!(state.collaboration.generation, 1);
+            assert_eq!(state.collaboration.registered.len(), 1);
+            assert_eq!(
+                state.collaboration.registered.values().next().unwrap()["descriptor"]["target"]["architecture"],
+                "aarch64"
+            );
+            drop(state);
+            drop(service);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    // TC-CON-RADIO-004 D1-A14 / TC-ACC-RADIO-004 D1-A16: a release switch can
+    // commit before acknowledgement, while one exact environment remains pending.
+    #[test]
+    fn collaboration_replacement_recovers_without_false_environment_readiness() {
+        use spacesuit_collaboration_protocol::{Configuration, payload::Architecture};
+        let (root, mut service, fake) = recovery_fixture(true);
+        let project = Id::new("project-1").unwrap();
+        let config = Configuration {
+            enabled: true,
+            ..Default::default()
+        };
+        let first = collaboration_bundle("first");
+        let second = collaboration_bundle("second");
+        let old_release = first.descriptor(Architecture::X86_64).unwrap().release;
+        let new_release = second.descriptor(Architecture::X86_64).unwrap().release;
+        service
+            .configure_collaboration(&project, &Digest::of_text("config"), &config, Some(&first))
+            .unwrap();
+        {
+            let mut state = fake.lock().unwrap();
+            state.collaboration.failure = Some("configure-collaboration");
+            state.collaboration.agent_available = false;
+        }
+        assert!(
+            service
+                .configure_collaboration(
+                    &project,
+                    &Digest::of_text("config"),
+                    &config,
+                    Some(&second)
+                )
+                .is_err()
+        );
+        assert_eq!(deployment(&service)["release"], old_release);
+        assert_eq!(deployment(&service)["pendingRelease"], new_release);
+        assert_eq!(
+            fs::read_dir(root.join("docker/collaboration"))
+                .unwrap()
+                .count(),
+            2
+        );
+        drop(service);
+        let mut service = open_recovery_service(&root, &fake);
+        service.reconcile_collaboration().unwrap();
+        assert_eq!(deployment(&service)["release"], new_release);
+        assert!(
+            deployment(&service)["projects"]["project-1"]["environments"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            fs::read_dir(root.join("docker/collaboration"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert!(
+            !root
+                .join(format!("docker/collaboration/{old_release}.json"))
+                .exists()
+        );
+        assert!(matches!(
+            service
+                .configure_collaboration(&project, &Digest::of_text("config"), &config, None)
+                .unwrap(),
+            DockerControllerAdminResponse::CollaborationConfigured {
+                ready_environments: 0,
+                cleanup_pending: 1,
+                ..
+            }
+        ));
+        fake.lock().unwrap().collaboration.agent_available = true;
+        let environment = service
+            .backend
+            .state
+            .environments
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        service
+            .reconcile_collaboration_environment(&environment)
+            .unwrap();
+        let state = fake.lock().unwrap();
+        assert_eq!(
+            state.collaboration.registered[&environment]["environmentGeneration"],
+            1
+        );
+        assert_eq!(
+            state.collaboration.registered[&environment]["configurationGeneration"],
+            1
+        );
+        assert_eq!(
+            state.collaboration.registered[&environment]["descriptor"]["release"],
+            new_release
+        );
+        drop(state);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn collaboration_final_removal_preserves_pending_unavailable_environment() {
+        use spacesuit_collaboration_protocol::Configuration;
+        let (root, mut service, fake) = recovery_fixture(true);
+        let project = Id::new("project-1").unwrap();
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("config"),
+                &Configuration {
+                    enabled: true,
+                    ..Default::default()
+                },
+                Some(&collaboration_bundle("first")),
+            )
+            .unwrap();
+        fake.lock().unwrap().collaboration.agent_available = false;
+        assert!(matches!(
+            service
+                .configure_collaboration(
+                    &project,
+                    &Digest::of_text("disabled"),
+                    &Configuration::default(),
+                    None
+                )
+                .unwrap(),
+            DockerControllerAdminResponse::CollaborationConfigured {
+                enabled: false,
+                cleanup_pending: 1,
+                ..
+            }
+        ));
+        assert!(service.reconcile_collaboration().is_err());
+        assert_eq!(deployment(&service)["hubRemoved"], true);
+        assert!(root.join("docker/collaboration").exists());
+        drop(service);
+        let mut service = open_recovery_service(&root, &fake);
+        fake.lock().unwrap().collaboration.agent_available = true;
+        let environment = service
+            .backend
+            .state
+            .environments
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        service
+            .reconcile_collaboration_environment(&environment)
+            .unwrap();
+        assert_eq!(
+            fake.lock().unwrap().collaboration.registered[&environment]["ready"],
+            false
+        );
+        // Respect the persisted recovery backoff, including across restart.
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        service.reconcile_collaboration().unwrap();
+        assert!(service.backend.state.collaboration.is_none());
+        assert!(!root.join("docker/collaboration").exists());
+        assert_eq!(service.backend.state.environments.len(), 1);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn collaboration_payload(
+            &mut self,
+            resources: Option<&DockerResourceSet>,
+            bundle: &spacesuit_collaboration_protocol::payload::Bundle,
+            configuration: &spacesuit_collaboration_protocol::Configuration,
+            generation: u64,
+        ) -> Result<spacesuit_collaboration_protocol::payload::Descriptor, ProviderFailure>
+        {
+            self.state.lock().unwrap().collaboration.payload(
+                resources,
+                bundle,
+                configuration,
+                generation,
+            )
+        }
+
+        fn collaboration_hub(
+            &mut self,
+            action: &str,
+            body: serde_json::Value,
+        ) -> Result<serde_json::Value, HostControlError> {
+            self.state.lock().unwrap().collaboration.hub(action, body)
+        }
+
         fn observe_engine(
             &mut self,
         ) -> Result<crate::provider::DockerEngineObservation, ProviderFailure> {
@@ -8038,10 +8441,12 @@ mod tests {
         DockerRuntimeControllerService,
         Arc<Mutex<FakeDockerState>>,
     ) {
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "spacesuit-service-recovery-{}-{}",
+            "spacesuit-service-recovery-{}-{}-{}",
             std::process::id(),
-            jiff::Timestamp::now().as_nanosecond()
+            jiff::Timestamp::now().as_nanosecond(),
+            SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         ));
         let mut resources = fake_resources(&target(), false);
         let mut readiness = readiness(&resources, 3);

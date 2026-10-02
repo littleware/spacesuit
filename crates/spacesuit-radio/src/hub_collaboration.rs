@@ -387,6 +387,9 @@ impl Collaboration {
             self.release = Some(descriptor.release.clone());
             self.generation = self.generation.checked_add(1).ok_or_else(error)?;
             self.recovered.clear();
+            // A successor must recover every committed project before new
+            // effects, including projects that previously had no deadline.
+            self.due.clear();
             if self
                 .record_worker(runtime, Some(descriptor.release.clone()))
                 .is_err()

@@ -234,3 +234,231 @@ fn verify_worker(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fmt::Write as _,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    use wire::payload::{Architecture, Artifact, COMMAND_NAME, SKILL_NAME, Target};
+
+    // TC-CON-RADIO-004 / TC-SEC-RADIO-005: exercise the real private child
+    // transport with bounded faulty peers, without a release build dependency.
+    struct Fixture {
+        root: PathBuf,
+        descriptor: Descriptor,
+    }
+    impl Fixture {
+        fn new(output: &[u8], ending: &str) -> Self {
+            static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+            let root = std::env::temp_dir().join(format!(
+                "spacesuit-worker-test-{}-{}",
+                std::process::id(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            let mut script = String::from("#!/bin/sh\nprintf '");
+            for byte in output {
+                write!(script, "\\{byte:03o}").unwrap();
+            }
+            writeln!(script, "'\n{ending}").unwrap();
+            let descriptor = Descriptor {
+                version: wire::VERSION,
+                release: wire::digest(script.as_bytes()),
+                target: Target {
+                    architecture: Architecture::current().unwrap(),
+                    artifacts: [
+                        (WORKER_NAME, 0o500, script.as_bytes()),
+                        (COMMAND_NAME, 0o555, b"helper".as_slice()),
+                        (SKILL_NAME, 0o444, b"skill".as_slice()),
+                    ]
+                    .into_iter()
+                    .map(|(name, mode, bytes)| Artifact {
+                        name: name.into(),
+                        sha256: wire::digest(bytes),
+                        bytes: bytes.len() as u64,
+                        mode,
+                    })
+                    .collect(),
+                },
+            };
+            let directory = root.join("collaboration").join(&descriptor.release);
+            fs::create_dir_all(&directory).unwrap();
+            for path in [&root, &root.join("collaboration"), &directory] {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let executable = directory.join(WORKER_NAME);
+            fs::write(&executable, script).unwrap();
+            fs::set_permissions(executable, fs::Permissions::from_mode(0o500)).unwrap();
+            Self { root, descriptor }
+        }
+
+        fn start(&self) -> Worker {
+            Worker::start(&self.root, &self.descriptor).unwrap()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    fn request() -> Evaluate {
+        Evaluate {
+            correlation: Correlation {
+                version: wire::VERSION,
+                release: "a".repeat(64),
+                worker_generation: 1,
+                request_sequence: 1,
+                configuration_generation: 1,
+                state_revision: 0,
+            },
+            state: wire::State::default(),
+            facts: wire::Facts {
+                project: "project".into(),
+                configuration: wire::Configuration {
+                    enabled: true,
+                    ..Default::default()
+                },
+                configuration_generation: 1,
+                participants: Vec::new(),
+                mirror_ready: false,
+                now: 1000,
+            },
+            event: wire::Event::Drive,
+        }
+    }
+
+    fn proposal() -> Proposal {
+        Proposal {
+            correlation: request().correlation,
+            state: wire::State {
+                revision: 1,
+                ..Default::default()
+            },
+            actions: Vec::new(),
+            deadline: None,
+            failure: None,
+        }
+    }
+
+    fn poll(worker: &mut Worker) -> Result<Proposal, Error> {
+        let deadline = Instant::now() + DEADLINE + REAP_GRACE;
+        loop {
+            if let Some(proposal) = worker.poll()? {
+                return Ok(proposal);
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn reap(worker: &mut Worker) {
+        let deadline = Instant::now() + REAP_GRACE;
+        while !worker.stop() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(worker.child.try_wait().unwrap().is_some());
+        assert!(worker.reader.is_none());
+    }
+
+    #[test]
+    fn one_outstanding_request_and_exact_reply_then_reap() {
+        let expected = proposal();
+        let mut output = Vec::new();
+        wire::write_frame(&mut output, &expected).unwrap();
+        let fixture = Fixture::new(&output, "IFS= read -r pending");
+        let mut worker = fixture.start();
+        worker.submit(request()).unwrap();
+        assert_eq!(worker.submit(request()), Err(Error::Unavailable));
+        assert_eq!(poll(&mut worker).unwrap(), expected);
+        assert!(!worker.busy());
+        reap(&mut worker);
+        assert_eq!(worker.submit(request()), Err(Error::Unavailable));
+    }
+
+    #[test]
+    fn malformed_oversize_closed_pipe_and_exited_child_are_reaped() {
+        for (output, ending) in [
+            (vec![0, 0, 0, 1, b'{'], "IFS= read -r pending"),
+            (
+                ((wire::MAX_FRAME + 1) as u32).to_be_bytes().to_vec(),
+                "IFS= read -r pending",
+            ),
+            (Vec::new(), "exec 1>&-; IFS= read -r pending"),
+            (Vec::new(), "exit 0"),
+        ] {
+            let fixture = Fixture::new(&output, ending);
+            let mut worker = fixture.start();
+            worker.submit(request()).unwrap();
+            assert!(poll(&mut worker).is_err());
+            reap(&mut worker);
+        }
+    }
+
+    #[test]
+    fn stale_generation_sequence_and_state_cannot_be_committed() {
+        for mutate in [
+            |p: &mut Proposal| p.correlation.worker_generation += 1,
+            |p: &mut Proposal| p.correlation.request_sequence += 1,
+            |p: &mut Proposal| p.correlation.configuration_generation += 1,
+            |p: &mut Proposal| p.correlation.release = "b".repeat(64),
+            |p: &mut Proposal| p.state.revision += 1,
+            |p: &mut Proposal| p.state.version += 1,
+        ] {
+            let mut invalid = proposal();
+            mutate(&mut invalid);
+            let mut output = Vec::new();
+            wire::write_frame(&mut output, &invalid).unwrap();
+            let fixture = Fixture::new(&output, "IFS= read -r pending");
+            let mut worker = fixture.start();
+            worker.submit(request()).unwrap();
+            assert_eq!(poll(&mut worker), Err(Error::Invalid));
+            reap(&mut worker);
+        }
+    }
+
+    #[test]
+    fn hung_child_times_out_and_transport_thread_is_reaped() {
+        let fixture = Fixture::new(&[], "IFS= read -r pending");
+        let mut worker = fixture.start();
+        let started = Instant::now();
+        worker.submit(request()).unwrap();
+        assert_eq!(poll(&mut worker), Err(Error::Unavailable));
+        assert!(started.elapsed() >= DEADLINE);
+        reap(&mut worker);
+    }
+
+    #[test]
+    fn changed_or_linked_payload_never_starts() {
+        let fixture = Fixture::new(&[], "exit 0");
+        let executable = fixture
+            .root
+            .join("collaboration")
+            .join(&fixture.descriptor.release)
+            .join(WORKER_NAME);
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(Worker::start(&fixture.root, &fixture.descriptor).is_err());
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
+        let link = fixture.root.join("linked-worker");
+        fs::hard_link(&executable, &link).unwrap();
+        assert!(Worker::start(&fixture.root, &fixture.descriptor).is_err());
+        fs::remove_file(&link).unwrap();
+        fs::rename(&executable, &link).unwrap();
+        symlink(&link, &executable).unwrap();
+        assert!(Worker::start(&fixture.root, &fixture.descriptor).is_err());
+        fs::remove_file(&executable).unwrap();
+        fs::rename(&link, &executable).unwrap();
+        let mut descriptor = fixture.descriptor.clone();
+        descriptor.target.artifacts[0].sha256 = "b".repeat(64);
+        assert!(matches!(
+            Worker::start(&fixture.root, &descriptor),
+            Err(Error::Conflict)
+        ));
+    }
+}

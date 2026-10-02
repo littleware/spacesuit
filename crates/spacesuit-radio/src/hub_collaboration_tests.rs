@@ -284,8 +284,9 @@ fn metadata_rejects_duplicate_destinations_and_escaping_content_references() {
     assert!(escaping.validate_bounds().is_err());
 }
 
-/// TC-ACC-RADIO-004 D1-A04/A05: execute the built release child through the
-/// production Hub loop, with no provider connection and no external effects.
+/// TC-ACC-RADIO-004 D1-A04/A05 and TC-CON-RADIO-004 D1-A10/A13/A14:
+/// execute the release child through the production Hub loop, including crash
+/// exhaustion, explicit refresh and compatible replacement without a provider.
 #[test]
 #[ignore = "requires SPACESUIT_COLLABORATION_TEST_BUNDLE built for the current Linux architecture"]
 fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
@@ -296,7 +297,7 @@ fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
     let bundle: Bundle = serde_json::from_slice(&fs::read(bundle_path).unwrap()).unwrap();
     bundle.validate().unwrap();
     let architecture = Architecture::current().unwrap();
-    let descriptor = bundle.descriptor(architecture).unwrap();
+    let mut descriptor = bundle.descriptor(architecture).unwrap();
     let root =
         std::env::temp_dir().join(format!("ss-collaboration-release-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
@@ -364,6 +365,114 @@ fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
     assert_eq!(collaboration.starts.len(), 1);
     assert_eq!(collaboration.wait_bound(), None);
 
+    // Retained uncertainty must outlive both worker crashes and replacement.
+    let (input, _) = fixture();
+    let guard = wire::Guard {
+        participant: input.facts.participants[1].clone(),
+        message: "d".repeat(64),
+        attempt: "e".repeat(64),
+    };
+    let mut metadata = runtime.state.collaboration().unwrap().clone();
+    metadata.policy.guards.push(guard.clone());
+    let mut next = runtime.state.clone();
+    next.replace_collaboration(metadata).unwrap();
+    runtime.commit(next).unwrap();
+    for failure in 1..=RESTART_LIMIT {
+        let stopped = Instant::now();
+        while !collaboration.worker.as_mut().unwrap().stop() {
+            assert!(stopped.elapsed() < Duration::from_secs(1));
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(collaboration.step(&mut runtime, None, &config).is_err());
+        assert_eq!(collaboration.starts.len(), failure);
+        assert!(collaboration.wait_bound().unwrap() > Duration::from_millis(500));
+        let recovered = Instant::now();
+        loop {
+            assert!(recovered.elapsed() < Duration::from_secs(5));
+            collaboration.step(&mut runtime, None, &config).unwrap();
+            if collaboration.exhausted
+                || (collaboration.recovered.len() == 2 && collaboration.pending.is_none())
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            runtime.state.collaboration().unwrap().policy.guards,
+            vec![guard.clone()]
+        );
+    }
+    assert!(collaboration.exhausted);
+    assert!(collaboration.worker.is_none());
+    assert_eq!(collaboration.generation, RESTART_LIMIT as u64);
+    assert_eq!(collaboration.wait_bound(), None);
+
+    // An explicit same-configuration refresh restores availability without
+    // silently changing the project's permission generation.
+    let mut next = runtime.state.clone();
+    assert_eq!(
+        next.configure_collaboration(crate::CollaborationRegistration {
+            project_id: id("project").unwrap(),
+            descriptor: Some(descriptor.clone()),
+            configuration: wire::Configuration {
+                enabled: true,
+                ..Default::default()
+            },
+        })
+        .unwrap(),
+        1
+    );
+    runtime.commit(next).unwrap();
+    let refreshed = Instant::now();
+    while collaboration.worker.is_none()
+        || collaboration.recovered.len() < 2
+        || collaboration.pending.is_some()
+    {
+        assert!(refreshed.elapsed() < Duration::from_secs(5));
+        collaboration.step(&mut runtime, None, &config).unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!collaboration.exhausted);
+    assert_eq!(collaboration.starts.len(), 1);
+
+    let mut compatible = bundle.clone();
+    compatible
+        .manifest
+        .release_version
+        .push_str("+compatible-test");
+    descriptor = compatible.descriptor(architecture).unwrap();
+    let replacement = config
+        .state_root
+        .join("collaboration")
+        .join(&descriptor.release);
+    fs::create_dir(&replacement).unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
+    let executable = replacement.join(WORKER_NAME);
+    fs::write(
+        &executable,
+        compatible.file(architecture, WORKER_NAME).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o500)).unwrap();
+    let mut next = runtime.state.clone();
+    next.set_collaboration_payload(descriptor.clone()).unwrap();
+    runtime.commit(next).unwrap();
+    let replaced = Instant::now();
+    while collaboration.release.as_deref() != Some(&descriptor.release)
+        || collaboration.recovered.len() < 2
+        || collaboration.pending.is_some()
+    {
+        assert!(replaced.elapsed() < Duration::from_secs(5));
+        collaboration.step(&mut runtime, None, &config).unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(collaboration.generation, RESTART_LIMIT as u64 + 2);
+    assert_eq!(collaboration.starts.len(), 1);
+    assert_eq!(
+        runtime.state.collaboration().unwrap().policy.guards,
+        vec![guard]
+    );
+
     let mut next = runtime.state.clone();
     next.configure_collaboration(crate::CollaborationRegistration {
         project_id: id("project").unwrap(),
@@ -381,7 +490,7 @@ fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
         collaboration.step(&mut runtime, None, &config).unwrap();
         thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(collaboration.generation, 1);
+    assert_eq!(collaboration.generation, RESTART_LIMIT as u64 + 2);
     assert!(collaboration.worker.is_some());
     assert!(
         runtime.state.collaboration().unwrap().projects[&id("neighbor").unwrap()]
@@ -440,7 +549,7 @@ fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
     }
     assert_eq!(
         runtime.state.collaboration().unwrap().policy.guards.len(),
-        1
+        2
     );
     assert!(
         !config
@@ -456,7 +565,7 @@ fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
     );
     assert_eq!(collaboration.wait_bound(), None);
     println!(
-        "release-worker: shared=1; provider=absent; final-cleanup-ms={}; retained-unknown-guards=1",
+        "release-worker: shared=1; restart-budget=3; refresh=pass; replacement=pass; provider=absent; final-cleanup-ms={}; retained-unknown-guards=2",
         disabled.elapsed().as_millis()
     );
     drop(collaboration);
