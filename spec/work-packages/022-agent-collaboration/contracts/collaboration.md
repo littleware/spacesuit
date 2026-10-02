@@ -33,8 +33,11 @@ The child neither accesses durable storage nor connects to a provider or agent.
 | --- | --- |
 | Installed bundle, both architectures | 16 MiB |
 | Worker / helper executable, each target | 3 MiB / 2 MiB |
+| Generic default-binary growth over the measured base | Windows x86-64 CLI 256 KiB, setup 16 KiB; Linux x86-64 Hub 2 MiB, Controller 512 KiB |
 | Worker frame / proposed state / stderr retained | 2 MiB / 1 MiB / 0 bytes |
 | Worker process / outstanding calls / queued events | 1 / 1 / 32 |
+| Worker / helper measured peak RSS qualification ceiling | 32 MiB / 8 MiB per command, on native Linux |
+| Enabled transport thread / worker threads / worker pipe FDs | 1 Hub thread / 1 worker thread / 3 worker FDs |
 | Worker response deadline / termination grace | 2 seconds / 1 second |
 | Worker restarts | 3 in 60 seconds, then unavailable until configuration refresh |
 | Runtime generations | 2 per existing container, at most 32 MiB |
@@ -47,6 +50,25 @@ Compatible replacement requires exact protocol/state version and a verified
 release descriptor. Fence old replies before switching; reap old child before
 starting its successor. Keep committed metadata. No incompatible state reader
 or destructive downgrade is permitted.
+
+RSS is a release qualification ceiling, not a separate kernel memory boundary;
+the child still shares the Hub's existing container limit. Reject an over-budget
+release before distribution. Default-binary growth is measured with identical
+toolchain/profile against the comparison checkout in the qualification report;
+unmeasured target cells remain unqualified. Runtime byte, queue and deadline bounds fail the
+affected operation unavailable or limit without widening authority. A helper is
+one ordinary finite native command; there is no helper listener or scheduler.
+Agent command concurrency remains governed by the existing app-server executor.
+
+The closed bundle has `manifest` and `files`. The manifest fields are `version`
+(1), `release_version` (the package version) and `targets`; each target has
+`architecture` (`x86-64` or `aarch64`) and exactly three `artifacts`. Each artifact
+has `name`, lowercase SHA-256 `sha256`, positive byte count `bytes`, and numeric
+Unix `mode`: worker 0500, command 0555 and skill 0444. Each file has the matching
+`architecture`, `name` and canonical padded base64 `data`. A deployment descriptor
+has `version`, `release` (the canonical manifest's SHA-256) and one exact `target`.
+Missing, duplicate or unknown fields/entries, noncanonical encoding, digest or
+size mismatch, wrong ELF machine, and a dynamic-loader dependency are rejected.
 
 ## Configuration and participants (D2, D3)
 
@@ -181,3 +203,71 @@ authenticated provider adapter and session receipt staging preserves session v3.
 Errors are closed: unavailable, disabled, authority, stale, invalid, limit,
 expired, conflict, storage, mirror-unknown and delivery-unknown. Diagnostics never
 include request bodies, raw output, provider coordinates or credentials.
+
+## Closed private worker records (D1, D6)
+
+All fields below use the literal snake_case spelling shown. Objects reject
+unknown fields. `?` means a JSON null or the stated value; all other fields are
+required. Integers are unsigned 64-bit values except version (32-bit) and retry
+counts (8-bit); generations are positive, initial state revision/position may be
+zero. Timestamps are absolute Unix seconds. IDs are bounded ASCII identifiers
+from `[A-Za-z0-9_:.\-]` (1..128 bytes, request IDs at most 64); opaque issued room,
+message, participant and release IDs and content digests use 64 lowercase hex
+characters. Attempt nonces use 32 lowercase hex characters; input-attempt IDs
+use 64. Canonical serialization uses compact UTF-8 JSON, declaration field order
+and sorted map keys. Total frame/state bounds also apply to every nested record.
+
+| Record | Exact fields and value types |
+| --- | --- |
+| Correlation | `version`, `release`, `worker_generation`, `request_sequence`, `configuration_generation`, `state_revision` |
+| Evaluate | `correlation`: Correlation; `state`: State; `facts`: Facts; `event`: Event |
+| Proposal | `correlation`: unchanged Correlation; `state`: State; `actions`: 0..1 Action; `deadline`: timestamp?; `failure`: closed Error? |
+| Facts | `project`: ID; `configuration`: Configuration above; `configuration_generation`; `participants`: 0..64 Participant; `mirror_ready`: boolean; `now`: timestamp |
+| Participant | `id`, `project`, `environment`, `environment_generation`, `app_server`, `process_generation`, `thread`, `description`: at most 256 UTF-8 bytes without NUL; `ready`: boolean |
+| State | `version`: 1; `revision`; `projects`: project-ID map to ProjectState; `guards`: Guard array |
+| ProjectState | `configuration_generation`; `rooms`: Room array; `messages`: Message array; `requests`: RequestRecord array; `receipts`: ReceiptRecord array; `traffic`: 0..60 Traffic; `next_position` |
+| Room | `id`, `kind`, `scope`, `members`: Participant array; `generation`, `created_at`, `touched_at`, `expires_at`, `mirror`: Publication; `closed`: boolean |
+| Message | `id`, `request_id`, `room`, `room_generation`, `source`: Source; `body_ref`, `body_digest`, `created_at`, `expires_at`, `position`, `mirror`: Publication; `recipients`: Recipient array; `body_removed`: boolean |
+| Recipient | `participant`: Participant; `disposition`: Delivery; `attempts`: 0..3; `last_attempt_at`; `attempt`: input-attempt ID? |
+| RequestRecord | `source`: source-incarnation ID; `request_id`, `digest`, `expires_at`; `outcome`: Outcome above |
+| ReceiptRecord | `source`: Participant; `receipt`: Receipt above; `expires_at`; `published`: boolean; `stage_attempts`: 0..3; `retry_at` |
+| Traffic | `source`: source-incarnation ID; `at`: timestamp |
+| Guard | `participant`: Participant; `message`: message ID; `attempt`: input-attempt ID |
+
+Source is a closed tagged object: `{"kind":"owner"}` or
+`{"kind":"agent","participant":Participant}`. Publication and Delivery are
+the closed values defined above. Room kinds are `direct` and `group`; scopes
+are `consultation` and `sustained`. Each Event and Action is a closed object with
+`kind` and exactly the additional fields in the following tables.
+
+| Event kind | Additional fields |
+| --- | --- |
+| `request` | `source`: current participant ID; `frame`: CommandFrame; `body_ref`: digest? |
+| `owner-message` | `room`, `event_id`, `body_ref`, `body_digest`, `expires_at` |
+| `mirror-result` | `room`, `message`: message ID?; `result`: Publication |
+| `reattach-mirror` | `room`, `generation` |
+| `input-result` | `message`, `recipient`: participant ID; `attempt`: input-attempt ID; `result`: Delivery |
+| `receipt-result`, `receipt-removed`, `receipt-unavailable` | `attempt`: receipt nonce |
+| `body-removed` | `message` |
+| `retire-process` | `environment`, `app_server`, `process_generation` |
+| `recover`, `drive` | none |
+
+| Action kind | Additional fields |
+| --- | --- |
+| `stage-receipt`, `remove-receipt` | `source`: Participant; `receipt`: Receipt |
+| `create-mirror` | `room` |
+| `publish` | `room`, `message`, `body_ref`, `source`: Source |
+| `deliver` | `message`, `recipient`: Participant; `attempt`, `body_ref`, `source`: Source |
+| `remove-body` | `message`, `body_ref` |
+
+The Hub alone constructs authenticated facts/events and owns provider coordinates,
+body bytes and effects. Records require unique room/message/request identities,
+valid same-project incarnations, bounded unique members/recipients, monotonic FIFO
+positions, valid lifetimes and consistent attempt/disposition pairs. The Hub
+rechecks exact correlation, current configuration/membership and action selectors
+before commit and again before dispatch. A proposal may retain or advance its
+expected state revision once; it cannot modify unrelated projects, widen an
+admitted recipient snapshot, invent an owner event or clear an uncertainty guard
+without exact settlement or authoritative process retirement.
+Faults leave the last committed state authoritative. `failure` is an operation
+result, never permission to execute an uncommitted or unrelated action.

@@ -84,7 +84,10 @@ turn delivery-unknown into confirmed delivery.
 The minimum implementation is fixed payload packaging plus bounded extensions to
 existing owners: one optional Hub child, one small agent command, selected skills,
 explicit configuration/lifecycle contracts and normalized driver operations.
-There is no basis yet to claim a complete loader or release-ready collaboration.
-T001 must close the exact schemas, hardened materialization proof and finite
-budgets before production code. TC-ACC-RADIO-004, TC-CON-RADIO-004 and
-TC-SEC-RADIO-005 map all 18 issue acceptance cases to product evidence.
+That source review alone did not qualify a complete loader or release-ready
+collaboration. The owner subsequently directed implementation on 2026-10-01,
+overriding the former T001/G10 sequencing. The current implementation contract
+and `spec/reports/work-packages/WP-022/result.md` record the schemas, measured
+materialization/resource evidence and remaining acceptance limits.
+TC-ACC-RADIO-004, TC-CON-RADIO-004 and TC-SEC-RADIO-005 map all 18 issue acceptance
+cases to product evidence; the historical probes above do not close those cases.

@@ -145,10 +145,12 @@ runtime. A room thread has only its containing channel's privacy boundary.
   earlier G10 and T001 sequencing prerequisites. Acceptance remains unclaimed.
 - Contribution: G11, with TC-ACC-RADIO-004, TC-CON-RADIO-004 and TC-SEC-RADIO-005.
 - Integration: implementation is stacked on PR #166/WP-024 at
-  `02b269919fe754d0c2be0c5eba6b711c51655bf3`; reuse its Controller lifecycle
+  `8df98124fe656260c7f9730e8d98f39193e644d0`; reuse its Controller lifecycle
   ownership and refresh the base before final submission.
 - Evidence: plan.md owns D1-D6 status; research.md records the source analysis
-  and its limits. Schema validation alone establishes no runtime feasibility.
+  and its limits. Current commands, measurements and unproven acceptance cells
+  are in `spec/reports/work-packages/WP-022/result.md`. Schema validation alone
+  establishes no runtime feasibility.
 
 ## Spec delta
 
@@ -156,6 +158,8 @@ runtime. A room thread has only its containing channel's privacy boundary.
 
 - Concise source analysis in research.md, including PR #166 integration and
   limits of the historical D5 feasibility evidence.
+- The closed private implementation contract, auxiliary driver schema and
+  concise qualification contribution in `spec/reports/work-packages/WP-022/result.md`.
 
 ## MODIFIED
 

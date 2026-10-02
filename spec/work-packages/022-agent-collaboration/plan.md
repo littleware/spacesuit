@@ -44,17 +44,18 @@ The owner explicitly authorized full implementation of PR #169 on 2026-10-01
 without waiting for the previous gates. This overrides G10 and T001 sequencing,
 not acceptance or security requirements. The implementation contract in
 contracts/collaboration.md resolves the choices below; measured qualification
-remains outstanding until recorded in this package. D5 historical evidence
+is recorded in `spec/reports/work-packages/WP-022/result.md`, including partial
+results and the remaining target/acceptance cells. D5 historical evidence
 does not establish installed-product acceptance.
 
 | ID | Status | Required T001 closure |
 | --- | --- | --- |
-| D1 packaging/loading | Implemented; qualification in progress | Both static Linux musl targets, fixed manifest/integrity, owned staging, private v1 pipe/state, bounded supervision and replacement are implemented. Measure all declared target/resource cells. |
+| D1 packaging/loading | Implemented; partial qualification | Both static Linux musl targets, fixed manifest/integrity, owned staging, private v1 pipe/state, bounded supervision and replacement are implemented. Windows 10 package lifecycle, x86-64 resource/deployment and shared-worker cleanup checks pass; remaining target/fault cells stay explicit. |
 | D2 configuration | Implemented; qualification in progress | Closed defaults/overrides, exact-project explicit refresh, durable configuration generations, parent revocation and per-environment readiness are implemented. Complete installed lifecycle checks. |
 | D3 participants/context | Implemented; qualification in progress | Exact environment/process/thread incarnations, bounded opaque discovery and owned skill refresh/withdrawal are implemented. Stock 0.160.0 existing-thread refresh was exercised with a local fixture. |
 | D4 room lifecycle | Implemented; qualification in progress | Direct/group consultation/sustained rooms, membership generations, FIFO snapshots, limits, TTL, deduplication and uncertainty holds are implemented. Complete fault and live acceptance cases. |
 | D5 agent interaction | Implemented; installed acceptance pending | Actual stock 0.160.0 command attribution, separate helper receipts, active-turn advisory input and pending-approval preservation passed isolated fixture probes. Live useful-model and supported-client/host cells remain required. |
-| D6 integration contracts | Implemented; validation in progress | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v7 adds opt-in settings. Existing durable driver/provider/session records retain their versions. |
+| D6 integration contracts | Implemented; focused validation passes | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v7 adds opt-in settings. Existing durable driver/provider/session records retain their versions. Full validation remains failed on inherited PR 166 readiness placeholders, as recorded in the result. |
 
 ## Hub-worker and deployment boundaries
 
@@ -160,5 +161,6 @@ target, method and failure behavior. D4 owns aggregate traffic/fanout limits.
 Do not invent numeric limits or claim runtime qualification from source review.
 
 Historical D5 evidence and refreshed implementation anchors are in research.md.
-Current qualification outcomes are recorded separately from G11 acceptance.
+Current qualification outcomes are recorded separately from G11 acceptance in
+`spec/reports/work-packages/WP-022/result.md`.
 Unproven installed and live-provider cells remain explicit.
