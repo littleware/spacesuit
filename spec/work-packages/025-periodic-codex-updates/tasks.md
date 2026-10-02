@@ -30,16 +30,18 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 - Definition of done:
   - The contract is coherent, independent preparation/builder entry is explicit,
     and full validation passes without accepting WP-024 or other gates.
-- Status: complete for independent implementation entry. Canonical amendments at
+- Status: complete. Canonical amendments at
   5e90d06019a530c198f03b95ab44d7512b88903b passed all full-suite gates and 336
-  tooling tests, with the corrected base command recorded in plan.md. Preparation,
+  tooling tests before preparation and builder implementation. Preparation,
   configuration and optional builder implementation are eligible. The new
   idle/recovery amendment was validated at f4238ba with local canonical amendments
   on 2026-10-02: all 336 tooling tests and all directly affected gates pass after
   the front-door delta correction. Full validation retains the same inherited
   WP-024 plan placeholders at lines 123–124; it is not reported as passing. The
   owner-approved bounded idle amendment is eligible for implementation without
-  accepting or modifying those unrelated gates.
+  accepting or modifying those unrelated gates. Final trusted validation at
+  1b0aa44660d5d061106e2c019c2fb229dee8e9c4 against the merged-main base passes
+  all 336 tooling tests and all 17 gates; the exact command is in plan.md.
 
 ### T002 - Implement background preparation and image reuse
 
@@ -84,11 +86,13 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
     uncertain effect replay, unrelated cleanup or unbounded retries. The owner
     receives the completed-update notice without a model turn.
 
-- Status: reopening for the owner-approved idle amendment. Existing on-start
-  activation and durable recovery tests pass. Qualify observation/notice surfaces,
-  implement asynchronous staging and the idle timer, then verify actual
-  continuation and visible notice. The direct-command race is accepted, not
-  evidence of successful automatic recovery.
+- Status: implemented. Tests cover the idle interval and its resets, final
+  activity recheck, policy changes, interrupted drain/publication/readiness and
+  one process-generation transition. The real staged-swap probe prepares during
+  active work, resumes the same durable thread on the new version, continues its
+  file-producing task and confirms the visible notice in events/history without
+  inference. Hub/Remote/phone and real model journeys remain unverified. The
+  accepted direct-command race does not prove automatic agent recovery.
 
 ### T004 - Validate and open the implementation draft
 
@@ -102,14 +106,15 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
      builder independence, image policies, live races and actual continuation.
   2. Record exact commands, concise results, cleanup and every unverified claim;
      an idle sample or process restart is not task-continuation evidence.
-  3. Review the complete delta and update draft #168 against #166; retarget to main
-     after that dependency merges.
+  3. Review the complete delta and update draft #168 against main after #166
+     merged, preserving its final evidence without importing unrelated work.
 - Definition of done:
   - The draft distinguishes implementation, passing evidence, failed checks and
     remaining manual qualification without claiming an unfinished journey passed.
 
-- Status: draft implementation and evidence are ready for review. Workspace and
-  focused tests, strict Clippy and the standalone Linux builder canary pass.
-  Full specification validation is blocked by two inherited WP-024 plan
-  placeholders; the other 16 gates pass. Live qualification and manual journeys
-  remain unproven as recorded in plan.md. This is not overall issue completion.
+- Status: draft implementation and evidence are ready for review. All 1,054
+  workspace tests pass (21 existing ignored), as do formatting, strict Clippy,
+  the Linux build, all 336 tooling tests and all 17 specification gates. The real
+  standalone builder canary and staged same-thread swap/notice probe pass.
+  Required manual client/account journeys remain unproven as recorded in plan.md.
+  This is not overall issue completion.

@@ -336,10 +336,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The idle/unknown-activity/final-check and interrupted drain/publication/readiness
 cases pass. The provider suite passed 213 tests with one existing ignored test.
-The workspace suite passed 1,053 tests with 21 existing ignored tests before the
-last manual-no-op regression fix; current final validation is recorded below.
-Strict workspace Clippy passed. A parallel fixture path collision in the added
-manual test was fixed by adding a test-only sequence to its temporary name.
+The final workspace suite passed 1,054 tests with 21 existing ignored tests,
+including the manual-no-op regression fix. Strict workspace Clippy and
+`cargo fmt --all -- --check` passed. A parallel fixture path collision in the
+added manual test was fixed by adding a test-only sequence to its temporary
+name. Prepared-package execution uses the captured immutable container ID.
 
 ### Remaining acceptance and final gates
 
@@ -353,6 +354,41 @@ standalone builder result; the complete multi-environment journey is unverified.
 The owner-approved race policy removes the prior all-client drain blocker; it
 does not turn these unperformed acceptance scenarios into passes.
 
-Final full specification validation, current workspace checks, Linux build and
-review of the merged-main delta are pending the final handoff record. Keep the
-PR in draft and the issue open while required manual qualification remains.
+Final validation used implementation checkout
+`1b0aa44660d5d061106e2c019c2fb229dee8e9c4`, with no local source amendments,
+against merged main `f20ea302b5afdb735abc6aa784dcd8da73e51e78`:
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:GITHUB_BASE_REF = 'f20ea302b5afdb735abc6aa784dcd8da73e51e78'
+python -I -B -X utf8 bin/spec-tools validate --profile agent --base-ref f20ea302b5afdb735abc6aa784dcd8da73e51e78 --head-ref 1b0aa44660d5d061106e2c019c2fb229dee8e9c4 --expected-base-commit f20ea302b5afdb735abc6aa784dcd8da73e51e78 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+```
+
+The full command exited 0: all 336 tooling tests, all 17 specification gates
+and trace generation passed. The prior WP-024 gate failure does not recur
+against the final merged base; no WP-024 content was edited by this amendment.
+The full run emitted the existing Windows decoding warning while reading
+NFR-PLATFORM-OPS-004 from Git. The same drift check also passed without warnings
+at this revision with `PYTHONUTF8=1` and
+`python -I -B -X utf8 bin/spec-tools validate drift --profile agent`.
+
+The exact commit is used for the validator's declared comparison base because
+the branch name `main` also exists in its synthetic test repositories. An
+initial run with that ambiguous environment value failed six interface fixture
+tests. Diagnostic subprocess bytecode also caused trust-check errors; the
+task-created cache was removed and bytecode disabled for child processes before
+the successful full run. No validator or trust policy was modified.
+
+The Linux build also passed:
+
+```text
+docker build --file images/runtime-controller/Dockerfile --target codex-image-builder --label dev.spacesuit.wp025-test=idle-20261002 --tag spacesuit-wp025-idle:validation-20261002 .
+```
+
+This builds the release Controller and optional builder and verifies packaged
+notices. The resulting image and all probe containers were removed after exact
+identity/label checks. Temporary probe drivers and the verified archive are
+removed at handoff; ordinary build caches remain disposable. The merged-main
+delta contains only WP-025 implementation, adjacent tests, contracts and docs.
+Keep the PR in draft and the issue open while the manual qualification above
+remains unperformed.
