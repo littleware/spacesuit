@@ -350,7 +350,8 @@ Controller and the existing Hub's owned test route. The host account was copied
 through the normal selected-auth preparation path; test content was synthetic.
 No human messages were sent. Temporary adapters called the existing native
 preparation, Controller admin, official app-server and Hub EnvironmentSession
-surfaces; they are removed after qualification.
+surfaces. Automatic approval review blocked filesystem cleanup after qualification;
+see the cleanup result below.
 
 - Preparation and continuation: an actual model turn reached a command approval,
   which remained pending for over 70 seconds while the Controller downloaded,
@@ -475,3 +476,38 @@ existing ignored tests; formatting and strict workspace Clippy also passed.
 The correction adds no process, dependency or storage. The subsequent live
 qualification above closes the account/Controller/Hub and image-reuse gaps;
 its stated platform limits remain.
+
+
+### Final live-qualification handoff
+
+The native-admission status correction and qualification evidence are committed
+at `63118c237871451b957c974ec34c985130c2e841`. At that revision,
+`cargo test --workspace --quiet` passed 1,056 tests with 21 existing ignored;
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo fmt --all -- --check` and `git diff --check origin/main...HEAD` passed.
+A fresh `git fetch origin main` confirmed zero commits behind
+`f20ea302b5afdb735abc6aa784dcd8da73e51e78`.
+
+All owned acceptance containers, both private Controller volumes (including the
+copied account), the test Hub route/channel registration and three test images
+were removed after exact identity/ownership checks. Existing running environments,
+Controller and Hub remained unchanged. The temporary source test module was
+restored to its pre-qualification state and is not committed. Automatic approval
+review rejected filesystem deletion with only `blocked by policy`; three native
+environment metadata files and the temporary fixture directory remain local for
+owner cleanup. The removed contract record and Docker resources are not retained.
+The remaining fixture holds synthetic content, temporary drivers and the test SSH
+key; the private key no longer grants access to any retained test environment.
+No credentials, transcripts or bulk evidence were committed.
+
+
+Full trusted validation at `63118c237871451b957c974ec34c985130c2e841`,
+with local evidence-only plan/tasks amendments, exited 0: all 336 tooling tests,
+all 17 specification gates and trace generation passed. It used the full command
+above with `--head-ref 63118c237871451b957c974ec34c985130c2e841`, the same
+expected base/root digest, the existing repository virtualenv interpreter,
+`PYTHONDONTWRITEBYTECODE=1` and `PYTHONUTF8=1`. The wrapper retained its known
+Windows Git-decoding warning. Direct UTF-8 drift verification passed without
+warnings, as did `bin/spec-tools validate work-packages --profile agent` and
+`bin/spec-tools validate tasks --profile agent` on the final evidence amendment.
+No validator or trust policy changed.

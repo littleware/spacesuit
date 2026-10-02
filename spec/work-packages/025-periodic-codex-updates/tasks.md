@@ -116,12 +116,12 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - The draft distinguishes implementation, passing evidence, failed checks and
     remaining manual qualification without claiming an unfinished journey passed.
 
-- Status: draft implementation and evidence are ready for review. All 1,055
+- Status: draft implementation and evidence are ready for review. All 1,056
   workspace tests pass (21 existing ignored), as do formatting, strict Clippy,
   the Linux build, all 336 tooling tests and all 17 specification gates. The real
   standalone builder canary and staged same-thread swap/notice probe pass.
   Subsequent real account/approval, Hub continuation, interrupted-command
   recovery and Controller-driven image-reuse checks pass as recorded in plan.md.
-  Phone/GUI and physical Mac checks remain unperformed. Final checks for the
-  native-admission status correction are recorded below when complete.
+  Phone/GUI and physical Mac checks remain unperformed. The final code checks
+  and the blocked local fixture cleanup are recorded in plan.md.
   Review and merge remain outstanding; the issue is not closed.
