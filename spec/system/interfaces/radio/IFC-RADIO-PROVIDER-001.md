@@ -7,12 +7,12 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-29'
-version: 6.0.0
+updated: '2026-10-02'
+version: 7.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 5.x
+breaking_change_from: 6.x
 deprecation_date: null
 ---
 
@@ -208,6 +208,27 @@ validates the accepted profile against its authenticated installation before a
 service can run.
 
 ## Compatibility notes
+
+Version 7 adds the optional in-process room mirror/owner-input API described
+in WP-022 `contracts/collaboration.md`. `post_collaboration` takes immutable
+conversation ID, optional existing root ID, stable publication ID and at most
+8 KiB of inert text. It returns the confirmed provider message ID only after
+checking response coordinates; a failed possible write has unknown publication
+outcome and is never inferred from history or retried as confirmed input.
+The call has a two-second deadline. Text disables markup, mention expansion,
+link/media unfurling and provider controls.
+
+The owner-input adapter accepts only original plain owner message events in an
+existing mirror: no subtype, edit, bot or attachment. It returns a stable opaque
+event digest, bounded text and original timestamp. The Hub checks the exact
+registered installation, private channel, mirror, owner and current permission
+before admission. Original timestamp fixes the replay deadline. No provider
+field creates a room or selects an agent route. The closed v1 collaboration
+state stores mirror attachment separately from logical room identity.
+
+Conversation-work v5 and owner-interaction v6 records remain unchanged. Current
+consumers of those families need no record conversion; only the collaboration
+consumer invokes the optional calls. Deploy the adapter and Hub together.
 
 Version 6 adds explicit session selection to owner interaction requests.
 Those requests use contract `6.0.0`; conversation-work envelopes, capabilities,

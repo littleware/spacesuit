@@ -8,6 +8,13 @@ setup executable embeds the hashes and destinations of the payload it is
 allowed to install, so replacing a payload file makes setup fail before it
 creates an ownership manifest or installs an executable.
 
+Assembly requires Python 3.11+ and Docker Linux amd64/arm64 support to build the
+fixed static collaboration payload for both container architectures. The hashed
+`collaboration.bundle.json` is installed as data only. Explicit project opt-in
+materializes its worker, command and communication skill into existing
+containers; default installation creates no collaboration host command or
+runtime process.
+
 Install the packaging-only notice tool before assembly:
 
 ```bash

@@ -7,12 +7,12 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-01'
-version: 5.0.0
+updated: '2026-10-02'
+version: 6.0.0
 provided_by:
   module: codex
   spec: SPEC-CODEX-002-CONTROL
-breaking_change_from: 4.x
+breaking_change_from: 5.x
 deprecation_date: null
 ---
 
@@ -24,6 +24,9 @@ deprecation_date: null
   environment/thread bindings, closed commands, ordered events, Radio-local
   fences, attachment inputs, and terminal outcomes. The provider and
   environment-session contracts remain separate boundaries.
+- `spec/work-packages/022-agent-collaboration/contracts/driver-auxiliary.schema.json`
+  defines the optional v1 records while reusing the unchanged normalized v5
+  route, thread-binding and turn definitions from the shared Codex bundle.
 
 ## Contract definition
 
@@ -125,6 +128,33 @@ are not members of this normalized contract.
 
 ## Compatibility notes
 
+Version 6 adds an optional auxiliary driver API with record contract `1.0.0`.
+`NativeCommandCompletion` contains the exact current route, thread, turn and
+native item reference plus bounded command/output. Capture is enabled only for
+the currently verified helper. Only successful `unifiedExecStartup`
+`commandExecution` completions are eligible; command and output limits are
+24 KiB and 32 KiB, with at most 32 queued observations. The Hub independently
+checks the exact canonical Bash invocation and request frame before admission.
+This API exposes neither arbitrary upstream frames nor another command runner.
+
+`AdvisoryInput` contains that auxiliary contract version, a persisted attempt ID,
+an exact `ExistingDriverThreadBinding` and at most 8 KiB of source-attributed
+text. It calls stock `turn/start` without overriding model, effort, approval or
+sandbox settings. `AdvisoryInputOutcome` is `accepted` with the current turn,
+`definitely-unsubmitted`, or `unknown`. Failure after possible submission is
+always unknown. The request deadline is two seconds. This input creates no
+owner Radio job and preserves pending approvals and current owner-job identity.
+It never waits for a model outcome or automatically replies to another agent.
+
+The optional skill refresh calls stock `skills/list` for `/workspace` with
+`forceReload=true`, checks the returned workspace and errors, and starts no
+turn. Failed refresh leaves command observation disabled until bounded retry.
+Receipt publication/removal uses the existing session v3 attachment operations.
+
+Existing driver compatibility, route/binding, command and event records retain
+their `5.0.0` record contracts and digests. The auxiliary API is deployed with
+the current Hub and adds no stored-record conversion or compatibility adapter.
+
 Version 4 moves the native driver from the host process into the Radio Hub,
 replaces container/binding identity with stable environment generations and an
 internal driver route, carries traffic through the authenticated environment
@@ -134,14 +164,21 @@ reject version 4.
 
 ## Migration guidance
 
-There is no released compatibility lineage for this interface. Replace
-incompatible pre-release test state and deploy the current components together;
-do not add migration adapters or compatibility code.
+Deploy the current Hub and its optional verified payload together. Preserve
+existing v5 bindings, owner work and thread state. Auxiliary record versions
+other than `1.0.0` fail closed; incompatible retained collaboration state is
+reported unavailable without replacement or overwrite. Supported-client access
+does not depend on collaboration compatibility or activation.
 
 ## Known consumers
 
 - `SPEC-RADIO-001-CORE`
 - `SPEC-RADIO-003-MISSION-CONTROL`
+- `SPEC-RADIO-004-AGENT-COLLABORATION` (auxiliary API)
+- `SPEC-HOST-CONTROL-001-OPERATIONS`
+- `SPEC-PLATFORM-001-RELEASE`
+- `SPEC-ENVIRONMENT-005-RADIO-SESSION`
+- `SPEC-PROJECTIONS-001-MATERIALIZATION`
 - Driver contract and recovery tests
 
 ## Versioning policy

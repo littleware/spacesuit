@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-10-02'
 implements: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
 interfaces:
   provides: [IFC-RADIO-PROVIDER-001]
@@ -39,6 +39,12 @@ is admitted. Existing Resume, private Remote pairing, and literal-message
 grammars remain unchanged.
 
 ## Public interfaces
+
+Interface v7 adds the optional WP-022 mirror publication and ordinary owner
+input calls. They use only immutable provider coordinates, bounded inert text,
+stable opaque publication/event identity and original provider timestamps.
+The Hub retains all room membership and recipient authority. Existing work v5
+and owner-interaction v6 record formats are preserved.
 
 - Provides `IFC-RADIO-PROVIDER-001` to the Radio core.
 - Consumes the enabled installation/provider registration plus two

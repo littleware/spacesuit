@@ -5301,6 +5301,7 @@ mod tests {
             },
         );
         let outcome = driver.advisory_input(&crate::AdvisoryInput {
+            contract_version: crate::DriverAuxiliaryVersion::V1,
             attempt_id: id("attempt"),
             binding,
             text: BoundedText::new("Peer advice: check the boundary.").unwrap(),
@@ -5333,6 +5334,7 @@ mod tests {
         let (mut driver, wire, _) = driver(vec![]);
         let binding = existing_binding(&driver.compatibility);
         let input = crate::AdvisoryInput {
+            contract_version: crate::DriverAuxiliaryVersion::V1,
             attempt_id: id("attempt"),
             binding: binding.clone(),
             text: BoundedText::new("advice").unwrap(),

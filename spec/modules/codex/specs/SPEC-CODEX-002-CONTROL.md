@@ -7,7 +7,7 @@ status: draft
 module: codex
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-08-31'
+updated: '2026-10-02'
 implements: [FR-CODEX-006-CONTROL, FR-RADIO-004-AGENT-DRIVER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 interfaces:
   provides: [IFC-RADIO-AGENT-DRIVER-001]
@@ -41,6 +41,14 @@ objects to the Radio core.
   raw-frame stream, or general app-server escape hatch.
 
 ## Detailed behavior
+
+The optional WP-022 consumer uses interface v6's auxiliary v1 records for
+completed-command observation, advisory input and skill refresh. Existing v5
+Radio command/event/binding records and their consumers remain unchanged.
+Capture requires the current verified helper and a successful stock execution;
+the Hub authenticates the completed invocation before treating it as a request.
+Advisory input targets an existing exact thread without replacing owner work,
+settings or pending decisions; acceptance is separate from model consumption.
 
 1. At G1R, identify one exact official Codex runtime version/digest and
    matching generated app-server schema digest in the reference cell. Prove

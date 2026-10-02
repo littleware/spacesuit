@@ -72,14 +72,15 @@ pub use driver::{
 pub use driver_contract::{
     AcceptedAppServerTransports, AcceptedDriverCapabilities, AcceptedDriverCompatibility,
     AdvisoryInput, AdvisoryInputOutcome, DRIVER_CONTRACT_VERSION, DriverArchitecture,
-    DriverAttachmentInput, DriverBinding, DriverCommand, DriverCommandEnvelope, DriverControlState,
-    DriverEvent, DriverEventEnvelope, DriverModelOption, DriverModelServiceTier,
-    DriverOperationState, DriverPreflightErrorCode, DriverPreflightRejection, DriverQuestionAnswer,
-    DriverRouteBinding, DriverSelectionKind, DriverServerRequestState, DriverTerminalErrorCode,
-    DriverTerminalOutcome, DriverThreadOperation, DriverThreadRecord, DriverThreadState,
-    ExistingDriverThreadBinding, InnerApprovalCapability, InteractiveQuestion,
-    NativeCommandCompletion, NewDriverThreadBinding, PendingDriverRouteBinding,
-    QuestionResponseMode, RequestUserInputCapability, TurnTarget, accepted_driver_compatibility,
+    DriverAttachmentInput, DriverAuxiliaryVersion, DriverBinding, DriverCommand,
+    DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope, DriverModelOption,
+    DriverModelServiceTier, DriverOperationState, DriverPreflightErrorCode,
+    DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
+    DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome,
+    DriverThreadOperation, DriverThreadRecord, DriverThreadState, ExistingDriverThreadBinding,
+    InnerApprovalCapability, InteractiveQuestion, NativeCommandCompletion, NewDriverThreadBinding,
+    PendingDriverRouteBinding, QuestionResponseMode, RequestUserInputCapability, TurnTarget,
+    accepted_driver_compatibility,
 };
 pub use environment_session::{EnvironmentAppServerPoll, EnvironmentSession};
 pub use error::{RadioError, RadioErrorCode};

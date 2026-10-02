@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-02'
 implements:
 - FR-RADIO-012-COLLABORATION
 - NFR-PLATFORM-REL-003
@@ -39,9 +39,11 @@ storage, or migration layer.
   deliver bounded source-attributed inputs to exact current recipients.
 - Reuses WP-021 Hub routes and registered Spacesuit-managed-agent identities;
   it grants no provider credential, arbitrary shell, engine or direct-agent
-  network authority. T001/D6 must version completed-command attribution,
-  advisory input and owned executable/skill materialization before implementation;
-  existing wire schemas do not already provide those collaboration operations.
+  network authority. Driver interface v6 and provider interface v7 add the
+  optional operations; existing driver v5, provider work v5, owner interaction
+  v6 and session v3 records retain their formats. The exact payload, private
+  protocol, configuration, request and receipt definitions are in WP-022's
+  `contracts/collaboration.md`.
 
 ## Detailed behavior
 
@@ -129,7 +131,8 @@ and performs effects; it rechecks generations/revision/authority before every
 commit or dispatch. The child owns no store, provider connection or delivery
 loop. Bound frames, state, queues, deadlines, restarts and output so ordinary
 Radio remains responsive. The child is trusted first-party code, not a security
-sandbox. Exact schemas and measured numeric budgets remain T001 blockers.
+sandbox. WP-022's implementation contract freezes schemas and numeric limits;
+qualification must measure the limits in each supported target cell.
 
 Agent requests use canonical successful completed native-command execution,
 bound to real route/thread/turn/item identity. Match invocation, request frame
@@ -166,8 +169,9 @@ agent restart, idle time, migration or prior-client disconnect.
 - Room lifecycle, deployment ownership, effective configuration/generations,
   admission/publication/input outcomes and non-content uncertainty guards are
   explicit bounded records within existing owners. They do not create a new
-  database or orchestration state. These are semantic requirements, not frozen
-  wire schemas; plan.md identifies every remaining contract decision.
+  database or orchestration state. The implementation contract specifies the
+  closed v1 wire/state families and bounds; plan.md distinguishes implemented
+  decisions from outstanding runtime qualification.
 - No room/message record carries task assignment, role, vote, approval,
   workflow, migration or arbitrary runtime-control instructions.
 

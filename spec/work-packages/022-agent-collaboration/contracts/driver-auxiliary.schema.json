@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:collaboration:driver-auxiliary:1.0.0",
+  "title": "Optional normalized driver observations and advisory input",
+  "oneOf": [
+    { "$ref": "#/$defs/AdvisoryInput" },
+    { "$ref": "#/$defs/NativeCommandCompletion" }
+  ],
+  "$defs": {
+    "AdvisoryInput": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contractVersion", "attemptId", "binding", "text"],
+      "properties": {
+        "contractVersion": { "const": "1.0.0" },
+        "attemptId": { "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/Id" },
+        "binding": { "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/ExistingDriverThreadBinding" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8192, "description": "Also bounded to 8192 UTF-8 bytes." }
+      }
+    },
+    "AdvisoryInputOutcome": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "turn"],
+          "properties": {
+            "kind": { "const": "accepted" },
+            "turn": { "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "enum": ["definitely-unsubmitted", "unknown"] } }
+        }
+      ]
+    },
+    "NativeCommandCompletion": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contractVersion", "route", "threadRef", "target", "itemRef", "command", "output"],
+      "properties": {
+        "contractVersion": { "const": "1.0.0" },
+        "route": { "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/DriverRouteBinding" },
+        "threadRef": { "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/OpaqueRef" },
+        "target": { "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/TurnTarget" },
+        "itemRef": { "$ref": "urn:spacesuit:interface:codex:7.0.0#/$defs/Id" },
+        "command": { "type": "string", "maxLength": 24576, "description": "Also bounded to 24576 UTF-8 bytes." },
+        "output": { "type": "string", "maxLength": 32768, "description": "Also bounded to 32768 UTF-8 bytes; transient and never logged." }
+      }
+    }
+  }
+}

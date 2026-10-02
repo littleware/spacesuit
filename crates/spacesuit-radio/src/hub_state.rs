@@ -2604,6 +2604,15 @@ impl HubState {
             RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Uncertain
         );
         next_job.result = Some(result);
+        if receipt.outcome == RuntimeControllerOutcome::Deleted
+            && let Some(generation) = job.expected_environment_generation
+        {
+            next.retire_deleted_collaboration_environment(
+                &job.project_id,
+                &job.environment_id,
+                generation,
+            )?;
+        }
         next.validate()?;
         *self = next;
         Ok(())

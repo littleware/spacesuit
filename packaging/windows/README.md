@@ -4,6 +4,13 @@
 PowerShell completion from the exact CLI registry, and creates one portable
 x64 ZIP plus its SHA-256 file and release manifest.
 
+Release assembly also runs `packaging/collaboration/build_bundle.py` with Python
+3.11+ and Docker's Linux amd64/arm64 support. It builds the fixed static worker,
+agent command and communication skill for both container architectures. The
+manifest-hashed `collaboration.bundle.json` is installed as data only. Project
+launch can materialize it into existing containers after explicit opt-in;
+ordinary installation adds no collaboration host executable or runtime process.
+
 Packaging also requires `cargo-about` 0.9.2:
 
 ```powershell

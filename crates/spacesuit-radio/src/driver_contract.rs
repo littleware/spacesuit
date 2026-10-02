@@ -794,11 +794,20 @@ pub enum DriverCommand {
     },
 }
 
+/// Version of the optional in-process observations/advisory API. Existing
+/// durable driver command, binding and event records retain their v5 contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub enum DriverAuxiliaryVersion {
+    #[serde(rename = "1.0.0")]
+    V1,
+}
+
 /// A separate input operation: it never becomes an owner Radio job or control.
 /// The caller durably records `attempt_id` before calling the driver.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryInput {
+    pub contract_version: DriverAuxiliaryVersion,
     pub attempt_id: RadioId,
     pub binding: ExistingDriverThreadBinding,
     pub text: BoundedText,
@@ -819,6 +828,7 @@ pub enum AdvisoryInputOutcome {
 #[derive(Clone, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeCommandCompletion {
+    pub contract_version: DriverAuxiliaryVersion,
     pub route: DriverRouteBinding,
     pub thread_ref: OpaqueRef,
     pub target: TurnTarget,

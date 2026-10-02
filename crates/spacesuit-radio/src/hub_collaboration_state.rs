@@ -96,6 +96,63 @@ fn invalid(message: &'static str) -> RadioError {
 }
 
 impl HubState {
+    /// Called only after the existing lifecycle has verified a Deleted receipt
+    /// and absence of the exact compute/storage. Registry absence alone is not
+    /// retirement proof. Preserve records for any newer environment generation.
+    pub(crate) fn retire_deleted_collaboration_environment(
+        &mut self,
+        project_id: &RadioId,
+        environment_id: &RadioId,
+        generation: u64,
+    ) -> Result<(), RadioError> {
+        let Some(metadata) = self.collaboration.as_mut() else {
+            return Ok(());
+        };
+        let retired = |participant: &wire::Participant| {
+            participant.project == project_id.as_str()
+                && participant.environment == environment_id.as_str()
+                && participant.environment_generation <= generation
+        };
+        let before = metadata.clone();
+        metadata
+            .policy
+            .guards
+            .retain(|guard| !retired(&guard.participant));
+        if let Some(project) = metadata.policy.projects.get_mut(project_id.as_str()) {
+            project.receipts.retain(|receipt| !retired(&receipt.source));
+            for recipient in project
+                .messages
+                .iter_mut()
+                .flat_map(|message| &mut message.recipients)
+            {
+                if retired(&recipient.participant)
+                    && recipient.disposition == wire::Delivery::Attempting
+                {
+                    // Retirement clears the hold, not the historical uncertainty.
+                    recipient.disposition = wire::Delivery::Unknown;
+                }
+            }
+        }
+        if metadata
+            .environments
+            .get(environment_id)
+            .is_some_and(|environment| {
+                &environment.project_id == project_id
+                    && environment.environment_generation <= generation
+            })
+        {
+            metadata.environments.remove(environment_id);
+        }
+        if *metadata != before {
+            metadata.policy.revision = metadata
+                .policy
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("collaboration revision is exhausted"))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn revoke_collaboration_project(&mut self, project_id: &RadioId) {
         let Some(metadata) = self.collaboration.as_mut() else {
             return;

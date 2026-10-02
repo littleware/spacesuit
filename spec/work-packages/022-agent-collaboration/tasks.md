@@ -5,11 +5,15 @@ title: Logical agent rooms with private Slack mirrors
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-02'
 plan_ref: spec/work-packages/022-agent-collaboration/plan.md
 ---
 
 # Tasks: Logical agent rooms with private Slack mirrors
+
+The owner directed full implementation on 2026-10-01 without the former G10 or
+T001 sequencing prerequisites. Work proceeds under that direction; task
+completion still requires the stated functional, security and acceptance evidence.
 
 ### T001 - Freeze the logical-room message path
 
@@ -20,7 +24,7 @@ plan_ref: spec/work-packages/022-agent-collaboration/plan.md
   - Interfaces: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
   - Tests: [TC-ACC-RADIO-004, TC-CON-RADIO-004, TC-SEC-RADIO-005]
 - Steps:
-  1. Confirm WP-021/G10 and separate owner activation.
+  1. Record the explicit owner implementation direction and retained acceptance scope.
   2. Complete the D1-D6 decisions in plan.md, including measured numeric
      budgets, ownership, container-only deployment, effective configuration,
      room lifecycle and versioned request/receipt/advisory/mirror contracts.

@@ -2,7 +2,7 @@
 //! Implements TC-CON-RADIO-004 / TC-SEC-RADIO-005.
 
 use super::*;
-use crate::{AdvisoryInput, AdvisoryInputOutcome, NativeCommandCompletion};
+use crate::{AdvisoryInput, AdvisoryInputOutcome, DriverAuxiliaryVersion, NativeCommandCompletion};
 
 const MAX_COMPLETED_COMMANDS: usize = 32;
 const MAX_COMMAND_BYTES: usize = 24 * 1024;
@@ -19,7 +19,19 @@ impl NativeCodexDriver {
             json!({"cwds":["/workspace"], "forceReload":true}),
             Duration::from_secs(2),
         )?;
-        if result.get("data").and_then(Value::as_array).is_none() {
+        if !result
+            .get("data")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.len() == 1
+                    && rows[0].get("cwd").and_then(Value::as_str) == Some("/workspace")
+                    && rows[0]
+                        .get("errors")
+                        .and_then(Value::as_array)
+                        .is_some_and(Vec::is_empty)
+                    && rows[0].get("skills").and_then(Value::as_array).is_some()
+            })
+        {
             return Err(driver_error(
                 RadioErrorCode::DriverSession,
                 false,
@@ -94,6 +106,7 @@ impl NativeCodexDriver {
             return Ok(());
         };
         let observation = NativeCommandCompletion {
+            contract_version: DriverAuxiliaryVersion::V1,
             route: self.route.clone(),
             thread_ref: self.active_thread_ref()?,
             target: self.active_target()?,

@@ -5,7 +5,7 @@ title: Logical agent rooms with private Slack mirrors
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-02'
 modules_touched: [platform, configuration-policy, host-control, backend-docker, environment, codex, radio]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 requirements_impacted:
@@ -162,8 +162,16 @@ runtime. A room thread has only its containing channel's privacy boundary.
 WP-022 and its direct HLR, FR, SPEC, ADR, journey, test intents and architecture/
 security/gate summaries now describe optional container payloads, explicit
 configured room operations, mirror-first advisory input and durable uncertainty.
-Existing production wire schemas and gate acceptance are unchanged; required
-interface amendments remain an explicit T001 deliverable.
+Existing durable driver/provider/session record formats and gate acceptance
+remain unchanged. Optional interface operations and configuration schemas are
+amended for the owner-directed implementation.
+
+- IFC-RADIO-AGENT-DRIVER-001 and SPEC-CODEX-002-CONTROL: auxiliary v1
+  completed-command/advisory API and bounded native skill refresh.
+- IFC-RADIO-PROVIDER-001 and SPEC-RADIO-002-SLACK: optional inert mirror
+  publication and authenticated owner input with original replay deadlines.
+- IFC-CONFIGURATION-POLICY-PLAN-001: closed default-off collaboration fields,
+  project override semantics and explicit revision application.
 
 - HLR-PLATFORM-009, FR-RADIO-012-COLLABORATION and
   SPEC-RADIO-004-AGENT-COLLABORATION: optional container payloads, exact source

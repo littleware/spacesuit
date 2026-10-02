@@ -157,10 +157,10 @@ impl Worker {
             {
                 return false;
             }
-            if self.reader.as_ref().is_some_and(JoinHandle::is_finished) {
-                if let Some(reader) = self.reader.take() {
-                    let _ = reader.join();
-                }
+            if self.reader.as_ref().is_some_and(JoinHandle::is_finished)
+                && let Some(reader) = self.reader.take()
+            {
+                let _ = reader.join();
             }
             true
         } else {

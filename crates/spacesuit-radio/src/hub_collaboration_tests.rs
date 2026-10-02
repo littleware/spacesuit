@@ -1,6 +1,80 @@
 //! TC-CON-RADIO-004 / TC-SEC-RADIO-005: independently reject unsafe proposals.
 use super::*;
 
+#[test]
+fn idle_and_fully_disabled_collaboration_schedule_no_periodic_work() {
+    let mut collaboration = Collaboration::default();
+    assert_eq!(collaboration.wait_bound(), None);
+    collaboration.due.insert(id("project").unwrap(), now());
+    assert_eq!(collaboration.wait_bound(), None);
+    collaboration.retry_at = Some(Instant::now() + Duration::from_secs(5));
+    assert!(collaboration.wait_bound().unwrap() > Duration::from_secs(4));
+    collaboration.exhausted = true;
+    assert_eq!(collaboration.wait_bound(), None);
+}
+
+#[test]
+fn retired_unknown_history_does_not_keep_a_disabled_worker_alive() {
+    let (input, _) = fixture();
+    let mut metadata = HubCollaborationState {
+        policy: input.state,
+        ..Default::default()
+    };
+    let project = metadata.policy.projects.get_mut("project").unwrap();
+    project.rooms[0].closed = true;
+    project.messages[0].recipients[0].disposition = wire::Delivery::Unknown;
+    assert!(disabled_settled(&metadata));
+    metadata
+        .policy
+        .projects
+        .get_mut("project")
+        .unwrap()
+        .messages[0]
+        .recipients[0]
+        .disposition = wire::Delivery::Attempting;
+    assert!(!disabled_settled(&metadata));
+}
+
+#[test]
+fn exact_deleted_generation_cannot_retire_newer_or_foreign_holds() {
+    let (input, _) = fixture();
+    let original = input.facts.participants[1].clone();
+    let mut newer = original.clone();
+    newer.environment_generation = 2;
+    newer.id = "replacement".into();
+    let mut foreign = original.clone();
+    foreign.project = "foreign".into();
+    let guard = |participant: Participant| wire::Guard {
+        participant,
+        message: "a".repeat(64),
+        attempt: "b".repeat(64),
+    };
+    let metadata = HubCollaborationState {
+        policy: wire::State {
+            guards: vec![
+                guard(original.clone()),
+                guard(newer.clone()),
+                guard(foreign.clone()),
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut state = HubState::new();
+    state.replace_collaboration(metadata).unwrap();
+    state
+        .retire_deleted_collaboration_environment(
+            &id("project").unwrap(),
+            &id(&original.environment).unwrap(),
+            1,
+        )
+        .unwrap();
+    assert_eq!(
+        state.collaboration().unwrap().policy.guards,
+        vec![guard(newer), guard(foreign)]
+    );
+}
+
 fn fixture() -> (wire::Evaluate, wire::Proposal) {
     let participant = |name: &str| Participant {
         id: name.into(),
@@ -182,4 +256,184 @@ fn metadata_rejects_duplicate_destinations_and_escaping_content_references() {
     let mut escaping = input.state;
     escaping.projects.get_mut("project").unwrap().messages[0].body_ref = "../other".into();
     assert!(escaping.validate_bounds().is_err());
+}
+
+/// TC-ACC-RADIO-004 D1-A04/A05: execute the built release child through the
+/// production Hub loop, with no provider connection and no external effects.
+#[test]
+#[ignore = "requires SPACESUIT_COLLABORATION_TEST_BUNDLE built for the current Linux architecture"]
+fn release_worker_is_shared_and_final_revocation_reaps_without_provider() {
+    use std::os::unix::fs::PermissionsExt;
+    use wire::payload::{Architecture, Bundle, WORKER_NAME};
+    let bundle_path = std::env::var("SPACESUIT_COLLABORATION_TEST_BUNDLE")
+        .expect("provide the verified release bundle");
+    let bundle: Bundle = serde_json::from_slice(&fs::read(bundle_path).unwrap()).unwrap();
+    bundle.validate().unwrap();
+    let architecture = Architecture::current().unwrap();
+    let descriptor = bundle.descriptor(architecture).unwrap();
+    let root =
+        std::env::temp_dir().join(format!("ss-collaboration-release-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let config = HubConfig::new(
+        root.join("state"),
+        root.join("secrets"),
+        root.join("run/hub.sock"),
+    )
+    .unwrap();
+    let mut runtime = HubRuntime::open(&config).unwrap();
+    let directory = config
+        .state_root
+        .join("collaboration")
+        .join(&descriptor.release);
+    fs::create_dir_all(&directory).unwrap();
+    for path in [config.state_root.join("collaboration"), directory.clone()] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let executable = directory.join(WORKER_NAME);
+    fs::write(&executable, bundle.file(architecture, WORKER_NAME).unwrap()).unwrap();
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o500)).unwrap();
+    let mut next = runtime.state.clone();
+    next.local_enable();
+    next.register_provider(crate::HubProviderRegistration {
+        provider_registration_id: id("provider").unwrap(),
+        provider_kind: id("slack").unwrap(),
+        installation_id: id("installation").unwrap(),
+        tenant_id: id("tenant").unwrap(),
+        application_id: id("application").unwrap(),
+        owner_user_id: id("owner").unwrap(),
+        credential_ref: id("credential").unwrap(),
+    })
+    .unwrap();
+    for name in ["project", "neighbor"] {
+        next.register_project(crate::HubProjectRoute {
+            project_id: id(name).unwrap(),
+            display_name: Some(name.to_owned()),
+            project_channel_registration_id: id(&format!("route-{name}")).unwrap(),
+            provider_registration_id: id("provider").unwrap(),
+            conversation_id: id(&format!("channel-{name}")).unwrap(),
+            default_environment_id: None,
+            notification_policy: crate::ProjectNotificationPolicy::NeedsAttention,
+            authorized_principals: [id("owner").unwrap()].into(),
+        })
+        .unwrap();
+        next.configure_collaboration(crate::CollaborationRegistration {
+            project_id: id(name).unwrap(),
+            descriptor: Some(descriptor.clone()),
+            configuration: wire::Configuration {
+                enabled: true,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    }
+    runtime.commit(next).unwrap();
+    let mut collaboration = Collaboration::default();
+    let startup = Instant::now();
+    while collaboration.recovered.len() < 2 || collaboration.pending.is_some() {
+        assert!(startup.elapsed() < Duration::from_secs(5));
+        collaboration.step(&mut runtime, None, &config).unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(collaboration.generation, 1);
+    assert_eq!(collaboration.starts.len(), 1);
+    assert_eq!(collaboration.wait_bound(), None);
+
+    let mut next = runtime.state.clone();
+    next.configure_collaboration(crate::CollaborationRegistration {
+        project_id: id("project").unwrap(),
+        descriptor: Some(descriptor.clone()),
+        configuration: wire::Configuration::default(),
+    })
+    .unwrap();
+    runtime.commit(next).unwrap();
+    let changed = Instant::now();
+    while runtime.state.collaboration().unwrap().policy.projects["project"].configuration_generation
+        != 2
+        || collaboration.pending.is_some()
+    {
+        assert!(changed.elapsed() < Duration::from_secs(5));
+        collaboration.step(&mut runtime, None, &config).unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(collaboration.generation, 1);
+    assert!(collaboration.worker.is_some());
+    assert!(
+        runtime.state.collaboration().unwrap().projects[&id("neighbor").unwrap()]
+            .configuration
+            .enabled
+    );
+
+    // An in-flight input must become a durable hold before terminal body removal.
+    let (_, proposal) = fixture();
+    let mut metadata = runtime.state.collaboration().unwrap().clone();
+    let mut retained = proposal.state.projects["project"].clone();
+    retained.configuration_generation = 1;
+    for member in &mut retained.rooms[0].members {
+        member.project = "neighbor".into();
+    }
+    if let wire::Source::Agent { participant } = &mut retained.messages[0].source {
+        participant.project = "neighbor".into();
+    }
+    for recipient in &mut retained.messages[0].recipients {
+        recipient.participant.project = "neighbor".into();
+    }
+    retained.rooms[0].expires_at = now() + 300;
+    retained.messages[0].expires_at = now() + 300;
+    let reference = retained.messages[0].body_ref.clone();
+    metadata.policy.projects.insert("neighbor".into(), retained);
+    let mut next = runtime.state.clone();
+    next.replace_collaboration(metadata).unwrap();
+    next.local_disable();
+    runtime.commit(next).unwrap();
+    collaboration
+        .save_body(
+            &config,
+            &id("neighbor").unwrap(),
+            &reference,
+            "Advice",
+            now() + 300,
+        )
+        .unwrap();
+    let disabled = Instant::now();
+    loop {
+        assert!(disabled.elapsed() < Duration::from_secs(5));
+        collaboration.step(&mut runtime, None, &config).unwrap();
+        if collaboration.worker.is_none()
+            && runtime
+                .state
+                .collaboration()
+                .unwrap()
+                .policy
+                .projects
+                .values()
+                .all(|p| p.messages.is_empty())
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        runtime.state.collaboration().unwrap().policy.guards.len(),
+        1
+    );
+    assert!(
+        !config
+            .state_root
+            .join("controllers/collaboration-v1")
+            .exists()
+    );
+    assert!(
+        !config
+            .secrets_root
+            .join("radio-content-keys/collaboration-v1.key")
+            .exists()
+    );
+    assert_eq!(collaboration.wait_bound(), None);
+    println!(
+        "release-worker: shared=1; provider=absent; final-cleanup-ms={}; retained-unknown-guards=1",
+        disabled.elapsed().as_millis()
+    );
+    drop(collaboration);
+    drop(runtime);
+    fs::remove_dir_all(root).unwrap();
 }

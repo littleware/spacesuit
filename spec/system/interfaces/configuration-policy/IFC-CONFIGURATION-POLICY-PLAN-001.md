@@ -7,12 +7,12 @@ status: draft
 module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
-version: 6.2.0
+updated: '2026-10-02'
+version: 7.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '5.x'
+breaking_change_from: '6.x'
 deprecation_date: null
 ---
 
@@ -54,6 +54,18 @@ invalid. Kubeconfig projection is not a capability grant or component plan. A re
 immutable, redacted, and identified by
 a deterministic fingerprint over canonical public fields. Secret material
 uses only discriminated opaque sources and typed delivery targets.
+
+## Optional collaboration configuration
+
+Version 7 adds closed optional `radio.collaboration`: `enabled` defaults false;
+`allow_direct`, `allow_group`, `allow_membership_changes`, `allow_close` and
+`allow_owner_messages` default true; `instructions` defaults empty and is bounded
+to 4096 UTF-8 bytes. The project document overrides only explicitly present
+fields from inherited configuration. Effective Radio disablement suppresses
+collaboration. Explicit launch/registration refresh applies the resolved settings
+to the exact registered project, including existing eligible environments.
+Changed effective configuration advances a durable generation; parent disable
+revokes it, and later Radio enable cannot revive it without explicit refresh.
 
 ## Slack project channel naming
 
@@ -388,6 +400,14 @@ fields remain errors.
 - `SPEC-RADIO-002-SLACK`
 
 ## Migration guidance
+
+For WP-022, native preparation, configuration-policy and Controller consumers
+move together to recognize the explicit optional collaboration grant. Documents
+omitting it retain their existing effective behavior; old consumers reject the
+new field before mutation. Existing managed environments, Radio work and
+configuration ownership records are preserved. The new grant has explicit
+refresh/revocation semantics and never expands existing peer or owner authority
+from prose or a previously disabled generation.
 
 Not applicable to this unreleased replacement. Native preparation, Controller,
 projections and Docker consumers move together to the current contract. No

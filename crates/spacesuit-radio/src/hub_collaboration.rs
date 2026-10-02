@@ -583,16 +583,30 @@ impl Collaboration {
     }
 
     pub(super) fn wait_bound(&self) -> Option<Duration> {
-        if self.worker.is_some()
-            || self.pending.is_some()
-            || !self.queue.is_empty()
-            || self.retry_at.is_some()
-            || self.cleanup_due.is_some()
-        {
-            Some(Duration::from_millis(25))
-        } else {
-            None
+        if self.stopping || self.pending.is_some() {
+            return Some(Duration::from_millis(25));
         }
+        if self.exhausted {
+            return None;
+        }
+        let instant = Instant::now();
+        if let Some(retry) = self.retry_at.filter(|at| *at > instant) {
+            return Some(retry.duration_since(instant));
+        }
+        if !self.queue.is_empty() {
+            return Some(Duration::ZERO);
+        }
+        let cleanup = self
+            .cleanup_due
+            .map(|at| at.saturating_duration_since(instant));
+        let policy = self.worker.as_ref().and_then(|_| {
+            self.due
+                .values()
+                .filter(|at| **at != u64::MAX)
+                .min()
+                .map(|at| Duration::from_secs(at.saturating_sub(now())))
+        });
+        cleanup.into_iter().chain(policy).min()
     }
 
     fn stop(&mut self) {
@@ -778,8 +792,16 @@ impl Collaboration {
             ensure_private_directory(&root).map_err(|_| error())?;
             let keys = HubContentKeyStore::open(&config.secrets_root, &id("collaboration-v1")?)?;
             let path = root.join("spool");
-            self.spool = Some(EncryptedSpool::open(&path, &keys, !path.exists())?);
-            harden_state_files(&root).map_err(|_| error())?;
+            let initialize = !path.exists();
+            for directory in [
+                path.clone(),
+                path.join("ingress"),
+                path.join("inbox"),
+                path.join("outbox"),
+            ] {
+                ensure_private_directory(&directory).map_err(|_| error())?;
+            }
+            self.spool = Some(EncryptedSpool::open(&path, &keys, initialize)?);
         }
         self.spool.as_ref().ok_or_else(error)
     }
@@ -1286,6 +1308,7 @@ impl Collaboration {
                         controller.core().thread_generation(),
                     )?;
                     let input = AdvisoryInput {
+                        contract_version: crate::DriverAuxiliaryVersion::V1,
                         attempt_id: id(&attempt)?,
                         binding,
                         text: BoundedText::new(format!(
@@ -1338,15 +1361,10 @@ fn disabled_settled(metadata: &HubCollaborationState) -> bool {
     metadata.policy.projects.values().all(|p| {
         p.rooms.iter().all(|r| r.closed)
             && p.messages.iter().all(|m| {
-                m.recipients.iter().all(|r| {
-                    r.disposition.terminal()
-                        && (r.disposition != wire::Delivery::Unknown
-                            || metadata.policy.guards.iter().any(|g| {
-                                g.message == m.id
-                                    && r.attempt.as_ref() == Some(&g.attempt)
-                                    && g.participant.same_incarnation(&r.participant)
-                            }))
-                })
+                // A committed Unknown transition already persisted its guard.
+                // Exact settlement or process retirement can subsequently remove
+                // that guard while the historical message still says Unknown.
+                m.recipients.iter().all(|r| r.disposition.terminal())
             })
     })
 }

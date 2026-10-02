@@ -5,7 +5,7 @@ title: Logical agent rooms with private Slack mirrors
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-02'
 spec_ref: spec/work-packages/022-agent-collaboration/spec.md
 requirements_impacted: [FR-CONFIGURATION-POLICY-007-RADIO, FR-RADIO-012-COLLABORATION, HLR-PLATFORM-009, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 interfaces_touched: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
@@ -49,12 +49,12 @@ does not establish installed-product acceptance.
 
 | ID | Status | Required T001 closure |
 | --- | --- | --- |
-| D1 packaging/loading | Open; placement selected | Exact Linux x86_64/arm64 Rust targets/linkage, integrity path, artifact allowlist, owned staging, private pipe schema, supervision, compatible replacement/rollback and measured budgets. |
-| D2 configuration | Open | Closed fields/defaults/precedence, real-project binding, allowed initiators/operations, effective revisions, explicit application triggers, parent suppression and partial readiness. Registration alone must not silently change running work. |
-| D3 participants/context | Open | Exact identities and replacement rules, bounded descriptions/discovery/availability, selected context/skill paths and revisions, missing inputs, refresh/withdrawal on existing conversations. |
-| D4 room lifecycle | Open | Consultation/sustained scope, create/reuse races, membership generations, close/idle/absolute expiry, aggregate room/member/traffic/fanout/queue/retry budgets and cleanup. Prevent model ping-pong and close/recreate budget bypass. |
-| D5 agent interaction | Mechanism feasibility only | Preserve runtime-attributed completed command, separate receipt and stock current-turn input. Qualify current release, shells/hosts, faults and concurrency in the installed product. |
-| D6 integration contracts | Open | Version request/receipt, execution event, advisory input, executable/skill materialization, provider room mirror/owner input and typed failure/privacy/recovery contracts with consumer migration. |
+| D1 packaging/loading | Implemented; qualification in progress | Both static Linux musl targets, fixed manifest/integrity, owned staging, private v1 pipe/state, bounded supervision and replacement are implemented. Measure all declared target/resource cells. |
+| D2 configuration | Implemented; qualification in progress | Closed defaults/overrides, exact-project explicit refresh, durable configuration generations, parent revocation and per-environment readiness are implemented. Complete installed lifecycle checks. |
+| D3 participants/context | Implemented; qualification in progress | Exact environment/process/thread incarnations, bounded opaque discovery and owned skill refresh/withdrawal are implemented. Stock 0.160.0 existing-thread refresh was exercised with a local fixture. |
+| D4 room lifecycle | Implemented; qualification in progress | Direct/group consultation/sustained rooms, membership generations, FIFO snapshots, limits, TTL, deduplication and uncertainty holds are implemented. Complete fault and live acceptance cases. |
+| D5 agent interaction | Implemented; installed acceptance pending | Actual stock 0.160.0 command attribution, separate helper receipts, active-turn advisory input and pending-approval preservation passed isolated fixture probes. Live useful-model and supported-client/host cells remain required. |
+| D6 integration contracts | Implemented; validation in progress | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v7 adds opt-in settings. Existing durable driver/provider/session records retain their versions. |
 
 ## Hub-worker and deployment boundaries
 
@@ -138,14 +138,13 @@ upgrades retain the existing Hub upgrade lifecycle.
 
 ## Qualification and implementation order
 
-1. Confirm WP-021/G10 and separate activation. Refresh main and merged PR #166.
-   Complete D1-D6/T001 with versioned IFC/schema/consumer changes before code.
-2. Where existing surfaces cannot prove D1, propose a bounded disposable
-   feasibility screen with explicit source/process/storage/cleanup ceilings
-   before creating it. Qualify hardened staging, running environments,
-   two-project sharing, failure, replacement and final cleanup. Retain only
-   concise facts; no production loader or permanent probe is authorized here.
-3. After contract freeze, implement installation/default-off exclusion, then
+1. The owner's explicit implementation direction overrides the former G10 and
+   T001 sequencing. Preserve acceptance requirements and refresh the PR #166
+   base before final submission; no gate acceptance follows from this override.
+2. Qualify hardened staging, running environments, two-project sharing,
+   failure, replacement and final cleanup. Disposable probe sources and build
+   caches remain local; retain only concise outcomes in this package.
+3. Implement installation/default-off exclusion, then
    owned activation/supervision, then agent admission/mirrors/advisory delivery,
    then revocation/recovery/replacement/cleanup. Keep one coherent WP-022 branch.
 4. Run all three direct testcase intents, supported release/runtime cells,
@@ -161,4 +160,5 @@ target, method and failure behavior. D4 owns aggregate traffic/fanout limits.
 Do not invent numeric limits or claim runtime qualification from source review.
 
 Historical D5 evidence and refreshed implementation anchors are in research.md.
-No product acceptance command has run for this draft.
+Current qualification outcomes are recorded separately from G11 acceptance.
+Unproven installed and live-provider cells remain explicit.
