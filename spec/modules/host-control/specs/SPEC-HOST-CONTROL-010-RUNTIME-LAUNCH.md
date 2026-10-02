@@ -7,7 +7,7 @@ status: review
 module: host-control
 owners: ['@emyhrer']
 created: '2026-09-26'
-updated: '2026-09-29'
+updated: '2026-10-01'
 implements: [FR-HOST-CONTROL-010-RUNTIME-LAUNCH, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 depends_on: [ADR-025, IFC-HOST-CONTROL-RUNTIME-002, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 related_adrs: [ADR-025]
@@ -85,6 +85,15 @@ private control sockets and existing engine authority remain unchanged. This is
 not a destination allowlist and does not change workload strong-network policy.
 All managed package writers share the exclusive updater lock and integrity rules
 in SPEC-CODEX-001-SESSION, using the existing journal for interrupted updates.
+
+Ordinary retained launch and connection inspection use bounded current Docker
+observations. Combine fixed package metadata and permission reads into bounded
+container commands, and reuse a verified runtime identity within one read-only
+inspection instead of inspecting the same package twice. Keep the existing
+architecture, package, ownership, permission, process and socket checks. Do not
+cache readiness across requests or mutations. Inspect an existing Docker object
+directly; if inspection fails, separately prove absence through the existing
+exact resource listing. A failed inspection or listing is never absence.
 
 ## Failure modes and determinism
 

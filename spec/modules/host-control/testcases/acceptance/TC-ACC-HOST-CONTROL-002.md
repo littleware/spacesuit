@@ -33,6 +33,14 @@ environment. Existing tests may supply coverage; do not duplicate them here.
 | Mounts and security | Use a small synthetic file canary for host-to-container updates, RW writes back, RO denial and copy isolation. Run relevant existing authorization, foreign-resource cleanup, secret handling and strong-network checks. |
 
 Record revision, commands, concise pass/fail/unverified results and cleanup.
+For the ordinary retained launch path, record before/after wall time and bounded
+phase timings on the same already-Ready environment and runtime. Include an idle
+observation window to distinguish recovery work from launch work. Verify that
+compute identity, app-server generation, selected inputs and client readiness are
+preserved. Retain only concise timings and operation counts, then remove temporary
+instrumentation. Exercise malformed package metadata, changed ownership or modes,
+unavailable inspection, and proven absence through existing provider test seams;
+reduced command count must preserve these rejections and normal recovery.
 Open New task with several registered projects and no selected target. Require
 the native form to open with its required submit control; premature submission
 must show field validation and create no task or environment. Complete ordinary

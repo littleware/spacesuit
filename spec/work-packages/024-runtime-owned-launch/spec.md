@@ -42,6 +42,12 @@ not requirements or evidence for this replacement. The approved flows are in
 
 ## MODIFIED
 
+- Owner-requested launch latency repair (2026-10-01): measure the retained path,
+  reduce duplicate Docker/package observations within existing provider methods,
+  and retain current security, readiness and recovery checks. Direct scope and
+  before/after evidence belong to SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH,
+  TC-ACC-HOST-CONTROL-002 and this package's plan. Editor-server preinstallation
+  remains a separate pending packaging choice recorded in the plan.
 - Guided Remote pairing: reuse an existing paired environment, explicitly add
   another device when requested, and complete required Codex-managed device
   sign-in/MFA before continuing pairing on that same app-server. Registration

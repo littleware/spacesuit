@@ -7,7 +7,7 @@ status: draft
 module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-28'
+updated: '2026-10-01'
 implements: [FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-HOST-CONTROL-RUNTIME-002]
@@ -64,6 +64,13 @@ Controller recovery loop repairs only missing registered app-server/SSH services
 in freshly inspected, owned, running default-allow compute. Preserve host keys,
 workspace/history and healthy processes; one restored successor advances only
 the existing process generation. Explicit compute stops remain stopped.
+
+The existing serialized loop checks at most one environment after five seconds
+without queued administration/control work. Queued owner requests take priority;
+health/quota reads remain independent. This quiet interval reduces idle Docker
+traffic and avoids inserting recovery between the usual prepared-launch calls.
+It is not a readiness cache: requested launch and connection paths still perform
+their current ownership and service checks, and recovery retains its full checks.
 
 Use the existing service-recovery operation identity and journal to preserve
 service-only intent across interruption. Recovery never starts/stops compute,

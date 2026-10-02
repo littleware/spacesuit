@@ -182,6 +182,14 @@ in T004; source completion is not a qualified release claim.
 
 ### T004 - Verify the finished architecture and prepare review
 
+Owner-requested launch latency repair (2026-10-01): baseline profiling and the
+bounded contract amendment pass implementation-entry validation at `02b2699`.
+Provider batching, current-inspection reuse and the existing recovery loop's
+five-second quiet interval pass 1,038 Windows and 1,138 Linux workspace tests,
+strict Clippy and the full specification checks. Live app-server discovery also
+passes. Final installed launch/idle measurement is pending; the editor-server
+packaging choice is still pending. Direct evidence is in plan.md.
+
 Owner acceptance repair (2026-10-01): registration reconnection and initial
 Slack New task form regressions reproduce and pass after the bounded repair at
 `aca7947`. Full workspace suites pass 1,020 Windows and 1,120 Linux tests, with

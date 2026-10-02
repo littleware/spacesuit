@@ -15,6 +15,108 @@ rollout_strategy: staged
 
 # Implementation plan
 
+## Launch latency investigation and editor preload request, 2026-10-01
+
+At checkout `02b269919fe754d0c2be0c5eba6b711c51655bf3`, the owner requests
+deep analysis and repair of the long ordinary launch delay, plus preinstallation
+of VS Code Server. An installed warm launch reproduces 24.751 seconds. Profile
+the existing path before choosing a repair; preserve current ownership,
+registration, configuration, readiness and failure checks.
+
+Diagnostic footprint: temporary timing statements in three existing CLI source
+files and the existing Docker runtime-control source, using the existing release
+build caches and ordinary launch. One temporary local Controller image replaces
+only its executable for measurement; restore the prior image after the probe.
+Print only
+fixed phase names and elapsed times, with no arguments, paths, credentials or
+request contents. Remove the timing statements after analysis; retain only a
+concise timing summary here. No new runtime process, dependency or metric store
+is proposed.
+
+Three timed retained launches reproduce 23.331-24.762 seconds. The Controller
+wait is 16.0-16.2 seconds, Hub enrollment about 3.65 seconds, and local preparation,
+registration and attachment account for the remainder. Compute and app-server
+generations remain unchanged. An idle 15-second window contains 41 container
+execs; launch windows contain 65, so not every observed exec belongs to launch.
+The shared current-runtime inspection performs seven container execs, and both
+launch and connection lookup repeat it during immediate app-server discovery.
+Docker resource observation also lists every object before inspecting it.
+
+Bounded repair: change the existing provider and runtime-control Rust files
+to batch fixed package facts, share the current runtime observation inside one
+read-only discovery, and inspect present Docker resources without a preceding
+list. Failed inspection still requires an exact successful listing to prove
+absence. Preserve every current integrity, ownership, process, socket and
+credential boundary; add no readiness cache, dependencies, service or store.
+The existing launch specification and acceptance testcase record this scope.
+Before implementation run full specification validation; then run targeted
+provider/Controller tests, strict Windows/Linux Clippy and workspace tests,
+formatting and contract validation. Compare ordinary launch on the same runtime,
+remove diagnostics, and retain concise outcomes. Existing build caches and one
+temporary image are the only additional disposable artifacts.
+
+Implementation entry: at `02b2699` with these local contract amendments, trusted
+full validation passes all 336 framework tests and gates through code linkage.
+The known Windows child-encoding and implicit interface-baseline issues recur;
+direct UTF-8 drift validation and interface validation with `GITHUB_BASE_REF=main`
+both pass. Commands use the same base commit and enforcement digest recorded in
+the qualification section below, with `--head-ref` set to this checkout revision.
+No enforcement source or policy is changed. The temporary Controller confirms
+11.8 seconds in launch effects and final registration, followed by 4.2 seconds
+in completed-result inspection. The prior Controller image is restored healthy.
+
+The first optimized Controller passes 199 Windows and 201 Linux provider tests
+(one opt-in test ignored per platform). The existing opt-in live app-server
+discovery test also passes against the retained process, including real thread
+listing and crossed instance/digest/ownership rejection. Its temporary private
+fixture is removed immediately. Warm launches improve to 19.463 and 18.230
+seconds: launch effects/registration about 8.0 seconds and completed-result
+inspection 1.17 seconds. Ready, compute identity, environment generation 2 and
+app-server generation 5 are preserved.
+
+The remaining timing variation includes recovery blocking name checking and
+admission between successive native calls. Tune the existing server loop's quiet
+interval from one second to five seconds, retaining one-environment selection,
+request priority and every recovery/operation check. The current reliability
+contract sets no tighter recovery deadline. This adds only the existing server
+source plus its direct Controller specification/test intent; no scheduler,
+readiness cache, process or storage is added. Full validation precedes this
+parameter change, followed by idle-count and launch measurements and the complete
+Windows/Linux checks. This remains the same launch-latency repair.
+
+Qualification at `02b2699` with the amended contract and final local source:
+
+```text
+cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings
+cargo test --workspace --locked -j 2 -- --quiet
+cargo fmt --all -- --check
+git diff --check
+cargo test --locked -p spacesuit-provider-docker --lib mounted_engine_discovers_the_existing_process_without_runtime_registration -j 2 -- --ignored --exact provider::tests::mounted_engine_discovers_the_existing_process_without_runtime_registration
+```
+
+Strict Clippy passes without warnings on Windows and Linux. Workspace tests pass
+1,038 Windows and 1,138 Linux cases, with zero failures and 21 existing ignored
+cases per platform. The opt-in live discovery case passes separately. Linux uses
+the existing two-CPU, 6-GiB Rust 1.94.1 fixture; restoring executable scratch fixes
+the initial fixture-only SSH failure. No test or product behavior changes for it.
+All temporary timing statements are removed. The five-second quiet interval is
+implemented in the existing Controller server.
+
+Trusted full validation passes 336 framework tests and all gates through code
+linkage, using the trusted validation command in the Clippy qualification below
+with `02b269919fe754d0c2be0c5eba6b711c51655bf3` as the checkout revision and the
+same trusted base/digest. The known wrapper
+encoding and interface-baseline issues require the recorded direct invocations;
+UTF-8 drift and interfaces with `GITHUB_BASE_REF=main` both pass. Final installed
+launch/idle measurements and cleanup remain to be recorded below.
+
+Microsoft's Remote Development license permits private development-device
+installation but excludes redistribution as part of a public offering. The
+owner is choosing whether to preload a private image; public image packaging
+is unresolved. Source: the [Remote Development FAQ](https://code.visualstudio.com/docs/remote/faq#_can-i-repackage-or-reuse-vs-code-server-in-my-own-public-service-offering)
+and the license shipped with the installed server. Launch profiling proceeds
+independently of that choice.
+
 ## Clippy cleanup and owner acceptance update, 2026-10-01
 
 At checkout `b0f62a92c7473f86073b06aba2fcfeba0f4959e6`, the owner confirms

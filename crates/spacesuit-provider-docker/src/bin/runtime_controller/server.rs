@@ -23,6 +23,7 @@ const QUEUE_LIMIT: usize = 2 * CONNECTION_LIMIT;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 const DISCONNECT_CHECK: Duration = Duration::from_millis(100);
+const SERVICE_RECOVERY_IDLE_INTERVAL: Duration = Duration::from_secs(5);
 
 enum Work {
     Control(
@@ -280,7 +281,7 @@ pub(super) fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Err
         }
         // Queued requests run before the next recovery tick. Nothing in the
         // acceptors or health/quota path waits for this loop or for Docker.
-        match requests.recv_timeout(Duration::from_secs(1)) {
+        match requests.recv_timeout(SERVICE_RECOVERY_IDLE_INTERVAL) {
             Ok(work) => owner.handle(work)?,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other("controller listeners stopped").into());
