@@ -112,7 +112,7 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - The draft distinguishes implementation, passing evidence, failed checks and
     remaining manual qualification without claiming an unfinished journey passed.
 
-- Status: draft implementation and evidence are ready for review. All 1,054
+- Status: draft implementation and evidence are ready for review. All 1,055
   workspace tests pass (21 existing ignored), as do formatting, strict Clippy,
   the Linux build, all 336 tooling tests and all 17 specification gates. The real
   standalone builder canary and staged same-thread swap/notice probe pass.

@@ -392,3 +392,33 @@ removed at handoff; ordinary build caches remain disposable. The merged-main
 delta contains only WP-025 implementation, adjacent tests, contracts and docs.
 Keep the PR in draft and the issue open while the manual qualification above
 remains unperformed.
+
+### Review follow-up
+
+The 2026-10-02 review corrected `.devcontainer/spacesuit.example.yaml` to show
+the current update settings and removed its obsolete connection-time description.
+The owner confirmed the existing shared 24-hour release-check default and
+1–168-hour range. The two-second local activity poll does not query the release
+channel. No cadence or worker-concurrency change was requested.
+
+The review reproduced idle-update starvation: rotating through eight or more
+registered environments every two seconds exceeded the 15-second observation
+gap. The worker now finishes one continuous idle window before rotating, and
+releases it on activity, missing observations, changed policy or completed work.
+A deterministic ten-environment case includes both continuously busy and newly
+active environments; all eight idle environments qualify. It failed with the
+previous scheduling and passes after the correction. The existing manual-no-op
+test also verifies that completing an update releases the observation slot.
+
+Full trusted validation at `5d655895a9b526f9969e50a49d5a358b58cf1cc0` used the
+same command and base above with that `--head-ref`: all 336 tooling tests and
+17 gates passed. The final local observation-reset amendment was committed as
+`8168125ee15ec61259ab52967d6a00148e800b94`; focused code-linkage and clean UTF-8
+drift validation pass. The full wrapper retained the previously described
+Windows decoding warning. The Linux build at `5d65589` also passed with the
+same command above using label `review-20261002` and tag
+`spacesuit-wp025-review:validation-20261002`; that exact owned image was removed.
+At `8168125`, `cargo test --workspace --quiet` passed 1,055 tests with 21
+existing ignored tests; formatting and strict workspace Clippy also passed.
+The correction adds no process, dependency or storage. Client/account and
+platform acceptance gaps above remain open.
