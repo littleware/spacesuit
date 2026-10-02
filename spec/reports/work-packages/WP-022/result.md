@@ -43,8 +43,8 @@ model loop or client-access restriction is introduced.
 | Command or check | Observed outcome and scope |
 | --- | --- |
 | `cargo fmt --all -- --check` | Pass. |
-| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | Pass on Linux; hosted Windows, Apple Silicon and Intel Rust checks also pass at `d7fc93d`. |
-| `cargo test --locked --workspace --all-features` | Linux: 1,170 passed, 22 existing opt-in ignores before the mirror-repair amendment. Windows: 1,064 passed, 21 ignores before that amendment. Latest affected tests and hosted checks below supplement these runs. |
+| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | Pass on Linux; final hosted Windows, Apple Silicon and Intel Rust checks also pass at `5cb9935`. |
+| `cargo test --locked --workspace --all-features` | Final hosted Windows: 1,068 passed / 21 existing opt-in ignores; Apple Silicon and Intel: 1,180 passed / 22 ignores each. Linux: 1,170 passed / 22 ignores before the mirror-repair amendment, supplemented by the final policy, mirror and real release-worker checks below. |
 | `cargo test --locked -p spacesuit-collaboration` | All 17 policy tests pass with mirror repair, exact direct/group fanout, mirror-first delivery, replay/conflict, membership revocation, cross-project/incarnation denial, owner attribution, bounded retries/traffic/receipts and unknown-hold retention/settlement. |
 | `cargo test --locked -p spacesuit-radio mirror_repair` | Exact owner repair checks and proposal-authority checks pass on Windows/Linux; changed room/member generations and stale attachments are rejected. |
 | `cargo test --locked -p spacesuit-cli --bin spacesuit-setup` | All 10 tests pass after `5cb9935`, including clean and interrupted payload removal and preservation of foreign files under `share`. Strict installer Clippy also passes. |
@@ -90,12 +90,13 @@ targets. The manifest hashes are worker x86-64
 `a07809035a0667ee32385ddbfc2708db0c69dd2da8b03f92b955f153ee5c8066`.
 
 The actual Controller deployment script was exercised in disposable instances of
-the existing x86-64 Hub and agent images. Read-only root, dropped capabilities,
-no-new-privileges, UID 10001 and noexec temporary mounts were retained. Activation
-took 385 ms in the Hub and 426 ms in the agent. Repeat installation, partial-stage
+the existing x86-64 Hub and agent images using the final bundle above. The Hub
+retained its read-only root, UID 10001 and noexec temporary mount; agent staging
+used the existing writable image and Controller root-exec authority. Both retained
+dropped capabilities, no-new-privileges and no network. Activation
+took 328 ms in the Hub and 419 ms in the agent. Repeat installation, partial-stage
 recovery, interrupted removal, ownership/link rejection and final payload absence
-passed. These deployment measurements used the preceding compatible bundle;
-final payload execution and shared-worker cleanup were rerun with the bundle above.
+passed. Final payload execution and shared-worker cleanup also used that bundle.
 
 The real release worker was run without a provider using:
 
@@ -172,8 +173,13 @@ and machine PATH exactly. Only `spacesuit` was added as a host command.
 Current clean-revision hosted packaging runs are
 [macOS Apple Silicon/Intel]([historical workflow run])
 and [Windows]([historical workflow run]).
-Their package results remain pending at this amendment. No signing, notarization,
-registry publication or Homebrew distribution is claimed.
+Both completed successfully at `5cb9935`. Each native macOS cell passed unsigned
+DMG construction/verification, executable architecture and completion checks,
+package-bound tamper rejection, install/reinstall, modified-file rejection and
+owned uninstall while preserving a foreign file. Hosted Windows passed archive
+and manifest verification plus install/reinstall/uninstall and exact PATH
+restoration. No signing, notarization, registry publication or Homebrew
+distribution is claimed.
 
 ## Specification validation
 
