@@ -54,6 +54,18 @@ bin/spec-tools validate <check> --profile agent` passes for each of `schema`,
 `traces`, `tasks` and `work-packages`; `git diff --check` also passes. No product
 code changes or new runtime acceptance results are claimed by this checkpoint.
 
+Owner merge decision, 2026-10-02: after reviewing the checkpoint at `092710c`,
+the owner explicitly accepts the PR as sufficient and directs its merge.
+The remaining Attach reconnection and Hub-recreation observations are accepted
+as known unverified gaps for this merge, not recorded as passes. The owner will
+perform physical Mac testing separately and open a follow-up PR if needed.
+This decision supersedes the earlier pre-merge hold; it does not establish
+unperformed acceptance results or change broader release-gate verdicts. Launch
+optimization remains separate in issue #170. Shared installed services are not
+replaced as part of the merge.
+The same four focused validation commands and `git diff --check` pass at
+`092710c` with this owner-decision documentation amendment.
+
 ## Launch latency investigation and editor preload request, 2026-10-01
 
 At checkout `02b269919fe754d0c2be0c5eba6b711c51655bf3`, the owner requests

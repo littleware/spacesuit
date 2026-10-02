@@ -26,6 +26,13 @@ Attach's corrected workspace needs a UI reconnect, and Hub recreation and
 physical Mac checks remain unverified. The current plan checkpoint distinguishes
 resolved failures, outstanding checks and the installed-candidate mismatch.
 
+Owner merge decision, 2026-10-02: the owner accepts this checkpoint and directs
+merging PR #166 with the recorded unverified gaps. Physical Mac testing and any
+resulting repair PR will be handled separately by the owner. Attach reconnection
+and Hub recreation remain unverified rather than passed; their earlier
+pre-merge hold is superseded by this explicit decision. The plan records the
+merge disposition without claiming full runtime qualification or a release gate.
+
 ### T001 - Establish the focused contract
 
 - Depends on: []
