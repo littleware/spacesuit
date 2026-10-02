@@ -14,39 +14,74 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
 ### T001 - Resolve the boundary and reconcile the contract
 
 - Depends on: []
-- Confirm the activation boundary and resolve the exact fixed-runtime versus
-  managed-package conflict identified in spec.md.
-- Author only the direct configuration, runtime, image, Codex, security and
-  testcase amendments, recording implementation eligibility without accepting
-  unfinished WP-024 or release gates.
-- Run full trusted specification validation in this checkout before Rust changes.
-- Done when the contract is coherent, its safety boundary is explicit, and
-  implementation entry is recorded. Status: pending owner boundary decision.
+- Impacts:
+  - Requirements: [FR-CODEX-001-PAIR, FR-ENVIRONMENT-001-IMAGES, FR-CONFIGURATION-POLICY-001-CONFIG]
+  - Specs: [SPEC-CODEX-001-SESSION, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Interfaces: [IFC-CODEX-SESSION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
+  - Tests: [TC-CON-CODEX-001]
+- Steps:
+  1. Record the selected configurable live policy and reconcile fixed-image and
+     managed-package identities in the directly affected canonical artifacts.
+  2. Qualify upstream drain coverage for all required work; resolve the direct
+     command/process gap in plan.md without assuming SIGHUP proves safety.
+  3. Obtain direction on optional builder engine authority, then author its
+     closed contract and direct architecture, security and testcase amendments.
+  4. Run full trusted `./bin/spec-tools validate` in this checkout before Rust edits.
+- Definition of done:
+  - The contract is coherent, the safety boundary is qualified, validation passes
+    and implementation eligibility is recorded without accepting WP-024 or gates.
+- Status: live policy selected; blocked on upstream drain coverage, builder
+  authority and canonical/full validation.
 
 ### T002 - Implement background preparation and image reuse
 
 - Depends on: [T001]
-- Extend the existing Controller/shared updater and current storage only.
-- Preserve explicit false, remove connection-time discovery, implement bounded
-  cadence, stable-package verification, shared cache and immutable image variants.
-- Done when preparation leaves running work usable and a fresh environment
-  reuses the verified baseline without reinstalling its Codex package.
+- Impacts:
+  - Requirements: [FR-CODEX-001-PAIR, FR-ENVIRONMENT-001-IMAGES, FR-CONFIGURATION-POLICY-001-CONFIG]
+  - Specs: [SPEC-CODEX-001-SESSION, SPEC-CONFIGURATION-POLICY-001-PLAN]
+  - Tests: [TC-CON-CODEX-001]
+- Steps:
+  1. Extend the Controller/shared updater and existing storage for runtime updates.
+  2. Implement the optional one-shot builder through its closed input/result
+     contract. Test it without a Controller, Hub, project runtime or account.
+  3. Preserve explicit false, remove connection-time discovery, implement bounded
+     cadence, verification, shared cache and immutable image variants.
+  4. Test that a missing, disabled or failed builder cannot block ordinary launch
+     or conversations and does not alter independent runtime-update policy.
+- Definition of done:
+  - Running work remains usable and fresh environments reuse the verified image
+    without reinstalling the same Codex package; pins and dependencies survive.
 
 ### T003 - Integrate serialized activation and recovery
 
 - Depends on: [T002]
-- Reuse lifecycle admission, existing durable intent and exact provider checks.
-- Implement the selected boundary, manual preparation/status, service/route
-  recovery, retained package handling, bounded cleanup and actionable failures.
-- Done when races and interruption preserve owned state without forced swaps,
-  uncertain-effect replay, unrelated cleanup or unbounded retries.
+- Impacts:
+  - Requirements: [FR-CODEX-001-PAIR, FR-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Specs: [SPEC-CODEX-001-SESSION, SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH]
+  - Tests: [TC-CON-CODEX-001, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Reuse lifecycle admission, durable intent and exact provider checks.
+  2. Implement configurable activation, manual preparation/status, service/route
+     recovery, retained packages, bounded cleanup and actionable failures.
+  3. Test new-work races, pending interactions and interrupted activation.
+- Definition of done:
+  - Races and interruption preserve owned state without forced swaps, uncertain
+    effect replay, unrelated cleanup or unbounded retries.
 
 ### T004 - Validate and open the implementation draft
 
 - Depends on: [T003]
-- Run the plan's targeted and workspace checks and the five acceptance journeys.
-- Record exact commands, concise results, cleanup and every unverified claim.
-- Review the complete delta, push only this package's branch and open a draft
-  against #166; retarget to main after that dependency merges.
-- Done when the draft accurately distinguishes implementation, passing evidence,
-  failed checks and remaining owner/manual qualification.
+- Impacts:
+  - Requirements: [FR-CODEX-001-PAIR, FR-ENVIRONMENT-001-IMAGES]
+  - Specs: [SPEC-CODEX-001-SESSION]
+  - Tests: [TC-CON-CODEX-001, TC-ACC-HOST-CONTROL-002]
+- Steps:
+  1. Run the plan's targeted/workspace tests and all five issue journeys, including
+     builder independence, image policies, live races and actual continuation.
+  2. Record exact commands, concise results, cleanup and every unverified claim;
+     an idle sample or process restart is not task-continuation evidence.
+  3. Review the complete delta and update draft #168 against #166; retarget to main
+     after that dependency merges.
+- Definition of done:
+  - The draft distinguishes implementation, passing evidence, failed checks and
+    remaining manual qualification without claiming an unfinished journey passed.

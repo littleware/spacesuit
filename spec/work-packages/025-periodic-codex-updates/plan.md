@@ -43,19 +43,33 @@ assistant turns and admitted requests. Repeated SIGHUP does not escalate. The
 shared lock in `turn_admission.rs` serializes admission with closing that gate.
 This is a promising primitive, not proof of the entire issue's acceptance.
 
-`message_processor.rs` gates a specific set of runtime/turn operations. Complete
-coverage of background terminals, direct commands, pending interactions and
-same-task Remote recovery still needs qualification. Prechecking idle does not
-remove races after the check. The daemon updater is not a substitute: its own
-README documents a bounded shutdown grace (maximum five minutes) and possible
-active/queued-work interruption. That behavior conflicts with this issue's
-prohibition on timer-forced swaps.
+Source inspection establishes a concrete gap, rather than merely missing test
+evidence. In `message_processor.rs`, the admission match includes turn/thread
+operations but falls through to `(None, false)` for `OneOffCommandExec` and
+`ProcessSpawn`. These operations can start after draining begins and do not hold
+the admission count that delays shutdown. `command_exec.rs::connection_closed`
+sends `CommandControl::Terminate` to active sessions; the process manager in
+`request_processors/process_exec_processor.rs::connection_closed` sends
+`ProcessControl::Kill`. The graceful shutdown disconnects clients when its turn
+and admission counts reach zero. A live direct command with no assistant turn
+therefore defeats the proposed safety argument. An idle or process precheck
+cannot serialize a command arriving after that check.
+
+The owner-selected live behavior remains required. SIGHUP alone must not be
+implemented as if this gap were solved. A source-qualified upstream mechanism
+covering all required work, followed by race and continuation acceptance, is an
+entry condition for live activation. A new protocol proxy, patched Codex build,
+forced timeout or reduced guarantee would require separate owner direction.
+The built-in daemon updater is also unsuitable: its README documents a bounded
+shutdown grace (maximum five minutes) and possible active/queued-work interruption.
 
 Source references are the official repository at tag `rust-v0.160.0`:
 
 - https://github.com/openai/codex/blob/rust-v0.160.0/codex-rs/app-server/src/lib.rs
 - https://github.com/openai/codex/blob/rust-v0.160.0/codex-rs/app-server/src/turn_admission.rs
 - https://github.com/openai/codex/blob/rust-v0.160.0/codex-rs/app-server/src/message_processor.rs
+- https://github.com/openai/codex/blob/rust-v0.160.0/codex-rs/app-server/src/command_exec.rs
+- https://github.com/openai/codex/blob/rust-v0.160.0/codex-rs/app-server/src/request_processors/process_exec_processor.rs
 - https://github.com/openai/codex/blob/rust-v0.160.0/codex-rs/app-server-daemon/README.md
 
 The official app-server reference describes thread-status observations and
@@ -66,20 +80,75 @@ https://learn.chatgpt.com/docs/app-server.
 
 | Item | Proposed change and bound |
 | --- | --- |
-| Runtime processes | No new resident process. One preparation thread inside the existing Rust Controller; existing bounded Docker/build subprocesses perform preparation. |
-| Ownership | The Controller owns cadence and selection; the shared Docker provider owns verification, image preparation and activation effects. |
-| Persistent state | Add bounded update metadata to existing Controller state/journal and a package-cache subdirectory in its existing private volume. No database or independent store. |
+| Runtime processes | One preparation thread inside the existing Rust Controller and, when separately enabled, at most one short-lived image-builder container. No additional resident Spacesuit service or scheduler. |
+| Ownership | The Controller owns runtime policy, package staging and activation. An independent image-builder command owns only the fixed image transformation. Existing modules retain their data of record. |
+| Persistent state | Bounded runtime update metadata and package cache reuse the existing Controller store. The builder retains no application state; its outputs and ordinary cache live in the existing engine image store. |
 | Images | One immutable Codex layer over the exact eligible parent image. Key reuse by parent ID, package digest, architecture and layer format; a changed parent invalidates reuse. Never snapshot a running container. |
-| Public configuration | Existing boolean defaults true; explicit false survives. One bounded cadence field. No version selector. |
+| Public configuration | Existing boolean defaults true; explicit false survives. Bounded cadence and `between-turns`/`on-start` activation are separate controls. The optional image builder is enabled separately at installation level. No version selector. |
 | User actions | Existing manual update requests immediate preparation; add read-only update status through existing private administration. |
-| Dependencies | Reuse Rust, serde, existing HTTP/Docker adapters, digests, filesystem durability and test seams. No runtime dependency addition is proposed. |
+| Dependencies | Reuse Rust, serde, existing HTTP/Docker adapters, package verification, digests and test seams. One separate Rust binary and builder image are proposed, using the existing provider crate; no new crate or third-party library. |
 | Retention | At most working/candidate archives and one incomplete download. Retain only required generated image variants; Docker in-use protection and exact ownership prohibit force cleanup. |
 
-The main safety simplification is to activate before an already-authorized
-app-server start, while its existing lifecycle owner excludes competing starts.
-This needs no client tracking, protocol proxy, sleep heuristic, new drain RPC,
-forced restart, container replacement, workspace copying or auth reseeding.
-It intentionally does not promise a live idle-time upgrade.
+The owner selected configurable live activation between turns. The default
+proposal is `between-turns`; `on-start` is an explicit alternative. Keeping a
+candidate staged is a visible blocked result when the selected live mechanism
+cannot preserve all admitted work. It is not successful live-update acceptance.
+
+## Optional image-builder boundary
+
+The owner's follow-up requires image rebuilding to be decoupled from the rest
+of Spacesuit. The proposed boundary is an independently runnable, one-shot Rust
+command packaged in an optional container. It has no Controller imports or
+runtime lifecycle entry points; it reuses only package verification and image
+adapter code from the existing Docker provider crate. The Controller may request
+a job asynchronously, but launching and serving environments never waits for a
+build or requires the builder to be installed. The command is also directly
+testable without a Controller, Hub, project environment or Codex account.
+
+The closed job input contains the exact parent image ID, Linux architecture,
+verified official package identity and bytes, and supported build-recipe version.
+The output contains the corresponding parent/package/recipe identities and the
+resulting immutable image ID, or a bounded classified failure. Job input cannot
+supply Dockerfile text, shell commands, mount paths, environment IDs, credentials,
+arbitrary output tags or a mutable parent reference. The fixed recipe adds only
+the Codex package and its required notices. It preserves parent layers, project
+dependencies, image configuration and the owner's original image reference.
+
+Reuse is keyed by parent image ID, package digest, architecture and recipe
+version. A changed key requires a new artifact. Publication uses only a derived
+updater-owned tag/label namespace and verifies the output before selection;
+launch still consumes an immutable image ID and never builds. Existing containers
+keep their image and retained data; the Controller's independent live updater
+handles their installed Codex package. No running-container snapshot is used.
+
+For local unpublished project images, the simplest proposed worker connects to
+the existing Docker engine. This gives another trusted process engine authority:
+a container with that socket is not a host-security isolation boundary. The job
+must receive no Controller state mount, project workspace, Codex home, auth,
+Remote enrollment, Hub secret or lifecycle socket. Its intended operations are
+only inspect/build/tag and ownership-proven removal of unused builder artifacts;
+the engine credential itself is broader than those application restrictions.
+This precise authority expansion requires owner direction under AGENTS.md before
+changing the canonical architecture/security contracts or implementing it.
+
+Using a separate build engine with no host-engine credential would instead need
+transfer/export of locally unpublished parent images and import of its results.
+That adds data movement and temporary storage; it is not silently added to this
+minimal proposal. The proposal does not claim security isolation that the shared
+engine cannot enforce.
+
+Keep one in-flight job, one unfinished package and only working/candidate
+artifacts required by current registrations or owned containers. Disabled,
+missing, failed, timed-out or capacity-blocked builds report their own status and
+leave runtime updates and the last verified image usable. A build timeout may
+cancel only that owned build job; it never authorizes stopping an app-server.
+Cleanup does not prune the engine globally or remove in-use images.
+
+Expected implementation footprint: one Rust image-builder module/entry point
+with adjacent tests in the existing provider crate, one container recipe and
+optional system job wiring, plus the Controller adapter and directly affected
+contract/configuration files. There is no new queue service, registry, database,
+credential store, project-source watcher or resident Spacesuit builder daemon.
 
 ## Execution and failure handling
 
@@ -87,15 +156,18 @@ It intentionally does not promise a live idle-time upgrade.
    official stable endpoint, rejects drafts/prereleases/ambiguous assets,
    validates exact target, URL and SHA-256, and publishes a complete cache entry
    atomically. Network I/O does not hold the Controller lifecycle owner.
-2. Prepare eligible image variants from immutable parent IDs. Verify the image
+2. Submit a build only when the optional image builder is enabled. Prepare eligible
+   image variants from immutable parent IDs. Verify the image
    contract and installed runtime before publishing the variant. Preserve the
    source reference and project dependency layers. Explicit pinned/custom images
    report their fixed policy; no hidden replacement or rebuild occurs.
-3. On an existing lifecycle start, recheck policy, ownership, selected candidate,
-   retained data, process absence and package/lifecycle locks. Activate once via
-   existing operation intent; then restore the same environment's services.
-   A live app-server, headless process, unknown observation, missing capability,
-   or unproven strong-network admission defers activation.
+3. For `between-turns`, require the fully qualified upstream drain, close new-work
+   admission and wait without escalation for all admitted work and pending
+   interactions. For `on-start`, wait until an existing lifecycle operation has
+   stopped the old server. Recheck policy, ownership, candidate, retained data,
+   process absence and package/lifecycle locks before one activation through
+   existing operation intent. Missing drain coverage, a headless process, unknown
+   observation or unproven strong-network admission blocks activation visibly.
 4. After restart, reconcile durable intent with exact installed/image identities.
    Never replay unknown agent work. Do not mark applied until runtime readiness
    and the affected route are restored. Keep the prior verified package until
@@ -117,8 +189,11 @@ It intentionally does not promise a live idle-time upgrade.
 - Image/security: `FR-ENVIRONMENT-001-IMAGES`, Docker provider IFC,
   `CTRL-SEC-002` and `TM-HOST-CONTROL-001` only where update authority,
   immutable identity, cache verification and cleanup need explicit amendments.
+- Builder boundary: directly affected existing environment/backend architecture,
+  provider interface and security contracts, after the explicit engine-authority
+  decision. A search match alone does not authorize wider edits.
 - No unrelated WP-024 Remote repair, Hub presentation redesign, package-manager
-  updater, release publication, general image rebuild or WP-023 activation.
+  updater, release publication, project-source rebuild or WP-023 activation.
 
 ## Verification
 
@@ -126,6 +201,13 @@ Run trusted full specification validation before implementation. Then use
 adjacent tests with a fake clock and existing HTTP/provider/process seams for
 omitted/explicit policy, cadence changes, concurrent requests, package integrity,
 single publication, image reuse/pins, interruption recovery and retention.
+
+Verify the builder alone with a fixed immutable parent and verified archive;
+then verify disabled/missing/failing builder behavior through the runtime. Check
+that builder inputs and mounts exclude runtime state and user data. Live drain
+qualification must include `command/exec` and `process/spawn` racing with shutdown,
+long-running background commands, active turns, approvals and pending input.
+The current source counterexample is not a passing live test.
 
 Run workspace formatting, focused updater/configuration/provider tests, workspace
 tests and relevant Clippy checks. Use one disposable Docker project for the five
