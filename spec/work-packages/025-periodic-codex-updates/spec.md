@@ -169,15 +169,16 @@ TC-ACC-HOST-CONTROL-003 own behavior and acceptance. ADR-026, ARC-SYS-0001,
 the Docker provider IFC/job schema and direct security amendments define the
 owner-approved optional builder. The image FR permits its Codex-only layer.
 
-## Owner-approved idle policy and outstanding qualification
+## Owner-approved idle policy and qualification
 
 The actual 0.157.0 to 0.160.0 probe preserves the same thread/history and workspace,
 but SIGHUP can terminate an independent command. The owner explicitly accepted
 this race on 2026-10-02 in exchange for a small implementation using official
 Codex. Wait for the configured idle period and avoid known activity. Hooks and
-official status are observations, not a complete admission fence. Complete the
-recovery, asynchronous staging and user-visible notification tests; do not infer
-automatic LLM recovery from a successful synthetic shell continuation.
+official status are observations, not a complete admission fence. The real
+Controller/account/Hub, asynchronous staging, notice and image-reuse results are
+recorded in plan.md. Interrupted-command recovery required a prompt to inspect
+partial state; unattended automatic recovery and phone/GUI flows are unclaimed.
 
 The owner approved existing-engine access for the optional builder on
 2026-10-01. No engine-authority decision is pending. The original implementation

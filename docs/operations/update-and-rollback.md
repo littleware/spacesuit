@@ -69,6 +69,10 @@ the selected session's current release, available release, cadence, deferral or
 failure reason, and optional image work. A retained package is not proof that
 activation or continuation has completed.
 
+Strong-network environments retain their native admission requirement. The
+Controller defers automatic activation and status identifies that boundary;
+an idle timer cannot authorize it to bypass native network admission.
+
 After the app-server and existing client routes recover, Spacesuit prints a
 short notice with the previous and new versions in the existing Codex thread.
 The notice stays in thread history for reconnect and does not invoke the model.

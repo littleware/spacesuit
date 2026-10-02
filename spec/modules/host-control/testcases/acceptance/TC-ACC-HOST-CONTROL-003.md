@@ -21,6 +21,7 @@ automated_by:
   - crates/spacesuit-provider-docker/src/codex_live_update.rs::tests::codex_idle_updates_progress_across_many_environments_with_new_activity
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_idle_activation_waits_then_restores_one_generation_and_queues_notice
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_idle_update_recovers_drain_publication_and_readiness_without_replaying_publication
+  - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_status_reports_native_admission_without_scheduling_a_strong_network_swap
 ---
 
 # Update journeys

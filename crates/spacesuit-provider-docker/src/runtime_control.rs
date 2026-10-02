@@ -4143,6 +4143,18 @@ impl DockerRuntimeControllerService {
             Some("automatic updates are disabled for this project".to_owned())
         } else if state.reason.is_some() {
             state.reason.clone()
+        } else if staged
+            && !current
+            && self
+                .backend
+                .state
+                .environments
+                .get(environment_id)
+                .is_some_and(|entry| {
+                    entry.resources.network_access != crate::DockerNetworkAccess::Unrestricted
+                })
+        {
+            Some("Codex activation requires the environment's native network admission".to_owned())
         } else if staged && current {
             self.backend.state.environments.get(environment_id)
                 .and_then(|entry| entry.codex_live.notice.as_ref().map(|_| {
@@ -9786,6 +9798,53 @@ mod tests {
         );
         assert_eq!(calls.iter().filter(|call| **call == "start-app").count(), 1);
         assert!(!calls.contains(&"stop"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn codex_status_reports_native_admission_without_scheduling_a_strong_network_swap() {
+        let (root, mut service, fake, _) = live_codex_fixture();
+        let environment = service
+            .backend
+            .state
+            .environments
+            .values_mut()
+            .next()
+            .unwrap();
+        environment.resources.network_access = crate::DockerNetworkAccess::Isolated;
+        let resources = environment.resources.clone();
+        fake.lock()
+            .unwrap()
+            .environments
+            .insert(resources.environment_id.clone(), resources.clone());
+        let cache = crate::codex_preparation::cache_root(&service.backend.store.root);
+        let now = std::time::Instant::now();
+        for seconds in [0, 60, 120] {
+            service
+                .tick_codex_environments(&cache, now + std::time::Duration::from_secs(seconds))
+                .unwrap();
+        }
+        assert!(!service.live_worker.busy());
+        assert!(!fake.lock().unwrap().calls.contains(&"hup-codex"));
+        let status = service
+            .codex_update_status(&resources.owner_id, &resources.environment_id)
+            .unwrap();
+        assert_eq!(
+            status.phase,
+            crate::codex_preparation::CodexUpdatePhase::Deferred
+        );
+        assert!(status.reason.unwrap().contains("native network admission"));
+        codex_policy(&mut service, false, "between-turns");
+        let disabled = service
+            .codex_update_status(&resources.owner_id, &resources.environment_id)
+            .unwrap();
+        assert!(
+            disabled
+                .reason
+                .unwrap()
+                .contains("automatic updates are disabled")
+        );
+        drop(service);
         fs::remove_dir_all(root).unwrap();
     }
 

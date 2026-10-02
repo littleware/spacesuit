@@ -342,17 +342,68 @@ including the manual-no-op regression fix. Strict workspace Clippy and
 added manual test was fixed by adding a test-only sequence to its temporary
 name. Prepared-package execution uses the captured immutable container ID.
 
-### Remaining acceptance and final gates
+### Controller, account and Hub qualification
 
-Real model streaming, pending approvals/input, automatic recovery of interrupted
-independent tools, Controller-to-Hub/Remote/phone continuation, selected-auth and
-pairing preservation through those clients, strong-network native admission and
-physical arm64/Mac behavior remain unverified. Deterministic tests exercise
-unknown and active observations but do not replace those account/client journeys.
-Controller-driven fresh-image selection has contract/unit coverage and a real
-standalone builder result; the complete multi-environment journey is unverified.
-The owner-approved race policy removes the prior all-client drain blocker; it
-does not turn these unperformed acceptance scenarios into passes.
+On 2026-10-02, implementation `7c548b415736ebfd924381d08de7dbdcdddbe5fa`
+was exercised on Windows Docker Desktop using one disposable project, a private
+Controller and the existing Hub's owned test route. The host account was copied
+through the normal selected-auth preparation path; test content was synthetic.
+No human messages were sent. Temporary adapters called the existing native
+preparation, Controller admin, official app-server and Hub EnvironmentSession
+surfaces; they are removed after qualification.
+
+- Preparation and continuation: an actual model turn reached a command approval,
+  which remained pending for over 70 seconds while the Controller downloaded,
+  verified and extracted official 0.160.0. The active 0.157.0 package and process
+  generation stayed unchanged. After approval and task completion, the configured
+  60-second idle window led to one activation. The same thread resumed using the
+  same SSH identity and copied account, verified the original file and appended
+  the next task result. The retained update notice was also present.
+- Hub and accepted race: a thread created through the actual Hub SSH/session
+  transport survived the update; the restored route and app-server process each
+  advanced to generation 2. An independent 180-second command raced shutdown
+  and was visibly interrupted after writing its first marker. A real model,
+  prompted to inspect the partial result, wrote only the missing second marker.
+  Hub reconnect then continued the original file-producing thread and exposed
+  the retained notice. This proves prompted, state-inspecting recovery, not
+  unattended agent recovery or a phone/GUI flow.
+- Image reuse and builder independence: ordinary launch and runtime updates
+  passed with no builder. After enabling the separate builder, a launch during
+  its work used the existing base successfully. The next environment used the
+  completed immutable 0.160.0 image with no launch-time Codex update or writable
+  package changes. Parent and variant git/bash binaries had identical hashes.
+  The read-only builder had no network, Controller state, workspace or auth
+  mounts; its sole mount was the approved engine socket. The explicit pinned
+  base stayed ineligible for refresh. A manual no-op with automatic updates
+  disabled left the next periodic check unset.
+- Recovery and native admission: restarting the private Controller preserved
+  completed update state and the working Hub route. Adjacent deterministic tests
+  cover interrupted staging/publication/readiness, failures, cadence, corruption,
+  duplicate work and bounded retention. Native strong-network admission and its
+  denied undeclared egress were exercised; Controller activation correctly
+  refused without native authority. A focused regression now makes status explain
+  this boundary instead of reporting an idle wait. No network gate was changed.
+
+Qualification commands, with the temporary project's Controller/image/instance
+settings and native selected authentication supplied through the test environment:
+
+```text
+cargo test -p spacesuit-cli wp025_acceptance_fixture::prepare -- --ignored --nocapture
+cargo test -p spacesuit-cli wp025_acceptance_fixture::hub_session -- --ignored --nocapture
+node acceptance.mjs
+node race.mjs
+cargo test -p spacesuit-provider-docker codex_status_reports_native_admission_without_scheduling_a_strong_network_swap -- --nocapture
+```
+
+The live results cover the account, Controller-to-Hub continuation and complete
+fresh-image journeys previously missing from this package. Physical arm64/Mac,
+phone/GUI pairing flows and unattended automatic agent recovery remain unclaimed.
+The native admission result proves the existing restriction, not autonomous
+strong-network activation. Initial test-driver failures (request framing,
+query selection and reading history before turn completion) were corrected;
+those failed attempts are not counted as product acceptance.
+
+### Validation and resource cleanup
 
 Final validation used implementation checkout
 `1b0aa44660d5d061106e2c019c2fb229dee8e9c4`, with no local source amendments,
@@ -390,8 +441,9 @@ notices. The resulting image and all probe containers were removed after exact
 identity/label checks. Temporary probe drivers and the verified archive are
 removed at handoff; ordinary build caches remain disposable. The merged-main
 delta contains only WP-025 implementation, adjacent tests, contracts and docs.
-Keep the PR in draft and the issue open while the manual qualification above
-remains unperformed.
+The requested implementation PR remains a draft for owner review. The issue
+remains open until the change is reviewed and merged; the qualification limits
+above are explicit.
 
 ### Review follow-up
 
@@ -420,5 +472,6 @@ same command above using label `review-20261002` and tag
 `spacesuit-wp025-review:validation-20261002`; that exact owned image was removed.
 At `8168125`, `cargo test --workspace --quiet` passed 1,055 tests with 21
 existing ignored tests; formatting and strict workspace Clippy also passed.
-The correction adds no process, dependency or storage. Client/account and
-platform acceptance gaps above remain open.
+The correction adds no process, dependency or storage. The subsequent live
+qualification above closes the account/Controller/Hub and image-reuse gaps;
+its stated platform limits remain.

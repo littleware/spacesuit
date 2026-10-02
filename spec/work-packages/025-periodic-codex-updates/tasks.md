@@ -62,9 +62,11 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   - Running work remains usable and fresh environments reuse the verified image
     without reinstalling the same Codex package; pins and dependencies survive.
 
-- Status: implemented with passing adjacent tests and a real standalone Linux
-  builder/image-reuse canary. Complete Controller-driven conversation/fresh-image
-  acceptance remains unverified; see plan.md.
+- Status: complete for the qualified Docker Desktop path. Adjacent tests,
+  standalone builder and actual Controller-driven multi-environment image reuse
+  pass. Ordinary launches succeed both without the builder and while it works;
+  the next environment reuses the completed image without reinstalling Codex.
+  Exact qualification and platform limits are recorded in plan.md.
 
 ### T003 - Integrate serialized activation and recovery
 
@@ -91,8 +93,10 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   one process-generation transition. The real staged-swap probe prepares during
   active work, resumes the same durable thread on the new version, continues its
   file-producing task and confirms the visible notice in events/history without
-  inference. Hub/Remote/phone and real model journeys remain unverified. The
-  accepted direct-command race does not prove automatic agent recovery.
+  inference. Subsequent real model/approval and actual Hub SSH continuation
+  pass. A visibly interrupted independent command was recovered by a real model
+  after a prompt to inspect partial state, without replaying completed work.
+  Phone/GUI and unattended automatic recovery remain unclaimed; see plan.md.
 
 ### T004 - Validate and open the implementation draft
 
@@ -116,5 +120,8 @@ plan_ref: spec/work-packages/025-periodic-codex-updates/plan.md
   workspace tests pass (21 existing ignored), as do formatting, strict Clippy,
   the Linux build, all 336 tooling tests and all 17 specification gates. The real
   standalone builder canary and staged same-thread swap/notice probe pass.
-  Required manual client/account journeys remain unproven as recorded in plan.md.
-  This is not overall issue completion.
+  Subsequent real account/approval, Hub continuation, interrupted-command
+  recovery and Controller-driven image-reuse checks pass as recorded in plan.md.
+  Phone/GUI and physical Mac checks remain unperformed. Final checks for the
+  native-admission status correction are recorded below when complete.
+  Review and merge remain outstanding; the issue is not closed.
