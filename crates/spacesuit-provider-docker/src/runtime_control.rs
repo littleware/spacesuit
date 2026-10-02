@@ -3541,7 +3541,12 @@ impl DockerRuntimeControllerService {
             reason,
             next_check_unix: if enabled {
                 state.last_check.map(|last| {
-                    last.saturating_add(project.configuration.codex_update_interval_hours() * 3600)
+                    last.saturating_add(
+                        self.package_worker
+                            .interval()
+                            .unwrap_or_else(|| project.configuration.codex_update_interval_hours())
+                            * 3600,
+                    )
                 })
             } else {
                 None
@@ -8932,6 +8937,28 @@ mod tests {
                 Some(1),
             ))
             .unwrap();
+        service.backend.state.codex_preparation.last_check = Some(100);
+        service
+            .package_worker
+            .policies
+            .insert(Id::new("another-project").unwrap(), 1);
+        let project = Id::new("project-1").unwrap();
+        let environment = Id::new("env-project-1").unwrap();
+        assert_eq!(
+            service
+                .codex_update_status(&project, &environment)
+                .unwrap()
+                .next_check_unix,
+            Some(3700)
+        );
+        codex_policy(&mut service, false, "between-turns");
+        assert_eq!(
+            service
+                .codex_update_status(&project, &environment)
+                .unwrap()
+                .next_check_unix,
+            None
+        );
         let state = fake.lock().unwrap();
         assert_eq!(state.app_servers, process);
         assert!(
