@@ -20,8 +20,8 @@ mod hub_collaboration_state;
 mod hub_ssh;
 mod hub_state;
 pub use hub_collaboration_state::{
-    CollaborationEnvironment, CollaborationMirror, CollaborationProject, CollaborationRegistration,
-    HubCollaborationState,
+    CollaborationEnvironment, CollaborationMirror, CollaborationMirrorRepair, CollaborationProject,
+    CollaborationRegistration, HubCollaborationState,
 };
 mod lifecycle;
 #[cfg_attr(not(unix), allow(dead_code))]

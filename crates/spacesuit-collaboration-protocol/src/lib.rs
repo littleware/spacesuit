@@ -754,6 +754,10 @@ pub enum Event {
         message: Option<String>,
         result: Publication,
     },
+    ReattachMirror {
+        room: String,
+        generation: u64,
+    },
     InputResult {
         message: String,
         recipient: String,

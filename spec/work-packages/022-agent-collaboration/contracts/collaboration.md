@@ -60,9 +60,12 @@ environments; registration of an unrelated environment cannot enable a project.
 Each changed effective configuration advances its generation and fences old work.
 
 Eligible participants are exact current registered managed thread routes in the
-same project. Discovery returns at most 64 opaque route identities and bounded
-descriptions/current readiness, never provider coordinates. A participant binds
-project, environment, app-server identity and process generation, and Codex thread.
+same project. Discovery returns `you` plus at most 64 peers with only `id`,
+`description` (at most 96 UTF-8 bytes) and `ready`. IDs are opaque 64-character
+digests. Provider coordinates and private route details never enter discovery.
+The private participant record binds project, environment and its generation,
+app-server identity and process generation, and Codex thread, plus a bounded
+description and readiness. Every generation is positive.
 Process replacement never silently inherits old room membership. There is no
 agent/thread creation. The selected communication skill includes owner supplied
 instructions; activation/refresh/withdrawal works on existing conversations.
@@ -84,6 +87,23 @@ Direct rooms have exactly two members including the initiator; group rooms have
 kind, scope and member set. Membership mutation requires current membership,
 permission and expected generation; direct rooms cannot change members. Close
 requires current membership and permission. Message prose is always inert.
+
+Lost mirrors require an explicit local-owner repair. The bounded command
+`spacesuit radio reattach-collaboration-mirror` selects `--project-id`, `--room`,
+`--generation` and the exact `--expected-thread` (or `--no-existing-thread` for
+an uncertain unpublished attachment). The existing private Hub admin operation
+`reattach-collaboration-mirror` accepts the closed camelCase fields `projectId`,
+`room`, `generation` and nullable `expectedThreadId`. It validates the current
+enabled project, unexpired room generation and exact current attachment before
+durably queuing one repair per room. The worker receives `reattach-mirror` with
+`room` and `generation`; its committed transition resets only room publication.
+The Hub fences the old attachment and creates one fresh Hub-authored root in the
+same authorized channel. Membership, room identity, completed/uncertain outcomes,
+delivery guards and replay deadlines are preserved; old undispatched recipients
+become revoked. Old content is never reconstructed
+or republished, and uncertain message publication is never retried by repair.
+An interrupted repair resumes from bounded existing Hub metadata. Agent requests,
+ordinary provider text and stale owner commands cannot invoke this operation.
 
 | Resource | Hard limit |
 | --- | --- |
@@ -122,13 +142,33 @@ The command emits one strict versioned request frame with a fresh 128-bit attemp
 nonce and exits. Accept only a successful stock completed `commandExecution`
 item with exact registered session, thread, turn and item identity, exact
 standalone canonical invocation and matching bounded output. Reject user-shell
-source, wrappers/composition, extra output, truncation and nonzero exit. The
+source, unqualified wrappers/composition, extra output, truncation and nonzero exit.
+The qualified stock Linux Codex 0.160.0 representation is exactly
+`/bin/bash -lc '<absolute-release-helper> request <canonical-base64url>'`, with
+source `unifiedExecStartup`, status `completed` and exit code zero. The absolute
+helper belongs to the currently verified release. Request encoding is unpadded
+base64url of compact UTF-8 JSON with fields ordered `version`, `request_id`,
+`expires_at`, `configuration_generation`, `operation`; the helper's `encode`
+operation produces that representation. Output is exactly one
+`SPACESUIT_COLLABORATION_V1 <base64url-frame>` line terminated by LF, whose closed
+frame fields are `version`, `attempt` (32 lowercase hexadecimal characters),
+and the exact `request`. Unsupported native representations fail unavailable.
+The
 helper path, request data, nonce and skill are not authentication by themselves.
 
 An attempt-specific receipt binds nonce, request ID and canonical request digest.
 Stage it using existing session v3 verified attachment restaging. A separate
 bounded `receipt` invocation reads that exact file; no peer-model wait or listener
 is added. Missing receipt allows only an identical logical retry with a new nonce.
+
+Receipt fields are `version`, `attempt`, `request_id`, `digest` and `outcome`;
+the digest is SHA-256 of the canonical request bytes. The closed `kind` variants
+are `participants` (`you`, `participants`), `room` (`room`, `generation`),
+`closed` (`room`), `admitted` (`message`), `status` (`message`, `mirror`,
+`recipients` keyed by opaque participant ID), and `rejected` (`error`). Mirror
+values are `pending`, `attempting`, `confirmed`, `unknown`, `expired`; recipient
+values are `queued`, `attempting`, `accepted`, `definitely-unsubmitted`,
+`expired`, `revoked`, `unknown`. These facts never assert model completion.
 
 A distinct driver `advisory-input` maps to stock `turn/start` on the exact existing
 thread and does not replace the driver's owner-job identity, settings or pending

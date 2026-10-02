@@ -174,6 +174,77 @@ impl Harness {
 }
 
 #[test]
+fn mirror_repair_preserves_members_and_uncertainty_without_replaying_old_inputs() {
+    let mut h = Harness::new();
+    let room = h.open(RoomKind::Group);
+    let first = h.send("before-loss", 2, &room);
+    h.input_result(&first, "b", Delivery::Unknown);
+    let actions = h.input_result(&first, "c", Delivery::Accepted);
+    h.finish_non_delivery(actions);
+    h.facts.mirror_ready = false;
+    let queued = h.send("queued-before-repair", 3, &room);
+    let members = h.project().rooms[0].members.clone();
+    let guards = h.state.guards.clone();
+    let completed = h
+        .project()
+        .messages
+        .iter()
+        .find(|m| m.id == first)
+        .unwrap()
+        .clone();
+    assert!(matches!(
+        evaluate(h.input(Event::ReattachMirror {
+            room: room.clone(),
+            generation: 2
+        })),
+        Err(Error::Stale)
+    ));
+    h.facts.mirror_ready = true;
+    let mut actions = h.event(Event::ReattachMirror {
+        room: room.clone(),
+        generation: 1,
+    });
+    while let [Action::RemoveBody { message, .. }] = actions.as_slice() {
+        assert_eq!(message, &queued);
+        actions = h.event(Event::BodyRemoved {
+            message: message.clone(),
+        });
+    }
+    assert!(
+        matches!(actions.as_slice(), [Action::CreateMirror { room: selected }] if selected == &room)
+    );
+    assert_eq!(h.project().rooms[0].members, members);
+    assert_eq!(h.project().rooms[0].generation, 1);
+    assert_eq!(h.state.guards, guards);
+    assert_eq!(
+        h.project().messages.iter().find(|m| m.id == first),
+        Some(&completed)
+    );
+    assert!(
+        h.project()
+            .messages
+            .iter()
+            .find(|m| m.id == queued)
+            .unwrap()
+            .recipients
+            .iter()
+            .all(|r| r.disposition == Delivery::Revoked)
+    );
+    let actions = h.event(Event::MirrorResult {
+        room: room.clone(),
+        message: None,
+        result: Publication::Confirmed,
+    });
+    assert!(actions.is_empty());
+    h.finish_non_delivery(actions);
+    h.send("after-repair", 4, &room);
+    let latest = h.project().messages.last().unwrap();
+    assert_eq!(latest.recipients[0].disposition, Delivery::Queued);
+    assert_eq!(latest.recipients[1].disposition, Delivery::Attempting);
+    assert_eq!(h.state.guards, guards);
+}
+
+#[test]
 fn direct_and_group_input_have_exact_recipients_and_mirror_precedes_attempt() {
     for kind in [RoomKind::Direct, RoomKind::Group] {
         let mut h = Harness::new();

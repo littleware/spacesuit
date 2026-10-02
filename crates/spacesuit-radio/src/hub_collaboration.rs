@@ -16,6 +16,7 @@ const RESTART_LIMIT: usize = 3;
 pub(super) struct OwnerMessage {
     pub project: RadioId,
     pub room: String,
+    pub mirror_thread: RadioId,
     pub event_id: String,
     pub delivery_id: RadioId,
     pub text: String,
@@ -27,6 +28,7 @@ struct Queued {
     project: RadioId,
     event: Event,
     acknowledgement: Option<RadioId>,
+    owner_mirror_thread: Option<RadioId>,
 }
 
 #[derive(Default)]
@@ -241,7 +243,7 @@ impl Collaboration {
         }
         self.observe(runtime, live.as_deref_mut())?;
         if let Some(active) = live.as_deref_mut() {
-            self.take_owner(active, config)?;
+            self.take_owner(runtime, active, config)?;
         }
         let Some(metadata) = runtime.state.collaboration() else {
             self.stop();
@@ -272,13 +274,23 @@ impl Collaboration {
                     && runtime.state.mode().enabled()
                     && frame.request.expires_at > now()
             }
-            Event::OwnerMessage { expires_at, .. } => {
+            Event::OwnerMessage {
+                room, expires_at, ..
+            } => {
                 metadata
                     .projects
                     .get(&q.project)
                     .is_some_and(|p| p.configuration.enabled)
                     && runtime.state.mode().enabled()
                     && *expires_at > now()
+                    && !metadata.mirror_repairs.contains_key(room)
+                    && metadata.mirrors.get(room).is_some_and(|m| {
+                        m.project_id == q.project
+                            && Some(&m.provider_thread_id) == q.owner_mirror_thread.as_ref()
+                    })
+            }
+            Event::ReattachMirror { room, generation } => {
+                mirror_repair_current(metadata, &q.project, room, *generation)
             }
             _ => true,
         });
@@ -386,6 +398,13 @@ impl Collaboration {
         match self.worker.as_mut().ok_or_else(error)?.poll() {
             Ok(Some(proposal)) => {
                 let (submitted, queued) = self.pending.take().ok_or_else(error)?;
+                if let Event::ReattachMirror { room, generation } = &queued.event
+                    && runtime.state.collaboration().is_none_or(|metadata| {
+                        !mirror_repair_current(metadata, &queued.project, room, *generation)
+                    })
+                {
+                    return Ok(());
+                }
                 let current = facts(&runtime.state, live.as_deref(), &queued.project)?;
                 let mut expected = submitted.facts.clone();
                 expected.now = current.now;
@@ -410,12 +429,23 @@ impl Collaboration {
                         self.stop();
                         return Err(error());
                     }
+                    if let Event::ReattachMirror { room, .. } = &queued.event {
+                        let mut metadata = runtime.state.collaboration().ok_or_else(error)?.clone();
+                        metadata.mirror_repairs.remove(room);
+                        let mut next = runtime.state.clone();
+                        next.replace_collaboration(metadata)?;
+                        runtime.commit(next)?;
+                    }
                     self.due.insert(queued.project, now().saturating_add(1));
                     self.reclaim(runtime, config)?;
                     return Ok(());
                 }
                 let mut metadata = runtime.state.collaboration().ok_or_else(error)?.clone();
                 metadata.policy = proposal.state;
+                if let Event::ReattachMirror { room, .. } = &queued.event {
+                    metadata.mirrors.remove(room);
+                    metadata.mirror_repairs.remove(room);
+                }
                 // Retain mirror identities while the room can still accept input.
                 metadata.mirrors.retain(|room, mirror| {
                     metadata
@@ -423,6 +453,27 @@ impl Collaboration {
                         .projects
                         .get(mirror.project_id.as_str())
                         .is_some_and(|p| p.rooms.iter().any(|r| &r.id == room))
+                });
+                metadata.mirror_repairs.retain(|room, repair| {
+                    metadata
+                        .projects
+                        .get(&repair.request.project_id)
+                        .is_some_and(|p| {
+                            p.configuration.enabled
+                                && p.generation == repair.configuration_generation
+                        })
+                        && metadata
+                            .policy
+                            .projects
+                            .get(repair.request.project_id.as_str())
+                            .is_some_and(|p| {
+                                p.rooms.iter().any(|r| {
+                                    &r.id == room
+                                        && !r.closed
+                                        && r.generation == repair.request.generation
+                                        && r.expires_at > current.now
+                                })
+                            })
                 });
                 let mut next = runtime.state.clone();
                 next.replace_collaboration(metadata)?;
@@ -458,6 +509,7 @@ impl Collaboration {
                             project: queued.project,
                             event,
                             acknowledgement: None,
+                            owner_mirror_thread: None,
                         }),
                         Err(failure) => {
                             if let Some(attempt) = receipt_attempt {
@@ -465,6 +517,7 @@ impl Collaboration {
                                     project: queued.project.clone(),
                                     event: Event::ReceiptUnavailable { attempt },
                                     acknowledgement: None,
+                                    owner_mirror_thread: None,
                                 });
                             }
                             self.recovered.remove(&queued.project);
@@ -494,6 +547,24 @@ impl Collaboration {
                 project: project.clone(),
                 event: Event::Recover,
                 acknowledgement: None,
+                owner_mirror_thread: None,
+            }
+        } else if let Some(repair) = metadata.mirror_repairs.values().find(|repair| {
+            mirror_repair_current(
+                metadata,
+                &repair.request.project_id,
+                &repair.request.room,
+                repair.request.generation,
+            )
+        }) {
+            Queued {
+                project: repair.request.project_id.clone(),
+                event: Event::ReattachMirror {
+                    room: repair.request.room.clone(),
+                    generation: repair.request.generation,
+                },
+                acknowledgement: None,
+                owner_mirror_thread: None,
             }
         } else if !self.queue.is_empty() {
             let index = self
@@ -524,6 +595,7 @@ impl Collaboration {
                     process_generation: guard.participant.process_generation,
                 },
                 acknowledgement: None,
+                owner_mirror_thread: None,
             }
         } else {
             let eligible = |p: &&RadioId| self.due.get(*p).is_none_or(|at| *at <= now());
@@ -539,6 +611,7 @@ impl Collaboration {
                 project: project.clone(),
                 event: Event::Drive,
                 acknowledgement: None,
+                owner_mirror_thread: None,
             }
         };
         if let Event::Request {
@@ -949,6 +1022,7 @@ impl Collaboration {
                     body_ref,
                 },
                 acknowledgement: None,
+                owner_mirror_thread: None,
             });
         }
         Ok(())
@@ -956,6 +1030,7 @@ impl Collaboration {
 
     fn take_owner(
         &mut self,
+        runtime: &HubRuntime,
         active: &mut HubLiveSlack,
         config: &HubConfig,
     ) -> Result<(), RadioError> {
@@ -972,8 +1047,17 @@ impl Collaboration {
             return Ok(());
         };
         let expiry = message.expires_at;
-        if expiry <= now() {
-            return Err(error());
+        if expiry <= now()
+            || runtime.state.collaboration().is_none_or(|m| {
+                m.mirror_repairs.contains_key(&message.room)
+                    || m.mirrors.get(&message.room).is_none_or(|mirror| {
+                        mirror.project_id != message.project
+                            || mirror.provider_thread_id != message.mirror_thread
+                    })
+            })
+        {
+            active.router.acknowledge(&message.delivery_id)?;
+            return Ok(());
         }
         let body_ref = wire::digest(
             &wire::canonical(&(message.project.as_str(), &message.event_id, &message.text))
@@ -983,6 +1067,7 @@ impl Collaboration {
         self.queue.push_back(Queued {
             project: message.project,
             acknowledgement: Some(message.delivery_id),
+            owner_mirror_thread: Some(message.mirror_thread),
             event: Event::OwnerMessage {
                 room: message.room,
                 event_id: message.event_id,
@@ -1174,13 +1259,16 @@ impl Collaboration {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let text = format!(
-                    "Collaboration room {}\nMembers: {descriptions}\nThis thread mirrors ordinary peer messages. Owner replies are attributed as human messages.",
-                    &room[..12]
+                    "Collaboration room {room}\nMembership generation: {}\nMembers: {descriptions}\nThis thread mirrors ordinary peer messages. Owner replies are attributed as human messages.",
+                    retained.generation
                 );
                 let result = active.router.shared.borrow().connection.post_collaboration(
                     &route.conversation_id,
                     None,
-                    &id(&room)?,
+                    &id(&wire::digest(
+                        &wire::canonical(&(&room, metadata.policy.revision))
+                            .map_err(|_| error())?,
+                    ))?,
                     &text,
                 );
                 let publication = match result {
@@ -1416,6 +1504,23 @@ fn source_label(source: &wire::Source) -> String {
         }
     }
 }
+fn mirror_repair_current(
+    metadata: &HubCollaborationState,
+    project: &RadioId,
+    room: &str,
+    generation: u64,
+) -> bool {
+    metadata.mirror_repairs.get(room).is_some_and(|repair| {
+        repair.request.project_id == *project
+            && repair.request.generation == generation
+            && metadata.projects.get(project).is_some_and(|p| {
+                p.configuration.enabled && p.generation == repair.configuration_generation
+            })
+            && metadata.mirrors.get(room).map(|m| &m.provider_thread_id)
+                == repair.request.expected_thread_id.as_ref()
+    })
+}
+
 fn current_mirror<'a>(
     state: &HubState,
     metadata: &'a HubCollaborationState,
@@ -1427,7 +1532,8 @@ fn current_mirror<'a>(
         .mirrors
         .get(room)
         .filter(|m| {
-            m.project_id == *project
+            !metadata.mirror_repairs.contains_key(room)
+                && m.project_id == *project
                 && m.provider_registration_id == route.provider_registration_id
                 && m.conversation_id == route.conversation_id
         })
@@ -1522,6 +1628,34 @@ fn validate_proposal(
             && proposal.state.revision != input.state.revision.checked_add(1).ok_or_else(error)?)
     {
         return Err(error());
+    }
+    if let Event::ReattachMirror { room, generation } = &input.event {
+        let mut original = input
+            .state
+            .projects
+            .get(&current.project)
+            .and_then(|p| {
+                p.rooms
+                    .iter()
+                    .find(|r| &r.id == room && r.generation == *generation)
+            })
+            .ok_or_else(error)?
+            .clone();
+        let repaired = project
+            .rooms
+            .iter()
+            .find(|r| &r.id == room)
+            .ok_or_else(error)?;
+        original.mirror = repaired.mirror;
+        if !current.configuration.enabled
+            || original != *repaired
+            || !matches!(
+                repaired.mirror,
+                wire::Publication::Pending | wire::Publication::Attempting
+            )
+        {
+            return Err(error());
+        }
     }
     if let Some(previous) = input.state.projects.get(&current.project) {
         for old in &previous.messages {
@@ -1668,7 +1802,8 @@ fn validate_proposal(
             Action::CreateMirror { room } => {
                 if previous
                     .and_then(|p| p.rooms.iter().find(|r| &r.id == room))
-                    .is_some_and(|r| r.mirror != wire::Publication::Pending)
+                    .is_some_and(|r| r.mirror != wire::Publication::Pending
+                        && !matches!(&input.event, Event::ReattachMirror { room: selected, generation } if selected == room && *generation == r.generation))
                 {
                     return Err(error());
                 }

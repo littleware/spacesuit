@@ -7,7 +7,7 @@ owners: ['@emyhrer']
 created: '2026-08-24'
 updated: '2026-10-02'
 modules_touched: [platform, configuration-policy, host-control, backend-docker, environment, codex, radio]
-interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
+interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 requirements_impacted:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
@@ -176,8 +176,8 @@ amended for the owner-directed implementation.
 - HLR-PLATFORM-009, FR-RADIO-012-COLLABORATION and
   SPEC-RADIO-004-AGENT-COLLABORATION: optional container payloads, exact source
   binding, separate outcomes, advisory input and bounded lifecycle/recovery.
-- FR-CONFIGURATION-POLICY-007-RADIO: deferred per-project opt-in and revision
-  requirements without adding accepted configuration fields.
+- FR-CONFIGURATION-POLICY-007-RADIO: per-project opt-in and revision requirements
+  aligned with the closed configuration contract and explicit owner activation.
 - ADR-021 and ARC-SYS-0001: Controller deployment, one optional Hub child,
   agent command placement and unchanged Hub authority.
 - UC-AGENT-COLLABORATION-001, TC-ACC-RADIO-004, TC-CON-RADIO-004 and
@@ -186,7 +186,7 @@ amended for the owner-directed implementation.
 - TM-RADIO-001 and the trust-boundary summary: payload integrity, actual
   execution identity, current authorization and durable uncertainty guards.
 - Module ownership summaries, SCOPE-024 and G11 acceptance wording: reconcile
-  the container-only direction without changing activation or gate verdicts.
+  the container-only direction and explicit owner activation without changing gate verdicts.
 
 ## REMOVED
 

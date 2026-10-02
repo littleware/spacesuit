@@ -40,9 +40,9 @@ WP-000 through WP-024 have canonical `spec.md`,
 optional, and outside the required v1 graph; WP-019 and WP-020 are required
 Radio feasibility and production packages. WP-021 is owner-activated now: it
 corrects the Radio Hub topology, contributes that correction to G8R, owns G10,
-and must complete before final G9 qualification. WP-022 is the separately
-deferred same-project logical-room communication package and cannot start before
-WP-021 and G10. WP-023 is separately deferred until after the initial release;
+and must complete before final G9 qualification. The owner activated WP-022
+same-project logical-room implementation on 2026-10-01, explicitly overriding
+G10 and T001 sequencing without accepting any gate. WP-023 is separately deferred until after the initial release;
 it owns remote restart with fresh admission for default-deny environments and
 is not a dependency of G9 or v1.
 
@@ -148,7 +148,7 @@ flowchart TD
   G8R -->|"required for final G9"| G9
   G10 -->|"required for final G9"| G9
   G9 --> V1["v1 release"]
-  G10 -. "plus separate WP-022 activation" .-> W022["WP-022 logical agent rooms and Slack mirrors"]
+  W021 -. "integration dependency; owner sequencing override 2026-10-01" .-> W022["WP-022 logical agent rooms and Slack mirrors"]
   W022 --> G11{{"G11 accepted"}}
 
   G10 -. "plus separate post-v1 activation" .-> W023["WP-023 strong-network remote restart"]
@@ -185,7 +185,7 @@ after their own complete front doors are satisfied.
 | [WP-019](019-radio-feasibility/spec.md): bounded direct Radio app-server control, native steer/interrupt, conditional path metadata, and ordered same-thread reuse | `WP-001` | `G1` | `G1R` | `G1R` |
 | [WP-020](020-radio-and-slack/spec.md): production provider-neutral Radio, trusted service, Slack adapter, safe attachments, and native Rust app-server driver | `WP-002`, `WP-003`, `WP-005`, `WP-006`, `WP-007`, `WP-008`, `WP-009`, `WP-010`, `WP-019` | `G1`, `G1R`, `G5` | `G8R` | `G8R` |
 | [WP-021](021-multi-project-mission-control/spec.md): installation-scoped unprivileged Radio Hub, optional isolated Runtime Controller, private agent sessions, and single-owner multi-project Slack Mission Control | `WP-013`, `WP-016`, `WP-020` | `G1R`, `G5`, `G6`, `G8`; owner activation recorded | `G8R`, `G10` | `G10` |
-| [WP-022](022-agent-collaboration/spec.md): post-WP-021 bounded same-project Hub direct/group rooms with private owner-visible Slack mirrors and optional owner participation, with no cross-project activation, orchestration semantics, migration, or collaboration transcript store | `WP-021` | `G10` | `G11` | `G11` |
+| [WP-022](022-agent-collaboration/spec.md): bounded same-project Hub direct/group rooms with private owner-visible Slack mirrors and optional owner participation, with no cross-project activation, orchestration semantics, migration, or collaboration transcript store | `WP-021` integration | Owner activation 2026-10-01; G10/T001 sequencing overridden | `G11` | `G11` |
 | [WP-023](023-strong-network-remote-restart/spec.md): post-v1 remote restart of an exact retained default-deny environment through a fresh externally verified admission epoch, without remote creation or policy overrides | `WP-010`, `WP-011`, `WP-016`, `WP-021` | `G10` plus separate owner activation | Assigned on activation | Assigned on activation |
 | [WP-024](024-runtime-owned-launch/spec.md): Controller-owned default-allow registration and lifecycle, thin CLI and Slack clients, native strong enforcement preserved | Existing merged implementation baseline | Owner-approved approach; T001 contract validation before implementation | Focused package acceptance; no changed release verdict | WP-024 package result |
 
@@ -227,7 +227,8 @@ room path with owner-visible Slack mirrors in SCOPE-024 belongs only to
 separately activated WP-022; cross-project rooms remain default-deny and
 orchestration remains outside both packages.
 
-WP-022 is owner-deferred until WP-021 and G10 are complete. It only lets exact
+WP-022 implementation is owner-activated as of 2026-10-01 without the former
+G10/T001 sequencing prerequisites; G11 acceptance remains unclaimed. It only lets exact
 registered agents in one project exchange bounded ordinary messages through
 Hub logical direct/group rooms mirrored into private owner-visible Slack
 threads; the owner may optionally participate as a human-attributed source. It

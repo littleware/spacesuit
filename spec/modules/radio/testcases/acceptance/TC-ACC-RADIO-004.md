@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-02'
 verifies:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
@@ -23,8 +23,9 @@ automated_by: []
 
 ## Preconditions
 
-- WP-021/G10 is accepted, WP-022 is separately activated, T001 is complete,
-  and exact protocol/target/footprint bounds are frozen. Run supported installed
+- The owner activated WP-022 implementation on 2026-10-01 without G10/T001
+  sequencing. Exact protocol/target/footprint bounds are frozen before claiming
+  acceptance. Run supported installed
   release/host/backend cells for both Linux payload architectures; unqualified
   cells stay explicit. This draft claims none passed.
 - One registered project has at least three current independently addressable

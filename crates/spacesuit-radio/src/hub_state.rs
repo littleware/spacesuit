@@ -4554,6 +4554,137 @@ mod tests {
     }
 
     #[test]
+    fn collaboration_mirror_repair_is_exact_durable_and_fenced_by_revocation() {
+        use spacesuit_collaboration_protocol::{
+            self as wire,
+            payload::{Architecture, Artifact, Descriptor, Target},
+        };
+        let mut state = creation_state();
+        state
+            .configure_collaboration(crate::CollaborationRegistration {
+                project_id: id("p1"),
+                configuration: wire::Configuration {
+                    enabled: true,
+                    ..Default::default()
+                },
+                descriptor: Some(Descriptor {
+                    version: 1,
+                    release: "d".repeat(64),
+                    target: Target {
+                        architecture: Architecture::X86_64,
+                        artifacts: [
+                            ("spacesuit-collaboration-worker", 0o500),
+                            ("spacesuit-collaborate", 0o555),
+                            ("SKILL.md", 0o444),
+                        ]
+                        .into_iter()
+                        .map(|(name, mode)| Artifact {
+                            name: name.into(),
+                            mode,
+                            bytes: 1,
+                            sha256: "e".repeat(64),
+                        })
+                        .collect(),
+                    },
+                }),
+            })
+            .unwrap();
+        let room_id = "a".repeat(64);
+        let room = wire::Room {
+            id: room_id.clone(),
+            kind: wire::RoomKind::Direct,
+            scope: wire::RoomScope::Consultation,
+            members: ["one", "two"]
+                .into_iter()
+                .map(|name| wire::Participant {
+                    id: name.into(),
+                    project: "p1".into(),
+                    environment: format!("env-{name}"),
+                    environment_generation: 1,
+                    app_server: format!("app-{name}"),
+                    process_generation: 1,
+                    thread: format!("thread-{name}"),
+                    description: String::new(),
+                    ready: true,
+                })
+                .collect(),
+            generation: 1,
+            created_at: 1,
+            touched_at: 1,
+            expires_at: 100,
+            mirror: wire::Publication::Confirmed,
+            closed: false,
+        };
+        let route = project("p1");
+        let metadata = state.collaboration.as_mut().unwrap();
+        metadata.policy.projects.insert(
+            "p1".into(),
+            wire::ProjectState {
+                configuration_generation: 1,
+                rooms: vec![room],
+                ..Default::default()
+            },
+        );
+        metadata.mirrors.insert(
+            room_id.clone(),
+            crate::CollaborationMirror {
+                project_id: id("p1"),
+                room: room_id.clone(),
+                provider_registration_id: route.provider_registration_id,
+                conversation_id: route.conversation_id,
+                provider_thread_id: id("old-mirror"),
+            },
+        );
+        let request = crate::CollaborationMirrorRepair {
+            project_id: id("p1"),
+            room: room_id.clone(),
+            generation: 1,
+            expected_thread_id: Some(id("old-mirror")),
+        };
+        let before = state.bytes().unwrap();
+        for field in ["project", "generation", "thread"] {
+            let mut crossed = request.clone();
+            match field {
+                "project" => crossed.project_id = id("foreign"),
+                "generation" => crossed.generation = 2,
+                _ => crossed.expected_thread_id = Some(id("other-mirror")),
+            }
+            assert!(
+                state
+                    .request_collaboration_mirror_repair(crossed, 10)
+                    .is_err()
+            );
+            assert_eq!(state.bytes().unwrap(), before);
+        }
+        assert!(
+            state
+                .request_collaboration_mirror_repair(request.clone(), 100)
+                .is_err()
+        );
+        state
+            .request_collaboration_mirror_repair(request.clone(), 10)
+            .unwrap();
+        let once = state.bytes().unwrap();
+        state
+            .request_collaboration_mirror_repair(request.clone(), 10)
+            .unwrap();
+        assert_eq!(state.bytes().unwrap(), once);
+        let mut restored = HubState::restore(&once).unwrap();
+        assert_eq!(
+            restored.collaboration().unwrap().mirror_repairs[&room_id].request,
+            request
+        );
+        assert_eq!(restored.collaboration().unwrap().policy.revision, 1);
+        restored.local_disable();
+        assert!(restored.collaboration().unwrap().mirror_repairs.is_empty());
+        assert!(
+            restored
+                .request_collaboration_mirror_repair(request, 10)
+                .is_err()
+        );
+    }
+
+    #[test]
     // TC-CON-RADIO-001: reconnection preserves replay evidence without new ingress.
     fn project_setup_retains_delivery_receipts_after_channel_replacement() {
         for retained_work in [false, true] {

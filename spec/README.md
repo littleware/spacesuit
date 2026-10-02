@@ -9,7 +9,8 @@ multi-project Mission Control, recovery, strong-network separation, and local
 Docker-compatible realization. Kubernetes control-plane realization remains
 deferred; existing kubeconfig projection and external-cluster operation remain
 unchanged. Its corrected G8R contribution and G10 must be
-accepted before final G9. WP-022 remains separately inactive until G10;
+accepted before final G9. The owner activated WP-022 implementation on
+2026-10-01 without waiting for G10 or T001 sequencing; its acceptance remains unclaimed.
 WP-018 remains inactive and optional.
 
 This directory is the single independently authored, tool-neutral definition
@@ -82,8 +83,8 @@ control verdict. Production Radio additionally requires G1R and its declared
 dependencies and gates. Passing G1 does not automatically activate any
 optional backend evaluation.
 
-WP-021 is current owner-activated work and owns G10. WP-022 may be activated
-only after WP-021/G10 and adds communication-only same-project logical direct
+WP-021 is current owner-activated work and owns G10. WP-022 implementation is
+owner-activated under the 2026-10-01 sequencing override and adds communication-only same-project logical direct
 and group rooms with owner-visible private provider mirrors and optional
 human-attributed route-owner participation. Cross-project rooms remain
 default-deny and deferred; WP-022 owns no orchestration, assignment, voting,

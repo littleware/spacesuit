@@ -334,6 +334,7 @@ enum AdminAction {
     SetCollaborationPayload,
     RegisterCollaborationEnvironment,
     GetCollaboration,
+    ReattachCollaborationMirror,
     DetachProjectChannel,
     RegisterEnvironment,
     SetDefaultEnvironment,
@@ -365,6 +366,7 @@ impl AdminAction {
             "set-collaboration-payload" => Ok(Self::SetCollaborationPayload),
             "register-collaboration-environment" => Ok(Self::RegisterCollaborationEnvironment),
             "get-collaboration" => Ok(Self::GetCollaboration),
+            "reattach-collaboration-mirror" => Ok(Self::ReattachCollaborationMirror),
             "detach-project-channel" => Ok(Self::DetachProjectChannel),
             "register-environment" => Ok(Self::RegisterEnvironment),
             "set-default-environment" => Ok(Self::SetDefaultEnvironment),
@@ -399,6 +401,7 @@ impl AdminAction {
             Self::SetCollaborationPayload => "set-collaboration-payload",
             Self::RegisterCollaborationEnvironment => "register-collaboration-environment",
             Self::GetCollaboration => "get-collaboration",
+            Self::ReattachCollaborationMirror => "reattach-collaboration-mirror",
             Self::DetachProjectChannel => "detach-project-channel",
             Self::RegisterEnvironment => "register-environment",
             Self::SetDefaultEnvironment => "set-default-environment",
@@ -424,6 +427,7 @@ impl AdminAction {
                 | Self::SetCollaborationPayload
                 | Self::RegisterCollaborationEnvironment
                 | Self::GetCollaboration
+                | Self::ReattachCollaborationMirror
                 | Self::DetachProjectChannel
                 | Self::RegisterEnvironment
                 | Self::SetDefaultEnvironment
@@ -441,6 +445,7 @@ impl AdminAction {
                 | Self::RetireEnvironmentCredential
                 | Self::GetProjectSetup
                 | Self::GetCollaboration
+                | Self::ReattachCollaborationMirror
         )
     }
 }
@@ -973,7 +978,10 @@ impl HubSlackRouter {
                     .and_then(|m| m.projects.get(&project.project_id))
                     .is_some_and(|p| {
                         p.configuration.enabled && p.configuration.allow_owner_messages
-                    });
+                    })
+                && state
+                    .collaboration()
+                    .is_some_and(|m| !m.mirror_repairs.contains_key(&mirror.room));
             let message = routed.collaboration_message();
             if !enabled || owner != Some(&routed.candidate().owner_user_id) || message.is_err() {
                 self.acknowledge(&delivery_id)?;
@@ -1004,6 +1012,7 @@ impl HubSlackRouter {
                     .push_back(collaboration::OwnerMessage {
                         project: project.project_id,
                         room: mirror.room,
+                        mirror_thread: mirror.provider_thread_id,
                         event_id,
                         delivery_id,
                         text,
@@ -11170,6 +11179,12 @@ impl HubRuntime {
         }
         let mut next = self.state.clone();
         match action {
+            AdminAction::ReattachCollaborationMirror => {
+                next.request_collaboration_mirror_repair(
+                    decode_body(body)?,
+                    jiff::Timestamp::now().as_second().max(0) as u64,
+                )?;
+            }
             AdminAction::SetCollaborationPayload => {
                 next.set_collaboration_payload(decode_body(body)?)?;
             }

@@ -104,6 +104,30 @@ pub fn evaluate(input: Evaluate) -> Result<Proposal, Error> {
                 )?;
             }
         }
+        Event::ReattachMirror { room, generation } => {
+            if !facts.configuration.enabled {
+                return Err(Error::Disabled);
+            }
+            let current = project
+                .rooms
+                .iter_mut()
+                .find(|r| {
+                    r.id == room
+                        && r.generation == generation
+                        && !r.closed
+                        && r.expires_at > facts.now
+                })
+                .ok_or(Error::Stale)?;
+            if current.mirror == Publication::Attempting {
+                return Err(Error::Conflict);
+            }
+            current.mirror = Publication::Pending;
+            // Repair authorizes a new mirror, never replay of an older input.
+            // Completed and uncertain attempts remain unchanged.
+            for message in project.messages.iter_mut().filter(|m| m.room == room) {
+                revoke_queued(message);
+            }
+        }
         Event::MirrorResult {
             room,
             message,

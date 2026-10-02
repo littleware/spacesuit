@@ -221,6 +221,32 @@ fn worker_cannot_rewrite_admitted_content_identity_deadline_or_snapshot() {
 }
 
 #[test]
+fn owner_mirror_repair_cannot_change_room_identity_or_membership() {
+    let (mut input, mut proposal) = fixture();
+    let room = input.state.projects["project"].rooms[0].id.clone();
+    input.event = Event::ReattachMirror {
+        room: room.clone(),
+        generation: 1,
+    };
+    proposal.state = input.state.clone();
+    proposal.state.revision += 1;
+    proposal.state.projects.get_mut("project").unwrap().rooms[0].mirror =
+        wire::Publication::Attempting;
+    proposal.state.projects.get_mut("project").unwrap().messages[0].recipients[0].disposition =
+        wire::Delivery::Revoked;
+    proposal.actions = vec![Action::CreateMirror { room }];
+    validate_proposal(&input, &proposal, &input.facts).unwrap();
+    let mut crossed = proposal.clone();
+    crossed.state.projects.get_mut("project").unwrap().rooms[0]
+        .members
+        .swap(0, 1);
+    assert!(validate_proposal(&input, &crossed, &input.facts).is_err());
+    let mut crossed = proposal;
+    crossed.state.projects.get_mut("project").unwrap().rooms[0].generation += 1;
+    assert!(validate_proposal(&input, &crossed, &input.facts).is_err());
+}
+
+#[test]
 fn worker_cannot_resend_a_persisted_attempt_or_clear_an_unsettled_hold() {
     let (mut input, proposal) = fixture();
     input.state = proposal.state.clone();

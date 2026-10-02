@@ -220,6 +220,58 @@ turn and Radio mutation generation. Steer opens a bounded text modal; Interrupt
 accepts no caller-supplied payload. Each control is single-use; a stale,
 expired, or replayed click is rejected visibly and cannot target a later turn.
 
+## Optional agent collaboration
+
+Collaboration lets existing agents in one project exchange ordinary advice.
+Enable it in that project's configuration alongside the configured Radio
+connection, then explicitly launch or register the project to apply the change:
+
+```yaml
+radio:
+  enabled: true
+  collaboration:
+    enabled: true
+    instructions: "Ask peers for advice when it helps the current task."
+```
+
+The existing conversations receive the `spacesuit-collaboration` skill. Ask an
+agent to discover its peers, open a direct room or an explicit group, and send
+advice. The skill handles the bounded command and separate admission receipt.
+Direct rooms have two members; groups have two to eight. Each room has a private
+Slack thread in the existing project channel. The Hub publishes agent messages
+there before delivering them to peers. You can reply in that thread as the
+configured owner; your messages are attributed as human input.
+
+An admission receipt means the Hub saved the request. Mirror publication,
+recipient input and any model response are separate outcomes. Agents reply only
+when they explicitly send another message. Their existing work, approvals and
+supported client connections remain available. Messages are limited to 4096
+UTF-8 bytes; direct/group permissions, membership changes, room closing and
+owner messages can each be disabled in configuration. See the
+[configuration reference](../reference/configuration.md#collaboration).
+
+Set `radio.collaboration.enabled` to `false` and apply the project configuration
+to revoke collaboration. `spacesuit radio disable` or `spacesuit radio panic`
+also revokes it. Cleanup preserves existing task history and any unresolved
+delivery protection. A delivery marked unknown is not resent automatically.
+
+If a room's Slack mirror is lost, the local owner can request a replacement.
+Use the full room ID and membership generation from its root message or an
+agent's room receipt, and the exact previous Slack thread timestamp:
+
+```console
+spacesuit radio reattach-collaboration-mirror \
+  --project-id <project-id> --room <room-id> --generation <generation> \
+  --expected-thread <previous-thread-timestamp>
+```
+
+For an uncertain initial creation with no confirmed attachment, use
+`--no-existing-thread` instead of `--expected-thread`. The command acknowledges
+the queued repair; the replacement root confirms completion. Repair preserves
+membership and delivery uncertainty, revokes earlier undispatched inputs, and
+does not republish older content. A changed attachment or room generation
+rejects the request.
+
 ## Find and open your work
 
 Open the Spacesuit app's Home tab. **Needs you** shows questions, approvals,

@@ -53,12 +53,30 @@ pub struct CollaborationMirror {
     pub conversation_id: RadioId,
     pub provider_thread_id: RadioId,
 }
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CollaborationMirrorRepair {
+    pub project_id: RadioId,
+    pub room: String,
+    pub generation: u64,
+    pub expected_thread_id: Option<RadioId>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingMirrorRepair {
+    pub request: CollaborationMirrorRepair,
+    pub configuration_generation: u64,
+}
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubCollaborationState {
     pub projects: BTreeMap<RadioId, CollaborationProject>,
     pub environments: BTreeMap<RadioId, CollaborationEnvironment>,
     pub mirrors: BTreeMap<String, CollaborationMirror>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mirror_repairs: BTreeMap<String, PendingMirrorRepair>,
     pub policy: wire::State,
     pub worker_release: Option<String>,
 }
@@ -67,6 +85,14 @@ impl HubCollaborationState {
         if self.projects.len() > wire::MAX_PROJECTS
             || self.environments.len() > 256
             || self.mirrors.len() > wire::MAX_PROJECTS * wire::MAX_ROOMS
+            || self.mirror_repairs.len() > wire::MAX_PROJECTS * wire::MAX_ROOMS
+            || self.mirror_repairs.iter().any(|(room, repair)| {
+                room != &repair.request.room
+                    || !wire::payload::is_digest(room)
+                    || repair.request.generation == 0
+                    || repair.configuration_generation == 0
+                    || !self.projects.contains_key(&repair.request.project_id)
+            })
             || self.projects.values().any(|p| {
                 p.generation == 0
                     || p.refresh == 0
@@ -96,6 +122,71 @@ fn invalid(message: &'static str) -> RadioError {
 }
 
 impl HubState {
+    /// The private admin caller is the local installation owner. Agent commands
+    /// and provider text have no route to this authority-bearing operation.
+    pub fn request_collaboration_mirror_repair(
+        &mut self,
+        request: CollaborationMirrorRepair,
+        now: u64,
+    ) -> Result<(), RadioError> {
+        if !self.mode().enabled() || self.project(&request.project_id).is_none() {
+            return Err(invalid("collaboration project is disabled"));
+        }
+        let metadata = self
+            .collaboration
+            .as_mut()
+            .ok_or_else(|| invalid("collaboration is not configured"))?;
+        let project = metadata
+            .projects
+            .get(&request.project_id)
+            .filter(|p| p.configuration.enabled)
+            .ok_or_else(|| invalid("collaboration project is disabled"))?;
+        let room = metadata
+            .policy
+            .projects
+            .get(request.project_id.as_str())
+            .and_then(|p| p.rooms.iter().find(|r| r.id == request.room))
+            .ok_or_else(|| invalid("collaboration room is unavailable"))?;
+        if !wire::payload::is_digest(&request.room)
+            || room.closed
+            || room.expires_at <= now
+            || room.generation != request.generation
+            || room.mirror == wire::Publication::Attempting
+            || metadata
+                .mirrors
+                .get(&request.room)
+                .map(|m| &m.provider_thread_id)
+                != request.expected_thread_id.as_ref()
+            || metadata
+                .mirrors
+                .get(&request.room)
+                .is_some_and(|m| m.project_id != request.project_id)
+        {
+            return Err(invalid("collaboration mirror repair is stale"));
+        }
+        let repair = PendingMirrorRepair {
+            request,
+            configuration_generation: project.generation,
+        };
+        if let Some(pending) = metadata.mirror_repairs.get(&repair.request.room) {
+            return if pending == &repair {
+                Ok(())
+            } else {
+                Err(invalid("another mirror repair is pending"))
+            };
+        }
+        let revision = metadata
+            .policy
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("collaboration revision is exhausted"))?;
+        metadata
+            .mirror_repairs
+            .insert(repair.request.room.clone(), repair);
+        metadata.policy.revision = revision;
+        Ok(())
+    }
+
     /// Called only after the existing lifecycle has verified a Deleted receipt
     /// and absence of the exact compute/storage. Registry absence alone is not
     /// retirement proof. Preserve records for any newer environment generation.
@@ -160,6 +251,9 @@ impl HubState {
         if let Some(project) = metadata.projects.get_mut(project_id) {
             project.revoke();
         }
+        metadata
+            .mirror_repairs
+            .retain(|_, repair| &repair.request.project_id != project_id);
         for environment in metadata
             .environments
             .values_mut()
@@ -179,6 +273,7 @@ impl HubState {
         for project in metadata.projects.values_mut() {
             project.revoke();
         }
+        metadata.mirror_repairs.clear();
         for environment in metadata.environments.values_mut() {
             environment.ready = false;
             environment.cleanup_pending = true;
@@ -265,6 +360,9 @@ impl HubState {
             },
         );
         if changed {
+            metadata
+                .mirror_repairs
+                .retain(|_, repair| repair.request.project_id != request.project_id);
             for environment in metadata
                 .environments
                 .values_mut()
