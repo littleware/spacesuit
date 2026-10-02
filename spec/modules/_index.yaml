@@ -57,7 +57,7 @@ modules:
     path: "backend-docker"
     name: "Docker backend"
     owner: "@emyhrer"
-    description: "Realizes resolved plans on supported Docker-compatible local runtimes, including optional environment-private engines."
+    description: "Realizes resolved plans on supported Docker-compatible local runtimes, optional environment-private engines and the independent fixed Codex image-builder job; owns no update policy or lifecycle scheduler."
   - id: "kubernetes-targets"
     path: "kubernetes-targets"
     name: "Kubernetes development capability"

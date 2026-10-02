@@ -57,7 +57,11 @@ client or general application-protocol implementation is required.
 - Cross-platform path normalization changes only recognized path metadata;
   compatible traffic and non-path content remain unchanged, and unsafe or
   unmapped required paths fail closed.
-- Publishing a new release never changes the pair used by a running session.
+- Publishing a release never changes a serving process. Controller-owned
+  activation may advance its successor at the owner-selected update boundary,
+  preserving the existing task and independently verified client compatibility.
+  The best-effort idle policy may interrupt independent work racing with restart;
+  it must restore the task and expose uncertain outcomes without blind replay.
 
 ## Stakeholders
 

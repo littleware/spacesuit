@@ -34,6 +34,10 @@ pub struct DockerPreparedProject {
     pub configuration: ConfigurationDocument,
     pub plan_fingerprint: Digest,
     pub image: ContainerImage,
+    /// Native capture distinguishes the standard floating image/project build
+    /// from an explicit pin or custom image. Older registrations stay fixed.
+    #[serde(default)]
+    pub codex_image_refresh_allowed: bool,
     pub workspace: PreparedWorkspace,
     pub projections: PreparedProjectionSet,
     pub authentication: Option<AuthenticationSnapshot>,

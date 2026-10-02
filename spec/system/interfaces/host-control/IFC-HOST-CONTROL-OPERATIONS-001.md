@@ -8,11 +8,11 @@ module: host-control
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-10-01'
-version: 5.0.0
+version: 6.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-001-OPERATIONS
-breaking_change_from: '4.x'
+breaking_change_from: '5.x'
 deprecation_date: null
 ---
 

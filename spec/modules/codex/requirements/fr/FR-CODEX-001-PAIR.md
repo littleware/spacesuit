@@ -36,8 +36,8 @@ invocation flags, native clients, Desktop, Remote, and Radio SHALL NOT select or
 change the environment version.
 
 Image update discovery is cached and asynchronous to ordinary launch. A cached
-current image starts without a network version lookup unless the owner enables
-the existing connection-time Codex auto-update policy. Runtime discovery SHALL
+current image starts without a network version lookup. Periodic preparation and
+safe activation follow FR-HOST-CONTROL-011-CODEX-UPDATES. Runtime discovery SHALL
 accept a valid updated package and SHALL NOT inspect unrelated container
 filesystem changes or require equality with the initial image release.
 

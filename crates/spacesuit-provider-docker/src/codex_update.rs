@@ -127,6 +127,40 @@ pub(crate) fn apply_with(
     provider: &mut DockerFoundationProvider,
     resources: &DockerResourceSet,
     prepared: PreparedCodexUpdate,
+    invoke: impl FnMut(
+        &mut DockerFoundationProvider,
+        &str,
+        Digest,
+        DockerFoundationRequest,
+    ) -> Result<ProviderResponse<DockerFoundationResponse>, HostControlError>,
+) -> Result<(CodexRuntimeIdentity, CodexUpdateResult), HostControlError> {
+    let archive = match &prepared {
+        PreparedCodexUpdate::Package {
+            current,
+            release,
+            explicit,
+        } => match download(release) {
+            Ok(archive) => Some(archive),
+            Err(error) if !explicit => {
+                return Ok((
+                    current.clone(),
+                    CodexUpdateResult::retained(current, Some(error.message().to_owned())),
+                ));
+            }
+            Err(error) => return Err(error.into_host_control()),
+        },
+        PreparedCodexUpdate::Retained { .. } => None,
+    };
+    apply_prepared_with(provider, resources, prepared, archive, invoke)
+}
+
+/// A Controller-owned cached archive avoids network I/O while holding lifecycle
+/// admission. Provider integrity and quiescence checks remain authoritative.
+pub(crate) fn apply_prepared_with(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    prepared: PreparedCodexUpdate,
+    archive: Option<Vec<u8>>,
     mut invoke: impl FnMut(
         &mut DockerFoundationProvider,
         &str,
@@ -160,13 +194,12 @@ pub(crate) fn apply_with(
         };
         return Ok((requested, result));
     }
-    let archive = match download(&release) {
-        Ok(archive) => archive,
-        Err(error) if !explicit => {
-            let result = CodexUpdateResult::retained(&current, Some(error.message().to_owned()));
-            return Ok((current, result));
-        }
-        Err(error) => return Err(error.into_host_control()),
+    let Some(archive) = archive else {
+        let result = CodexUpdateResult::retained(
+            &current,
+            Some("the verified package cache is unavailable; request preparation again".to_owned()),
+        );
+        return Ok((current, result));
     };
     let request = Box::new(CodexUpdateRequest::new(
         resources.clone(),
@@ -245,7 +278,7 @@ pub fn deferral_reason(response: &ProviderResponse<DockerFoundationResponse>) ->
 
 const RELEASE_API: &str = "https://api.github.com/repos/openai/codex/releases/latest";
 const MAXIMUM_RELEASE_BYTES: u64 = 1024 * 1024;
-const MAXIMUM_PACKAGE_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MAXIMUM_PACKAGE_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -256,8 +289,29 @@ pub(crate) struct OfficialCodexRelease {
     package_url: String,
 }
 
+impl OfficialCodexRelease {
+    pub(crate) fn valid(&self) -> bool {
+        let target = match self.architecture {
+            DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
+            DockerHostArchitecture::Arm64 => "aarch64-unknown-linux-musl",
+        };
+        self.release.len() <= 64
+            && parse_release(&self.release).is_some_and(|(_, _, _, stable, _)| stable)
+            && self
+                .release
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            && self.package_url
+                == format!(
+                    "https://github.com/openai/codex/releases/download/rust-v{}/codex-package-{target}.tar.gz",
+                    self.release
+                )
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum CodexUpdateCheckError {
+    EngineUnavailable,
     Unavailable,
     Invalid,
 }
@@ -265,6 +319,9 @@ pub(crate) enum CodexUpdateCheckError {
 impl CodexUpdateCheckError {
     pub(crate) fn message(&self) -> &'static str {
         match self {
+            Self::EngineUnavailable => {
+                "the engine architecture is unavailable for package preparation"
+            }
             Self::Unavailable => "the official Codex release channel is unavailable",
             Self::Invalid => "the official Codex release metadata or package is invalid",
         }
@@ -272,7 +329,7 @@ impl CodexUpdateCheckError {
 
     pub(crate) fn into_host_control(self) -> HostControlError {
         match self {
-            Self::Unavailable => HostControlError::backend_failure(true),
+            Self::EngineUnavailable | Self::Unavailable => HostControlError::backend_failure(true),
             Self::Invalid => HostControlError::provider_contract_mismatch(),
         }
     }
@@ -281,6 +338,8 @@ impl CodexUpdateCheckError {
 #[derive(Deserialize)]
 struct GitHubRelease {
     tag_name: String,
+    draft: bool,
+    prerelease: bool,
     assets: Vec<GitHubAsset>,
 }
 
@@ -367,10 +426,18 @@ fn release_from_metadata(
     metadata: GitHubRelease,
     architecture: DockerHostArchitecture,
 ) -> Result<OfficialCodexRelease, CodexUpdateCheckError> {
+    if metadata.draft || metadata.prerelease {
+        return Err(CodexUpdateCheckError::Invalid);
+    }
     let release = metadata
         .tag_name
         .strip_prefix("rust-v")
-        .filter(|release| parse_release(release).is_some())
+        .filter(|release| {
+            parse_release(release).is_some_and(|(_, _, _, stable, _)| stable)
+                && release
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        })
         .ok_or(CodexUpdateCheckError::Invalid)?;
     let target = match architecture {
         DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
@@ -445,6 +512,8 @@ mod tests {
     fn release_metadata_selects_one_exact_platform_package() {
         let metadata = GitHubRelease {
             tag_name: "rust-v0.150.1".to_owned(),
+            draft: false,
+            prerelease: false,
             assets: vec![GitHubAsset {
                 name: "codex-package-x86_64-unknown-linux-musl.tar.gz".to_owned(),
                 browser_download_url: "https://github.com/openai/codex/releases/download/rust-v0.150.1/codex-package-x86_64-unknown-linux-musl.tar.gz".to_owned(),
@@ -453,5 +522,44 @@ mod tests {
         };
         let release = release_from_metadata(metadata, DockerHostArchitecture::Amd64).unwrap();
         assert_eq!(release.release, "0.150.1");
+    }
+
+    #[test]
+    fn stable_channel_rejects_untrusted_or_ambiguous_metadata() {
+        let asset = serde_json::json!({"name":"codex-package-x86_64-unknown-linux-musl.tar.gz", "browser_download_url":"https://github.com/openai/codex/releases/download/rust-v1.2.3/codex-package-x86_64-unknown-linux-musl.tar.gz", "digest":Digest::of_text("package")});
+        let valid = serde_json::json!({"tag_name":"rust-v1.2.3", "draft":false, "prerelease":false, "assets":[asset.clone()]});
+        let mut cases = Vec::new();
+        for flag in ["draft", "prerelease"] {
+            let mut value = valid.clone();
+            value[flag] = true.into();
+            cases.push(value);
+        }
+        let mut duplicate = valid.clone();
+        duplicate["assets"].as_array_mut().unwrap().push(asset);
+        cases.push(duplicate);
+        for (field, value) in [
+            (
+                "browser_download_url",
+                "https://example.invalid/package.tar.gz",
+            ),
+            ("digest", "missing"),
+            ("name", "codex-package-aarch64-unknown-linux-musl.tar.gz"),
+        ] {
+            let mut metadata = valid.clone();
+            metadata["assets"][0][field] = value.into();
+            cases.push(metadata);
+        }
+        let mut prerelease_tag = valid;
+        prerelease_tag["tag_name"] = "rust-v1.2.3-alpha.1".into();
+        cases.push(prerelease_tag);
+        for metadata in cases {
+            assert!(
+                release_from_metadata(
+                    serde_json::from_value(metadata).unwrap(),
+                    DockerHostArchitecture::Amd64
+                )
+                .is_err()
+            );
+        }
     }
 }

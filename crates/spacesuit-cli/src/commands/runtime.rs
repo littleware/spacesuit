@@ -74,7 +74,6 @@ use spacesuit_provider_docker::{
 use zeroize::Zeroizing;
 
 use super::CommandError;
-use spacesuit_provider_docker::codex_update;
 pub(crate) use spacesuit_provider_docker::codex_update::CodexUpdateResult;
 
 const DEVCONTAINER_COMPOSE_PATH: &str = ".devcontainer/spacesuit.compose.yaml";
@@ -85,8 +84,6 @@ pub(crate) struct ActiveDockerEnvironment {
     journal: Journal,
     store: OperationsStore,
     state: EnvironmentStateRecord,
-    codex_auto_update: bool,
-    codex_update_checked: bool,
     codex_update_result: Option<CodexUpdateResult>,
     authentication: Option<AuthenticationSnapshot>,
     _network_services: Option<HostPolicyServices>,
@@ -1330,10 +1327,7 @@ impl ActiveDockerEnvironment {
     }
 
     pub fn activate_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
-        let mut runtime = self.inspect_codex_runtime()?;
-        if self.codex_auto_update && !self.codex_update_checked {
-            runtime = self.update_codex_runtime(runtime, false)?;
-        }
+        let runtime = self.inspect_codex_runtime()?;
         self.persist_codex_runtime(&runtime)?;
         Ok(runtime)
     }
@@ -1694,56 +1688,6 @@ impl ActiveDockerEnvironment {
             DockerFoundationResponse::CodexRuntime(runtime) => runtime,
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
-        Ok(runtime)
-    }
-
-    fn update_codex_runtime(
-        &mut self,
-        current: CodexRuntimeIdentity,
-        explicit: bool,
-    ) -> Result<CodexRuntimeIdentity, CommandError> {
-        self.codex_update_checked = true;
-        let journal = &mut self.journal;
-        let resources = &self.resources;
-        let previous = self
-            .operation_record
-            .codex_runtime()
-            .cloned()
-            .unwrap_or_else(|| current.clone());
-        let (runtime, result) = codex_update::update_with(
-            &mut self.provider,
-            resources,
-            current,
-            explicit,
-            |provider, kind, intent, payload| {
-                let response =
-                    invoke_foundation_response(provider, journal, kind, intent.clone(), payload)?;
-                if response.status == ProviderStatus::Succeeded
-                    && let DockerFoundationResponse::CodexRuntime(runtime) = &response.payload
-                    && kind.starts_with("update-codex-runtime-")
-                {
-                    settle_interrupted_codex_updates(journal, &intent, runtime)?;
-                }
-                Ok(response)
-            },
-        )?;
-        // Publication may have completed before the native receipt was saved.
-        // Confirm the installed package under the same lock before closing its
-        // exact recorded intent; another package is never accepted as evidence.
-        if previous != runtime
-            && self
-                .provider
-                .confirm_codex_runtime(resources, &runtime)
-                .map_err(provider_failure)?
-        {
-            let intent = Digest::of_json(&json!({
-                "kind": "update-codex-runtime", "environment": resources.environment_id,
-                "fromRelease": previous.release, "toRelease": runtime.release,
-                "packageDigest": runtime.runtime_digest,
-            }))?;
-            settle_interrupted_codex_updates(journal, &intent, &runtime)?;
-        }
-        self.codex_update_result = Some(result);
         Ok(runtime)
     }
 
@@ -2340,11 +2284,12 @@ fn prepare_project_image(
     target: &DockerTarget,
     discovery: &spacesuit_provider_docker::DockerDiscovery,
     rebuild: bool,
-) -> Result<ContainerImage, CommandError> {
+) -> Result<(ContainerImage, bool), CommandError> {
     let platform = match discovery.runtime.host_architecture {
         DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
+    let mut refresh_allowed = configuration.compose_build_enabled();
     let image = if configuration.compose_build_enabled() {
         let reference = compose_project_image_reference(configuration.project_id());
         let local = if rebuild {
@@ -2363,10 +2308,11 @@ fn prepare_project_image(
         }
     } else {
         let reference = compose_default_image_reference(project_root)?;
+        refresh_allowed = reference == "ghcr.io/littleware/spacesuit:latest";
         DockerImageResolver::new(target.clone())
             .resolve_with_refresh(&reference, platform, false)?
     };
-    Ok(image)
+    Ok((image, refresh_allowed))
 }
 
 /// Capture selected local inputs once for private Controller registration/launch.
@@ -2394,13 +2340,15 @@ pub(crate) fn prepare_registered_project(
         !git_context_credential_ids.contains(secret.projection_id().as_str())
             || Some(secret.projection_id().as_str()) == workspace_credential
     });
-    let image = prepare_project_image(project_root, &configuration, &target, &discovery, rebuild)?;
+    let (image, codex_image_refresh_allowed) =
+        prepare_project_image(project_root, &configuration, &target, &discovery, rebuild)?;
     let mut project = spacesuit_provider_docker::DockerPreparedProject {
         runtime_id,
         target_fingerprint: target.fingerprint().clone(),
         configuration,
         plan_fingerprint: plan.fingerprint().clone(),
         image,
+        codex_image_refresh_allowed,
         workspace,
         projections,
         authentication: None,
@@ -2530,6 +2478,21 @@ pub(crate) fn update_codex_through_runtime(
         .into());
     }
     result.ok_or_else(|| HostControlError::provider_contract_mismatch().into())
+}
+
+pub(crate) fn codex_update_status(
+    project_id: &Id,
+    environment_id: &Id,
+) -> Result<spacesuit_provider_docker::CodexUpdateStatus, CommandError> {
+    use spacesuit_provider_docker::{DockerControllerAdminRequest, DockerControllerAdminResponse};
+    let (system, _) = registration_runtime()?;
+    match system.controller_admin(&DockerControllerAdminRequest::CodexUpdateStatus {
+        project_id: project_id.clone(),
+        environment_id: environment_id.clone(),
+    })? {
+        DockerControllerAdminResponse::CodexUpdateStatus { status } => Ok(status),
+        _ => Err(HostControlError::backend_rejected("Codex update status is unavailable").into()),
+    }
 }
 
 /// Read current connection facts; this neither starts compute nor requires a
@@ -2687,7 +2650,6 @@ pub(crate) fn activate_fresh_or_retained_locked(
         )
         .into());
     }
-    let codex_auto_update = configuration.codex_auto_update_enabled();
     let target = selected_target(&configuration)?;
     let mut runtime_security = configured_runtime_security(&configuration, &target)?;
     let private_engine_plan = configured_private_engine_plan(&configuration)?;
@@ -2814,7 +2776,7 @@ pub(crate) fn activate_fresh_or_retained_locked(
         workspace.workspace_id(),
         target.fingerprint(),
     )?;
-    let image = prepare_project_image(
+    let (image, codex_image_refresh_allowed) = prepare_project_image(
         &local_project_root,
         &configuration,
         &target,
@@ -2839,6 +2801,7 @@ pub(crate) fn activate_fresh_or_retained_locked(
             configuration: configuration.clone(),
             plan_fingerprint: plan.fingerprint().clone(),
             image: image.clone(),
+            codex_image_refresh_allowed,
             workspace: registered_workspace,
             projections,
             authentication: if live_authentication {
@@ -3316,8 +3279,6 @@ pub(crate) fn activate_fresh_or_retained_locked(
         journal,
         store,
         state,
-        codex_auto_update,
-        codex_update_checked: false,
         codex_update_result: None,
         authentication,
         _network_services: network_services,
@@ -3432,56 +3393,6 @@ pub(crate) fn settle_failed_network_attempts(
                 },
             )?;
         }
-    }
-    Ok(())
-}
-
-/// Close only intents whose exact package has completed locked publication or
-/// locked inspection. All updater attempts use conditional, serialized publication.
-fn settle_interrupted_codex_updates(
-    journal: &mut Journal,
-    completed_intent: &Digest,
-    runtime: &CodexRuntimeIdentity,
-) -> Result<(), HostControlError> {
-    let mut pending = BTreeSet::new();
-    for record in journal.records() {
-        match &record.event {
-            JournalEvent::Intent {
-                operation_id,
-                intent_digest,
-                ..
-            } if operation_id.as_str().starts_with("update-codex-runtime-")
-                && intent_digest == completed_intent =>
-            {
-                pending.insert(operation_id.clone());
-            }
-            JournalEvent::Terminal {
-                operation_id,
-                disposition: TerminalDisposition::Succeeded | TerminalDisposition::Failed,
-            } => {
-                pending.remove(operation_id);
-            }
-            _ => {}
-        }
-    }
-    let receipt_digest = Digest::of_json(&json!(runtime))
-        .map_err(|_| HostControlError::provider_contract_mismatch())?;
-    for operation_id in pending {
-        journal.append(
-            current_timestamp(),
-            JournalEvent::ProviderObserved {
-                operation_id: operation_id.clone(),
-                disposition: ProviderDisposition::Succeeded,
-                receipt_digest: Some(receipt_digest.clone()),
-            },
-        )?;
-        journal.append(
-            current_timestamp(),
-            JournalEvent::Terminal {
-                operation_id,
-                disposition: TerminalDisposition::Succeeded,
-            },
-        )?;
     }
     Ok(())
 }
@@ -3677,8 +3588,6 @@ fn reopen_ready_environment(
         journal,
         store,
         state,
-        codex_auto_update: false,
-        codex_update_checked: true,
         codex_update_result: None,
         authentication: None,
         _network_services: None,
@@ -3706,8 +3615,6 @@ pub(crate) fn recover_fresh_registration(
         journal,
         store,
         state,
-        codex_auto_update: false,
-        codex_update_checked: true,
         codex_update_result: None,
         authentication: None,
         _network_services: None,

@@ -115,8 +115,10 @@ pub struct CodexCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 enum CodexAction {
-    /// Update the quiescent environment to the latest verified official Codex release.
+    /// Request preparation of the latest verified official Codex release.
     Update,
+    /// Show background preparation and activation status without launching work.
+    Status,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -168,6 +170,18 @@ impl CodexCommand {
                 CodexAction::Update => {
                     let result = update_codex(&project_root, &overrides, &environment_instance)?;
                     render_update(&result, self.format, &mut std::io::stdout().lock())?;
+                    Ok(())
+                }
+                CodexAction::Status => {
+                    let prepared = prepare_project(&project_root, &overrides)?;
+                    let project_id = Id::new(prepared.configuration.project_id())?;
+                    let environment_id =
+                        Id::new(spacesuit_core::environment::derive_environment_id(
+                            project_id.as_str(),
+                            &environment_instance,
+                        )?)?;
+                    let status = runtime::codex_update_status(&project_id, &environment_id)?;
+                    render_status(&status, self.format, &mut std::io::stdout().lock())?;
                     Ok(())
                 }
             };
@@ -380,6 +394,39 @@ impl ExecCommand {
             }
         }
     }
+}
+
+fn render_status(
+    status: &spacesuit_provider_docker::CodexUpdateStatus,
+    format: OutputFormat,
+    output: &mut impl std::io::Write,
+) -> Result<(), HostControlError> {
+    let error = |_| HostControlError::invalid("Codex update status could not be written");
+    if format == OutputFormat::Human {
+        writeln!(output, "Codex updates: {:?}", status.phase).map_err(error)?;
+        if let Some(release) = &status.current_release {
+            writeln!(output, "Current: {release}").map_err(error)?;
+        }
+        if let Some(release) = &status.available_release {
+            writeln!(output, "Available: {release}").map_err(error)?;
+        }
+        if let Some(reason) = &status.reason {
+            writeln!(output, "{reason}").map_err(error)?;
+        }
+        if let Some(next) = status
+            .next_check_unix
+            .and_then(|value| i64::try_from(value).ok())
+            .and_then(|value| jiff::Timestamp::from_second(value).ok())
+        {
+            writeln!(output, "Next check: {next}").map_err(error)?;
+        }
+        writeln!(output, "Images: {}", status.image).map_err(error)?;
+    } else {
+        serde_json::to_writer(&mut *output, &status)
+            .map_err(|_| HostControlError::invalid("Codex update status could not be rendered"))?;
+        writeln!(output).map_err(error)?;
+    }
+    Ok(())
 }
 
 fn render_update(

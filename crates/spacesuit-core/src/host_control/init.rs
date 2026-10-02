@@ -13,8 +13,8 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "10";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/10";
+pub const INIT_TEMPLATE_VERSION: &str = "11";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/11";
 
 const CONFIGURATION_TEMPLATE: &str = r#"schema_version: "1"
 project:
@@ -25,7 +25,7 @@ container:
     host: raw
 agents:
   codex:
-    auto_update: false
+    auto_update: true
     configuration:
       approval_policy: never
       sandbox_mode: danger-full-access

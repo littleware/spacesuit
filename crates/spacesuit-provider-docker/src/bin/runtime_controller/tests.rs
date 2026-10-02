@@ -260,6 +260,7 @@ fn register_project_host(owner: &mut Owner, directory: &Directory) -> FreshTempl
     .unwrap();
     let template = owner.service.register_project(
         spacesuit_provider_docker::DockerPreparedProject {
+            codex_image_refresh_allowed: false,
             runtime_id: id("runtime-1"),
             target_fingerprint: target.fingerprint().clone(),
             configuration: spacesuit_core::configuration::ConfigurationDocument::from_yaml_bytes(

@@ -8,11 +8,11 @@ module: host-control
 owners: ['@emyhrer']
 created: '2026-08-29'
 updated: '2026-09-29'
-version: 5.0.0
+version: 6.0.0
 provided_by:
   module: host-control
   spec: SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
-breaking_change_from: '4.x'
+breaking_change_from: '5.x'
 deprecation_date: null
 ---
 
@@ -34,6 +34,19 @@ clients. They are not a second lifecycle owner. Default-allow launch provisions
 or uses the existing Controller even when Radio is disabled.
 
 ### Private administration
+
+WP-025 adds read-only Codex update status to private administration and changes
+manual update to request immediate background preparation. Status distinguishes
+current, available, downloading, staged, deferred, applied and failed, with
+bounded release strings and reason; image preparation has independent status.
+No remote image/build authority is added. The existing Controller owns cadence,
+one bounded worker, cache and activation through its lifecycle journal. Ordinary
+launch performs no release discovery/download. Live activation requires the
+configured observed-idle interval, a final fresh check and a prepared local
+candidate; independent work racing with graceful shutdown may fail. Restore
+readiness and issue a user-visible completion notice. `on-start` uses a cached candidate
+at an already authorized stopped-process boundary. See
+SPEC-HOST-CONTROL-011-CODEX-UPDATES for exact policy, retention and recovery.
 
 The existing authenticated local administration boundary has these responsibilities:
 
@@ -224,6 +237,7 @@ Healthy attachment to running compute does not depend on Controller availability
 
 - SPEC-HOST-CONTROL-001-OPERATIONS and SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER
 - SPEC-HOST-CONTROL-010-RUNTIME-LAUNCH
+- SPEC-HOST-CONTROL-011-CODEX-UPDATES
 - SPEC-RADIO-003-MISSION-CONTROL
 - SPEC-BACKEND-DOCKER-001-PROVIDER
 

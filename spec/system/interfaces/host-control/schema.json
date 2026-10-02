@@ -182,7 +182,7 @@
       "required": ["kind", "template"],
       "properties": {
         "kind": { "const": "init" },
-        "template": { "const": "spacesuit-default/10" },
+        "template": { "const": "spacesuit-default/11" },
         "source": { "$ref": "#/$defs/WorkspaceSelection" }
       }
     },
@@ -1162,7 +1162,7 @@
       ],
       "properties": {
         "templateId": { "const": "spacesuit-default" },
-        "templateVersion": { "const": "9" },
+        "templateVersion": { "const": "11" },
         "files": {
           "type": "array",
           "minItems": 6,
