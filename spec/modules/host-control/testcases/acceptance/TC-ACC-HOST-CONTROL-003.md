@@ -18,6 +18,7 @@ automated_by:
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_between_turns_leaves_the_serving_process_untouched
   - crates/spacesuit-provider-docker/src/codex_live_update.rs::tests::codex_idle_observation_requires_complete_idle_threads_and_no_background_commands
   - crates/spacesuit-provider-docker/src/codex_live_update.rs::tests::codex_idle_interval_resets_on_activity_policy_gaps_and_restart
+  - crates/spacesuit-provider-docker/src/codex_live_update.rs::tests::codex_idle_updates_progress_across_many_environments_with_new_activity
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_idle_activation_waits_then_restores_one_generation_and_queues_notice
   - crates/spacesuit-provider-docker/src/runtime_control.rs::tests::codex_idle_update_recovers_drain_publication_and_readiness_without_replaying_publication
 ---

@@ -3812,18 +3812,8 @@ impl DockerRuntimeControllerService {
             return Ok(());
         }
         let Some(id) = self
-            .backend
-            .state
-            .environments
-            .keys()
-            .find(|id| {
-                self.live_worker
-                    .cursor
-                    .as_ref()
-                    .is_none_or(|after| *id > after)
-            })
-            .or_else(|| self.backend.state.environments.keys().next())
-            .cloned()
+            .live_worker
+            .next_environment(self.backend.state.environments.keys())
         else {
             return Ok(());
         };

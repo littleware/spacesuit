@@ -398,6 +398,24 @@ pub(crate) struct Event {
 }
 
 impl Worker {
+    pub fn next_environment<'a>(
+        &self,
+        environments: impl Iterator<Item = &'a Id> + Clone,
+    ) -> Option<Id> {
+        // Finish one continuous idle observation before rotating. A full scan
+        // can exceed the observation gap even when every environment is idle.
+        environments
+            .clone()
+            .find(|id| self.idle.contains_key(*id))
+            .or_else(|| {
+                environments
+                    .clone()
+                    .find(|id| self.cursor.as_ref().is_none_or(|after| *id > after))
+            })
+            .or_else(|| environments.clone().next())
+            .cloned()
+    }
+
     pub fn retain_environments(&mut self, exists: impl Fn(&Id) -> bool) {
         self.idle.retain(|id, _| exists(id));
     }
@@ -413,11 +431,17 @@ impl Worker {
         now: Instant,
     ) -> Duration {
         let previous = self.idle.get(environment);
-        if previous.is_none_or(|previous| {
+        if previous.is_some_and(|previous| {
             previous.policy != *policy
                 || previous.activity != activity
                 || now.saturating_duration_since(previous.last) > MAX_OBSERVATION_GAP
         }) {
+            // New activity releases the slot so a busy environment cannot
+            // prevent others from completing their idle interval.
+            self.idle.remove(environment);
+            return Duration::ZERO;
+        }
+        if previous.is_none() {
             self.idle.insert(
                 environment.clone(),
                 IdleWindow {
@@ -538,6 +562,46 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    // TC-ACC-HOST-CONTROL-003: registration count and repeated activity in one
+    // environment must not prevent idle environments from qualifying.
+    #[test]
+    fn codex_idle_updates_progress_across_many_environments_with_new_activity() {
+        let mut worker = Worker::default();
+        let environments: Vec<_> = (0..10)
+            .map(|index| Id::new(format!("environment-{index}")).unwrap())
+            .collect();
+        let policy = Digest::of_text("policy");
+        let now = Instant::now();
+        let mut updated = std::collections::BTreeSet::new();
+        for poll in 0..320 {
+            let id = worker.next_environment(environments.iter()).unwrap();
+            worker.cursor = Some(id.clone());
+            if id == environments[0] || updated.contains(&id) {
+                worker.reset(&id);
+                continue;
+            }
+            let elapsed = worker.idle_for(
+                &id,
+                &policy,
+                Activity {
+                    process: process(),
+                    fingerprint: Digest::of_text(&if id == environments[1] {
+                        format!("new-work-{poll}")
+                    } else {
+                        id.to_string()
+                    }),
+                    threads: vec![],
+                },
+                now + POLL_INTERVAL * poll,
+            );
+            if elapsed >= Duration::from_secs(60) {
+                updated.insert(id.clone());
+                worker.reset(&id);
+            }
+        }
+        assert_eq!(updated, environments[2..].iter().cloned().collect());
     }
 
     #[test]
