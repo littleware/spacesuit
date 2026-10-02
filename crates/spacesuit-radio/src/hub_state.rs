@@ -4967,7 +4967,9 @@ mod tests {
                     .record_creation_result(
                         &job.job_id,
                         &request,
-                        RuntimeControllerRemoteReceipt::Fresh(fresh_result(&request, outcome)),
+                        RuntimeControllerRemoteReceipt::Fresh(Box::new(fresh_result(
+                            &request, outcome,
+                        ))),
                     )
                     .unwrap(),
                 Err(failure) => state
@@ -5041,7 +5043,7 @@ mod tests {
                     .record_creation_result(
                         &job.job_id,
                         &request,
-                        RuntimeControllerRemoteReceipt::Fresh(crossed)
+                        RuntimeControllerRemoteReceipt::Fresh(Box::new(crossed))
                     )
                     .is_err()
             );
@@ -5051,7 +5053,7 @@ mod tests {
             .record_creation_result(
                 &job.job_id,
                 &request,
-                RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+                RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone())),
             )
             .unwrap();
         assert_eq!(
@@ -5114,7 +5116,7 @@ mod tests {
                 .record_creation_result(
                     &job.job_id,
                     &request,
-                    RuntimeControllerRemoteReceipt::Fresh(receipt),
+                    RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt)),
                 )
                 .unwrap();
             let route = environment("p1", "fresh-environment", 1);
@@ -5157,7 +5159,7 @@ mod tests {
             if let Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) =
                 unsettled.creation_jobs[0].receipt.as_deref_mut()
             {
-                *receipt = fresh_result(&request, FreshOutcome::Uncertain);
+                **receipt = fresh_result(&request, FreshOutcome::Uncertain);
             }
             assert!(
                 unsettled

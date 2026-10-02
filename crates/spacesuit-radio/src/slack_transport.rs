@@ -6411,9 +6411,9 @@ fn new_task_selection(
         }
     };
     if submission
-        && ((mode == ProviderCreationMode::Reuse && fields.contains_key(NEW_TASK_SOURCE_BLOCK_ID))
-            || (mode == ProviderCreationMode::Reuse
-                && fields.contains_key(NEW_TASK_SESSION_BLOCK_ID))
+        && ((mode == ProviderCreationMode::Reuse
+            && (fields.contains_key(NEW_TASK_SOURCE_BLOCK_ID)
+                || fields.contains_key(NEW_TASK_SESSION_BLOCK_ID)))
             || (fields.contains_key(NEW_TASK_BRANCH_BLOCK_ID)
                 && !matches!(source, ProviderCreationSource::Branch(_)))
             || (fields.contains_key(NEW_TASK_PR_BLOCK_ID)

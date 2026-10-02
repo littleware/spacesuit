@@ -267,9 +267,11 @@ This does not complete the remaining owner journeys.
   and exact container reuse. Project channel creation/reconnection, the current
   session protocol and app-server initialization, and installed CLI removal
   including Windows SSH cleanup pass. The Controller is left with no registered
-  projects or environments. Remaining full journeys require useful Slack work,
-  Remote continuation, VS Code UI entry/re-entry and Hub recreation; physical Mac
-  observations remain separate. These are unverified before merge. The concrete
+  projects or environments. At that checkpoint, useful Slack work, Remote
+  continuation, VS Code UI entry/re-entry and Hub recreation remained unverified.
+  The owner's 2026-10-01 confirmation below now covers Slack work, phone
+  continuation and VS Code entry. Hub recreation and physical Mac observations
+  remain unverified before merge. The concrete
   handoff and repaired template, project-image/session, CLI-output and cleanup
   findings are in plan.md.
   Earlier installed naming qualification at `8db70aa` also passed
@@ -318,8 +320,8 @@ This does not complete the remaining owner journeys.
   - CLI and Slack implement the specified flow on the same existing environment;
     automated evidence and remaining owner-only acceptance are explicit.
 - Status: implementation and matching CLI/Hub installation complete at source
-  `7d6915c`. Windows/Linux suites and contract gates pass; strict Clippy remains
-  failed on pre-existing warnings. The owner-run sign-in completed MFA but
+  `7d6915c`. Windows/Linux suites and contract gates pass; strict Clippy at that
+  checkpoint failed on eight warnings. The owner-run sign-in completed MFA but
   Remote enrollment still failed with HTTP 403/MFA required, including after a
   managed credential refresh. Live host/container auth files and reported
   account identities match. The bounded updater confirmation repair at
@@ -343,6 +345,13 @@ This does not complete the remaining owner journeys.
   `spacesuit · default` with its instructions and ten replies preserved.
   Workspace, project/thread, enrollment and paired-client hashes match before
   and after replacement; saved configuration and unrelated containers are unchanged.
-  Phone display refresh, task continuation and retained Remote continuation remain
-  unproved. Exact evidence is in plan.md;
+  The owner subsequently confirms the useful Slack-work and phone-continuation
+  journeys are complete, and reports successful VS Code Reopen at `/workspace`
+  and successful Attach with a home-directory default. These are owner-reported
+  acceptance results. Editor startup remains slow; Hub recreation and physical
+  Mac observations remain unproved. The requested Clippy cleanup now passes
+  strict all-target/all-feature linting on Windows and Linux with zero warnings.
+  Full suites retain 1,037/1,137 passing tests, and specification gates pass.
+  The current image's local Attach setting is corrected to `/workspace`;
+  reconnecting through the editor remains unverified. Exact evidence is in plan.md;
   broader T004 remains incomplete.

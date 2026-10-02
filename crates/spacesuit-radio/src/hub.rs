@@ -3253,7 +3253,7 @@ enum RuntimeControllerWorkerRequest {
 
 #[cfg(unix)]
 enum RuntimeControllerWorkerResult {
-    Capabilities(Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerClientError>),
+    Capabilities(Box<Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerClientError>>),
     Fresh {
         job_id: RadioId,
         request: RuntimeControllerRemoteRequest,
@@ -3298,7 +3298,7 @@ impl RuntimeControllerWorker {
                             }
                         }
                         RuntimeControllerWorkerRequest::Capabilities => {
-                            RuntimeControllerWorkerResult::Capabilities(client.health())
+                            RuntimeControllerWorkerResult::Capabilities(Box::new(client.health()))
                         }
                         RuntimeControllerWorkerRequest::Runtime { job_id, request } => {
                             RuntimeControllerWorkerResult::Runtime {
@@ -4043,7 +4043,7 @@ impl HubLiveSlack {
                             environment_id,
                         )
                         .cloned()
-                        .map(HubLifecycleCapability::Unfinished)
+                        .map(|receipt| HubLifecycleCapability::Unfinished(Box::new(receipt)))
                     });
                 let Some(capability) = capability else {
                     self.reject_lifecycle_delivery(
@@ -5786,8 +5786,9 @@ impl HubLiveSlack {
                     self.runtime_controller_probe_in_flight = false;
                     self.next_runtime_controller_health_check =
                         Instant::now() + APP_HOME_REFRESH_INTERVAL;
-                    self.runtime_controller_capability =
-                        result.ok().map(|capability| (capability, Instant::now()));
+                    self.runtime_controller_capability = (*result)
+                        .ok()
+                        .map(|capability| (capability, Instant::now()));
                 }
                 Ok(RuntimeControllerWorkerResult::Runtime { job_id, result }) => {
                     if self.runtime_controller_job_in_flight.as_ref() != Some(&job_id) {
@@ -8677,7 +8678,7 @@ struct AuthorizedEnvironmentChoice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum HubLifecycleCapability {
     Registered(RuntimeControllerEnvironmentCapability),
-    Unfinished(spacesuit_core::runtime_control::FreshReceipt),
+    Unfinished(Box<spacesuit_core::runtime_control::FreshReceipt>),
 }
 
 #[cfg(unix)]
@@ -8768,7 +8769,7 @@ fn unfinished_lifecycle_claims(
         "projectChannelRegistrationId": &project.project_channel_registration_id,
         "conversationId": &project.conversation_id,
         "ownerUserId": owner,
-        "controllerCapabilityRevision": HubLifecycleCapability::Unfinished(receipt.clone()).revision()?,
+        "controllerCapabilityRevision": HubLifecycleCapability::Unfinished(Box::new(receipt.clone())).revision()?,
         "lifecycle": mission_control_lifecycle_claim(state, &environment)?,
         "runtimeControllerContractVersion": RUNTIME_CONTROLLER_CONTRACT_VERSION,
     })).map_err(|_| radio_error(RadioErrorCode::Authority, false, "unfinished launch claim cannot be encoded"))
@@ -8867,7 +8868,7 @@ fn controller_capability_for_lifecycle_job(
         return unfinished_launch_for_environment(snapshot, &job.project_id, &job.environment_id)
             .filter(|receipt| receipt.creation_idempotency_key.as_str() == key.as_str())
             .cloned()
-            .map(HubLifecycleCapability::Unfinished);
+            .map(|receipt| HubLifecycleCapability::Unfinished(Box::new(receipt)));
     }
     snapshot
         .environments
@@ -9091,7 +9092,9 @@ fn authorize_mission_control_environment_target(
                 selected = Some(AuthorizedEnvironmentChoice {
                     project: project.clone(),
                     environment_id,
-                    lifecycle_capability: Some(HubLifecycleCapability::Unfinished(receipt.clone())),
+                    lifecycle_capability: Some(HubLifecycleCapability::Unfinished(Box::new(
+                        receipt.clone(),
+                    ))),
                 });
             }
         }
@@ -11055,7 +11058,8 @@ impl HubRuntime {
                         next.bind_environment(request.expected_route_generation, request.route)?;
                     }
                     EnvironmentRegistrationBody::Runtime(request) => {
-                        let receipt = RuntimeControllerRemoteReceipt::Fresh(request.receipt);
+                        let receipt =
+                            RuntimeControllerRemoteReceipt::Fresh(Box::new(request.receipt));
                         receipt.validate().map_err(|_| {
                             HubRuntimeError::new("HUB_PROTOCOL", "invalid launch receipt")
                         })?;
@@ -20539,7 +20543,7 @@ mod tests {
             .record_creation_result(
                 &job.job_id,
                 &request,
-                RuntimeControllerRemoteReceipt::Fresh(receipt.clone()),
+                RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt.clone())),
             )
             .unwrap();
         let pending = state.creation_job(&job.job_id).unwrap();
@@ -20646,7 +20650,7 @@ mod tests {
             .send(RuntimeControllerWorkerResult::Fresh {
                 job_id,
                 request,
-                result: Box::new(Ok(RuntimeControllerRemoteReceipt::Fresh(receipt))),
+                result: Box::new(Ok(RuntimeControllerRemoteReceipt::Fresh(Box::new(receipt)))),
             })
             .unwrap();
         live.drain_runtime_controller_results(&mut runtime).unwrap();

@@ -15,6 +15,72 @@ rollout_strategy: staged
 
 # Implementation plan
 
+## Clippy cleanup and owner acceptance update, 2026-10-01
+
+At checkout `b0f62a92c7473f86073b06aba2fcfeba0f4959e6`, the owner confirms
+the useful Slack work and phone continuation journeys have been exercised.
+Reopen in Container opens the correct workspace; Attach also connects but
+opens the home directory. Both feel slow. These are owner-reported results.
+Hub recreation and physical Mac observations remain unverified.
+
+The owner requests the strict Clippy warnings be fixed: eight on Windows and
+two additional Unix-only Hub warnings found during Linux validation. Preserve
+behavior and serialized contracts: box large enum payloads, group the
+private Docker import parameters, simplify equivalent conditions and remove
+redundant result conversions. Expected footprint is nine existing Rust files,
+this plan, tasks and the Dev Containers guide. No dependencies, persistent
+stores or runtime processes are added. Existing tests cover receipt persistence,
+import ownership, launch errors and Slack selection boundaries; run the full
+Windows/Linux workspace suites and strict Clippy, formatting and contract checks.
+
+Read-only editor logs show Attach resolved in 17.1 seconds, including 12.6 seconds
+installing the editor-version-specific server. Reopen resolved in 37.7 seconds,
+including 31.2 seconds in the existing launch initializer; it reused the server.
+The current image's VS Code attach configuration lacks `workspaceFolder`, while
+Docker already declares `/workspace`. Correct only that local image setting and
+document standard attachment behavior. No launch performance change or editor
+server packaging is included in this cleanup.
+
+Qualification at the same checkout with these local amendments:
+
+```text
+cargo clippy --workspace --all-targets --all-features --locked -j 2 -- -D warnings
+cargo test --workspace --locked -j 2 -- --quiet
+cargo fmt --all -- --check
+git diff --check
+```
+
+Strict Clippy passes with zero warnings on Windows and Linux. The full workspace
+suites pass 1,037 Windows and 1,137 Linux tests, zero failures and 21 explicitly
+ignored cases per platform. Linux uses the existing Rust 1.94.1 fixture with
+two CPUs, 6 GiB memory, read-only source and disposable scratch; its missing
+Clippy component was installed only inside the disposable test container.
+The two extra Unix-only warnings are fixed in the existing Hub file.
+
+The trusted full specification command below passes all 336 framework tests
+and the contract gates through coverage and code linkage. The wrapper's known
+Windows child-encoding and interface-baseline issues recur. Direct UTF-8 drift
+validation and the interface command with the actual PR base both pass, then
+ignored traces regenerate. No enforcement source or policy changes. In the
+commands below, `python` denotes the existing validation virtual environment's
+interpreter.
+
+```powershell
+python -X utf8 -I -B bin/spec-tools validate --profile agent --base-ref 0b9e5ad22d036f2b92d5a85b70e021c6bda5c279 --head-ref b0f62a92c7473f86073b06aba2fcfeba0f4959e6 --expected-base-commit 0b9e5ad22d036f2b92d5a85b70e021c6bda5c279 --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+$env:GITHUB_BASE_REF='main'
+python -X utf8 -I -B bin/spec-tools validate interfaces --profile agent
+python -X utf8 -I -B -c 'import pathlib,runpy,sys; tools=pathlib.Path("spec-tools/specs/tools").resolve(); sys.path.insert(0,str(tools)); sys.argv=[str(tools/"check_spec_as_source_drift.py"),"--repo-root",".","--profile","agent"]; runpy.run_path(sys.argv[0],run_name="__main__")'
+python -X utf8 -I -B bin/spec-tools traces generate
+```
+
+Changed files are CLI `commands/mod.rs` and `commands/runtime.rs`; core
+`runtime_control/contract.rs`, `controller.rs` and `store.rs`; Docker provider
+`runtime_control.rs`; Radio `hub.rs`, `hub_state.rs` and `slack_transport.rs`;
+`docs/guides/dev-containers-and-vscode.md`; and this package's plan and tasks.
+The current image's local VS Code attach setting now contains `/workspace`,
+with its previous extension list preserved. UI reconnection remains unverified.
+The owner environment and installed services were not rebuilt or restarted.
+
 ## Project/session hostname and Slack root labels, 2026-10-01
 
 At checkout `0ed0d74`, the owner requested the Docker hostname use the project

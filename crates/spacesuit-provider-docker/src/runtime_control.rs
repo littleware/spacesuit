@@ -1201,6 +1201,15 @@ impl DockerLifecycle for DockerFoundationProvider {
     }
 }
 
+struct DockerEnvironmentImport {
+    realization: DockerRuntimeRealization,
+    environment_generation: u64,
+    readiness: DockerEnvironmentReadinessRegistration,
+    resources: DockerResourceSet,
+    authentication_source_version: Option<SourceVersion>,
+    last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
+}
+
 /// Docker realization of the provider-neutral RuntimeBackend port. Only the
 /// closed lifecycle variants below can reach Docker.
 struct DockerRuntimeBackend {
@@ -1288,12 +1297,14 @@ impl DockerRuntimeBackend {
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         self.import_with_cleanup(
             profile,
-            realization,
-            environment_generation,
-            readiness,
-            resources,
-            authentication_source_version,
-            None,
+            DockerEnvironmentImport {
+                realization,
+                environment_generation,
+                readiness,
+                resources,
+                authentication_source_version,
+                last_launch_codex_update: None,
+            },
             None,
         )
     }
@@ -1301,14 +1312,17 @@ impl DockerRuntimeBackend {
     fn import_with_cleanup(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
-        realization: DockerRuntimeRealization,
-        environment_generation: u64,
-        readiness: DockerEnvironmentReadinessRegistration,
-        resources: DockerResourceSet,
-        authentication_source_version: Option<SourceVersion>,
-        last_launch_codex_update: Option<crate::codex_update::CodexUpdateResult>,
+        import: DockerEnvironmentImport,
         cleanup: Option<&spacesuit_core::operations::DestructivePreview>,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
+        let DockerEnvironmentImport {
+            realization,
+            environment_generation,
+            readiness,
+            resources,
+            authentication_source_version,
+            last_launch_codex_update,
+        } = import;
         self.validate_import(
             profile,
             &realization,
@@ -3175,7 +3189,7 @@ impl DockerRuntimeControllerService {
         let RuntimeControllerRemoteReceipt::Fresh(receipt) = receipt? else {
             return Err(HostControlError::provider_contract_mismatch());
         };
-        Ok(receipt)
+        Ok(*receipt)
     }
 
     pub fn recreate_environment(
@@ -4811,12 +4825,14 @@ impl DockerRuntimeControllerService {
         };
         let environment = self.backend.import_with_cleanup(
             &profile,
-            realization,
-            environment_generation,
-            readiness,
-            launched.resources,
-            authentication_source_version,
-            launched.last_launch_codex_update,
+            DockerEnvironmentImport {
+                realization,
+                environment_generation,
+                readiness,
+                resources: launched.resources,
+                authentication_source_version,
+                last_launch_codex_update: launched.last_launch_codex_update,
+            },
             launch.cleanup.as_ref(),
         )?;
         fs::rename(&input_path, &applied_path).map_err(|error| storage_failure(&error))?;

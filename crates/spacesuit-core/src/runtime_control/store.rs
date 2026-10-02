@@ -355,8 +355,8 @@ impl DurableControllerState {
                     "Fresh creation identity is inconsistent",
                 ));
             }
-            if let Some(claim) = &creation.native_claim {
-                if claim.creation_idempotency_key != *key
+            if let Some(claim) = &creation.native_claim
+                && (claim.creation_idempotency_key != *key
                     || claim.runtime_id != self.runtime_id
                     || claim.request_digest != digest
                     || claim.operation_id != operation_id
@@ -366,12 +366,11 @@ impl DurableControllerState {
                     || claim.source_ref != creation.request.source_ref
                     || claim.environment_id != environment_id
                     || claim.environment_instance_id != creation.environment_instance
-                    || claim.host_generation == 0
-                {
-                    return Err(HostControlError::invalid(
-                        "native claim crosses its creation",
-                    ));
-                }
+                    || claim.host_generation == 0)
+            {
+                return Err(HostControlError::invalid(
+                    "native claim crosses its creation",
+                ));
             }
             if !matches!(self.fresh_receipts.get(key).map(|stored| &stored.receipt),
                 Some(RuntimeControllerRemoteReceipt::Fresh(receipt))
