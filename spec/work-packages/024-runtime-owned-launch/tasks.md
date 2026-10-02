@@ -16,6 +16,16 @@ approved the focused approach on 2026-09-28. None of #165's implementation or
 qualification results completes a task here. Product verification follows the
 complete ownership transfer; specification validation remains an entry check.
 
+Owner scope correction, 2026-10-02: the subsequent prepared-launch optimization
+and editor-server prebuilding are deferred to
+[issue #170](https://github.com/littleware/spacesuit/issues/170), preserved on
+`codex/launch-performance-follow-up`. Their experimental completion/performance
+contract is outside this PR. T004 continues from the published `8df9812`
+checkpoint: Slack work, phone continuation and VS Code Reopen are owner-confirmed;
+Attach's corrected workspace needs a UI reconnect, and Hub recreation and
+physical Mac checks remain unverified. The current plan checkpoint distinguishes
+resolved failures, outstanding checks and the installed-candidate mismatch.
+
 ### T001 - Establish the focused contract
 
 - Depends on: []
