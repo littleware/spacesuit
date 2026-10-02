@@ -9877,6 +9877,8 @@ inspect_active_codex "$1" "$2" "$3" "$4"
             "never",
             "--name",
             expected.container_name.as_str(),
+            "--hostname",
+            &expected.hostname(),
         ]);
         if expected.strong_network_control() {
             let network = expected.network.as_ref().ok_or_else(provider_contract)?;
@@ -11845,6 +11847,10 @@ struct ExpectedPrivateEngine {
 }
 
 impl ExpectedWorkspace {
+    fn hostname(&self) -> String {
+        format!("{}-{}", self.owner_id, self.environment_instance_id)
+    }
+
     fn workspace_volume(&self) -> Option<&str> {
         (self.storage.workspace == StorageMode::Volume).then_some(self.volume_name.as_str())
     }
@@ -12198,6 +12204,7 @@ impl ExpectedWorkspace {
         };
         let id_matches = Id::new(observed.id.clone()).is_ok();
         let name_matches = observed.name.trim_start_matches('/') == self.container_name;
+        let hostname_matches = observed.config.hostname == self.hostname();
         let image_matches = observed.config.image == self.image.as_str();
         let runtime_resources_match = observed
             .host_config
@@ -12231,6 +12238,7 @@ impl ExpectedWorkspace {
         );
         id_matches
             && name_matches
+            && hostname_matches
             && image_matches
             && network_matches
             && runtime_resources_match
@@ -15190,6 +15198,8 @@ struct ContainerObservation {
 struct ContainerConfig {
     image: String,
     user: String,
+    #[serde(default)]
+    hostname: String,
     #[serde(default, deserialize_with = "null_default")]
     env: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
@@ -17118,6 +17128,73 @@ mod tests {
         }
     }
 
+    // TC-ACC-HOST-CONTROL-001: recognizable Remote names are immutable
+    // primary-container settings, independent of resource-name allocation.
+    #[test]
+    fn primary_hostname_uses_exact_project_and_session_without_collision_suffix() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        for (project, session) in [
+            ("project-1", "default"),
+            ("project-1", "review"),
+            ("Acme.Tools_One", "review.one"),
+        ] {
+            let mut request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+            request.owner_id = Id::new(project).unwrap();
+            request.environment_instance_id = EnvironmentInstanceId::new(session).unwrap();
+            let mut expected = ExpectedWorkspace::new(
+                &target(),
+                &metadata(),
+                &request,
+                Id::new(plan.workspace_id()).unwrap(),
+                super::digest_json(&plan).unwrap(),
+            )
+            .unwrap();
+            expected.container_name.push_str("-a1b2c3");
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(RecordingRunner(Arc::clone(&calls))),
+            );
+            assert!(provider.create_primary_container(&expected).is_err());
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            let hostname = format!("{project}-{session}");
+            assert!(
+                calls[0]
+                    .windows(2)
+                    .any(|pair| pair == ["--hostname", &hostname])
+            );
+            assert!(
+                calls[0]
+                    .windows(2)
+                    .any(|pair| pair == ["--name", &expected.container_name])
+            );
+        }
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        let (_, _, _, container, _) = recorded_resources();
+        let mut observed: ContainerObservation = serde_json::from_slice(&container).unwrap();
+        assert!(expected.container_matches(&observed, false));
+        observed.config.hostname = "another-project-default".to_owned();
+        assert!(!expected.container_matches(&observed, false));
+        observed.config.hostname = expected.hostname();
+        assert!(expected.container_matches(&observed, false));
+    }
+
     fn metadata() -> RequestMetadata {
         RequestMetadata {
             operation_id: Id::new("operation-1").unwrap(),
@@ -17162,6 +17239,7 @@ mod tests {
             config: ContainerConfig {
                 image: expected.image.as_str().to_owned(),
                 user: expected.runtime_user.to_string(),
+                hostname: expected.hostname(),
                 labels: expected.container_labels.clone(),
                 ..ContainerConfig::default()
             },
@@ -17265,6 +17343,7 @@ mod tests {
             "Config": {
                 "Image": container.config.image,
                 "User": container.config.user,
+                "Hostname": container.config.hostname,
                 "Labels": container.config.labels,
             },
             "HostConfig": {

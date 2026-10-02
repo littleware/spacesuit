@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use spacesuit_core::{
     configuration::{ConfigurationDocument, ConfiguredSecretValue, Digest},
+    environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id},
     network_control::PrivateControlIngress,
     operations::{LifecycleState, OperationsStore},
@@ -832,6 +833,7 @@ pub(crate) fn register_environment(
     credential: &RadioEnvironmentCredential,
     project_id: &str,
     environment_id: &Id,
+    session_name: &EnvironmentInstanceId,
     environment_generation: u64,
     plan_fingerprint: &Digest,
     runtime: &CodexRuntimeIdentity,
@@ -902,6 +904,7 @@ pub(crate) fn register_environment(
     let candidate = HubEnvironmentRoute {
         project_id: project_id.clone(),
         environment_id: environment_id.clone(),
+        session_name: Some(session_name.clone()),
         route_generation,
         environment_generation,
         app_server_instance_id: RadioId::new(process.app_server_instance_id.as_str().to_owned())?,
@@ -1846,6 +1849,7 @@ fn register_lifecycle_profile(
                 credential,
                 project_id,
                 &active.resources.environment_id,
+                active.environment_instance_id(),
                 active.environment_generation(),
                 active.plan_fingerprint(),
                 codex_runtime,
@@ -2387,6 +2391,7 @@ mod tests {
     use clap::Parser;
     use spacesuit_core::{
         configuration::Digest,
+        environment::EnvironmentInstanceId,
         host_control::{HostControlError, Id},
         operations::OperationsStore,
         runtime_control::RuntimeControllerQuota,
@@ -2804,6 +2809,7 @@ mod tests {
         HubEnvironmentRoute {
             project_id: project_id.clone(),
             environment_id: environment_id.clone(),
+            session_name: Some(EnvironmentInstanceId::default()),
             route_generation: 1,
             environment_generation: 1,
             app_server_instance_id: RadioId::new("app-server-environment-1").unwrap(),

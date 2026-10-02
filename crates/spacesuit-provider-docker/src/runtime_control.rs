@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
+    environment::EnvironmentInstanceId,
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
     projections::{
@@ -2976,13 +2977,16 @@ fn refresh_hub_environment(
     if process > readiness.app_server_process_generation {
         return Err(HostControlError::provider_contract_mismatch());
     }
-    if process != readiness.app_server_process_generation {
+    if process != readiness.app_server_process_generation
+        || route["sessionName"].as_str() != Some(resources.environment_instance_id.as_str())
+    {
         route["routeGeneration"] = previous
             .checked_add(1)
             .ok_or_else(HostControlError::provider_contract_mismatch)?
             .into();
         route["appServerProcessGeneration"] = readiness.app_server_process_generation.into();
     }
+    route["sessionName"] = serde_json::json!(resources.environment_instance_id);
     let result = hub_admin(
         "register-environment",
         &serde_json::json!({"expectedRouteGeneration": previous, "route": route}),
@@ -3000,13 +3004,13 @@ fn refresh_hub_environment(
 
 fn register_launch_in_hub(
     receipt: &FreshReceipt,
-    set_default: bool,
+    session_name: &EnvironmentInstanceId,
 ) -> Result<(), HostControlError> {
     let mut requests = vec![(
         "register-environment",
-        serde_json::json!({"receipt": receipt}),
+        serde_json::json!({"receipt": receipt, "sessionName": session_name}),
     )];
-    if set_default {
+    if session_name.is_default() {
         requests.push((
             "set-default-environment",
             serde_json::json!({
@@ -4824,7 +4828,7 @@ impl DockerRuntimeControllerService {
                 &environment,
                 connection.clone(),
             )?;
-            register_launch_in_hub(&receipt, instance.is_default())
+            register_launch_in_hub(&receipt, instance)
                 .map_err(|error| crate::lifecycle::at_step("register-hub-environment", error))?;
         }
         self.controller.finish_runtime_launch(
