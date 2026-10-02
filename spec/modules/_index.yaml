@@ -43,6 +43,8 @@ modules:
       Owns the installation-scoped provider-neutral Radio Hub, routing,
       delivery and Mission Control core, provider adapters, and consumption of
       authenticated environment sessions and the Codex driver contract.
+      Owns deferred optional collaboration policy; the Hub remains its sole
+      authority, durable-state writer and delivery owner.
   - id: "environment"
     path: "environment"
     name: "Environment definition"

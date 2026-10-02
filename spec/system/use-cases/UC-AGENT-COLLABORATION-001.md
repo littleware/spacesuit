@@ -6,8 +6,8 @@ title: Communicate through a Hub logical room with a private Slack mirror
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-08-29'
-modules_involved: [radio, codex, platform]
+updated: '2026-10-01'
+modules_involved: [radio, codex, platform, configuration-policy, host-control, backend-docker, environment]
 supports:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
@@ -34,8 +34,12 @@ sequenceDiagram
   participant O as Route owner
   A->>H: Send bounded message to logical room
   H->>H: Authenticate A and derive recipients from membership
-  H->>B: Deliver source-attributed agent message once
-  H->>S: Mirror source-attributed message
+  H->>H: Persist admission and recipient snapshot
+  H-->>A: Stage separate attempt-bound admission receipt
+  H->>S: Publish source-attributed message
+  S-->>H: Confirm private mirror publication
+  H->>H: Revalidate and persist recipient attempt
+  H->>B: Submit attributed advisory input at most once
   opt Owner participates
     O->>S: Post ordinary text in exact mirror
     S->>H: Authenticated owner event
@@ -47,15 +51,20 @@ sequenceDiagram
 ## Steps
 
 1. The owner has already registered one project and independent agents through
-   WP-021, and the Hub has created either an exact two-agent direct room or an
-   explicit bounded same-project group room.
-2. Agent A sends bounded text to the room through its exact current environment
-   route.
-3. The Hub authenticates A, verifies current room membership, derives the
-   recipients only from that membership, and delivers one source-attributed
-   input to each other current member.
-4. The Hub mirrors the message in the room's Hub-authored root thread in the
-   project's private Slack communication channel.
+   WP-021. Explicit project configuration beneath enabled Radio has activated
+   the container worker and exposed the command/selected skill to exact eligible
+   agents. An authenticated permitted operation creates/reuses the direct or
+   bounded group room; enablement itself creates no room or agent.
+2. Agent A invokes the canonical native command. Its successful completed
+   execution reaches the Hub through the exact current authenticated route;
+   actual thread/turn/item identity supplies the source.
+3. The Hub verifies permission/membership, commits the logical request and
+   recipient snapshot, and stages a separate attempt-bound admission receipt.
+   A reads it with a bounded second invocation, without waiting for B's model.
+4. The Hub confirms publication in the exact private Slack mirror, revalidates
+   current authority, persists each recipient attempt and submits advisory
+   input at most once. Active work, approvals and supported-client access remain
+   intact. Newly added members do not receive the earlier admission.
 5. The owner may inspect the mirror without participating. If the owner posts
    in that exact mirror, the Hub authenticates the route-owner provider
    identity and delivers the post to the room's current agent members as
@@ -67,10 +76,14 @@ sequenceDiagram
 
 - Unknown, stale, stopped, forged, non-member, changed-membership, or
   wrong-project source or destination: reject without delivery or fallback.
-- Duplicate logical message: display/deliver at most once according to the
-  existing stable-ID contract.
-- Provider or destination unavailable: bounded retry until delivery or expiry;
-  report the exact terminal result.
+- Identical logical retry: return the original admission; changed reuse
+  conflicts. Provider publication uncertainty is distinct from recipient input.
+- Provider or destination unavailable: retry only definitively unsubmitted
+  work within bounds. Possible input submission remains delivery-unknown with
+  no resend and a per-recipient ordering hold; supported-client access continues.
+- Disablement/configuration change: fence undispatched work before withdrawing
+  exposure; settle already-fenced outcomes honestly. Collect owned resources
+  without affecting other projects, work or required safety metadata.
 - A Slack post comes from anyone other than the exact route owner in the exact
   room mirror: reject it as agent input.
 - Message contains commands, workflow language, a proposed vote, or control-
@@ -82,6 +95,8 @@ sequenceDiagram
   members receive agent input derived from it.
 - No mission, task, vote, review, handoff, integration, or authority state is
   created.
-- No permanent Spacesuit transcript archive or new runtime process exists.
+- No permanent Spacesuit transcript archive or additional host executable
+  exists. Only the declared optional Hub child and bounded agent command
+  invocations run; final cleanup reaps the child.
 - No agent, Codex thread, workspace, or environment is migrated between
   Spacesuit containers.

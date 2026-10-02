@@ -7,7 +7,7 @@ status: draft
 module: platform
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-28'
+updated: '2026-10-01'
 interfaces: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
 data_assets: ['Radio health, redacted diagnostics, and security outcomes', 'provider messages, Codex questions and responses, and attachment bytes', 'Hub-only provider credentials and content key', 'project, environment, generation, app-server, Codex thread, provider attachment, Radio-writer-fence, and client reconnect observations', 'local-launch Runtime Controller environment registrations, idempotency journal, and ownership decisions', 'provider delivery IDs, logical-message IDs, watermarks, bounded spool, routes, ACLs, notifications, and outbox state']
 scope: system
@@ -227,3 +227,31 @@ foreign managed-name collisions do not confer ownership. Keep admin responsivene
 secret confinement, historical work identities and existing limits. Repair only
 exact Hub-owned SSH identities through the retained native journal and retire the
 old identity only after verified replacement. Test this through TC-SEC-RADIO-004.
+
+## Deferred WP-022 container payload amendment (2026-10-01)
+
+The optional first-party worker shares the Hub trust boundary. Its process
+lifecycle does not sandbox malicious code or provide a separate kernel memory
+limit. The Hub retains source authentication, current configuration/generation/
+revision checks, durable state and all provider/session effects. Reject crossed
+or stale proposals; keep bounded supervision from blocking ordinary Radio.
+
+The Controller deploys only release-authenticated fixed artifacts into verified
+owned paths in existing containers. Validate target, manifest allowlist, modes,
+digests/lengths and archive entries before executable exposure; reject traversal,
+links, special files and unowned collisions. Activation adds no mount, engine
+access in the Hub/agent, new host executable or arbitrary binary-selection API.
+
+Copied helpers, skill text, protocol-looking output, supplied source IDs and
+environment variables cannot authenticate an agent. Require successful qualified
+completed execution with actual route/thread/turn/item attribution and matching
+canonical request/frame. Receipts bind attempt nonce, logical request and digest;
+duplicate logical requests reuse durable admission and changed reuse conflicts.
+
+Revocation precedes cleanup. Snapshot recipients at admission, revalidate before
+dispatch, confirm the private mirror and persist attempts before upstream input.
+After possible submission retain delivery-unknown without resend; bounded
+non-content ordering guards survive expiry/disablement. Other clients remain
+free to access the same task and only the proper owner decision resolves an
+approval. No private owner-task output is automatically mirrored. Test through
+TC-CON-RADIO-004 and TC-SEC-RADIO-005; runtime qualification remains outstanding.

@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-14'
-updated: '2026-09-11'
+updated: '2026-10-01'
 derived_from: [HLR-PLATFORM-003, HLR-PLATFORM-007]
 depends_on: [FR-CONFIGURATION-POLICY-002-PLAN, FR-CONFIGURATION-POLICY-003-CAPABILITY]
 applies_nfr: [NFR-PLATFORM-PRIV-002, NFR-PLATFORM-SEC-003]
@@ -97,3 +97,18 @@ And only the authored closed configuration controls enablement
 ## Open questions
 
 - None.
+
+## Deferred WP-022 configuration extension
+
+After its entry gates and T001 freeze, collaboration SHALL require an explicit
+per-project opt-in beneath enabled Radio. Omission and parent suppression SHALL
+grant no collaboration authority, exposure, state or background work. Reuse the
+registered project's provider/owner setup; payload presence, registration or
+incoming content SHALL NOT enable it. Effective revision and generation SHALL
+fence stale requests before resource cleanup.
+
+D2 must specify the closed fields, defaults/precedence, eligible participants,
+allowed room operations, context sources, exact application triggers and partial
+readiness. This draft does not add accepted v1 fields; unknown configuration
+continues to fail closed until the versioned contract is frozen. Test the
+extension through TC-ACC-RADIO-004, TC-CON-RADIO-004 and TC-SEC-RADIO-005.

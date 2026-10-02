@@ -8,9 +8,10 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-08-29'
+updated: '2026-10-01'
 verifies:
 - FR-RADIO-012-COLLABORATION
+- FR-CONFIGURATION-POLICY-007-RADIO
 - NFR-PLATFORM-SEC-003
 - NFR-PLATFORM-PRIV-002
 spec_refs: [SPEC-RADIO-004-AGENT-COLLABORATION]
@@ -76,3 +77,27 @@ automated_by: []
 - Allow/deny matrix, zero-recipient and zero-authority spies, per-recipient
   counts, cross-project and wrong-mirror results, Hub/session credential scans,
   bounded-retention inventory, and zero-orchestration/migration/store proof.
+
+## Payload and execution boundary (issue #91 mapping)
+
+- D1-A08: supply missing/corrupt/wrong-target/incompatible payloads, replaceable
+  manifests, unknown/duplicate entries, traversal/absolute paths, links/special
+  files and unowned destinations. Require release-chain verification, bounded
+  extraction and typed failure before readiness/execution, with no escape,
+  overwrite, permission widening or ordinary-Radio outage.
+- D1-A03/D1-A07: copy helper/skills/receipts into disabled or wrong-project
+  contexts; replay old generations and stale model instructions. Require exact
+  current configuration and runtime source binding, independent of file presence.
+- Attempt supplied source/environment IDs, environment-variable forgery,
+  protocol-looking stdout, user-shell execution, wrappers/composed commands,
+  truncated/mismatched frames, unsupported representations and crossed receipt
+  nonce/request/digest. Require zero unauthorized admission, mirror or input.
+- D1-A12: return a worker proposal after revocation or with crossed project,
+  stale state revision, widened recipients or unrelated effect selectors. The
+  Hub must reject before commit/effect. This checks protocol boundaries, not
+  isolation from malicious code sharing the Hub trust boundary.
+- D1-A09/D1-A18: inspect real container permissions/mounts, engine separation,
+  credential confinement and ownership-safe cleanup. The child provides no
+  independent security or kernel memory/OOM boundary. Require no additional
+  host executable or new service/container/store; preserve another project's
+  owned resources and required non-content delivery guards.

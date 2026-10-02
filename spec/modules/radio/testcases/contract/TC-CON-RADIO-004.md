@@ -8,9 +8,10 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-08-29'
+updated: '2026-10-01'
 verifies:
 - FR-RADIO-012-COLLABORATION
+- FR-CONFIGURATION-POLICY-007-RADIO
 - NFR-PLATFORM-REL-003
 - IFC-RADIO-PROVIDER-001
 - IFC-RADIO-AGENT-DRIVER-001
@@ -31,8 +32,10 @@ automated_by: []
 
 ## Preconditions
 
-- Canonical direct-room, group-room, optional owner-source, membership-change,
-  mirror, retry, expiry, and invalid-cross-project fixtures exist.
+- T001 has frozen the wire schemas, exact error outcomes, numeric limits and
+  supported target/compatibility cells. Canonical room, source, membership,
+  mirror, receipt, expiry and invalid-cross-project fixtures exist, with
+  deterministic clocks and injection at durable/transport boundaries.
 
 ## Steps
 
@@ -56,9 +59,10 @@ automated_by: []
 5. Remove/recreate a Slack mirror and prove the opaque provider attachment can
    change only through exact owner-authorized reattachment while room identity
    and membership remain unchanged and no transcript is reconstructed.
-6. Verify the frozen records have no task, role, assignment, dependency, vote,
-   ballot, quorum, decision, review, QA, rework, handoff, artifact, workspace,
-   integration, lifecycle, migration, or authority fields.
+6. Check the closed room/message schemas against their allowed data and
+   operations. Room lifecycle/deployment/recovery metadata is bounded and owned
+   by existing components; message text cannot express a runtime control,
+   approval, task assignment or membership operation.
 
 ## Expected results
 
@@ -84,4 +88,23 @@ automated_by: []
 
 - Schema round trips, per-recipient fanout and idempotency matrix, mirror
   non-authority proof, human-source discrimination, membership-change traces,
-  cross-project rejections, retention cleanup, and prohibited-field scans.
+  cross-project rejections, retention cleanup, boundary failure dispositions
+  and exact schema validation.
+
+## Worker, admission and recovery matrix (issue #91 mapping)
+
+| Cases | Fault/action | Required contract result |
+| --- | --- | --- |
+| D1-A04, D1-A10 | Concurrent activation; worker exit/hang, malformed/oversized reply, closed pipe or saturated queue. | Demand derives from effective registrations; one authoritative worker; no uncommitted effects; bounded fairness, deadlines/backoff and ordinary Hub/admin/Radio progress. |
+| D1-A11 | Crash at activation intent, transfer/publication, state commit, receipt stage, provider publication, attempt persistence and acknowledgement. | Owned staging is collectible; acknowledged admissions/outcomes survive; repeated events/identical requests reuse admission; changed reuse conflicts; possible submissions are not resent. Test exact verified receipt restaging and conflicting-byte rejection. |
+| D1-A12 | Revoke/change configuration or membership after snapshot, before commit and before dispatch. | Stale generation/revision cannot commit/send; admitted recipients never expand; removed recipients lose undispatched work; already-fenced effects settle honestly. |
+| D1-A13 | Lose input acknowledgement; restart worker/Hub/session; expire content; disable/re-enable; submit later input to that recipient. | No resend or overtaking; bounded delivery-unknown guard survives independently of content. Time, reconnect, lease changes and text matches do not clear it. Exact settlement or authoritative old-process-generation retirement may; other recipients and client access stay available. |
+| D1-A14 | Stage compatible replacement; fail transfer, handshake, switch, cleanup and state-format transition. | At most one authoritative child; preserved admissions, holds and effective permissions; bounded retained generations; only explicitly qualified rollback; incompatible readers fail unavailable without downgrade or state loss. |
+| D1-A05, D1-A06, D1-A07, D1-A16 | Disable/re-enable, interrupt cleanup, retire/replace environments. | Immediate authority fencing independent of files, resumable ownership-proven collection, no stale generation revival and exact per-participant readiness. |
+
+Cross actual execution source, route/thread/turn/item, command grammar, nonce,
+logical ID/digest/deadline and receipt identity. A command exit, marker or
+successful transport alone is insufficient. Admission, publication, recipient
+input and model completion remain distinct. Verify mirror uncertainty cannot
+dispatch agent input, approvals remain pending, and owner-job tracking/private
+output are not taken over by the advisory driver operation.

@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-08-29'
+updated: '2026-10-01'
 implements:
 - FR-RADIO-012-COLLABORATION
 - NFR-PLATFORM-REL-003
@@ -16,7 +16,7 @@ implements:
 interfaces:
   provides: []
   consumes: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
-related_adrs: [ADR-017, ADR-020, ADR-021, ADR-022]
+related_adrs: [ADR-017, ADR-019, ADR-020, ADR-021, ADR-022, ADR-023]
 ---
 
 # SPEC-RADIO-004-AGENT-COLLABORATION: Radio Hub logical-room communication with Slack mirrors
@@ -38,8 +38,10 @@ storage, or migration layer.
   `IFC-ENVIRONMENT-RADIO-SESSION-001` to receive authenticated agent sends and
   deliver bounded source-attributed inputs to exact current recipients.
 - Reuses WP-021 Hub routes and registered Spacesuit-managed-agent identities;
-  it adds no provider credential, lifecycle, runtime, shell, or direct-agent
-  network interface.
+  it grants no provider credential, arbitrary shell, engine or direct-agent
+  network authority. T001/D6 must version completed-command attribution,
+  advisory input and owned executable/skill materialization before implementation;
+  existing wire schemas do not already provide those collaboration operations.
 
 ## Detailed behavior
 
@@ -50,9 +52,10 @@ storage, or migration layer.
 2. The Hub owns a stable logical-room identity and exact membership generation.
    A direct room has exactly two current same-project agent members. A group
    room has one explicit bounded set of current same-project agent members.
-   Room creation or membership change requires an authenticated owner action;
-   agent/provider message content cannot create a room or select, add, remove,
-   or widen members.
+   Creation/reuse/membership change requires an explicit authenticated operation
+   permitted by current owner configuration. An eligible agent may request such
+   an operation only within those bounds. Message prose/provider coordinates
+   cannot create, select, add, remove or widen membership.
 3. Each room has one `ProviderRoomMirror` attached to a Hub-authored root thread
    in the project's private Slack communication channel. Provider installation,
    channel, and thread IDs locate that mirror only; they never define the room,
@@ -66,14 +69,19 @@ storage, or migration layer.
 5. An authenticated agent message targets only one logical room. The Hub
    validates room and membership generation, assigns or validates one stable
    logical message identity, applies existing text/queue/TTL limits, and derives
-   recipients from current room membership. A direct-room agent message goes
-   only to the other agent member. A group-room agent message goes once to each
+   an immutable recipient snapshot from authorized membership at admission,
+   revalidating before dispatch without adding newly joined members. A
+   direct-room agent message goes only to the other agent member. A group-room
+   agent message goes at most once to each
    other current agent member. No fallback by display name, provider channel,
    provider thread, prose, stale membership, or remembered destination exists.
 6. The Hub mirrors each accepted message with inert, clearly attributed source
    text in the exact private Slack mirror, then delivers one bounded
    source-attributed ordinary input to each exact recipient through its
-   documented driver and authenticated environment session. It is not an owner
+   distinct advisory-input driver operation and authenticated environment
+   session. Publication must be confirmed before agent-origin dispatch. Input
+   may join current work but preserves approvals/settings/owner-job correlation;
+   only explicit peer sends cross the room. It is not an owner
    command and grants no configuration, lifecycle, runtime, destructive, or
    outer authority.
 7. The route owner may optionally post in the room's exact Slack mirror. The
@@ -99,8 +107,48 @@ storage, or migration layer.
 11. Restart and provider/session outage reuse the existing stable message,
     room, membership-generation, per-recipient idempotency, bounded retry, and
     expiry behavior. One logical message causes at most one input for each exact
-    authorized recipient. Provider presentation uncertainty may duplicate a
-    visible mirror post but never agent input.
+    authorized recipient. Persist attempts before possible submission; never
+    resend uncertain input. Keep bounded per-recipient ordering guards until
+    exact settlement or authoritative old-process-generation retirement, even
+    after content expires. Provider presentation uncertainty is separate from
+    recipient input and must be reported honestly; an unconfirmed mirror does
+    not authorize agent-origin dispatch.
+
+## Optional payload and authority
+
+Ship a fixed release-bound Rust worker, smaller agent command and selected skills.
+Exclusive collaboration code/dependencies are absent from default executables
+and images; never-enabled projects create no runtime copy/process/skill/state/UI
+or periodic work. The Controller deploys verified owned payloads into existing
+containers with no new mount/container/volume or host executable. Select Linux
+targets by destination architecture and preserve the hardened Hub configuration.
+
+At most one optional child per Hub evaluates bounded state/events/facts supplied
+over versioned private pipes. The Hub alone authenticates, serializes, persists
+and performs effects; it rechecks generations/revision/authority before every
+commit or dispatch. The child owns no store, provider connection or delivery
+loop. Bound frames, state, queues, deadlines, restarts and output so ordinary
+Radio remains responsive. The child is trusted first-party code, not a security
+sandbox. Exact schemas and measured numeric budgets remain T001 blockers.
+
+Agent requests use canonical successful completed native-command execution,
+bound to real route/thread/turn/item identity. Match invocation, request frame
+and attempt nonce; reject supplied identities, arbitrary output, wrappers,
+user-shell events and unsupported representations. Persist logical admission,
+digest, absolute deadline and recipient order before staging an attempt-specific
+receipt. A separate bounded helper invocation consumes it. Reuse session v3's
+verified identical restaging; conflicting bytes fail. Retries retrieve admission,
+never create a replacement message or wait for a peer model.
+
+Fence revocation before skill withdrawal or file cleanup. Derive shared demand
+from effective project registrations. After final disablement, reap the child
+and collect owned runtime generations, helper/skill/receipt allocations and
+deadlines; retain installed bundle, existing history and required bounded Radio
+safety metadata. Unreachable cleanup remains pending and confers no permission.
+Compatible replacement preserves admissions/outcomes and permits only one
+authoritative worker. Incompatible state fails unavailable without downgrade.
+No lifecycle operation blocks supported-client connect/read/resume or requires
+agent restart, idle time, migration or prior-client disconnect.
 
 ## Data contracts
 
@@ -115,19 +163,24 @@ storage, or migration layer.
   source kind `agent | owner`, exact authenticated source identity, stable
   logical message ID, bounded encrypted body reference, creation/expiry time,
   and per-recipient delivery disposition.
-- No contract contains task, role, assignment, dependency, vote, ballot,
-  quorum, decision, review, QA, rework, handoff, artifact, integration,
-  workspace, lifecycle, migration, or authority fields.
+- Room lifecycle, deployment ownership, effective configuration/generations,
+  admission/publication/input outcomes and non-content uncertainty guards are
+  explicit bounded records within existing owners. They do not create a new
+  database or orchestration state. These are semantic requirements, not frozen
+  wire schemas; plan.md identifies every remaining contract decision.
+- No room/message record carries task assignment, role, vote, approval,
+  workflow, migration or arbitrary runtime-control instructions.
 
 ## Error handling
 
 - Unknown, stale, stopped, forged, non-member, wrong-project, wrong-mirror,
   changed-duplicate, over-bound, or expired input fails with one stable typed
   outcome and no alternate room, recipient, project, or authority path.
-- A recipient/provider/session outage retries only with the same stable room,
-  membership generation, logical message, recipient, and digest until terminal
-  delivery or expiry. Membership change requires revalidation before any
-  undispatched recipient input.
+- Retry only definitively unsubmitted work within its immutable deadline and
+  current authorization. Possible submission yields exact settlement or
+  delivery-unknown with no resend. Holds constrain collaboration dispatch,
+  never supported-client access. Membership/configuration changes stop
+  undispatched work; already-fenced outcomes settle without claiming retraction.
 - Mirror loss degrades owner visibility but cannot change room identity or
   membership. Reattachment requires the exact owner-authorized current room
   record and never reconstructs content from Slack history.

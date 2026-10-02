@@ -89,7 +89,11 @@ recovery, and strong-network separation. Kubernetes control-plane realization
 is deferred; existing external kubeconfig behavior remains unchanged. WP-022 is a
 separately activated communication-only package after G10; it adds logical
 direct/group rooms with owner-visible private provider mirrors and optional
-human-attributed route-owner participation. Cross-project rooms remain
-default-deny and deferred; WP-022 adds no task assignment, orchestration,
+human-attributed route-owner participation. Radio owns its optional policy
+worker; the Hub alone owns authority, durable state and delivery. The existing
+Controller deploys/removes the fixed container payload and eligible agent
+command/skills. Default images/binaries exclude exclusive collaboration code,
+and WP-022 adds no host executable or new deployment unit. Cross-project rooms
+remain default-deny and deferred; WP-022 adds no task assignment, orchestration,
 voting, review, QA, agent migration, collaboration storage system, or
 transcript database.

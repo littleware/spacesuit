@@ -216,8 +216,12 @@ items:
       top-level agents in one registered project exchange bounded ordinary text
       in Hub logical direct/group rooms mirrored into an owner-visible private
       Slack project communication channel. The owner may inspect and optionally
-      participate as a clearly attributed human source. Spacesuit routes and
-      displays the messages but
+      participate as a clearly attributed human source. The default-off
+      capability uses a bundled optional worker inside the existing Hub and a
+      small command in eligible agent containers; the Controller owns verified
+      deployment/removal. It adds no host executable or new deployment unit and
+      preserves current work, approvals and supported-client access. Spacesuit
+      routes and displays the messages but
       does not interpret plans, discussions, votes, reviews, or handoffs or
       maintain orchestration state. It adds no permanent transcript archive,
       collaboration storage system, agent migration, authority, listener,

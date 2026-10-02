@@ -28,7 +28,7 @@ supports:
 - NFR-PLATFORM-SEC-003
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-28'
+updated: '2026-10-01'
 ---
 
 # Module boundaries and integration patterns
@@ -391,7 +391,16 @@ unrepresentable target but cannot move or rewrite it silently.
   separately activated after G10 and adds communication-only logical direct
   and group rooms with one private owner-visible provider mirror per room. The
   owner may optionally post clearly human-attributed ordinary content without
-  joining agent membership or gaining agent-control authority. WP-022 adds no
+  joining agent membership or gaining agent-control authority. Collaboration
+  is default-off per project beneath Radio. Its fixed Rust payload is bundled
+  but excluded from default binaries/images. The existing Controller deploys
+  and removes owned payloads; one optional worker inside the Hub container
+  proposes bounded policy transitions over private pipes, and a smaller command
+  plus selected skills runs in eligible agent containers. The Hub remains the
+  sole authority/state writer/effect owner. No host executable, new container,
+  image, volume or service is added. Exact contracts/budgets remain T001 work;
+  all supported-client access and existing task/approval state are preserved.
+  WP-022 adds no
   assignment, orchestration, voting, review, QA, workflow, artifact handoff,
   permanent transcript store, agent/thread/workspace/environment migration,
   multi-owner RBAC, or automatic cross-project authority.

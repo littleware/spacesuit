@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-08-29'
+updated: '2026-10-01'
 derived_from: [HLR-PLATFORM-009]
 depends_on: [FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -24,10 +24,26 @@ group rooms for current Spacesuit-managed top-level agents. A direct room SHALL
 have exactly two agent members. A group room SHALL have one explicit bounded
 agent member set. The Hub SHALL own room identity and membership, authenticate
 an agent source from its exact project/environment/app-server/thread route,
-derive recipients only from the room's current membership, and deliver one
-source-attributed logical input to every authorized agent recipient through the
+snapshot recipients from authorized room membership at admission, revalidate
+them before dispatch without adding later members, and deliver at most one
+source-attributed advisory input per exact authorized recipient through the
 documented app-server driver over that recipient's authenticated environment
 Radio session.
+
+The capability SHALL be default-off per project beneath enabled Radio. Its
+release-bound worker and small command SHALL execute only inside existing Hub
+and eligible agent containers, with no new host executable. Exclusive policy
+implementation/dependencies SHALL be absent from default images/executables.
+The Controller SHALL own verified payload deployment/removal; the Hub SHALL
+remain the sole state writer and side-effect authority. The optional worker
+SHALL supply bounded policy proposals over a closed versioned private pipe.
+Configuration revision and generation checks SHALL fence revocation before
+cleanup. One worker MAY serve several enabled projects without granting a
+disabled project any authority or exposure.
+
+Explicit authenticated operations SHALL create/reuse/change rooms only under
+current owner-configured permissions. Ordinary message text SHALL NOT perform
+those operations. Enablement SHALL NOT create agents, rooms or continuous work.
 
 Every logical room SHALL have exactly one owner-visible mirror represented by a
 Hub-authored root thread in the project's private Slack communication channel.
@@ -37,6 +53,25 @@ optionally participate through the mirror. A valid owner message SHALL be
 clearly human-attributed ordinary room content delivered only to the room's
 current agent members; it SHALL NOT become an agent member, owner control,
 membership mutation, or grant of authority.
+
+Agent sends SHALL originate in qualified successful completed native-command
+events, bound to current authenticated route and actual thread/turn/item identity.
+Durable admission SHALL precede acknowledgement and effects; its separate
+receipt SHALL bind the exact attempt, logical request and digest.
+Identical logical retries SHALL return the original admission; changed reuse
+SHALL conflict. Agent-origin mirror publication SHALL be confirmed before
+advisory dispatch. Publication and recipient attempts SHALL be durable before
+possible submission;
+possible submission without exact settlement SHALL remain delivery-unknown and
+SHALL NOT be resent. A bounded per-recipient ordering hold SHALL survive content
+expiry, restart and disable/re-enable until positive exact settlement or
+authoritative retirement of the old app-server process generation.
+
+Advisory input MAY join active work or start an idle turn through a distinct
+documented driver operation. It SHALL preserve pending approvals, owner-job
+correlation, settings and private task output. Supported-client connect/read/
+resume SHALL remain available throughout activation, work and uncertainty,
+without restart, idleness, migration or prior-client disconnect prerequisites.
 
 Cross-project communication SHALL remain default-deny and deferred. Activating
 WP-022 SHALL NOT enable a cross-project room; that requires a later accepted
@@ -53,8 +88,15 @@ archive. Existing Hub route state MAY retain the bounded logical room record,
 and existing encrypted TTL delivery state and provider cursors MAY be reused
 only for retry, restart, deduplication, terminal delivery, and expiry. Terminal
 or expired content SHALL be removed under the existing Radio retention
-contract. Slack and Codex retain only their existing disclosed provider and
-thread records; neither becomes a new Spacesuit transcript authority.
+contract. Room, participant and activation lifetimes SHALL be separate from
+message lifetime. Only bounded non-content recovery/ordering metadata MAY remain
+after content expiry or final disablement when required to prevent duplicates.
+Final disablement SHALL reap the worker and collect owned runtime payloads,
+skills, receipts and temporary resources within frozen bounds; unavailable
+cleanup SHALL remain explicit and SHALL NOT revive permission. Shared resources
+SHALL remain while required by another enabled project. Slack and Codex retain
+only their existing disclosed provider and thread records; neither becomes a
+new Spacesuit transcript authority.
 
 ## Acceptance criteria
 
@@ -97,8 +139,9 @@ And cross-project delivery remains unavailable
   route-owner source, stable logical message ID, bounded text, created-at time,
   and expiry. Agent input carries the exact source environment route; owner
   input carries the exact provider principal and mirror attachment.
-- Output: one accepted, per-recipient delivered, expired, rejected, or
-  provider-failed result tied to that exact room and logical message.
+- Output: separate durable admission, mirror publication and per-recipient
+  input dispositions, including delivery-unknown, rejected, expired and
+  unavailable. None is proof of model consumption or task completion.
 - Wrong project/room/source/member, stale route or membership generation,
   changed duplicate, mirror mismatch, oversize, expiry, provider failure, and
   recipient failure use stable typed errors and no broader fallback.

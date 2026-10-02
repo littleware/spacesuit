@@ -8,10 +8,11 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-08-29'
+updated: '2026-10-01'
 verifies:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
+- FR-CONFIGURATION-POLICY-007-RADIO
 - NFR-PLATFORM-REL-003
 spec_refs: [SPEC-RADIO-004-AGENT-COLLABORATION]
 use_case_refs: [UC-AGENT-COLLABORATION-001]
@@ -22,7 +23,10 @@ automated_by: []
 
 ## Preconditions
 
-- WP-021/G10 is accepted and WP-022 is activated.
+- WP-021/G10 is accepted, WP-022 is separately activated, T001 is complete,
+  and exact protocol/target/footprint bounds are frozen. Run supported installed
+  release/host/backend cells for both Linux payload architectures; unqualified
+  cells stay explicit. This draft claims none passed.
 - One registered project has at least three current independently addressable
   agents, authenticated environment Radio sessions, one Hub-owned two-agent
   direct room, one Hub-owned selected-member group room, and one private Slack
@@ -32,11 +36,15 @@ automated_by: []
 
 ## Steps
 
-1. Agent A sends a unique bounded text message to the direct room containing
-   exact members A and B through the documented agent-message operation.
+1. Give agent B an existing useful coding task. Agent A uses the selected skill
+   and actual native command to send one bounded piece of advice in the direct
+   room with exact members A and B, then consumes its separate admission receipt.
 2. Confirm the Hub derives B from current room membership, only B receives one
    source-attributed logical input, and the exact private Slack mirror visibly
-   attributes A. Have B reply in the same room and confirm only A receives it.
+   attributes A before recipient dispatch. Verify B can use the advice in its
+   ongoing task, preserving its task/history, and explicitly reply to A. Record
+   admission, mirror publication, input acceptance and useful model outcome
+   separately; a successful API response is not the last of these.
 3. Agent A sends a unique bounded text message to a group room containing exact
    members A, B, and C. Confirm B and C each receive one source-attributed input,
    A receives no echo, and no non-member or other-project agent receives it.
@@ -82,3 +90,27 @@ automated_by: []
   human-participation attribution, per-recipient delivery counts, restart and
   expiry outcomes, transient-state cleanup, cross-project rejection, and
   zero-orchestration/migration/store inspection without message content.
+
+## Installed lifecycle acceptance (issue #91 mapping)
+
+Use the numeric limits and exact errors frozen by T001. Each row is a required
+Given/When/Then case; the D1-A labels are issue-local references, not artifact IDs.
+
+| Cases | Given / when | Required observable result |
+| --- | --- | --- |
+| D1-A01 | Inspect a normal installation/default binaries and images, first with Radio off, then ordinary Radio on, without enabling collaboration. | Full installed bundle exists; exclusive code/dependencies are excluded; no collaboration runtime copies, skills, state, UI or periodic work; baseline launch/Radio journeys pass. |
+| D1-A02 | Enable a valid project with existing active conversations and another connected client. | Verified target staging, one worker, exact eligible exposure and actual request/receipt on the same conversations; no extra download/build/rebuild/authentication/restart or eager agents/rooms. |
+| D1-A03 | Enable one project while a neighbor remains disabled. | The neighbor gets no exposure, state, discovery or permission; copied helper/skill cannot authenticate it. |
+| D1-A04 | Concurrently enable two projects, retry interrupted activation, then disable one. | One authoritative worker and deduplicated owned payloads; the second project continues under its own configuration. |
+| D1-A05, D1-A06 | Disable the last project or Radio during pending work/provider loss, interrupt cleanup and restore the responsible lifecycle component. | Immediate fencing; bounded local cleanup/reaping independent of provider reconnect; unreachable allocations visibly pending then collected; installed bundle, histories and delivery guards preserved. |
+| D1-A07 | Re-enable changed configuration on the same conversations and replay old commands/receipts/replies. | Fresh generation/exposure works; old authority stays revoked and uncertain delivery is neither replayed nor forgotten. |
+| D1-A09 | Stage/run/remove in the actual hardened Hub and existing agent containers in each supported target cell. | Success within existing mount/UID/capability constraints; no Hub engine access or container recreation; unsupported cells fail explicitly. |
+| D1-A15 | Send advisory input during active work and a pending approval while another supported client connects/reads/resumes. | Same work/history and pending decision preserved; no cancellation, approval resolution, idle barrier or disconnect requirement. |
+| D1-A16 | Register/retire/replace environments while enabled, including one unavailable environment. | Readiness and owned exposure follow exact identities; no replacement membership grant or false global success. |
+| D1-A17 | Run the direct/group/optional-owner journey above against live Slack. | Useful peer outcome, mirror-first agent publication, exact recipients/attribution, separate receipt/delivery facts, bounded room collection and preserved histories. |
+| D1-A18 | Measure never-enabled, enabled-idle, bounded overload, replacement and final-cleanup states. | Every frozen installation/core/runtime/disk/latency budget holds with measured values and methods; only expressly retained material remains. |
+
+D1-A08 and D1-A10 through D1-A14 are additionally specified in the security and
+contract tests. Provider-independent fixtures do not replace live acceptance.
+Retain concise redacted counts, dispositions, timing/byte/process inventories
+and useful-outcome facts; no user content, raw transcript or bulk probe corpus.
