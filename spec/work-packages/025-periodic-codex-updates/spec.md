@@ -174,13 +174,27 @@ validation; their completion does not complete the live-update requirement.
 
 ## ADDED
 
-FR/SPEC-HOST-CONTROL-011, TC-ACC-HOST-CONTROL-003, ADR-026 and the closed
-optional image-job schema.
+- FR-HOST-CONTROL-011-CODEX-UPDATES and SPEC-HOST-CONTROL-011-CODEX-UPDATES
+  define periodic preparation and safe activation.
+- TC-ACC-HOST-CONTROL-003 retains all required update journeys.
+- ADR-026 and the closed image-job schema define the optional builder boundary.
 
 ## MODIFIED
 
-Direct Codex, configuration, image, runtime/provider, architecture, security and
-contract-test artifacts now define the selected policy and component boundaries.
+- HLR-PLATFORM-002, FR-CODEX-001-PAIR, SPEC-CODEX-001-SESSION,
+  IFC-CODEX-SESSION-001 and TC-CON-CODEX-001 distinguish baseline and active
+  package identities while preserving official clients and task continuation.
+- FR-CONFIGURATION-POLICY-001-CONFIG, SPEC-CONFIGURATION-POLICY-001-PLAN and
+  IFC-CONFIGURATION-POLICY-PLAN-001 define periodic defaults and activation policy.
+- FR-ENVIRONMENT-001-IMAGES and IFC-BACKEND-DOCKER-PROVIDER-001 permit the fixed
+  optional image transformation and immutable provenance.
+- IFC-HOST-CONTROL-RUNTIME-002 defines background preparation and update status.
+- FR-HOST-CONTROL-001-COMMAND, SPEC-HOST-CONTROL-001-OPERATIONS,
+  IFC-HOST-CONTROL-OPERATIONS-001, TC-ACC-HOST-CONTROL-001 and
+  TC-CON-HOST-CONTROL-001 select initializer template 11 with updates enabled;
+  existing generated explicit false values remain unchanged.
+- ARC-SYS-0001, CTRL-SEC-002 and TM-HOST-CONTROL-001 record component ownership
+  and the approved engine boundary.
 
 ## REMOVED
 
