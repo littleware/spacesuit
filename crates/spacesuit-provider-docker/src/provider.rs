@@ -6150,6 +6150,14 @@ done
         if resources.container_ownership.resource_id != expected.primary_container_id {
             return Ok(false);
         }
+        self.confirm_codex_runtime_owned(&resources, expected)
+    }
+
+    fn confirm_codex_runtime_owned(
+        &mut self,
+        resources: &DockerResourceSet,
+        expected: &CodexRuntimeIdentity,
+    ) -> Result<bool, ProviderFailure> {
         let (target, architecture) = match expected.architecture {
             DockerHostArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
             DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
@@ -6166,25 +6174,33 @@ inspect_active_codex "$1" "$2" "$3" "$4"
 "#,
         ]
         .concat();
-        let mut result = self.container_exec_slice(
-            &resources,
+        let mut result = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
             "root",
-            &[
-                "/bin/sh",
-                "-c",
-                &script,
-                "spacesuit-codex-confirm",
-                &expected.release,
-                architecture,
-                expected.runtime_digest.as_str(),
-                target,
-            ],
-            false,
-        )?;
-        let confirmed = result.exit_code == Some(0);
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            &script,
+            "spacesuit-codex-confirm",
+            &expected.release,
+            architecture,
+            expected.runtime_digest.as_str(),
+            target,
+        ]))?;
         result.stdout.zeroize();
         result.stderr.zeroize();
-        Ok(confirmed)
+        match result.exit_code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }),
+        }
     }
 
     pub fn codex_runtime_is_quiescent(
@@ -15898,6 +15914,44 @@ mod tests {
                 .unwrap();
             assert_eq!(output.status.code(), Some(expected), "{processes:?}");
             assert!(output.stdout.is_empty());
+        }
+    }
+
+    // TC-CON-CODEX-001: an uninstalled requested package must reach the updater.
+    #[test]
+    fn codex_confirmation_distinguishes_mismatch_from_failed_observation() {
+        struct ConfirmationResult(Option<i32>);
+        impl CommandRunner for ConfirmationResult {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                assert!(arguments.iter().any(|arg| arg == "spacesuit-codex-confirm"));
+                Ok(CommandOutput {
+                    exit_code: self.0,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let resources = recorded_resources().0;
+        let expected = super::CodexRuntimeIdentity {
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            installed_path: super::CODEX_INSTALL_PATH.to_owned(),
+            release: "0.160.0".to_owned(),
+            architecture: DockerHostArchitecture::Amd64,
+            runtime_digest: Digest::of_text("requested official package"),
+        };
+        for exit in [Some(0), Some(1), Some(2), Some(75), Some(125), None] {
+            let mut provider =
+                DockerFoundationProvider::with_runner(target(), Box::new(ConfirmationResult(exit)));
+            let result = provider.confirm_codex_runtime_owned(&resources, &expected);
+            match exit {
+                Some(0) => assert!(result.unwrap()),
+                Some(1) => assert!(!result.unwrap()),
+                _ => {
+                    let failure = result.unwrap_err();
+                    assert!(failure.retryable);
+                    assert!(!failure.may_have_mutated);
+                }
+            }
         }
     }
 

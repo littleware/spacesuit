@@ -155,6 +155,78 @@ observe its project grouping, then check retained stop/relaunch and continuation
 Actual account persistence/renewal and phone behavior are not proven by the
 synthetic and offline checks. These observations do not complete broader T004.
 
+### Owner-run Remote enrollment failure, 2026-10-01
+
+At checkout `cbdfe3b6d1a2551e2accdcf3671705f64ddc1a75`, with the installed
+`7d6915c` CLI/Hub and Codex `0.153.2`, the owner invoked the private Slack setup
+command and confirmed completing MFA followed by successful OpenAI sign-in.
+The matching completion advanced setup, but Remote enrollment again returned
+HTTP 403 with the upstream MFA-required category. This acceptance attempt
+failed; phone grouping and retained continuation remain unproved for this run.
+The earlier successful `0.153.2` phone acceptance in WP-021 remains valid for
+its recorded account, environment and sequence.
+
+Bounded diagnostics against the existing app-server used `account/read` with
+`refreshToken: false`, then `refreshToken: true`, followed by
+`remoteControl/enable` and `remoteControl/status/read`. Both account calls
+succeeded with ChatGPT authentication; enrollment still returned HTTP 403/MFA
+required and status remained Disabled. Disabling the already-disabled Remote
+connection and re-enabling produced the same failure. Docker inspection and a
+comparison that emitted only an equality result confirmed the selected host
+auth file is mounted live read/write and is byte-identical inside the container.
+The existing app-server and a bounded host `account/read` check using the
+selected host auth source reported matching account email and plan. The owner
+then supplied the active desktop account identity; an exact comparison against
+the running container's `account/read` identity also matched. No account
+identifier is retained in this evidence.
+
+Offline schema inspection of the same Codex image confirmed device login has
+only its type parameter; Remote enable exposes only the optional ephemeral
+flag and no separate MFA challenge method. No credential was decoded or
+exposed, and no account logout or auth-source change occurred. Diagnostic
+subprocesses exited; schema scratch was ephemeral and automatically removed.
+
+The owner separately confirmed that ChatGPT Security shows MFA enabled for the
+expected account. Before a managed app-server reload, `thread/loaded/list` and
+`thread/read` with `includeTurns: false` reported one Idle thread; projected Hub
+state showed no active turn, queued input, pending interaction or outbound item.
+`spacesuit auth refresh --session default --format json` then succeeded with
+app-server process generation 2. Live delivery supplied no credential copy;
+the Controller restarted only the authoritative app-server and restored its
+route. Subsequent `account/read` still matched the expected account, but
+`remoteControl/enable` returned the same HTTP 403/MFA-required response and
+`remoteControl/status/read` remained Disabled. `spacesuit radio status --format
+json` remained Ready with one environment, thread and attachment and no outbox
+items. The environment container ID, start time and restart count were unchanged.
+
+These results exclude a stale copied auth file, a simple token-refresh remedy,
+and a remedy through the supported app-server reload. They do not establish
+the cause of the upstream MFA rejection or qualify a fallback. The current
+Spacesuit error text incorrectly implies that another MFA-backed sign-in is
+the established remedy; the upstream response does not establish that cause.
+
+The owner requested updating this container to the latest official release.
+The one-time managed update first deferred on the idle app-server process.
+After a retained stop, launch with invocation-only update enabled failed before
+installing the requested package; normal launch restored Codex `0.153.2` and
+the existing Hub route. The source defect is in `confirm_codex_runtime`: its
+success-only Docker wrapper converts the expected negative result for a newer,
+not-yet-installed package into a provider failure. Repair only that observation
+path, preserving ownership checks, package locking and integrity validation.
+This implements the already accepted ordinary-update and interrupted-update
+cases in TC-CON-CODEX-001 step 9; it does not change their contract. Regression
+coverage must distinguish an exact installed match, an observed mismatch, a busy
+lock, other command failures and an unobserved process result. Expected footprint
+is the existing provider file and colocated tests, matching CLI/Controller
+builds, and concise evidence here. No new service, state, dependency or updater
+policy is introduced. Periodic updates and image refresh are separately tracked
+in owner-requested issue #167.
+
+The owner also observed that the private setup reply on desktop Slack was
+absent on the phone. Slack ephemeral replies do not persist across clients or
+sessions. The current ephemeral-only contract remains unchanged; persistent
+private delivery would require an explicit retention-policy amendment.
+
 Files in this bounded amendment:
 
 - CLI: `crates/spacesuit-cli/src/commands/remote.rs` and

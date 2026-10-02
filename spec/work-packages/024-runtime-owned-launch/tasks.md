@@ -313,6 +313,9 @@ This does not complete the remaining owner journeys.
     automated evidence and remaining owner-only acceptance are explicit.
 - Status: implementation and matching CLI/Hub installation complete at source
   `7d6915c`. Windows/Linux suites and contract gates pass; strict Clippy remains
-  failed on pre-existing warnings. Real MFA, phone grouping and retained Remote
-  continuation remain owner-run acceptance. Exact evidence and file list are in
-  plan.md; broader T004 remains incomplete.
+  failed on pre-existing warnings. The owner-run sign-in completed MFA but
+  Remote enrollment still failed with HTTP 403/MFA required, including after a
+  managed credential refresh. Live host/container auth files and reported
+  account identities match. This acceptance attempt is failed; phone grouping
+  and retained Remote continuation remain unproved for this run. Exact evidence
+  and file list are in plan.md; broader T004 remains incomplete.
