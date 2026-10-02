@@ -224,16 +224,45 @@ At `9b98805` with this report amendment, focused schema, traces, tasks,
 work-package, code-linkage, trusted front-door, workflow-policy, interface and
 isolated UTF-8 drift checks pass against the same base and enforcement root.
 
+## Live acceptance preparation
+
+On 2026-10-02 the owner authorized a new private Slack channel and test messages,
+and explicitly deferred the separate physical MacBook run. The existing Hub
+created the private test channel, invited its configured owner and reported
+the setup ready. No collaboration test messages have been sent yet.
+
+The local installation contains launch/client changes newer than this PR's base.
+A separate, unpushed qualification checkout at `0eb0cbda80ef673cc1e9a6ea70c3a148ad87710e`
+combines this PR's `5f6784e` with those installed changes through `05bf748`.
+Its `cargo test --locked --workspace --all-features` run passed 1,193 tests with
+22 existing opt-in ignores; strict workspace/all-target/all-feature Clippy and
+the release Hub/Controller build passed. An initial run used a read-only source
+mount that prevented existing tests from creating their temporary directories;
+the corrected run used writable test directories. Both resulting service images
+passed startup/health checks in disposable hardened containers with empty state,
+no credentials and no network. Those checks establish build readiness only.
+The shared running services are unchanged. The owner declined their upgrade
+while actively using them and requested an isolated live run or a pause.
+Current service/container/volume names are fixed within a Docker engine, and
+the available Slack installation cannot isolate a second Hub by channel:
+[Slack may deliver an event to any active Socket Mode connection for the app](https://docs.slack.dev/apis/events-api/using-socket-mode/#using-multiple-connections).
+A separate Docker backend and Slack app would be needed for an independent
+installed run with the current product. Live acceptance is therefore paused;
+no shared service was restarted and no extra Slack connection was opened.
+
 ## Acceptance still required
 
 - Live Slack direct/group/optional-owner exchanges with three exact agents,
   a useful live-model outcome and negative owner/project controls (D1-A17 and
-  the main TC-ACC-RADIO-004 journey). Sending the proposed test messages requires
-  an explicitly authorized private test destination; no test messages were sent.
+  the main TC-ACC-RADIO-004 journey). The private destination and test messages
+  are authorized. Live execution is paused until a separate test installation
+  or an owner-approved shared-runtime window is available; owner-side Slack
+  access is also required. No test messages were sent.
 - Supported-client connect/read/resume during real active work and approval,
   without changing that work or decision (D1-A15).
 - Native ARM and physical macOS container runtime cells; emulation and hosted
-  package checks do not replace them (D1-A09).
+  package checks do not replace them (D1-A09). The owner will test the separate
+  MacBook later; that cell is deferred, not passed.
 - Complete installed lifecycle/fault matrix across D1-A01 through D1-A18,
   including compatible replacement, every durable crash boundary, unavailable
   environment recovery and ordinary installed Radio regression journeys.
