@@ -77,6 +77,15 @@ new compute or channel and unchanged original work. Replay the original request
 and require its original result. CLI launch of the same selection reuses the
 existing environment through the same Controller launch path.
 
+Owner hostname correction (2026-10-01): native and Slack launch both create the
+primary container with hostname `<project>-<session>`, including `default`.
+After pairing, Remote status advertises that exact hostname rather than the
+container ID. Existing mismatched compute uses the current owned replacement,
+preserving workspace, Codex project/thread IDs, enrollment and paired clients;
+verify real phone continuation separately after the change. Preserve optional
+auth sharing and the saved Codex update policy. Slack task titles remain governed
+by their existing task metadata; this correction does not rename them.
+
 Owner removal-selection correction (2026-10-01): without `--session`, list only
 the current or explicitly named project's environments and let the owner choose
 one or more using initially unchecked checkboxes: arrows move, Space toggles,

@@ -8,7 +8,7 @@ created: '2026-09-26'
 updated: '2026-10-01'
 modules_touched: [host-control, configuration-policy, projections, workspace, environment, codex, radio, network-control, backend-docker]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
-requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-001-COMMAND, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 use_cases_impacted: [UC-RUNTIME-LAUNCH-001]
 requires_arb_review: true
 security_sensitive: true
@@ -147,6 +147,18 @@ without changing its ID/history. The bot name stays unchanged.
 Primary containers use `spacesuit-<project>-<session>`, including `default`,
 adding a random six-character hex suffix only for a proven foreign collision.
 Exact ownership validation and interrupted-create reuse remain mandatory.
+The owner-approved 2026-10-01 hostname correction sets the primary container's
+hostname to `<project>-<session>`, including literal `default`, so Codex Remote
+advertises that recognizable host name. It excludes the Docker resource's
+product prefix and collision suffix. Apply it through the shared provider;
+an existing owned container with another hostname follows the existing
+immutable-setting replacement path, preserving workspace and Codex state.
+The owner also requested recognizable Slack thread roots. Fresh and Reuse roots
+show the configured project name and selected session, including `default`,
+through Starting, Ready and failure. Existing environment registration carries
+the validated session name as presentation metadata; opaque IDs remain route
+authority. Task titles remain independently derived from Codex. Update the
+selected existing bot-owned root after verifying its exact attachment.
 
 The following scope from the superseded proposal is not carried forward:
 

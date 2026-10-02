@@ -7,13 +7,66 @@ owners: ['@emyhrer']
 created: '2026-09-26'
 updated: '2026-10-01'
 spec_ref: spec/work-packages/024-runtime-owned-launch/spec.md
-requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+requirements_impacted: [HLR-PLATFORM-010, FR-HOST-CONTROL-001-COMMAND, FR-HOST-CONTROL-010-RUNTIME-LAUNCH, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-001, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001, IFC-PROJECTIONS-MATERIALIZATION-001, IFC-BACKEND-DOCKER-PROVIDER-001]
 risk_level: high
 rollout_strategy: staged
 ---
 
 # Implementation plan
+
+## Project/session hostname and Slack root labels, 2026-10-01
+
+At checkout `0ed0d74`, the owner requested the Docker hostname use the project
+and session names after successful iOS pairing exposed the random internal
+hostname as Remote's connection name. Set `<project>-<session>` exactly,
+including `default`, in the existing primary-container creation arguments.
+Observe the hostname as an immutable expected container setting. A mismatch
+uses the existing owned replacement and storage-transfer path; no in-place
+hostname mutation, new migration path or broader recreate scope is introduced.
+Codex remains responsible for its enrollment and pairing state and host-name
+publication. The owner's follow-up also labels Slack creation roots with the
+project name and selected session, including `default`, in every progress state.
+Fresh uses the admitted selection; Reuse uses the registered environment name.
+Keep Codex task titles independent. Pass the existing validated session identity
+through native and Controller environment registration into the existing Hub
+route as optional presentation metadata. Missing metadata is explicitly
+unavailable until ordinary registration refresh; never infer it from opaque IDs.
+This is an additive field on the existing private registration, with no new
+interface or routing authority. Refresh the selected existing bot-owned root
+after verifying its attachment and bot ownership; no automatic history rewrite.
+
+Expected footprint: existing Docker provider and Controller registration,
+native launch/Radio registration, Hub state/registration/presentation and
+colocated tests (six source files), these three WP-024 artifacts and direct
+host-control/Radio requirement, design, interface and testcase amendments.
+One optional session-name field joins the existing Hub route; no dependencies,
+persistent stores or processes are added. Reuse ordinary build/test caches and the existing bounded
+Linux fixture; retain only concise evidence. The selected live environment has
+approximately 19 MiB of workspace and 65 MiB of Codex state for the existing
+transfer, not a new retained evidence corpus.
+
+Validate the amended contract with the trusted full agent profile before
+implementation. Verify default/named/exact-character hostname arguments,
+independence from the resource-name collision suffix, immutable observation,
+and owned replacement preserving both storage scopes. Run Windows/Linux
+workspace acceptance and existing formatting/lint checks; install matching
+CLI/Controller/Hub only after they pass. Verify default/named Fresh and Reuse
+Slack root labels in initial, Ready, unavailable and failed states, literal text
+rendering and unchanged attachment identity. Apply through normal launch after proving
+the owner task idle, using invocation-only Codex update if replacement starts
+from the older image baseline. Preserve the saved update policy. Verify the
+new actual hostname and Remote server name, retained project/task/enrollment,
+paired-client presence and Hub route. Report owner-only phone continuation
+separately; a Connected status does not establish that behavior.
+
+Implementation entry at `0ed0d74` with these local amendments: all 336 framework
+tests pass, and all agent-profile gates pass using the trusted base/digest below.
+The full invocation's interface comparison used a different default base;
+rerunning that gate with `GITHUB_BASE_REF=main` passes. The Windows drift child
+hit its existing default-encoding warning; the explicit UTF-8 invocation passes
+without warnings. Trace generation and diff checks pass. No enforcement source
+or anchor changed. The owner-approved amendment is eligible for implementation.
 
 ## Guided Remote setup amendment, 2026-10-01
 

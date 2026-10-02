@@ -295,9 +295,10 @@ This does not complete the remaining owner journeys.
 
 - Depends on: [T003]
 - Impacts:
-  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS]
-  - Specs: [SPEC-RADIO-003-MISSION-CONTROL, SPEC-CODEX-001-SESSION]
-  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003, TC-ACC-HOST-CONTROL-002]
+  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS, FR-HOST-CONTROL-001-COMMAND]
+  - Interfaces: [IFC-RADIO-PROVIDER-001]
+  - Specs: [SPEC-RADIO-003-MISSION-CONTROL, SPEC-CODEX-001-SESSION, SPEC-HOST-CONTROL-001-OPERATIONS]
+  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003, TC-ACC-HOST-CONTROL-001, TC-ACC-HOST-CONTROL-002]
 - Steps:
   1. Validate the owner-approved 2026-10-01 bounded amendment before implementation.
   2. Share transient setup behavior across CLI and Slack: existing-pair reuse,
@@ -306,7 +307,12 @@ This does not complete the remaining owner journeys.
   3. Explain environment/project/task scope at registration and launch/readiness;
      keep optional auth sharing and project bootstrap behavior unchanged; assign
      new Radio threads explicitly to that environment's workspace project.
-  4. Test both adapters, privacy, failure and recovery boundaries; build and
+  4. Apply the owner-approved project/session hostname through shared Docker
+     creation and immutable observation; preserve workspace/Codex state during
+     the existing owned replacement and verify retained Remote identity.
+     Label Fresh/Reuse Slack roots with the project and selected session via
+     existing environment registration, and verify the selected existing root.
+  5. Test both adapters, privacy, failure and recovery boundaries; build and
      install matching CLI/Hub; record real owner sign-in/phone acceptance separately.
 - Definition of done:
   - CLI and Slack implement the specified flow on the same existing environment;
@@ -328,6 +334,7 @@ This does not complete the remaining owner journeys.
   confirmed successful iOS pairing; read-only checks confirm Connected, a paired
   client, and the correctly named workspace project. The Remote connection
   still uses the container hostname, and the Slack creation root omits session
-  labels for both default and named environments. Phone task continuation and
+  labels for both default and named environments. The owner-approved hostname
+  and Slack-root corrections are being validated before implementation. Phone task continuation and
   retained Remote continuation remain unproved. Exact evidence is in plan.md;
   broader T004 remains incomplete.

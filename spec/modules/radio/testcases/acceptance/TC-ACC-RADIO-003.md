@@ -45,6 +45,13 @@ automated_by: ['crates/spacesuit-radio/src/hub.rs::text_lifecycle_requests_open_
 
 For the owner-approved Fresh/Reuse increment, additionally prove:
 
+- Fresh and Reuse roots identify the configured project and exact default/named
+  session during Starting, Ready, unavailability and failure. Native and
+  Controller registration supply the same validated session metadata. Root
+  updates retain the exact attachment and independent Codex task title. Verify
+  the selected existing bot-owned root after the authorized label correction;
+  distinguish automated rendering from actual Slack display evidence.
+
 - On Slack Web and native iPhone, New task defaults to Fresh and has no prompt
   field. Opening and dismissal create no root, operation or model turn. Fresh
   from a project with no environment prepares one independent clone at the

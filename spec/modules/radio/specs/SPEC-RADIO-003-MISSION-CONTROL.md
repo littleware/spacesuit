@@ -93,6 +93,18 @@ creation-selection digest. The Controller alone checks occupancy and creates
 the selected environment. Display its occupied-name diagnostic in the existing
 project channel without changing the channel, choosing another name or invoking
 Reuse. There is no separate Fresh session allocator.
+Prefix each bot-created root's progress text with the configured project name
+and selected session (for example `spacesuit · default`). Fresh derives the
+session from its admitted selection, resolving omission to `default`; Reuse
+reads the validated session name retained on its exact environment route.
+Native and Controller registration supply that existing session identity as
+optional presentation metadata. Missing retained metadata displays an explicit
+unavailable-name label until registration refresh, without guessing `default`.
+Keep the prefix through Ready, connection-unavailable and failed presentation;
+render it as literal text and preserve the existing Ready reply/input boundary.
+Codex task titles and all route identities remain independent. No historical
+root sweep is introduced; an owner-requested existing-root correction verifies
+the exact attachment and bot ownership before updating it.
 Project default uses the saved configuration's ref or repository default; an
 optional existing typed ref override stays within that repository. Native edits
 reach remote launch only through registration/auto-update. Strong mode separately

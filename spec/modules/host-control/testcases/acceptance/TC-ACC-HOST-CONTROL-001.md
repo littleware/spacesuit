@@ -86,7 +86,12 @@ automated_by: []
    `spacesuit-<project>-<session>` container name. Require a short random hex suffix
    only for a proven foreign collision, bounded exhaustion and unsupported-name
    failures, and owned-container reuse after interruption; preserve foreign
-   resources. Verify independent state and selection through every environment-scoped
+   resources. Verify `Config.Hostname` and the in-container hostname equal
+   `<project>-<session>`, including `default` and accepted mixed-case/dot/underscore
+   names, independently of any resource-name collision suffix. Relaunch an owned
+   container whose hostname differs; require exact replacement preserving
+   workspace and Codex-state sentinels, then reuse on a matching launch.
+   Verify independent state and selection through every environment-scoped
    operation. Repeat filesystem project selection with `codex` and `exec`;
    verify omission discovers the nearest initialized ancestor while an
    explicit `--project` selects only that exact initialized root.

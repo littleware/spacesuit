@@ -85,6 +85,8 @@ Then Spacesuit selects the environment whose literal session name is default
 When the developer supplies --session review
 Then Spacesuit selects the independent named environment and its display container name includes the project and review names
 And the display name is spacesuit-project-session, adding a random six-character lowercase hexadecimal suffix only when the simple name belongs to a different environment
+And the primary Docker hostname is project-session including literal default, independently of the resource-name prefix or collision suffix
+And an owned hostname mismatch follows the existing immutable-setting replacement while preserving workspace and Codex state
 And immutable environment identity and ownership proof rather than the display name authorize every operation
 ```
 
@@ -161,6 +163,9 @@ chooser preserves the existing component selection and never selects shared serv
     A proven foreign collision permits a random six-character hexadecimal suffix;
     uncertain ownership fails. Retry reuses any already created owned container.
     Names outside provider limits and exhausted bounded allocation fail visibly.
+    Verify exact `project-session` Docker hostnames for default and named sessions,
+    without a collision suffix. An owned hostname mismatch requires the existing
+    state-preserving replacement; subsequent matching launches reuse compute.
 
 ## Observability evidence
 

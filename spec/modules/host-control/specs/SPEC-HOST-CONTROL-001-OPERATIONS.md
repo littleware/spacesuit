@@ -65,6 +65,16 @@ Try at most eight suffix candidates; refuse uncertainty, multiple owned matches,
 exhaustion or names exceeding the existing 63-character limit without truncation.
 Persist the selected name in existing resource facts and reuse it on later work.
 
+The primary Docker hostname is exactly `<project>-<session>`, preserving the
+accepted project/session characters and literal `default`. Pass it explicitly
+when creating the container, and include Docker's observed `Config.Hostname`
+in the immutable launch comparison. The existing container-name limit also
+bounds this shorter hostname. Product prefixes and collision suffixes belong
+only to the Docker resource name; they do not alter the hostname. Codex Remote
+uses the container hostname for its advertised host name. An owned mismatch
+uses the existing immutable-setting replacement and workspace/Codex-state
+transfer below, preserving the Codex project, threads and pairing state.
+
 The owner-approved deletion/reconnect amendment in `ADR-024` adds explicit
 `storage.workspace` and `storage.codex_home` choices. Each managed connection
 loads the current project document and eligible sources. Native-client model,

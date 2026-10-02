@@ -36,6 +36,14 @@ automated_by: []
 
 ## Steps
 
+Project/session presentation amendment: round-trip validated session metadata
+through existing native and Controller registration, including default/named
+sessions and retained absence. Check Fresh selection and Reuse route labels in
+initial, Ready, failed and unavailable root text, including literal rendering.
+Unknown metadata is explicit, never guessed; labels never select route identity
+or replace the independent Codex task title. Preserve Ready reply confirmation
+and its input cutoff unchanged.
+
 Guided Remote setup amendment: drive both adapters through the shared flow with
 synthetic RPC responses. Verify existing-pair reuse, explicit additional device,
 missing auth and MFA recovery, exact login completion, rejected/unsupported
