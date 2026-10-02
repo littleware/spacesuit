@@ -316,6 +316,11 @@ This does not complete the remaining owner journeys.
   failed on pre-existing warnings. The owner-run sign-in completed MFA but
   Remote enrollment still failed with HTTP 403/MFA required, including after a
   managed credential refresh. Live host/container auth files and reported
-  account identities match. This acceptance attempt is failed; phone grouping
-  and retained Remote continuation remain unproved for this run. Exact evidence
-  and file list are in plan.md; broader T004 remains incomplete.
+  account identities match. The bounded updater confirmation repair at
+  `2abe91f` passes Windows/Linux suites and contract checks; matching CLI and
+  Controller builds are installed. The retained environment successfully
+  updated to Codex `0.160.0`, but enrollment still fails after managed token
+  refresh. A fresh device login on that runtime remains owner-run. This Remote
+  acceptance attempt is failed; phone grouping and retained Remote continuation
+  remain unproved for this run. Exact evidence and file list are in plan.md;
+  broader T004 remains incomplete.

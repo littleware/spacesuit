@@ -222,6 +222,60 @@ builds, and concise evidence here. No new service, state, dependency or updater
 policy is introduced. Periodic updates and image refresh are separately tracked
 in owner-requested issue #167.
 
+Repair and update evidence at source
+`2abe91fd3f8b93a270e61e3fae4c7b0d0e06e6b1`:
+
+- `cargo test --workspace --locked -j 2 -- --quiet`: Windows 1,032 passed,
+  Linux 1,132 passed, zero failures and 21 ignored per platform. Linux used
+  the existing bounded Rust 1.94.1 fixture and caches. The new confirmation
+  regression passes on both platforms. `cargo fmt --all --check` and
+  `git diff --check` pass. `cargo clippy --workspace --all-targets --locked
+  -j 2` succeeds with the same eight pre-existing warnings; strict lint remains
+  unqualified.
+- Full agent-profile validation ran all 336 framework tests successfully
+  (388.337 seconds), then passed schema through work-package checks. Its pinned
+  head was the preceding checkout, so front-door validation stopped after the
+  repair commit advanced HEAD. Re-running `work-package-front-door` and
+  `workflow-policy` against the source revision above passed with the same
+  trusted base and enforcement digest. Remaining coverage, code-linkage,
+  interfaces, drift and trace-generation checks passed. Only the standalone
+  interface check used `GITHUB_BASE_REF=main`; enforcement sources are unchanged.
+- `cargo build --release --locked -p spacesuit-cli --bin spacesuit -j 2`
+  and the bounded Linux `cargo build --release --locked -p
+  spacesuit-provider-docker --bin spacesuit-runtime-controller -j 2` pass.
+  Both use build ID `pr166-2abe91f-codex-update`. Installed CLI SHA-256:
+  `dd70d828028c44250f9bdbeb658edebe17b32dbd09fc30bac76c08a15eb4a9b9`.
+  Installed Controller binary SHA-256:
+  `6a4942585561490196910bedf4e7c6c8c07507f934a6aabbe755691e44ec9cc8`.
+  Built and installed hashes match; the prior CLI remains recoverable in the
+  ignored build directory. The Hub remains at the qualified `7d6915c` build.
+- `spacesuit radio remote-lifecycle enable --image
+  spacesuit-runtime-controller:pr166-2abe91f` installed the healthy repaired
+  Controller using the existing runtime base and notices. After verifying the
+  loaded task Idle, `spacesuit stop --session default --format json` retained
+  the environment. `spacesuit launch --session default --set
+  agents.codex.auto_update=true --set project.registration.autoUpdate=false
+  --format json` then reported Updated from `0.153.2` to `0.160.0`, process
+  generation 4, and Ready Hub/lifecycle routes. The official package digest is
+  `sha256:4fcc47ab57f52ff75363951a8761146cd10c8288bd86fed45487dbb204a16b71`.
+  Its exact member inventory, file types and metadata were also checked in a
+  disposable offline fixture; the unchanged installer completed there in
+  25.5 seconds. No diagnostic fixture remains running.
+- A subsequent ordinary `spacesuit launch --session default --format json`
+  retained `0.160.0`, process generation 4 and Ready routes, with no update
+  requested. The source configuration still has `agents.codex.auto_update:
+  false`; the invocation-only setting did not change the saved registration.
+  The same environment container and environment generation 1 remain, with its
+  start time advanced by the explicit retained stop/start. Hub status retains
+  one project, environment, task and attachment and zero outbox items.
+- On `0.160.0`, `account/read` still matches the owner's expected account.
+  `remoteControl/enable` still returns HTTP 403/MFA required and status remains
+  Disabled. Repeating after successful managed `account/read` with
+  `refreshToken: true` has the same outcome. The version update is successful;
+  it has not resolved Remote enrollment. A fresh owner-completed device login
+  from the updated runtime is a separate pending observation, not an assumed
+  remedy. Phone grouping and retained Remote continuation remain unproved.
+
 The owner also observed that the private setup reply on desktop Slack was
 absent on the phone. Slack ephemeral replies do not persist across clients or
 sessions. The current ephemeral-only contract remains unchanged; persistent
