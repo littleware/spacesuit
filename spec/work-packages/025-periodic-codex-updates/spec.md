@@ -131,17 +131,17 @@ not be inferred from an idle notification, a process scan, or a timer.
 
 ## Spec delta
 
-### ADDED
+## ADDED
 
 This dedicated package and its analysis/implementation plan. The direct update
 requirement, design and testcase will be authored after boundary selection.
 
-### MODIFIED
+## MODIFIED
 
 No existing canonical contract has yet been changed. The plan identifies the
 exact reconciliation and verification surfaces for the selected design.
 
-### REMOVED
+## REMOVED
 
 None at this planning stage. The selected implementation will remove ordinary
 connection-time update discovery rather than keep a second policy owner.

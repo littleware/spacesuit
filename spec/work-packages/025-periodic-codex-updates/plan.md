@@ -143,11 +143,29 @@ validation interpreter ran these commands successfully:
 python -I -B bin/spec-tools validate schema
 python -I -B bin/spec-tools validate traces
 python -I -B bin/spec-tools validate tasks
+python -I -B bin/spec-tools validate semantics
+python -I -B bin/spec-tools validate coverage
+python -I -B bin/spec-tools validate work-packages
 git diff --check
 ```
 
-The first three reported Schema validation OK, Trace validation OK and Task
-checks OK. The Python dependencies came from the existing authoring environment;
-no dependency was installed. The unchanged local ignored specification tooling tools were
-copied into this checkout for validation. Full trusted validation is still
-pending. There is no implementation or acceptance claim.
+Schema, traces, tasks, semantics and coverage passed. The package checker found
+three delta headings at the wrong level; those headings were corrected before
+its passing rerun. The Python dependencies came from the existing authoring
+environment; no dependency was installed.
+
+The ignored tools copied into this checkout contained two local interface-checker
+amendments inconsistent with the current trust anchor. The original checkout was
+preserved. Only this task's copied checker and test were restored from the
+documented approved repository revision `2ec37f5`; all 166 ignored tool files
+then matched that revision. The base-extracted bootstrap accepted the unchanged
+enforcement root
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+
+Full trusted validation of `21e786f6fe0d97fe3d799b74a833c6897c46ff66`
+against the recorded #166 base returned **failed**, exit 1 after 362644 ms.
+The bootstrap suppresses individual validator output; the independently observed
+heading failures above must not be assumed to be its only failure. Full trusted
+validation has not passed. This draft does not establish implementation entry
+or product acceptance, and no runtime tests were run for these documentation
+changes.
