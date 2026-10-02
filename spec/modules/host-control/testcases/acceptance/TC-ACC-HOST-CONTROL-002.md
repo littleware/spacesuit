@@ -85,6 +85,11 @@ preserving workspace, Codex project/thread IDs, enrollment and paired clients;
 verify real phone continuation separately after the change. Preserve optional
 auth sharing and the saved Codex update policy. Slack task titles remain governed
 by their existing task metadata; this correction does not rename them.
+Repeat retained replacement with live `auth.json` sharing and a synthetic bound
+file/directory under a copied scope. Verify the host source bytes and access
+mode remain unchanged, mounted targets are excluded from the transfer, and
+ordinary state, links, ownership and extended metadata survive. A failed copy
+keeps the exact predecessor available for an ordinary ownership-bound retry.
 
 Owner removal-selection correction (2026-10-01): without `--session`, list only
 the current or explicitly named project's environments and let the owner choose

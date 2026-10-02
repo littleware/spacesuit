@@ -795,7 +795,12 @@ struct DockerResultFileStat {
 trait CommandRunner: Send {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()>;
 
-    fn transfer_archive(&mut self, _source: &[String], _destination: &[String]) -> Result<(), ()> {
+    fn transfer_archive(
+        &mut self,
+        _source: &[String],
+        _destination: &[String],
+        _excluded: &[PathBuf],
+    ) -> Result<(), ()> {
         Err(())
     }
 
@@ -835,6 +840,102 @@ trait CommandRunner: Send {
 
 struct NativeDockerRunner;
 
+fn copy_storage_archive(
+    mut input: impl Read,
+    mut output: impl Write,
+    excluded: &[PathBuf],
+) -> io::Result<()> {
+    if !excluded.is_empty() {
+        let mut archive = tar::Archive::new(&mut input);
+        let mut builder = tar::Builder::new(&mut output);
+        for entry in archive.entries()? {
+            let mut entry = entry?;
+            let path = entry.path()?.into_owned();
+            if excluded.iter().any(|excluded| path.starts_with(excluded)) {
+                continue;
+            }
+            let mut header = entry.header().clone();
+            // A global extension is itself archive data. Local extensions are
+            // consumed by the reader and must precede the retained member.
+            if !header.entry_type().is_pax_global_extensions()
+                && let Some(extensions) = entry.pax_extensions()?
+            {
+                let extensions = extensions
+                    .map(|extension| {
+                        let extension = extension?;
+                        Ok((
+                            extension
+                                .key()
+                                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                                .to_owned(),
+                            extension.value_bytes().to_vec(),
+                        ))
+                    })
+                    .collect::<io::Result<Vec<_>>>()?;
+                builder.append_pax_extensions(
+                    extensions
+                        .iter()
+                        .map(|(key, value)| (key.as_str(), value.as_slice())),
+                )?;
+            }
+            if header.entry_type().is_symlink() || header.entry_type().is_hard_link() {
+                let target = entry.link_name()?.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "archive link target is missing")
+                })?;
+                builder.append_link(&mut header, path, target)?;
+            } else {
+                // The reader expands GNU sparse members into their content.
+                if header.entry_type().is_gnu_sparse() {
+                    header.set_entry_type(tar::EntryType::Regular);
+                }
+                header.set_size(entry.size());
+                builder.append_data(&mut header, path, &mut entry)?;
+            }
+        }
+        builder.finish()?;
+        drop(builder);
+        // Docker may append padding after the tar terminator. Drain it so the
+        // source process can finish, without forwarding a second archive.
+        let mut buffer = Zeroizing::new([0_u8; 64 * 1024]);
+        while input.read(&mut buffer[..])? != 0 {}
+        return Ok(());
+    }
+    let mut buffer = Zeroizing::new([0_u8; 64 * 1024]);
+    loop {
+        let count = input.read(&mut buffer[..])?;
+        if count == 0 {
+            return Ok(());
+        }
+        output.write_all(&buffer[..count])?;
+    }
+}
+
+fn storage_archive_exclusions(
+    source_root: &str,
+    destination_root: &str,
+    source_mounts: &[DockerProjectionMountRecord],
+    destination_mounts: &[ProjectionMount],
+) -> Vec<PathBuf> {
+    source_mounts
+        .iter()
+        .map(|mount| (source_root, mount.target_path.as_str()))
+        .chain(
+            destination_mounts
+                .iter()
+                .map(|mount| (destination_root, mount.target_path())),
+        )
+        .filter_map(|(root, target)| {
+            let root = Path::new(root);
+            let relative = if root.starts_with(target) {
+                Path::new("")
+            } else {
+                Path::new(target).strip_prefix(root).ok()?
+            };
+            Some(PathBuf::from(root.file_name()?).join(relative))
+        })
+        .collect()
+}
+
 pub struct DockerProxyConnection {
     child: Child,
 }
@@ -869,7 +970,12 @@ impl Drop for DockerProxyConnection {
 }
 
 impl CommandRunner for NativeDockerRunner {
-    fn transfer_archive(&mut self, source: &[String], destination: &[String]) -> Result<(), ()> {
+    fn transfer_archive(
+        &mut self,
+        source: &[String],
+        destination: &[String],
+        excluded: &[PathBuf],
+    ) -> Result<(), ()> {
         let mut source = DockerProxyConnection {
             child: native_docker_command(source)?
                 .spawn_piped()
@@ -881,21 +987,13 @@ impl CommandRunner for NativeDockerRunner {
                 .map_err(|_| ())?,
         };
         drop(source.take_stdin());
-        let mut input = source.take_stdout().ok_or(())?;
-        let mut output = destination.take_stdin().ok_or(())?;
+        let input = source.take_stdout().ok_or(())?;
+        let output = destination.take_stdin().ok_or(())?;
         let source_errors = drain_admission_output(source.take_stderr().ok_or(())?);
         let destination_errors = drain_admission_output(destination.take_stderr().ok_or(())?);
         let destination_output = drain_admission_output(destination.take_stdout().ok_or(())?);
-        let copied = thread::spawn(move || {
-            let mut buffer = Zeroizing::new([0_u8; 64 * 1024]);
-            loop {
-                let count = input.read(&mut buffer[..])?;
-                if count == 0 {
-                    return Ok::<_, io::Error>(());
-                }
-                output.write_all(&buffer[..count])?;
-            }
-        });
+        let excluded = excluded.to_vec();
+        let copied = thread::spawn(move || copy_storage_archive(input, output, &excluded));
         let deadline = Instant::now() + Duration::from_secs(30 * 60);
         let succeeded = loop {
             match (source.try_wait(), destination.try_wait()) {
@@ -9638,6 +9736,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         path: &str,
         destination: &str,
         parent: &str,
+        excluded: &[PathBuf],
     ) -> Result<(), ProviderFailure> {
         let mut read = strings([
             "--context",
@@ -9659,7 +9758,7 @@ inspect_active_codex "$1" "$2" "$3" "$4"
         ]);
         write.push(format!("{destination}:{parent}"));
         self.runner
-            .transfer_archive(&read, &write)
+            .transfer_archive(&read, &write, excluded)
             .map_err(|_| uncertain())
     }
 
@@ -9750,6 +9849,12 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 WORKSPACE_PATH,
                 &destination.id,
                 "/",
+                &storage_archive_exclusions(
+                    WORKSPACE_PATH,
+                    WORKSPACE_PATH,
+                    predecessor.map_or(&[], |prior| &prior.projection_mounts),
+                    &expected.projection_mounts,
+                ),
             )?;
         }
         let codex_copy = match predecessor {
@@ -9772,6 +9877,12 @@ inspect_active_codex "$1" "$2" "$3" "$4"
                 &path,
                 &destination.id,
                 &parent,
+                &storage_archive_exclusions(
+                    &path,
+                    &codex_home_path(&expected.runtime_user),
+                    predecessor.map_or(&[], |prior| &prior.projection_mounts),
+                    &expected.projection_mounts,
+                ),
             )?;
         }
         if staging_workspace || staging_codex {
@@ -15897,6 +16008,188 @@ mod tests {
         recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
         same_engine_platform, target_product_matches,
     };
+
+    // TC-ACC-HOST-CONTROL-002: surrounding state survives live projection binds.
+    #[test]
+    fn storage_archive_omits_mounts_and_preserves_content_links_and_metadata() {
+        use std::{io::Read as _, path::PathBuf};
+
+        let mut source = tar::Builder::new(Vec::new());
+        let long_path = format!(".codex/{}/history", "long".repeat(40));
+        for (path, contents) in [
+            (".codex/auth.json", "mounted auth"),
+            (".codex/cache", "mounted directory"),
+            (".codex/cache/item", "mounted item"),
+            (".codex/cache-backup", "ordinary neighbor"),
+            (long_path.as_str(), "retained history"),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_uid(1001);
+            header.set_gid(1002);
+            header.set_mode(0o640);
+            header.set_mtime(123456789);
+            header.set_size(contents.len() as u64);
+            source
+                .append_pax_extensions([
+                    ("SCHILY.xattr.user.spacesuit", b"retained".as_slice()),
+                    ("mtime", b"123456789.25".as_slice()),
+                ])
+                .unwrap();
+            source
+                .append_data(&mut header, path, contents.as_bytes())
+                .unwrap();
+        }
+        for (path, kind) in [
+            (".codex/symlink", tar::EntryType::Symlink),
+            (".codex/hardlink", tar::EntryType::Link),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_size(0);
+            header.set_mode(0o777);
+            source.append_link(&mut header, path, &long_path).unwrap();
+        }
+        let source = source.into_inner().unwrap();
+        let mut output = Vec::new();
+        super::copy_storage_archive(
+            source.as_slice(),
+            &mut output,
+            &[
+                PathBuf::from(".codex/auth.json"),
+                PathBuf::from(".codex/cache"),
+            ],
+        )
+        .unwrap();
+        let mut archive = tar::Archive::new(output.as_slice());
+        let mut paths = Vec::new();
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().into_owned();
+            paths.push(path.clone());
+            if entry.header().entry_type().is_file() {
+                assert_eq!(entry.header().uid().unwrap(), 1001);
+                assert_eq!(entry.header().gid().unwrap(), 1002);
+                assert_eq!(entry.header().mode().unwrap(), 0o640);
+                assert_eq!(entry.header().mtime().unwrap(), 123456789);
+                let extensions = entry
+                    .pax_extensions()
+                    .unwrap()
+                    .unwrap()
+                    .map(|extension| {
+                        let extension = extension.unwrap();
+                        (
+                            extension.key().unwrap().to_owned(),
+                            extension.value_bytes().to_vec(),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                assert_eq!(extensions["SCHILY.xattr.user.spacesuit"], b"retained");
+                assert_eq!(extensions["mtime"], b"123456789.25");
+                let mut contents = String::new();
+                entry.read_to_string(&mut contents).unwrap();
+                assert_eq!(
+                    contents,
+                    if path == std::path::Path::new(&long_path) {
+                        "retained history"
+                    } else {
+                        "ordinary neighbor"
+                    }
+                );
+            } else {
+                assert_eq!(
+                    entry.link_name().unwrap().unwrap(),
+                    PathBuf::from(&long_path)
+                );
+            }
+        }
+        assert_eq!(
+            paths,
+            [
+                ".codex/cache-backup",
+                &long_path,
+                ".codex/symlink",
+                ".codex/hardlink"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn storage_archive_maps_both_mount_sets_and_scope_roots() {
+        use std::path::PathBuf;
+
+        let mount = |target: &str| {
+            serde_json::from_value::<spacesuit_core::projections::ProjectionMount>(json!({
+                "projectionId": "synthetic-bind",
+                "targetClaimIdDigest": Digest::of_text(target),
+                "sourcePath": "/synthetic/source",
+                "sourcePathDigest": Digest::of_text("synthetic source"),
+                "targetPath": target,
+                "writable": false
+            }))
+            .unwrap()
+        };
+        let source = [crate::DockerProjectionMountRecord::from(&mount(
+            "/home/old/.codex/auth.json",
+        ))];
+        let destination = [
+            mount("/home/new/.codex/cache"),
+            mount("/workspace/outside"),
+            mount("/home/new/.codex-neighbor"),
+        ];
+        assert_eq!(
+            super::storage_archive_exclusions(
+                "/home/old/.codex",
+                "/home/new/.codex",
+                &source,
+                &destination
+            ),
+            [".codex/auth.json", ".codex/cache"].map(PathBuf::from)
+        );
+        assert_eq!(
+            super::storage_archive_exclusions("/workspace", "/workspace", &source, &destination),
+            [PathBuf::from("workspace/outside")]
+        );
+        for target in ["/home/new/.codex", "/home/new"] {
+            assert_eq!(
+                super::storage_archive_exclusions(
+                    "/home/old/.codex",
+                    "/home/new/.codex",
+                    &[],
+                    &[mount(target)]
+                ),
+                [PathBuf::from(".codex")]
+            );
+        }
+    }
+
+    #[test]
+    fn storage_archive_rejects_truncation_and_output_failure() {
+        use std::{io, path::PathBuf};
+
+        let mut source = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(8);
+        source
+            .append_data(&mut header, ".codex/history", b"retained".as_slice())
+            .unwrap();
+        let source = source.into_inner().unwrap();
+        let excluded = [PathBuf::from(".codex/auth.json")];
+        assert!(super::copy_storage_archive(&source[..514], Vec::new(), &excluded).is_err());
+        struct FailedWriter;
+        impl io::Write for FailedWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("injected write failure"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(super::copy_storage_archive(source.as_slice(), FailedWriter, &excluded).is_err());
+        let mut output = Vec::new();
+        super::copy_storage_archive(source.as_slice(), &mut output, &[]).unwrap();
+        assert_eq!(output, source);
+    }
 
     // TC-CON-CODEX-001: active Codex vetoes updates without cross-UID exe reads.
     #[cfg(unix)]

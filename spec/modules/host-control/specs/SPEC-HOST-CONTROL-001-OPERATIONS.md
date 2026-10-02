@@ -84,6 +84,11 @@ configuration is staged and activated before readiness. A changed immutable
 container setting uses exact owned replacement with workspace/Codex-state
 transfer; a copied/generated projection is re-materialized at this connection
 boundary. A changed acquisition selector does not reset an existing checkout.
+Storage transfer excludes source and destination projection bind targets and
+their descendants from the archive stream. Those live bindings retain their
+configured sources and access modes; copying surrounding workspace/Codex state
+must not replace a mounted file or publish a snapshot of its credentials.
+Preserve ordinary file content, ownership, modes, links and extended metadata.
 Strong-controller reuse performs refresh even when only source contents changed.
 Codex's own configuration target is mutable runtime state: with unchanged
 authored sources, its content edits do not trigger restart. Verify its exact

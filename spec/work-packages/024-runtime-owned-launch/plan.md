@@ -68,6 +68,76 @@ hit its existing default-encoding warning; the explicit UTF-8 invocation passes
 without warnings. Trace generation and diff checks pass. No enforcement source
 or anchor changed. The owner-approved amendment is eligible for implementation.
 
+Implementation source `03e27c5` changes six existing files:
+`crates/spacesuit-provider-docker/src/provider.rs` sets/observes the hostname;
+`crates/spacesuit-provider-docker/src/runtime_control.rs` supplies session names
+on launch and recovery registration; native registration is updated in
+`crates/spacesuit-cli/src/commands/radio.rs` and
+`crates/spacesuit-cli/src/commands/foundation/launch.rs`;
+`crates/spacesuit-radio/src/hub_state.rs` retains validated display metadata;
+`crates/spacesuit-radio/src/hub.rs` labels Fresh/Reuse roots throughout progress.
+Colocated tests exercise exact default/named/case-preserving hostname arguments,
+collision independence, immutable mismatch, validated registration round trips,
+unchanged attachments, Fresh/Reuse labels and literal Slack rendering.
+
+`cargo test --workspace --locked -j 2 -- --quiet` passes 1,034 Windows and
+1,134 Linux tests, with zero failures and 21 existing opt-in ignores on each
+platform. Linux uses the existing Rust 1.94.1 fixture with two CPUs, 6 GiB memory,
+read-only source and disposable scratch, reusing the ordinary build caches.
+`cargo fmt --all -- --check` and `git diff --check` pass. Full workspace Clippy
+completed with the eight pre-existing warnings and one new needless borrow;
+the latter was removed, and the provider all-targets/all-features Clippy check
+passes with only its existing warnings. Strict warning-free lint remains an
+unmet pre-existing gate, not a claim of this amendment.
+
+Before installation, read-only app-server checks show one idle loaded task,
+one project, one task, Connected Remote and one paired client. In-memory hashes
+record workspace file content and project/task/enrollment/client identities for
+the retained replacement check. The selected Slack attachment resolves to one
+verified bot-owned plain-text Ready root with ten replies and no creation job;
+its existing text will be prefixed, preserving the original instructions.
+Release installation and live hostname/Slack verification are pending.
+
+Live application at `03e27c5` exposed an existing transfer defect. Matching CLI,
+Controller and Hub were installed and their binary hashes verified. After
+proving the task idle and its queues empty, retained stop succeeded. Ordinary
+launch created the correctly named replacement but failed while copying Codex
+state over the retained live `auth.json` bind. The original stopped container
+remains the owned transfer predecessor. A disposable synthetic archive and
+single stopped fixture reproduced Docker's mounted-file replacement rejection;
+the synthetic bound source remained unchanged and the fixture was removed.
+
+Correct the existing archive stream to exclude projection mount targets in the
+source and destination, including their descendants, while preserving ordinary
+workspace/Codex files, ownership, modes, links and extended metadata. Live binds
+remain authoritative; transfer is not credential snapshot publication. Use the
+existing `tar` dependency and existing transfer worker; retain no archive and
+add no service, migration path or dependency. Expected repair footprint is the
+provider file, its unit tests, the existing opt-in Docker storage testcase and
+direct specification/evidence amendments. Add synthetic mount-exclusion and
+metadata tests, then prove storage replacement against a disposable live-bind
+fixture before rebuilding and retrying the selected retained launch.
+
+The repair's full framework invocation ran all 336 tests. Six interface fixtures
+failed because the invocation supplied `GITHUB_BASE_REF=main` to their synthetic
+repositories; the isolated 23-test interface suite passes with that variable
+removed. All contract gates pass with the actual-checkout interface comparison
+against main and the explicit UTF-8 drift check. The rerun's generated Python
+cache was moved into the existing ignored target cache before trusted validation;
+no enforcement source or digest changed. Trace generation and diff checks pass.
+
+The archive tests pass for exact targets/subtrees, both mount sets, differing
+home roots, mounts covering a whole scope, neighboring files, content, ownership,
+modes, long names, symbolic/hard links, PAX metadata, truncated input and failed
+output. Full workspace suites pass 1,037 Windows and 1,137 Linux tests, with zero
+failures and 21 existing ignores per platform. Final focused checks cover the
+whole-scope boundary and lint adjustments. Provider Clippy has only its three
+pre-existing warnings across core/provider; strict lint remains unqualified.
+The live-bind fixture initially supplied a Windows source-path digest without
+the required drive-letter normalization and was correctly rejected at Start.
+Correcting that synthetic registration input permits the actual transfer test;
+no product ownership check was relaxed.
+
 ## Guided Remote setup amendment, 2026-10-01
 
 The owner approved fleshing out and implementing the proposed per-environment
