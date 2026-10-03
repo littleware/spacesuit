@@ -87,9 +87,11 @@ MacBook run is deferred to the owner. Installed verification is in progress.
     projection or provider-owned routing identity. Only the declared optional
     container child and bounded agent command invocations are added; no host
     executable, new container/service/store or client-access barrier exists.
-- Remaining: run the prepared-launch/Controller-recovery/Codex-update interaction
-  checks in plan step 1, repair demonstrated defects, then prove installed behavior
-  in steps 3-5. Feature code is present; end-to-end completion is not yet claimed.
+- Remaining: obtain owner direction on the result report's proposed session
+  removal-contract expansion; resolve the reproduced receipt-cleanup and pending
+  approval/client failures. Complete the prepared-launch/Controller-recovery/
+  Codex-update interactions and remaining installed cases in plan steps 1 and 3-5.
+  Useful direct/group/owner exchanges pass; end-to-end completion is not claimed.
 
 ### T003 - Qualify and submit G11
 

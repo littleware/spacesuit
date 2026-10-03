@@ -24,7 +24,7 @@ now schedules recovery of every committed project immediately, before new effect
 Payload and native packaging sources are unchanged by that amendment.
 All measurements are from 2026-10-02 unless stated otherwise.
 
-## Installed acceptance attempt (2026-10-02)
+## Installed acceptance attempt and corrected candidate (2026-10-02)
 
 The owner authorized testing before merge and a maintenance window on the
 shared installation, superseding the earlier live-test pause. A private,
@@ -65,6 +65,167 @@ command consumer and the session regression test. It adds no dependency,
 process, store or permission. The failed candidate did not complete receipt
 consumption, create a room or send advice. D1-A02 and the live D1-A17 journey
 remain unpassed until the rebuilt installer-managed candidate is exercised.
+
+### Corrected installed candidate
+
+The rerun uses clean, pushed source
+`418f1f7a1fce6b85c1f39e4724e18c5c381d5ecb` for the Windows installer, Hub,
+Controller and both Linux payloads. The complete [Apple Silicon/Intel workflow]([historical workflow run])
+and [Windows candidate workflow]([historical workflow run])
+pass Rust/Clippy, bundle integrity and native package lifecycle checks. Local
+Windows 10 verifies all seven manifest files, installs twice in 2,344 / 2,567 ms,
+then uninstalls with exact PATH restoration and the owned root absent. The
+9,778,843-byte archive has SHA-256
+`40e2dbdade7949c3d1d6e93464c6915a7ff4593894f53a110f3d614c40e452db`.
+The shared CLI was upgraded using that installer; no manually placed CLI remains.
+Matching Hub/Controller images pass health checks, and ordinary Radio and the
+same three existing task conversations remain available after the upgrade.
+
+The corrected installed journey produces these separate observations:
+
+- A's actual native discovery, direct-room open and send commands complete;
+  its separate receipts are now readable. Discovery preserves the same three
+  task identities. B alone receives one attributed input, with one delivery
+  attempt and no uncertainty guard. Slack publishes A's advice at
+  05:37:01.164719 UTC; B's native input is recorded at 05:37:01.724 UTC.
+- B uses the advice to reject Boolean endpoints in the disposable range utility,
+  adds focused regression coverage and passes all six tests using
+  `python3 -B -m unittest -v test_range_utils.py`. B explicitly sends one reply
+  and consumes its admission receipt. Its mirror precedes A's single recipient
+  input. Model use and the passing command are observed separately from admission.
+- A opens one group with exactly A/B/C and sends once. B and C each receive one
+  native input; A receives none. The message's plan/assignment/vote/review/QA/
+  rework/handoff wording creates no workflow or authority change and no peer loop.
+- A real route-owner post is recorded as `owner` and is accepted once for each
+  of A/B/C. Group membership remains three agents at generation one. A and B
+  acknowledge ordinary human context without sending a peer reply. C has a real
+  command approval pending; the owner text does not resolve it or write its
+  harmless test marker. Only the actual approval control may settle that decision.
+- An already connected native Windows client displays B's live advice, work,
+  six-test result and reply in the same history. Another client reopens B's
+  history without cancellation. The pending-approval client cell **fails**:
+  native Codex 0.153.4 disconnects when C requests approval, and both 0.153.4
+  and already installed 0.159.0-alpha.12.1 fail to reopen C with
+  `failed to load a bounded thread history page`. No client was upgraded to
+  bypass the failure. The real approval remains visible in Slack; recovery after
+  the owner denies it is pending. This is not a passed supported-client case.
+- Both consultations expire and their transient room/message state is collected;
+  ordinary task histories remain. No duplicated input or delivery-unknown guard
+  is observed in the successful live exchanges.
+- Disable/re-enable advances the configuration from generation one to three
+  while retaining the same task IDs. Three actual native requests and consumed
+  receipts prove old-generation discovery rejects with `stale`, current discovery
+  returns A/B/C ready, and a group-open request rejects with `authority` after
+  group creation is disabled. No room or peer message is created by these checks.
+- Final disable advances to generation four. The child and agent helper/skill
+  are absent within a conservative **1,668.523 ms** observation bound from the
+  last enabled-state sample. Hub payload absence is subsequently confirmed.
+  Ordinary Radio stays ready, app-server generation stays two, all three tasks
+  remain active and C's marker remains absent. **Receipt cleanup fails**:
+  one published receipt record continues retrying although the exact inbox file
+  is absent. `cleanupPending` remains true; complete final cleanup is not claimed.
+
+Ten owner-origin Slack test posts have been used in the authorized initial
+batch. The owner has no second human Slack principal. Agent identities already
+come from their independent Codex tasks; replacing the missing human principal
+with an agent or bot would not qualify the non-owner authorization check.
+Real non-owner rejection remains unverified. A real Codex update occurred before
+rooms existed, so room preservation through an installed update remains unproven.
+
+The receipt-removal failure is reproduced with a small disposable caller of
+the already-tested native `spacesuit-agent-session` library: stage one owned
+receipt, remove it successfully, verify absence, then make a fresh removal.
+The second call returns `SessionErrorCode::File` (`SES_FILE`). The probe removes
+its own empty temporary directories. In the live endpoint, the inbox is empty,
+but the retained record retries every five seconds. The precise event that lost
+the first removal's acknowledgement was not captured; absent-file retry behavior
+is independently established. No record was manually cleared and no unrelated
+file was removed to conceal the failure.
+
+The smallest proposed contract change is to make a fresh removal of an already
+absent **exact derived owned attachment path** succeed, while retaining all
+root/identity, link, special-file and ownership checks. This would let a lost
+removal acknowledgement settle on a safe retry. It requires an owner-approved
+expansion: IFC-ENVIRONMENT-RADIO-SESSION-001 explicitly says that changes to
+"idempotency, or error-semantic changes require a major version and migration
+plan." The proposed scope is environment-session v4, its shared schema/version
+consumers and direct tests, plus rebuilt matching Hub and development-base/session
+peers and installed recovery qualification. No new service, store or permission
+is proposed. AGENTS.md requires owner direction before this interface expansion;
+no v4 specification or implementation change has been made.
+
+### Corrected payload and runtime measurements
+
+`python -B packaging/collaboration/build_bundle.py --output target/wp022-qualification/receipt-fix-bundle.json`
+rebuilds both static musl targets. Bundle size is **4,901,511 bytes**, with SHA-256
+`37f5e5dc5aa25c7a725839d739ff516d92d4043ec14707713e0e2b433f259f3a`.
+Worker/helper sizes are **1,143,512 / 811,704 bytes** on x86-64 and
+**987,320 / 725,136 bytes** on aarch64; each skill is 3,721 bytes. All bundle,
+ELF, permission and byte-ceiling checks pass. The standard native package command
+is `packaging/windows/package.ps1 -OutputDirectory target/wp022-native-418f1f7`,
+with `SPACESUIT_COLLABORATION_BUNDLE` selecting that verified bundle.
+
+Equivalent release builds against exact main `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`
+give these current generic-core deltas; the compiler/profile and cached build
+inputs are held constant. Rebuilt candidate binaries replace the baseline
+outputs before packaging.
+
+| Target binary | Main bytes | Candidate bytes | Growth bytes | Ceiling bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Windows x86-64 CLI | 18,808,320 | 18,926,592 | 118,272 | 262,144 |
+| Windows x86-64 setup | 945,664 | 949,248 | 3,584 | 16,384 |
+| Linux x86-64 Hub | 12,140,616 | 13,729,512 | 1,588,896 | 2,097,152 |
+| Linux x86-64 Controller | 21,012,240 | 21,401,456 | 389,216 | 524,288 |
+
+The bounded resource probe runs the release child/helper in a network-isolated,
+read-only container with dropped capabilities, no-new-privileges, the existing
+executable state placement and a noexec temporary mount. At **1,042,353 bytes**
+of policy state, native x86-64 worker peak RSS is **6,076 KiB** (32 MiB ceiling),
+helper peak RSS **844 KiB** (8 MiB ceiling), maximum worker response **45.704 ms**
+and helper request **1.848 ms** (two-second ceilings). The idle worker has
+**692 KiB RSS, one thread, three FDs, zero CPU ticks and zero context switches**
+over the one-second observation. ARM under QEMU also runs successfully
+(330.255 ms maximum worker response); emulated RSS is not native ARM qualification.
+
+The existing disposable deployment probe applies the actual Controller scripts
+and corrected bundle in isolated hardened Hub/agent containers. Activation takes
+**330 / 434 ms**; repeat install, interrupted removal, partial staging recovery,
+unowned/link denial and final payload removal pass. Each test container is removed
+after checking task ownership. No shared-service fault is injected.
+
+With `SPACESUIT_COLLABORATION_TEST_BUNDLE` selecting the corrected bundle,
+`cargo test --locked -p spacesuit-radio --lib release_worker_is_shared_and_final_revocation_reaps_without_provider -- --ignored --nocapture`
+passes: one shared child, restart budget three, explicit refresh, compatible
+replacement, two retained delivery-unknown task guards and provider-independent
+final cleanup in **74 ms**. These real-child and isolated fault checks do not
+substitute for unexecuted installed boundary/target cases.
+
+### Current D1 acceptance disposition
+
+Every row below refers to candidate `418f1f7`, the native Windows 10 host and
+x86-64 Linux containers unless another target is stated. Partial rows include
+the narrower passed observations without claiming the complete case.
+
+| Case | Direct testcase | Disposition and remaining evidence |
+| --- | --- | --- |
+| D1-A01 | TC-ACC-RADIO-004 | Partial: installed bundle/core separation, ordinary Radio with collaboration off and zero child/agent payload observed; separate installed Radio-off baseline remains. |
+| D1-A02 | TC-ACC-RADIO-004 | Partial: same tasks, verified activation, one child and real native request/receipt pass; initial activation while another client is attached was not observed. |
+| D1-A03 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: only the owned project is enabled and automated disabled/cross-project denial passes; copied-helper denial in a second live project remains. |
+| D1-A04 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: real release-child two-project sharing and isolated activation/recovery pass; two live installed projects were not enabled. |
+| D1-A05 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Failed installed receipt cleanup: worker/agent payload removal is observed within 1,668.523 ms and Hub payload is absent, but one absent receipt cannot settle on retry. Real-child fixture cleanup passes in 74 ms. |
+| D1-A06 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: parent revocation and Controller restart/cleanup regressions pass; active shared-service fault injection is outside the approved test scope. |
+| D1-A07 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: installed stale-generation denial, same-task current discovery and changed-policy group denial pass with consumed receipts; uncertain-delivery preservation is automated, not a live uncertain-input observation. |
+| D1-A08 | TC-SEC-RADIO-005 | Partial: integrity, ownership, link, argument/frame and source-attribution denial tests pass; the complete installed denial matrix remains. |
+| D1-A09 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: real hardened x86-64 staging/execution/removal and both hosted native package targets pass; native ARM container and owner-deferred physical MacBook runtime remain. |
+| D1-A10 | TC-CON-RADIO-004 | Partial: child exit/hang/malformed/stale/oversized transport tests pass; installed durable-boundary fault cells remain. |
+| D1-A11 | TC-CON-RADIO-004 | Partial: durable intent/commit/receipt/mirror/input outcome regressions and isolated interrupted staging pass; all installed crash boundaries are not exercised. |
+| D1-A12 | TC-CON-RADIO-004, TC-SEC-RADIO-005 | Partial: stale proposal/configuration, revoked membership and recipient-snapshot regressions pass; installed revocation at each commit/dispatch boundary remains. |
+| D1-A13 | TC-CON-RADIO-004 | Partial: exact settlement, no replay/overtaking, retained task guards and deletion regressions pass; all installed lost-acknowledgement/update/expiry boundaries remain. |
+| D1-A14 | TC-CON-RADIO-004 | Partial: actual-child compatible replacement, interrupted staging/removal and automated unsupported-state denial pass; installed incompatible-state and interrupted upgrade cells remain. |
+| D1-A15 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Failed client cell: ordinary live history/work remain usable, and owner advice preserves C's pending approval; both tested native client versions fail to resume that pending history. |
+| D1-A16 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: stable task IDs survive installed Hub/Controller/helper replacement, and version/reconnect/deletion regressions pass; room-preserving installed Codex update and unavailable-environment recovery remain. |
+| D1-A17 | TC-ACC-RADIO-004 | Partial: direct useful fix/reply, group fanout, owner attribution, mirror-first order and ordinary workflow wording pass; real non-owner and crossed-project/thread controls, outage/restart cells and approval recovery remain. |
+| D1-A18 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: current bundle/core sizes and native x86-64 bounded-state/idle/replacement/cleanup metrics pass; native ARM and the complete installed overload/disk/latency inventory remain. |
 
 Validation of the correction, at `ae1915e` plus these local amendments:
 
@@ -188,9 +349,10 @@ Files changed for this amendment:
   and `contracts/collaboration.md`, plus this report: owner direction, private
   record definitions, qualification status and concise evidence.
 
-The installed Codex-update/Slack/client journey remains unproven and is still
-part of the completion plan. Shared live services remain unchanged under the
-owner's pause; the separate MacBook run remains deferred. G11 is not claimed.
+At the task-identity amendment, the installed Codex-update/Slack/client journey
+was unproven and shared live services remained unchanged under the owner's pause.
+The corrected installed-candidate results above supersede that historical status.
+The separate MacBook run remains deferred. G11 is not claimed.
 
 ## Main integration and remaining work
 
@@ -239,9 +401,9 @@ python -I -B bin/spec-tools validate --profile agent --base-ref eb2369396d4a1d31
 The remaining work is combined-path launch/recovery/updater qualification,
 packages and measurements from the final merged revision, installed D1-A01-A18
 and live Slack/client acceptance, followed by G11 review. The earlier temporary
-qualification images are superseded. The shared running services remain untouched,
-the private-channel/message authorization remains valid, and the separate
-MacBook runtime check remains deferred to the owner.
+qualification images are superseded. The later authorized installation and
+current per-case results are recorded above; the private-channel/message
+authorization remains valid and the separate MacBook runtime check is deferred.
 
 ## Implemented behavior
 
@@ -478,14 +640,18 @@ at that point; the later owner-authorized maintenance window superseded it.
 
 ## Acceptance still required
 
-- Live Slack direct/group/optional-owner exchanges with three exact agents,
-  a useful live-model outcome and negative owner/project controls (D1-A17 and
-  the main TC-ACC-RADIO-004 journey). The private destination and test messages
-  are authorized and the maintenance window and owner-side Slack access are
-  available. The receipt-path failure above must be repaired and the journey
-  rerun; real non-owner access remains required for its negative control.
-- Supported-client connect/read/resume during real active work and approval,
-  without changing that work or decision (D1-A15).
+- Obtain owner direction on the proposed environment-session v4 removal
+  semantics, then resolve and qualify the reproduced receipt-cleanup failure.
+  Current native payloads are absent, but one cleanup record remains pending.
+- Complete the remaining D1-A17 controls after the successful corrected
+  direct/group/owner exchange: real non-owner rejection, second live project,
+  crossed thread/project input, and installed outage/restart/expiry boundaries.
+  The owner has no second human principal; automated wrong-owner checks are
+  not a replacement for that live observation.
+- Resolve the failed supported-client pending-approval resume case and verify
+  recovery after the real owner uses the pending decision's control (D1-A15).
+- Prove an installed Codex update preserves already existing rooms, membership,
+  receipts and delivery ordering (D1-A16); the observed update preceded rooms.
 - Native ARM and physical macOS container runtime cells; emulation and hosted
   package checks do not replace them (D1-A09). The owner will test the separate
   MacBook later; that cell is deferred, not passed.
@@ -494,6 +660,14 @@ at that point; the later owner-authorized maintenance window superseded it.
   environment recovery and ordinary installed Radio regression journeys.
 - Final complete specification validation and G11 owner review. This concise
   contribution preserves partial evidence without declaring those cases passed.
+
+At handoff, collaboration is disabled on the owned test project and both shared
+services are healthy on `418f1f7`. Task histories and the real pending approval
+are preserved. The owner must use the approval's actual Deny control before
+recovery and retirement of that test environment can be completed. The fixture,
+its temporary test interpreter and environment are retained for that recovery;
+all isolated deployment/resource test containers and extra native clients are
+closed. The physical MacBook follow-up remains deferred.
 
 Disposable probes, model fixtures, raw logs and build caches stay ignored. Only
 the bounded aggregate outcomes above are retained as authored evidence; no user

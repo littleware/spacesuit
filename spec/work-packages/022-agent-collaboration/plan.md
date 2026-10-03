@@ -162,6 +162,16 @@ recoverable state backup; only the owned test project enables collaboration.
 The connected Slack plugin provides the real owner's test actions. A non-owner
 principal and the separate MacBook runtime cells remain required follow-ups.
 
+Installed testing at `418f1f7` now proves the corrected native receipt path,
+useful direct advice/reply, group fanout, real owner input and changed-policy
+denial. It also exposes two failures: native-client resume with a pending
+approval, and receipt cleanup after a file is already absent. The latter's
+proposed environment-session v4 expansion requires separate owner direction
+under AGENTS.md and the interface's versioning policy. The result report records
+the exact proposal and each D1 disposition; no interface change is authorized by
+this evidence update. Collaboration is disabled while ordinary Radio, the test
+histories and the pending approval remain available.
+
 ### 1. Finish code integration and automated regression (agent)
 
 Run these from the merged checkout with Rust 1.94.1; retain exact revision,
