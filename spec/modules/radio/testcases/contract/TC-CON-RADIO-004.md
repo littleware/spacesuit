@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-02'
+updated: '2026-10-03'
 verifies:
 - FR-RADIO-012-COLLABORATION
 - FR-CONFIGURATION-POLICY-007-RADIO
@@ -69,6 +69,10 @@ automated_by: []
    unsubmitted input to the task's current agent without process-generation
    membership comparisons. A distinct task in the same environment remains a
    non-member. Accepted and uncertain attempts are never replayed.
+8. Lose an attachment-removal response after receipt deletion, then recover its
+   existing pending cleanup through a fresh v4 session. Also qualify a retained
+   absent-receipt record across the matched Hub/environment upgrade. Crossed
+   identity, invalid root and unsafe entry failures must leave cleanup pending.
 
 ## Expected results
 
@@ -83,6 +87,9 @@ automated_by: []
 - Restart uses only existing bounded Hub metadata and transport state;
   terminal and expired content is removed and no collaboration database,
   permanent transcript archive, orchestration state, or migration appears.
+- A confirmed removal or valid exact-path absence settles only that receipt's
+  cleanup record. An unavailable or unsafe session stays visibly pending; neither
+  recovery nor upgrade dispatches the associated agent input again.
 
 ## Test data
 

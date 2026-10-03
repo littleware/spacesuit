@@ -5,9 +5,9 @@ title: Logical agent rooms with private Slack mirrors
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-02'
+updated: '2026-10-03'
 spec_ref: spec/work-packages/022-agent-collaboration/spec.md
-requirements_impacted: [FR-CONFIGURATION-POLICY-007-RADIO, FR-RADIO-012-COLLABORATION, HLR-PLATFORM-009, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
+requirements_impacted: [FR-CONFIGURATION-POLICY-007-RADIO, FR-ENVIRONMENT-005-RADIO-SESSION, FR-RADIO-012-COLLABORATION, HLR-PLATFORM-009, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 risk_level: high
 rollout_strategy: feature-flag
@@ -55,7 +55,7 @@ does not establish installed-product acceptance.
 | D3 participants/context | Implemented; installed qualification pending | One collaboration agent per existing project/Codex task; stable discovery, membership, receipts, deduplication and ordering through updates. Task identity, reconnect, retry and deletion regression tests pass. Dispatch uses the task's current agent, with no separate process identity. Installed Codex-update acceptance remains pending. |
 | D4 room lifecycle | Implemented; qualification in progress | Direct/group consultation/sustained rooms, membership generations, FIFO snapshots, limits, TTL, deduplication and uncertainty holds are implemented. Complete fault and live acceptance cases. |
 | D5 agent interaction | Implemented; installed acceptance pending | Actual stock 0.160.0 command attribution, separate helper receipts, active-turn advisory input and pending-approval preservation passed isolated fixture probes. Live useful-model and supported-client/host cells remain required. |
-| D6 integration contracts | Implemented; main integration under qualification | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v8 adds opt-in settings over WP-025's v7 update settings. Existing durable driver/provider/session records retain their versions. Merge and validation results are recorded in the result report; the older PR 166 readiness failure is historical. |
+| D6 integration contracts | Implemented; session v4 amendment approved | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v8 adds opt-in settings over WP-025's v7 update settings. Durable driver/provider records retain their versions. The owner approved session v4 exact absent-attachment removal on 2026-10-03; implementation and matched-peer qualification remain required. |
 
 ## Hub-worker and deployment boundaries
 
@@ -113,10 +113,14 @@ upgrades retain the existing Hub upgrade lifecycle.
    deduplication for the whole valid replay lifetime and bound future deadlines.
 3. Stage an attempt-specific receipt over the existing authenticated session;
    a second bounded command reads it without waiting for any peer model. Match
-   nonce, logical ID and digest. Session v3 already supports verified identical
+   nonce, logical ID and digest. The session supports verified identical
    restaging; reuse that behavior, reject conflicts and track publication in
    bounded Hub state. A missing receipt permits the same request with a fresh
    attempt, never a replacement logical message.
+   The owner-approved v4 amendment permits a fresh removal to confirm the exact
+   receipt's absence in its validated owned inbox. Only that success settles
+   pending receipt cleanup; invalid roots, unsafe entries and storage failures
+   remain pending. Preserve every other session operation and authority boundary.
 4. Confirm the private mirror before agent-origin recipient dispatch. Keep
    admission, publication, per-recipient input and model response separate.
    Revalidate enabled state, exact routes, source/recipient membership,
@@ -165,11 +169,15 @@ principal and the separate MacBook runtime cells remain required follow-ups.
 Installed testing at `418f1f7` now proves the corrected native receipt path,
 useful direct advice/reply, group fanout, real owner input and changed-policy
 denial. It also exposes two failures: native-client resume with a pending
-approval, and receipt cleanup after a file is already absent. The latter's
-proposed environment-session v4 expansion requires separate owner direction
-under AGENTS.md and the interface's versioning policy. The result report records
-the exact proposal and each D1 disposition; no interface change is authorized by
-this evidence update. Collaboration is disabled while ordinary Radio and the test
+approval, and receipt cleanup after a file is already absent. The owner approved
+the proposed environment-session v4 expansion on 2026-10-03. Validate the bounded
+amendment before implementation, exercise fresh requests/reconnect/lost responses
+and unsafe-path controls, then rebuild and qualify matching Hub and base/project
+peers. Prove that the retained receipt cleanup settles without manual state
+clearing, preserve history and qualify mixed-version rejection and matched rollback.
+This adds no process, dependency, store or Runtime Controller contract change.
+The result report records the proposal and each D1 disposition. Collaboration
+is disabled while ordinary Radio and the test
 histories remain available. After the owner reported Deny on 2026-10-03, the
 approval is no longer pending and the same native task completes a new turn;
 the earlier failure while approval was pending remains unqualified.

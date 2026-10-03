@@ -142,7 +142,7 @@ the first removal's acknowledgement was not captured; absent-file retry behavior
 is independently established. No record was manually cleared and no unrelated
 file was removed to conceal the failure.
 
-The smallest proposed contract change is to make a fresh removal of an already
+The proposed contract change was to make a fresh removal of an already
 absent **exact derived owned attachment path** succeed, while retaining all
 root/identity, link, special-file and ownership checks. This would let a lost
 removal acknowledgement settle on a safe retry. It requires an owner-approved
@@ -152,7 +152,53 @@ plan." The proposed scope is environment-session v4, its shared schema/version
 consumers and direct tests, plus rebuilt matching Hub and development-base/session
 peers and installed recovery qualification. No new service, store or permission
 is proposed. AGENTS.md requires owner direction before this interface expansion;
-no v4 specification or implementation change has been made.
+no v4 specification or implementation change was made before that approval.
+
+### Owner-approved attachment-removal amendment (2026-10-03)
+
+The owner explicitly approved success when the exact attachment is already
+absent. The PR contains current main `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`;
+both use environment-session v3. Runtime Controller and Radio/driver v5 record
+versions are separate contracts and are unchanged by this amendment.
+
+The bounded v4 specification changes the existing environment requirement,
+interface/schema, design, ADR-022 and two direct testcase intents. It requires
+fresh-request, reconnect and lost-response recovery while preserving invalid-root,
+unsafe-entry and storage-error failures. Matching Hub and base/project peers must
+be rebuilt and qualified, including recovery of the retained absent-receipt record,
+mixed-version rejection and matched rollback. There is no new process, dependency,
+store, permission or Runtime Controller contract. Full specification validation
+precedes implementation. The earlier installed failure remains unpassed until
+the corrected matched peers settle it without manual state clearing.
+
+Trusted full validation passed before implementation with exact main as base,
+head `877ce8fd93f9e2269f6a030e4968dd2d52b95ca1` plus the eleven bounded specification
+amendments, `GITHUB_BASE_REF=main` and the unchanged enforcement root: exit zero
+in **300,858 ms**. The removal regression failed against the previous behavior
+after deleting the receipt and losing its success response; it passes with v4.
+The implementation changes only exact attachment-removal outcome handling and
+the shared session version. The tests cover fresh sequential requests, reconnect,
+lost responses, missing/replaced roots, directories, dangling links, special files,
+Windows sharing denial and the v3/v4 boundary before queued file/app-server effects.
+
+Automated validation of the amendment:
+
+- `cargo test --locked -p spacesuit-agent-session`: **31 passed** on native
+  Windows, no ignores; targeted strict Clippy passes.
+- `cargo test --locked -p spacesuit-cli -p spacesuit-provider-docker -p spacesuit-radio --lib --bins`:
+  **765 passed**, eight existing opt-in ignores on native Windows.
+- `cargo test --locked --workspace --all-features`: **1,206 passed** on Linux
+  x86-64, 23 opt-in ignores. The added ignore requires an unprivileged filesystem
+  user; running `attachment_removal_preserves_a_file_after_permission_denial`
+  explicitly with `--ignored --exact` as UID 10001 passes and preserves the file.
+- `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`,
+  `cargo fmt --all -- --check` and `git diff --check` pass.
+
+The collaboration payload sources and their build inputs are byte-identical to
+`418f1f7`, so its verified bundle is reused. Installed v4 qualification and matched
+rollback remain pending. Another registered project uses session v3; qualification
+will restore the matching prior CLI/Hub/test-project peers after the approved
+maintenance window without replacing that other project's compute or history.
 
 ### Recovery after the reported owner denial (2026-10-03)
 

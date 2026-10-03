@@ -7,7 +7,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-24'
+updated: '2026-10-03'
 implements: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces:
   provides: [IFC-ENVIRONMENT-RADIO-SESSION-001]
@@ -66,6 +66,11 @@ attachment/result operations over one framed byte stream.
    v1 file may be made read-only through its verified handle and rechecked.
    A concurrent publication must satisfy the same reuse checks or fail closed.
    Results are stable direct regular files within existing limits.
+   Session v4 removal validates the owned inbox and inspects only the exact
+   derived attachment entry. Remove a direct regular file or accept its absence,
+   then revalidate the inbox before returning success. Missing or replaced roots,
+   links, special files and other inspection/removal errors remain failures.
+   Fresh requests, including after reconnect, need no retained deletion record.
 7. Disconnect closes the endpoint process and upstream proxy without changing
    the environment or app-server lifecycle.
 
@@ -97,6 +102,10 @@ uncertain exchange remain.
   its existing durable intent and staged bytes. Permanent staging rejection
   must fail the accepted job visibly before any agent dispatch; transport-only
   failures retain pending work for ordinary connection recovery.
+- A lost attachment-removal response may be settled by a fresh authenticated
+  removal of that exact derived attachment. Confirmed absence in the still-valid
+  owned inbox succeeds; it does not authorize clearing unrelated pending state
+  or replaying agent input. Matching Hub and environment v4 peers are required.
 
 ## Security considerations
 

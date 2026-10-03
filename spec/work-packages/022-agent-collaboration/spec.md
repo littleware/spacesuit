@@ -5,13 +5,14 @@ title: Logical agent rooms with private Slack mirrors
 status: draft
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-02'
+updated: '2026-10-03'
 modules_touched: [platform, configuration-policy, host-control, backend-docker, environment, codex, radio]
 interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 requirements_impacted:
 - HLR-PLATFORM-009
 - FR-RADIO-012-COLLABORATION
 - FR-CONFIGURATION-POLICY-007-RADIO
+- FR-ENVIRONMENT-005-RADIO-SESSION
 - NFR-PLATFORM-REL-003
 - NFR-PLATFORM-SEC-003
 - NFR-PLATFORM-PRIV-002
@@ -43,6 +44,13 @@ The owner's 2026-10-02 correction makes agent identity task-scoped: every
 existing task already has one agent. Collaboration uses that task's stable ID
 and current registered route, with no separate process identity or generation
 comparison for membership. Codex updates must preserve the task's agent identity.
+
+On 2026-10-03 the owner approved the bounded session v4 amendment: safe removal
+of an already absent exact derived owned attachment succeeds, permitting pending
+receipt cleanup to settle after response loss. The environment requirement,
+interface, schema, direct testcase and ADR-022 define the retained checks and
+matched-peer upgrade. Implement only after full amendment validation, then qualify
+installed cleanup without clearing records manually or replaying agent input.
 
 ## Required behavior
 
@@ -175,9 +183,13 @@ runtime. A room thread has only its containing channel's privacy boundary.
 WP-022 and its direct HLR, FR, SPEC, ADR, journey, test intents and architecture/
 security/gate summaries now describe optional container payloads, explicit
 configured room operations, mirror-first advisory input and durable uncertainty.
-Existing durable driver/provider/session record formats and gate acceptance
-remain unchanged. Optional interface operations and configuration schemas are
+Existing durable driver/provider record formats and gate acceptance remain
+unchanged. Optional interface operations and configuration schemas are
 amended for the owner-directed implementation.
+
+- IFC-ENVIRONMENT-RADIO-SESSION-001, FR-ENVIRONMENT-005-RADIO-SESSION,
+  SPEC-ENVIRONMENT-005-RADIO-SESSION, TC-CON-ENVIRONMENT-002 and ADR-022:
+  owner-approved v4 exact absent-attachment removal and matched-peer recovery.
 
 - IFC-RADIO-AGENT-DRIVER-001 and SPEC-CODEX-002-CONTROL: auxiliary v1
   completed-command/advisory API and bounded native skill refresh.

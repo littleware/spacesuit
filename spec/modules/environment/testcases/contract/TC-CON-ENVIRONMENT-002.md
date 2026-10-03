@@ -8,7 +8,7 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-24'
+updated: '2026-10-03'
 verifies: [FR-ENVIRONMENT-005-RADIO-SESSION, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 spec_refs: [SPEC-ENVIRONMENT-005-RADIO-SESSION]
 use_case_refs: [UC-MISSION-CONTROL-001]
@@ -45,6 +45,10 @@ automated_by: []
    multiply linked or foreign-owned files, special files and replacement during
    verification. Exercise competing publication and exact owned cleanup.
 7. Connect mixed-version peers with pending attachment and app-server requests.
+8. Remove an owned attachment, then remove its absent path with a fresh request
+   on the same connection and after reconnect. Lose the original removal response
+   and retry through a fresh session. Repeat with a missing or replaced inbox,
+   a directory, a dangling link, a special file and a storage-permission failure.
 
 ## Expected results
 
@@ -64,6 +68,10 @@ automated_by: []
   intact and produce `SES_FILE`; no arbitrary file is read or changed.
 - Unsupported versions reject before file or app-server effects. Recovery and
   rollback preserve queued work, workspace and Codex history.
+- Exact absent-attachment removal succeeds only in the valid owned inbox, without
+  another file mutation or upstream command. Unsafe entries remain intact; invalid
+  roots and storage errors produce `SES_FILE`. A matching v4 upgrade can settle
+  existing pending cleanup after response loss without a new persistent format.
 
 ## Test data
 

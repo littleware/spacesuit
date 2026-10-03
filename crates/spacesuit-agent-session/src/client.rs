@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn unsupported_peer_version_fails_before_a_request() {
         let mut peer = accepted(identity());
-        peer.contract_version = "1.0.0".to_owned();
+        peer.contract_version = "3.0.0".to_owned();
         let inbound = encode(&peer, &[], 0);
         let mut output = Vec::new();
         let error = SessionClient::connect(Cursor::new(inbound), &mut output, identity())

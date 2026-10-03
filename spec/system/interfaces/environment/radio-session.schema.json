@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:environment-radio-session:3.0.0",
+  "$id": "urn:spacesuit:environment-radio-session:4.0.0",
   "title": "Environment Radio session headers",
   "oneOf": [
     { "$ref": "#/$defs/sessionHello" },
@@ -36,7 +36,7 @@
       "required": ["kind", "contractVersion", "expectedIdentity"],
       "properties": {
         "kind": { "const": "session-hello" },
-        "contractVersion": { "const": "3.0.0" },
+        "contractVersion": { "const": "4.0.0" },
         "expectedIdentity": { "$ref": "#/$defs/identity" }
       }
     },
@@ -46,7 +46,7 @@
       "required": ["kind", "contractVersion", "identity", "connectionGeneration"],
       "properties": {
         "kind": { "const": "session-accepted" },
-        "contractVersion": { "const": "3.0.0" },
+        "contractVersion": { "const": "4.0.0" },
         "identity": { "$ref": "#/$defs/identity" },
         "connectionGeneration": { "type": "integer", "minimum": 1 }
       }

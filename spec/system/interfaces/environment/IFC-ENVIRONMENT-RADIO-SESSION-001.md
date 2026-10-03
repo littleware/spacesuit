@@ -7,12 +7,12 @@ status: draft
 module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
-updated: '2026-09-24'
-version: 3.0.0
+updated: '2026-10-03'
+version: 4.0.0
 provided_by:
   module: environment
   spec: SPEC-ENVIRONMENT-005-RADIO-SESSION
-breaking_change_from: 2.x
+breaking_change_from: 3.x
 deprecation_date: null
 ---
 
@@ -70,7 +70,12 @@ The transport authentication and forced command select one
   Changed content, links, special files, foreign ownership, or an unstable
   read fail with `SES_FILE`; reuse never overwrites or removes the destination.
   Only a fully verified owned file may have its permissions tightened to
-  read-only. Removal affects only the exact owned path.
+  read-only. Removal affects only the exact owned path. After validating the
+  owned inbox, removal returns success when that exact derived attachment is
+  already absent, including a fresh request after reconnect or a lost removal
+  response. Absence of the inbox itself is not attachment absence. Missing,
+  replaced or invalid roots, links, special files and other inspection/removal
+  errors remain `SES_FILE`; revalidate the inbox before reporting success.
 - INV-7: Result collection returns at most 10 stable direct regular files, at
   most 100 MiB each and 250 MiB aggregate, with digest, length, media class,
   and untrusted display name. Links, escapes, changes, and collisions fail the
@@ -106,13 +111,14 @@ The transport authentication and forced command select one
 
 ## Compatibility notes
 
-Version 3 replaces arbitrary connection-local replay with sequential requests
-and one retained response. It removes cumulative response allowances that could
-prevent polling a reply after a successful send. Version 2's verified attachment
-restaging remains. This grants no permission to replay an uncertain app-server
-command. Both peers require the exact supported version before any app-server
-or filesystem operation. Failure responses may echo a malformed request ID
-that still satisfies the generic identifier grammar.
+Version 4 makes removal of an already absent exact owned attachment succeed.
+Success confirms the removal postcondition, not which request removed the file.
+It preserves sequential requests, one retained response and verified attachment
+restaging. No result-drop operation or other error semantics change, and no
+permission to replay an uncertain app-server command is added. Both peers require
+the exact supported version before any app-server or filesystem operation.
+Failure responses may echo a malformed request ID that still satisfies the
+generic identifier grammar.
 
 ## Migration guidance
 
@@ -126,6 +132,12 @@ workspace and Codex history. No new persistent format or migration store is
 introduced. Retained owned inbox files may be reused only through full
 verification; permissions may then be tightened through that same verified
 file handle. Mismatches remain visible failures without replacement.
+
+After a matched v4 upgrade, pending attachment cleanup uses a fresh authenticated
+request for its existing exact derived ID. If its inbox remains valid and the
+file is absent, the success response permits the Hub to settle its existing
+cleanup record. Do not manually clear records or replay agent input. A v3 peer
+must fail version negotiation before that operation rather than masquerade as v4.
 
 Roll back the matched peers together while retaining their existing data.
 Container replacement must use the existing storage-preserving lifecycle;

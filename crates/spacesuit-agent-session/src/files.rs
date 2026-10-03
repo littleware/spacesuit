@@ -168,10 +168,24 @@ impl OwnedFileStore {
         let path = self
             .inbox_io_root()?
             .join(derived_name("attachment", attachment_id));
-        require_direct_file(&path)?;
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err(file("owned attachment is not a direct regular file"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return self.inbox_io_root().map(|_| ());
+            }
+            Err(_) => return Err(file("owned attachment could not be inspected")),
+        }
         #[cfg(windows)]
         restore_attachment_write_permission(&path)?;
-        fs::remove_file(path).map_err(|_| file("owned attachment could not be removed"))
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(file("owned attachment could not be removed")),
+        }
+        self.inbox_io_root().map(|_| ())
     }
 
     pub fn prepare_result_drop(
