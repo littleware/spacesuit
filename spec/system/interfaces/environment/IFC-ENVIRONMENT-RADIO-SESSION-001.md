@@ -8,11 +8,11 @@ module: environment
 owners: ['@emyhrer']
 created: '2026-08-29'
 updated: '2026-10-03'
-version: 4.0.0
+version: 3.0.1
 provided_by:
   module: environment
   spec: SPEC-ENVIRONMENT-005-RADIO-SESSION
-breaking_change_from: 3.x
+breaking_change_from: 2.x
 deprecation_date: null
 ---
 
@@ -23,6 +23,9 @@ deprecation_date: null
 - `radio-session.schema.json` defines the strict handshake, operation,
   identity, generation, body, result, and error headers. The framing body is
   raw bytes of the exact declared length and is never JSON/base64 encoded.
+- This specification revision preserves wire version `3.0.0` in both handshake
+  headers. The compatible cleanup correction does not require matching product
+  releases or a coordinated Hub/environment upgrade.
 
 ## Contract definition
 
@@ -70,12 +73,7 @@ The transport authentication and forced command select one
   Changed content, links, special files, foreign ownership, or an unstable
   read fail with `SES_FILE`; reuse never overwrites or removes the destination.
   Only a fully verified owned file may have its permissions tightened to
-  read-only. Removal affects only the exact owned path. After validating the
-  owned inbox, removal returns success when that exact derived attachment is
-  already absent, including a fresh request after reconnect or a lost removal
-  response. Absence of the inbox itself is not attachment absence. Missing,
-  replaced or invalid roots, links, special files and other inspection/removal
-  errors remain `SES_FILE`; revalidate the inbox before reporting success.
+  read-only. Removal affects only the exact owned path.
 - INV-7: Result collection returns at most 10 stable direct regular files, at
   most 100 MiB each and 250 MiB aggregate, with digest, length, media class,
   and untrusted display name. Links, escapes, changes, and collisions fail the
@@ -95,6 +93,13 @@ The transport authentication and forced command select one
 - INV-10: Environment output is untrusted. Typed errors and observations do
   not establish Hub routing, authorization, lifecycle, completion, or
   enforcement health independently.
+- INV-11: After validating the owned inbox, removal returns the existing
+  success response when that exact derived attachment is already absent,
+  including a fresh request after reconnect or a lost removal response.
+  Absence of the inbox itself is not attachment absence. Missing, replaced or
+  invalid roots, links, special files and other inspection/removal errors remain
+  `SES_FILE`; revalidate the inbox before reporting success. No other operation,
+  response format or authority changes.
 
 ### Error model
 
@@ -111,45 +116,53 @@ The transport authentication and forced command select one
 
 ## Compatibility notes
 
-Version 4 makes removal of an already absent exact owned attachment succeed.
-Success confirms the removal postcondition, not which request removed the file.
-It preserves sequential requests, one retained response and verified attachment
-restaging. No result-drop operation or other error semantics change, and no
-permission to replay an uncertain app-server command is added. Both peers require
-the exact supported version before any app-server or filesystem operation.
-Failure responses may echo a malformed request ID that still satisfies the
-generic identifier grammar.
+Wire version `3.0.0` preserves sequential requests, one retained response and
+verified attachment restaging. The compatible removal correction returns the
+same success response already understood by existing Hubs. Success confirms
+the removal postcondition, not which request removed the file. An older v3
+endpoint still returns `SES_FILE` for an absent attachment; its cleanup remains
+pending until that endpoint is updated. This does not prevent the existing
+supported handshake or other session operations.
+
+Both peers still reject unsupported wire protocols before any app-server or
+filesystem operation. A specification patch is not a new wire protocol, and
+this correction grants no permission to replay an uncertain app-server command.
+Failure responses may echo a malformed request ID that satisfies the generic
+identifier grammar.
 
 ## Migration guidance
 
-Rebuild the Hub, development base containing `spacesuit-agent-session`, and
-project images derived from that base; qualify and upgrade the matching peers
-together before resuming Radio work. The Runtime Controller contract is unchanged.
-A mixed-version connection fails
-closed before mutation; it must not reset or consume queued work. Preserve
-Hub intent, attachment descriptors, private staged bytes, route identities,
-workspace and Codex history. No new persistent format or migration store is
-introduced. Retained owned inbox files may be reused only through full
-verification; permissions may then be tightened through that same verified
-file handle. Mismatches remain visible failures without replacement.
+Rebuild the development base containing `spacesuit-agent-session` and project
+images that need this cleanup correction. Qualify the updated endpoint with
+the unmodified supported v3 Hub; the CLI, Hub and Runtime Controller need no
+coordinated upgrade. Existing environments remain usable before receiving the
+fix. No new persistent format or migration store is introduced.
 
-After a matched v4 upgrade, pending attachment cleanup uses a fresh authenticated
-request for its existing exact derived ID. If its inbox remains valid and the
-file is absent, the success response permits the Hub to settle its existing
-cleanup record. Do not manually clear records or replay agent input. A v3 peer
-must fail version negotiation before that operation rather than masquerade as v4.
+Pending attachment cleanup uses a fresh authenticated request for its existing
+exact derived ID. A successful removal or confirmed absence in the valid owned
+inbox permits the Hub to settle only that existing cleanup record. Do not manually
+clear records or replay agent input. Retained owned inbox files may be restaged
+only through full verification; mismatches remain visible failures.
 
-Roll back the matched peers together while retaining their existing data.
-Container replacement must use the existing storage-preserving lifecycle;
-an image change alone is not proof that retained work survived. Qualify
-reconnect, pending-file recovery, wrong-version rejection and rollback before
-claiming deployment readiness.
+Use the existing storage-preserving lifecycle for endpoint upgrades and rollback.
+Preserve Hub intent, attachment descriptors, private staged bytes, route identities,
+workspace and Codex history. Qualify interoperability, reconnect, pending cleanup,
+unsupported-wire-version rejection and rollback before deployment readiness.
+Rolling back the endpoint preserves compatibility but restores its earlier
+absent-file cleanup defect; it must not reset or consume queued work.
 
 ## Versioning policy
 
-New optional observations are additive minor revisions. Identity,
-authentication, operation set, framing, bounds, path ownership, idempotency,
-or error-semantic changes require a major version and migration plan.
+New optional observations are additive minor revisions. Breaking identity,
+authentication, operation-set, framing, bounds, path-ownership, idempotency or
+error-semantic changes require a major version and migration plan.
+
+A cleanup correction that confirms an already-established postcondition with
+an existing success response may be a compatible specification patch, retaining
+the wire version, when it preserves all authority and validation checks. Qualify
+it against unmodified supported peers; do not require identical product releases
+for that correction. The absent-attachment removal clarification in revision
+3.0.1 uses this rule and keeps wire version `3.0.0`.
 
 ## Known consumers
 

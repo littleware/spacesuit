@@ -276,7 +276,7 @@ fn handshake_requires_exact_version_identity_and_positive_generations() {
 
     let roots = TestRoots::new();
     let mut wrong_version = SessionHello::new(identity(1));
-    wrong_version.contract_version = "3.0.0".to_owned();
+    wrong_version.contract_version = "1.0.0".to_owned();
     let attachment = identifier("pending-receipt");
     let body = b"receipt";
     let path = roots

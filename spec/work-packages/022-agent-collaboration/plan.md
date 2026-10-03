@@ -55,7 +55,7 @@ does not establish installed-product acceptance.
 | D3 participants/context | Implemented; installed qualification pending | One collaboration agent per existing project/Codex task; stable discovery, membership, receipts, deduplication and ordering through updates. Task identity, reconnect, retry and deletion regression tests pass. Dispatch uses the task's current agent, with no separate process identity. Installed Codex-update acceptance remains pending. |
 | D4 room lifecycle | Implemented; qualification in progress | Direct/group consultation/sustained rooms, membership generations, FIFO snapshots, limits, TTL, deduplication and uncertainty holds are implemented. Complete fault and live acceptance cases. |
 | D5 agent interaction | Implemented; installed acceptance pending | Actual stock 0.160.0 command attribution, separate helper receipts, active-turn advisory input and pending-approval preservation passed isolated fixture probes. Live useful-model and supported-client/host cells remain required. |
-| D6 integration contracts | Implemented; session v4 amendment approved | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v8 adds opt-in settings over WP-025's v7 update settings. Durable driver/provider records retain their versions. The owner approved session v4 exact absent-attachment removal on 2026-10-03; implementation and matched-peer qualification remain required. |
+| D6 integration contracts | Implemented; compatible cleanup qualification pending | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v8 adds opt-in settings over WP-025's v7 update settings. Durable driver/provider records retain their versions. Environment IFC revision 3.0.1 clarifies exact absent-attachment removal while retaining wire version 3.0.0; qualify the updated endpoint with the unmodified Hub. |
 
 ## Hub-worker and deployment boundaries
 
@@ -117,7 +117,7 @@ upgrades retain the existing Hub upgrade lifecycle.
    restaging; reuse that behavior, reject conflicts and track publication in
    bounded Hub state. A missing receipt permits the same request with a fresh
    attempt, never a replacement logical message.
-   The owner-approved v4 amendment permits a fresh removal to confirm the exact
+   The owner-approved compatible amendment permits a fresh removal to confirm the exact
    receipt's absence in its validated owned inbox. Only that success settles
    pending receipt cleanup; invalid roots, unsafe entries and storage failures
    remain pending. Preserve every other session operation and authority boundary.
@@ -170,11 +170,13 @@ Installed testing at `418f1f7` now proves the corrected native receipt path,
 useful direct advice/reply, group fanout, real owner input and changed-policy
 denial. It also exposes two failures: native-client resume with a pending
 approval, and receipt cleanup after a file is already absent. The owner approved
-the proposed environment-session v4 expansion on 2026-10-03. Validate the bounded
+the bounded removal correction on 2026-10-03. Preserve its wire compatibility;
+it does not require matching product releases. Validate the bounded
 amendment before implementation, exercise fresh requests/reconnect/lost responses
-and unsafe-path controls, then rebuild and qualify matching Hub and base/project
-peers. Prove that the retained receipt cleanup settles without manual state
-clearing, preserve history and qualify mixed-version rejection and matched rollback.
+and unsafe-path controls, then rebuild the base/project endpoint and qualify it
+with the unmodified supported v3 Hub. Prove that the retained receipt cleanup
+settles without manual state clearing, preserve history and qualify unsupported
+wire-version rejection and endpoint rollback.
 This adds no process, dependency, store or Runtime Controller contract change.
 The result report records the proposal and each D1 disposition. Collaboration
 is disabled while ordinary Radio and the test

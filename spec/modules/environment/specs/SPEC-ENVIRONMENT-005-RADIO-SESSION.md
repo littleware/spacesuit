@@ -66,7 +66,7 @@ attachment/result operations over one framed byte stream.
    v1 file may be made read-only through its verified handle and rechecked.
    A concurrent publication must satisfy the same reuse checks or fail closed.
    Results are stable direct regular files within existing limits.
-   Session v4 removal validates the owned inbox and inspects only the exact
+   Removal in the existing v3 protocol validates the owned inbox and inspects only the exact
    derived attachment entry. Remove a direct regular file or accept its absence,
    then revalidate the inbox before returning success. Missing or replaced roots,
    links, special files and other inspection/removal errors remain failures.
@@ -105,7 +105,8 @@ uncertain exchange remain.
 - A lost attachment-removal response may be settled by a fresh authenticated
   removal of that exact derived attachment. Confirmed absence in the still-valid
   owned inbox succeeds; it does not authorize clearing unrelated pending state
-  or replaying agent input. Matching Hub and environment v4 peers are required.
+  or replaying agent input. The wire version and response format remain unchanged;
+  qualify the updated endpoint with the unmodified supported v3 Hub.
 
 ## Security considerations
 

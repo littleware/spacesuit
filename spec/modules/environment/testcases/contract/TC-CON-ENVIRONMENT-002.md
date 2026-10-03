@@ -70,8 +70,10 @@ automated_by: []
   rollback preserve queued work, workspace and Codex history.
 - Exact absent-attachment removal succeeds only in the valid owned inbox, without
   another file mutation or upstream command. Unsafe entries remain intact; invalid
-  roots and storage errors produce `SES_FILE`. A matching v4 upgrade can settle
-  existing pending cleanup after response loss without a new persistent format.
+  roots and storage errors produce `SES_FILE`. The unmodified supported v3 Hub
+  can settle existing pending cleanup through the updated endpoint after response
+  loss, without a new wire version or persistent format. An endpoint rollback
+  preserves ordinary session access and retained work.
 
 ## Test data
 

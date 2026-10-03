@@ -81,18 +81,19 @@ MacBook run is deferred to the owner. Installed verification is in progress.
      environment lifecycle reconciliation and ownership-proven final cleanup.
      Remove terminal/expired content while retaining required non-content
      delivery guards in existing Radio state.
-  6. Implement the owner-approved session v4 exact absent-attachment removal
+  6. Implement the owner-approved compatible exact absent-attachment removal
      after full amendment validation. Qualify fresh requests, lost responses,
-     reconnect, unsafe entries and storage errors; rebuild matching Hub and
-     environment peers and prove retained cleanup recovery and matched rollback.
+     reconnect, unsafe entries and storage errors; rebuild the environment
+     endpoint and prove retained cleanup recovery with the unmodified supported
+     v3 Hub, preserving the wire version and storage through endpoint rollback.
 - Definition of done:
   - Exact direct and group members exchange ordinary messages with no
     crossed project, non-member or duplicate destination input, credential
     projection or provider-owned routing identity. Only the declared optional
     container child and bounded agent command invocations are added; no host
     executable, new container/service/store or client-access barrier exists.
-- Remaining: qualify matching installed peers for the implemented, owner-approved
-  2026-10-03 session v4 removal amendment; resolve the receipt-cleanup and pending
+- Remaining: qualify the updated endpoint with the installed v3 Hub for the
+  owner-approved 2026-10-03 compatible removal correction; resolve the receipt-cleanup and pending
   approval/client failures. Complete the prepared-launch/Controller-recovery/
   Codex-update interactions and remaining installed cases in plan steps 1 and 3-5.
   Useful direct/group/owner exchanges pass; end-to-end completion is not claimed.

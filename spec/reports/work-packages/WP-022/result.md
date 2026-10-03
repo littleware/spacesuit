@@ -142,17 +142,10 @@ the first removal's acknowledgement was not captured; absent-file retry behavior
 is independently established. No record was manually cleared and no unrelated
 file was removed to conceal the failure.
 
-The proposed contract change was to make a fresh removal of an already
-absent **exact derived owned attachment path** succeed, while retaining all
-root/identity, link, special-file and ownership checks. This would let a lost
-removal acknowledgement settle on a safe retry. It requires an owner-approved
-expansion: IFC-ENVIRONMENT-RADIO-SESSION-001 explicitly says that changes to
-"idempotency, or error-semantic changes require a major version and migration
-plan." The proposed scope is environment-session v4, its shared schema/version
-consumers and direct tests, plus rebuilt matching Hub and development-base/session
-peers and installed recovery qualification. No new service, store or permission
-is proposed. AGENTS.md requires owner direction before this interface expansion;
-no v4 specification or implementation change was made before that approval.
+The bounded correction makes fresh removal of an already absent **exact derived
+owned attachment path** succeed, retaining all root/identity, link, special-file
+and ownership checks. The owner approved this behavior on 2026-10-03. No record
+is manually cleared, and installed recovery remains required.
 
 ### Owner-approved attachment-removal amendment (2026-10-03)
 
@@ -161,27 +154,32 @@ absent. The PR contains current main `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`;
 both use environment-session v3. Runtime Controller and Radio/driver v5 record
 versions are separate contracts and are unchanged by this amendment.
 
-The bounded v4 specification changes the existing environment requirement,
-interface/schema, design, ADR-022 and two direct testcase intents. It requires
+The bounded specification changes the existing environment requirement,
+interface, design, ADR-022 and two direct testcase intents. It requires
 fresh-request, reconnect and lost-response recovery while preserving invalid-root,
-unsafe-entry and storage-error failures. Matching Hub and base/project peers must
-be rebuilt and qualified, including recovery of the retained absent-receipt record,
-mixed-version rejection and matched rollback. There is no new process, dependency,
-store, permission or Runtime Controller contract. Full specification validation
-precedes implementation. The earlier installed failure remains unpassed until
-the corrected matched peers settle it without manual state clearing.
+unsafe-entry and storage-error failures. The request and success-response formats
+are unchanged. IFC revision 3.0.1 retains wire version 3.0.0; it is qualified with
+the unmodified supported Hub rather than requiring a coordinated product upgrade.
+Only environments receiving the corrected endpoint gain absent-file cleanup;
+older v3 environments retain ordinary session access and their existing defect.
+No new process, dependency, store, permission or Runtime Controller contract is
+introduced. Full amendment validation precedes implementation, followed by
+installed recovery and storage-preserving endpoint rollback qualification.
 
-Trusted full validation passed before implementation with exact main as base,
-head `877ce8fd93f9e2269f6a030e4968dd2d52b95ca1` plus the eleven bounded specification
+Trusted full validation passed before compatible implementation with exact main as base,
+head `8841276a167d4dbaf60f324f918ab1c678cef513` plus the ten bounded specification
 amendments, `GITHUB_BASE_REF=main` and the unchanged enforcement root: exit zero
-in **300,858 ms**. The removal regression failed against the previous behavior
-after deleting the receipt and losing its success response; it passes with v4.
-The implementation changes only exact attachment-removal outcome handling and
-the shared session version. The tests cover fresh sequential requests, reconnect,
+in **298,257 ms**. After the owner questioned the
+coordinated upgrade, compatibility review confirmed that the existing Hub already
+understands the same success response. The wire-version change is withdrawn before
+any installed component upgrade. The schema and shared wire constant retain 3.0.0.
+The removal regression failed against the previous behavior after deleting the
+receipt and losing its success response. The tests cover fresh requests, reconnect,
 lost responses, missing/replaced roots, directories, dangling links, special files,
-Windows sharing denial and the v3/v4 boundary before queued file/app-server effects.
+Windows sharing denial and rejection of unsupported protocols before file or
+app-server effects.
 
-Automated validation of the amendment:
+Automated validation of the compatible amendment:
 
 - `cargo test --locked -p spacesuit-agent-session`: **31 passed** on native
   Windows, no ignores; targeted strict Clippy passes.
@@ -195,10 +193,9 @@ Automated validation of the amendment:
   `cargo fmt --all -- --check` and `git diff --check` pass.
 
 The collaboration payload sources and their build inputs are byte-identical to
-`418f1f7`, so its verified bundle is reused. Installed v4 qualification and matched
-rollback remain pending. Another registered project uses session v3; qualification
-will restore the matching prior CLI/Hub/test-project peers after the approved
-maintenance window without replacing that other project's compute or history.
+`418f1f7`; the installed bundle is unchanged. Compatible installed qualification
+and endpoint rollback remain pending. The installed CLI, Hub and Controller stay
+at `418f1f7`, and no other project's compute or history needs replacement.
 
 ### Recovery after the reported owner denial (2026-10-03)
 

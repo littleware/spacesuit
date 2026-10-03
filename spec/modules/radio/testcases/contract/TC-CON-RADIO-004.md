@@ -70,8 +70,8 @@ automated_by: []
    membership comparisons. A distinct task in the same environment remains a
    non-member. Accepted and uncertain attempts are never replayed.
 8. Lose an attachment-removal response after receipt deletion, then recover its
-   existing pending cleanup through a fresh v4 session. Also qualify a retained
-   absent-receipt record across the matched Hub/environment upgrade. Crossed
+   existing pending cleanup through a fresh v3 session. Also qualify a retained
+   absent-receipt record using the unmodified Hub and updated endpoint. Crossed
    identity, invalid root and unsafe entry failures must leave cleanup pending.
 
 ## Expected results
