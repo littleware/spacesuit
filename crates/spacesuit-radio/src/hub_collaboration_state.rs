@@ -121,6 +121,28 @@ fn invalid(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::InvalidState, false, message)
 }
 
+fn retire_task_deliveries(
+    policy: &mut wire::State,
+    project_id: &RadioId,
+    retired: impl Fn(&wire::Participant) -> bool,
+) {
+    policy.guards.retain(|guard| !retired(&guard.participant));
+    if let Some(project) = policy.projects.get_mut(project_id.as_str()) {
+        for recipient in project
+            .messages
+            .iter_mut()
+            .flat_map(|message| &mut message.recipients)
+        {
+            if retired(&recipient.participant)
+                && recipient.disposition == wire::Delivery::Attempting
+            {
+                // Deletion clears the task's hold, not its historical uncertainty.
+                recipient.disposition = wire::Delivery::Unknown;
+            }
+        }
+    }
+}
+
 impl HubState {
     /// The private admin caller is the local installation owner. Agent commands
     /// and provider text have no route to this authority-bearing operation.
@@ -189,48 +211,31 @@ impl HubState {
 
     /// Called only after the existing lifecycle has verified a Deleted receipt
     /// and absence of the exact compute/storage. Registry absence alone is not
-    /// retirement proof. Preserve records for any newer environment generation.
+    /// retirement proof. A currently registered environment cannot be retired.
     pub(crate) fn retire_deleted_collaboration_environment(
         &mut self,
         project_id: &RadioId,
         environment_id: &RadioId,
-        generation: u64,
     ) -> Result<(), RadioError> {
+        if self.environment(environment_id).is_some() {
+            return Err(invalid("collaboration environment is still registered"));
+        }
         let Some(metadata) = self.collaboration.as_mut() else {
             return Ok(());
         };
         let retired = |participant: &wire::Participant| {
             participant.project == project_id.as_str()
                 && participant.environment == environment_id.as_str()
-                && participant.environment_generation <= generation
         };
         let before = metadata.clone();
-        metadata
-            .policy
-            .guards
-            .retain(|guard| !retired(&guard.participant));
+        retire_task_deliveries(&mut metadata.policy, project_id, retired);
         if let Some(project) = metadata.policy.projects.get_mut(project_id.as_str()) {
             project.receipts.retain(|receipt| !retired(&receipt.source));
-            for recipient in project
-                .messages
-                .iter_mut()
-                .flat_map(|message| &mut message.recipients)
-            {
-                if retired(&recipient.participant)
-                    && recipient.disposition == wire::Delivery::Attempting
-                {
-                    // Retirement clears the hold, not the historical uncertainty.
-                    recipient.disposition = wire::Delivery::Unknown;
-                }
-            }
         }
         if metadata
             .environments
             .get(environment_id)
-            .is_some_and(|environment| {
-                &environment.project_id == project_id
-                    && environment.environment_generation <= generation
-            })
+            .is_some_and(|environment| &environment.project_id == project_id)
         {
             metadata.environments.remove(environment_id);
         }
@@ -240,6 +245,35 @@ impl HubState {
                 .revision
                 .checked_add(1)
                 .ok_or_else(|| invalid("collaboration revision is exhausted"))?;
+        }
+        Ok(())
+    }
+
+    /// A confirmed task deletion retires only that task. Archiving, reconnecting
+    /// or replacing its current agent preserves delivery history and holds.
+    pub(crate) fn retire_deleted_collaboration_task(
+        &mut self,
+        project_id: &RadioId,
+        thread_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        if self.thread(thread_id).is_none_or(|task| {
+            &task.project_id != project_id || task.lifecycle != crate::ThreadLifecycle::Deleted
+        }) {
+            return Err(invalid("collaboration task is not deleted"));
+        }
+        let Some(metadata) = self.collaboration.as_mut() else {
+            return Ok(());
+        };
+        let mut next = metadata.policy.clone();
+        retire_task_deliveries(&mut next, project_id, |participant| {
+            participant.project == project_id.as_str() && participant.thread == thread_id.as_str()
+        });
+        if next != metadata.policy {
+            next.revision = next
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("collaboration revision is exhausted"))?;
+            metadata.policy = next;
         }
         Ok(())
     }

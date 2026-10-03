@@ -1,4 +1,4 @@
-# WP-022 implementation contract, version 1
+# WP-022 implementation contract, version 2
 
 This contract implements SPEC-RADIO-004-AGENT-COLLABORATION and is exercised by
 TC-CON-RADIO-004, TC-SEC-RADIO-005 and TC-ACC-RADIO-004. The owner authorized
@@ -23,7 +23,7 @@ architecture fallback are allowed. Activation uses an atomically published
 owned descriptor. Cleanup is idempotent and scoped to recorded ownership.
 
 One Hub child uses four-byte big-endian length-prefixed strict JSON over private
-stdin/stdout. Protocol/state version is 1; every request/reply binds release,
+stdin/stdout. Private worker protocol/state version is 2; every request/reply binds release,
 worker generation, configuration generation, request sequence and state revision.
 Only one proposal may be outstanding. The Hub validates proposals against the
 same current facts, persists them before effects and reports each effect result.
@@ -50,6 +50,12 @@ Compatible replacement requires exact protocol/state version and a verified
 release descriptor. Fence old replies before switching; reap old child before
 starting its successor. Keep committed metadata. No incompatible state reader
 or destructive downgrade is permitted.
+
+The version-2 task records replace the unreleased version-1 process records.
+Version-1 readers/writers are incompatible and cannot activate against version-2
+state. Unsupported retained state is preserved and reported unavailable; it is
+never reset. Bundle, agent request, command frame and receipt formats remain v1.
+Codex updates do not change the collaboration protocol or task identity.
 
 RSS is a release qualification ceiling, not a separate kernel memory boundary;
 the child still shares the Hub's existing container limit. Reject an over-budget
@@ -85,11 +91,18 @@ Eligible participants are exact current registered managed thread routes in the
 same project. Discovery returns `you` plus at most 64 peers with only `id`,
 `description` (at most 96 UTF-8 bytes) and `ready`. IDs are opaque 64-character
 digests. Provider coordinates and private route details never enter discovery.
-The private participant record binds project, environment and its generation,
-app-server identity and process generation, and Codex thread, plus a bounded
-description and readiness. Every generation is positive.
-Process replacement never silently inherits old room membership. There is no
-agent/thread creation. The selected communication skill includes owner supplied
+Each existing Codex task has exactly one collaboration agent. Its ID is SHA-256
+of the canonical JSON pair `[project_id, codex_thread_id]`. That existing task ID
+is the identity authority; the environment is retained only as an owned delivery
+location. The private participant record contains project, environment, Codex
+thread, a bounded description and readiness. It contains no app-server identity
+or process/environment generation. Rooms, request deduplication, traffic limits,
+receipts and recipient ordering use the same task identity. Codex updates,
+process replacement and route/session recovery preserve that identity and room
+membership; dispatch resolves the task's current registered agent. An unavailable
+agent remains a known task with `ready: false`. A different task or project never
+inherits membership, even if its environment or display name is reused.
+There is no agent/thread creation. The selected communication skill includes owner supplied
 instructions; activation/refresh/withdrawal works on existing conversations.
 
 ## Requests, rooms, outcomes and retention (D4)
@@ -135,7 +148,7 @@ ordinary provider text and stale owner commands cannot invoke this operation.
 | Live requests retained per project / globally | 128 / 1024 |
 | Accepted sends per project / per participant | 60 per rolling 10 minutes / 12 per rolling minute |
 | Consultation lifetime / sustained lifetime / idle lifetime | 15 minutes / 24 hours / 15 minutes |
-| Delivery-unknown recipient guards globally | 1024, retained until exact settlement or process retirement |
+| Delivery-unknown recipient guards globally | 1024, retained until exact settlement or confirmed task deletion |
 | Definite pre-submission retries | 3 within original expiry, minimum 1 second apart |
 
 Traffic budgets belong to project/participant identities, survive room closure
@@ -154,8 +167,12 @@ Bodies use the existing encrypted TTL spool and are removed after terminal
 delivery/expiry. Per-recipient states are queued, attempting, accepted,
 definitely-unsubmitted, expired, revoked or delivery-unknown. Persist attempting
 before a possible mutation. Recovery changes unresolved attempting to unknown,
-never queued. Unknown blocks later collaboration input to that exact recipient
-until supported exact settlement or authoritative old-process retirement; it
+never queued. Unknown blocks later collaboration input to that task until
+supported exact settlement or authoritative task deletion (including confirmed
+deletion of its owned environment/storage). A Codex update, process replacement,
+temporary route absence or archive does not clear it. Unattempted or definitely
+unsubmitted messages use the task's current agent within their original expiry;
+accepted or uncertain input is never resubmitted. The hold
 never blocks other recipients, ordinary Radio or supported clients.
 
 ## Native execution, receipt and advisory operation (D5, D6)
@@ -223,15 +240,15 @@ and sorted map keys. Total frame/state bounds also apply to every nested record.
 | Evaluate | `correlation`: Correlation; `state`: State; `facts`: Facts; `event`: Event |
 | Proposal | `correlation`: unchanged Correlation; `state`: State; `actions`: 0..1 Action; `deadline`: timestamp?; `failure`: closed Error? |
 | Facts | `project`: ID; `configuration`: Configuration above; `configuration_generation`; `participants`: 0..64 Participant; `mirror_ready`: boolean; `now`: timestamp |
-| Participant | `id`, `project`, `environment`, `environment_generation`, `app_server`, `process_generation`, `thread`, `description`: at most 256 UTF-8 bytes without NUL; `ready`: boolean |
-| State | `version`: 1; `revision`; `projects`: project-ID map to ProjectState; `guards`: Guard array |
+| Participant | `id`, `project`, `environment`, `thread`, `description`: at most 256 UTF-8 bytes without NUL; `ready`: boolean |
+| State | `version`: 2; `revision`; `projects`: project-ID map to ProjectState; `guards`: Guard array |
 | ProjectState | `configuration_generation`; `rooms`: Room array; `messages`: Message array; `requests`: RequestRecord array; `receipts`: ReceiptRecord array; `traffic`: 0..60 Traffic; `next_position` |
 | Room | `id`, `kind`, `scope`, `members`: Participant array; `generation`, `created_at`, `touched_at`, `expires_at`, `mirror`: Publication; `closed`: boolean |
 | Message | `id`, `request_id`, `room`, `room_generation`, `source`: Source; `body_ref`, `body_digest`, `created_at`, `expires_at`, `position`, `mirror`: Publication; `recipients`: Recipient array; `body_removed`: boolean |
 | Recipient | `participant`: Participant; `disposition`: Delivery; `attempts`: 0..3; `last_attempt_at`; `attempt`: input-attempt ID? |
-| RequestRecord | `source`: source-incarnation ID; `request_id`, `digest`, `expires_at`; `outcome`: Outcome above |
+| RequestRecord | `source`: task agent ID; `request_id`, `digest`, `expires_at`; `outcome`: Outcome above |
 | ReceiptRecord | `source`: Participant; `receipt`: Receipt above; `expires_at`; `published`: boolean; `stage_attempts`: 0..3; `retry_at` |
-| Traffic | `source`: source-incarnation ID; `at`: timestamp |
+| Traffic | `source`: task agent ID or `owner`; `at`: timestamp |
 | Guard | `participant`: Participant; `message`: message ID; `attempt`: input-attempt ID |
 
 Source is a closed tagged object: `{"kind":"owner"}` or
@@ -249,7 +266,6 @@ are `consultation` and `sustained`. Each Event and Action is a closed object wit
 | `input-result` | `message`, `recipient`: participant ID; `attempt`: input-attempt ID; `result`: Delivery |
 | `receipt-result`, `receipt-removed`, `receipt-unavailable` | `attempt`: receipt nonce |
 | `body-removed` | `message` |
-| `retire-process` | `environment`, `app_server`, `process_generation` |
 | `recover`, `drive` | none |
 
 | Action kind | Additional fields |
@@ -262,12 +278,13 @@ are `consultation` and `sustained`. Each Event and Action is a closed object wit
 
 The Hub alone constructs authenticated facts/events and owns provider coordinates,
 body bytes and effects. Records require unique room/message/request identities,
-valid same-project incarnations, bounded unique members/recipients, monotonic FIFO
+valid same-project tasks, bounded unique members/recipients, monotonic FIFO
 positions, valid lifetimes and consistent attempt/disposition pairs. The Hub
 rechecks exact correlation, current configuration/membership and action selectors
 before commit and again before dispatch. A proposal may retain or advance its
 expected state revision once; it cannot modify unrelated projects, widen an
 admitted recipient snapshot, invent an owner event or clear an uncertainty guard
-without exact settlement or authoritative process retirement.
+without exact settlement. Confirmed task/environment deletion is applied by the
+existing Hub lifecycle owner, independently of the optional worker.
 Faults leave the last committed state authoritative. `failure` is an operation
 result, never permission to execute an uncommitted or unrelated action.

@@ -121,7 +121,7 @@ impl Worker {
         match self.replies.try_recv() {
             Ok(Ok(proposal)) => {
                 if &proposal.correlation != expected
-                    || proposal.state.version != wire::VERSION
+                    || proposal.state.version != wire::WORKER_VERSION
                     || !(expected.state_revision..=expected.state_revision.saturating_add(1))
                         .contains(&proposal.state.revision)
                     || proposal.actions.len() > 1
@@ -310,7 +310,7 @@ mod tests {
     fn request() -> Evaluate {
         Evaluate {
             correlation: Correlation {
-                version: wire::VERSION,
+                version: wire::WORKER_VERSION,
                 release: "a".repeat(64),
                 worker_generation: 1,
                 request_sequence: 1,

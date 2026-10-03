@@ -299,7 +299,9 @@ flowchart LR
     admission and repeats the complete proof.
 28. If WP-022 is activated after G10, every source and destination remains an
     untrusted top-level agent bound by WP-021 to one exact registered project,
-    app-server thread, generation, and lease. Upstream subagents have no
+    and Codex task/thread. Each task has one collaboration agent identity across
+    Codex updates and process/session replacement; effects use that task's
+    current authenticated route. Upstream subagents have no
     independent Spacesuit message identity.
 29. The Hub authenticates an agent source from its exact current environment
     route, actual qualified completed-command thread/turn/item identity and
@@ -320,7 +322,8 @@ flowchart LR
     metadata follows its own bounded room/activation lifetime; message content
     expires under existing encrypted TTL limits. Minimal bounded non-content
     uncertainty/ordering guards may survive content expiry and disablement
-    until exact settlement or authoritative old-process-generation retirement.
+    until exact settlement or confirmed task/environment deletion. Codex updates
+    and process replacement preserve the task's delivery history and holds.
 32. The optional collaboration worker is trusted first-party code inside the
     existing Hub container/trust boundary, not a security sandbox or independent
     memory/OOM boundary. The Hub alone authenticates, commits durable state and

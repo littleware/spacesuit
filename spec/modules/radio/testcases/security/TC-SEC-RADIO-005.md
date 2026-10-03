@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-02'
 verifies:
 - FR-RADIO-012-COLLABORATION
 - FR-CONFIGURATION-POLICY-007-RADIO
@@ -50,6 +50,13 @@ automated_by: []
    local terminal
    state for Slack credentials, other-agent data, message content, and
    unbounded retention.
+7. Use two different tasks in one environment, including identical display names,
+   and attempt to reuse another task's room membership, receipt or logical request.
+   Require task/project isolation. Then update/reconnect the original task's
+   agent and require its existing identity/membership to continue. A version or
+   process change is not a new collaboration principal and cannot reset its
+   deduplication, traffic limit or uncertain-delivery hold. Only exact settlement
+   or confirmed task/environment deletion can remove that hold.
 
 ## Expected results
 

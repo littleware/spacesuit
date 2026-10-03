@@ -9,7 +9,7 @@ owners: ['@emyhrer']
 priority: must
 risk: high
 created: '2026-08-24'
-updated: '2026-10-01'
+updated: '2026-10-02'
 derived_from: [HLR-PLATFORM-009]
 depends_on: [FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 applies_nfr: [NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
@@ -29,6 +29,14 @@ them before dispatch without adding later members, and deliver at most one
 source-attributed advisory input per exact authorized recipient through the
 documented app-server driver over that recipient's authenticated environment
 Radio session.
+
+Each existing task SHALL have exactly one collaboration agent, identified by
+the existing project and Codex task/thread ID. Rooms, deduplication, receipts,
+traffic limits and delivery ordering SHALL follow that task across Codex updates,
+process replacement and route recovery. Collaboration SHALL resolve the task's
+current registered agent at dispatch and SHALL NOT maintain a separate process
+identity or compare process generations to establish membership. A different
+task SHALL NOT inherit another task's membership or message outcomes.
 
 The capability SHALL be default-off per project beneath enabled Radio. Its
 release-bound worker and small command SHALL execute only inside existing Hub
@@ -65,7 +73,8 @@ possible submission;
 possible submission without exact settlement SHALL remain delivery-unknown and
 SHALL NOT be resent. A bounded per-recipient ordering hold SHALL survive content
 expiry, restart and disable/re-enable until positive exact settlement or
-authoritative retirement of the old app-server process generation.
+authoritative deletion of the task or its owned environment/storage. A Codex
+update or process replacement SHALL NOT clear the task's delivery history/hold.
 
 Advisory input MAY join active work or start an idle turn through a distinct
 documented driver operation. It SHALL preserve pending approvals, owner-job
@@ -99,6 +108,15 @@ only their existing disclosed provider and thread records; neither becomes a
 new Spacesuit transcript authority.
 
 ## Acceptance criteria
+
+```gherkin
+Given a task's agent belongs to direct and group rooms with retained message outcomes
+When Codex is updated or its process and session are replaced for the same task
+Then discovery returns the same agent ID and the same rooms remain usable
+And receipts logical retries traffic limits and delivery order still belong to that task
+And accepted or uncertain inputs are not resubmitted
+And a new task cannot inherit its room membership
+```
 
 ```gherkin
 Given agents A and B are the exact members of one same-project direct room

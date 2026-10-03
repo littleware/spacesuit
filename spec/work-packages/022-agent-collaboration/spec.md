@@ -39,6 +39,11 @@ G10/G11 acceptance or waive functional, security, reliability or footprint
 requirements. The concrete contract is frozen in contracts/collaboration.md;
 qualification remains an implementation deliverable.
 
+The owner's 2026-10-02 correction makes agent identity task-scoped: every
+existing task already has one agent. Collaboration uses that task's stable ID
+and current registered route, with no separate process identity or generation
+comparison for membership. Codex updates must preserve the task's agent identity.
+
 ## Required behavior
 
 1. Ship the complete first-party Rust worker, smaller agent command, selected
@@ -61,7 +66,9 @@ qualification remains an implementation deliverable.
    create/reuse/change rooms only within owner-configured permissions. Message
    prose and provider coordinates cannot select or widen membership.
 6. Keep project instructions, responsibilities and skills as supplied context,
-   with no built-in role model. Reuse current exact registered participants;
+   with no built-in role model. Each registered task has one stable agent identity
+   across Codex updates and process/session replacement; rooms and message state
+   follow the task, and delivery resolves its current agent. Reuse existing tasks;
    enablement creates neither agents nor rooms nor continuous model work.
 7. Mirror every room into one Hub-authored root thread in the project's private
    Slack communication channel. Confirm agent-origin publication before

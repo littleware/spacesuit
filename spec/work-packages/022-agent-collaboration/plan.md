@@ -50,9 +50,9 @@ does not establish installed-product acceptance.
 
 | ID | Status | Required T001 closure |
 | --- | --- | --- |
-| D1 packaging/loading | Implemented; partial qualification | Both static Linux musl targets, fixed manifest/integrity, owned staging, private v1 pipe/state, bounded supervision and replacement are implemented. Windows 10 package lifecycle, x86-64 resource/deployment and shared-worker cleanup checks pass; remaining target/fault cells stay explicit. |
+| D1 packaging/loading | Implemented; requalification required | Both static Linux musl targets, fixed manifest/integrity, owned staging and bounded supervision are implemented. The task identity amendment uses private v2 pipe/state and requires a rebuilt candidate; historical v1 package measurements do not qualify it. Remaining target/fault cells stay explicit. |
 | D2 configuration | Implemented; qualification in progress | Closed defaults/overrides, exact-project explicit refresh, durable configuration generations, parent revocation and per-environment readiness are implemented. Complete installed lifecycle checks. |
-| D3 participants/context | Implemented; qualification in progress | Exact environment/process/thread incarnations, bounded opaque discovery and owned skill refresh/withdrawal are implemented. Stock 0.160.0 existing-thread refresh was exercised with a local fixture. |
+| D3 participants/context | Implemented; installed qualification pending | One collaboration agent per existing project/Codex task; stable discovery, membership, receipts, deduplication and ordering through updates. Task identity, reconnect, retry and deletion regression tests pass. Dispatch uses the task's current agent, with no separate process identity. Installed Codex-update acceptance remains pending. |
 | D4 room lifecycle | Implemented; qualification in progress | Direct/group consultation/sustained rooms, membership generations, FIFO snapshots, limits, TTL, deduplication and uncertainty holds are implemented. Complete fault and live acceptance cases. |
 | D5 agent interaction | Implemented; installed acceptance pending | Actual stock 0.160.0 command attribution, separate helper receipts, active-turn advisory input and pending-approval preservation passed isolated fixture probes. Live useful-model and supported-client/host cells remain required. |
 | D6 integration contracts | Implemented; main integration under qualification | Driver IFC v6 adds auxiliary v1 records; provider IFC v7 adds mirror/owner calls; configuration IFC v8 adds opt-in settings over WP-025's v7 update settings. Existing durable driver/provider/session records retain their versions. Merge and validation results are recorded in the result report; the older PR 166 readiness failure is historical. |
@@ -133,7 +133,7 @@ upgrades retain the existing Hub upgrade lifecycle.
    retain delivery-unknown without resend. Hold later collaboration input to
    that recipient, expire queued content and enforce bounds. Timers, reconnect,
    lease changes and text matches cannot clear the hold. Positive settlement
-   or authoritative retirement of the old app-server process generation can;
+   or authoritative deletion of the task or its environment/storage can;
    do not force a restart or cancel owner work. Other recipients and client
    connect/read/resume remain independent.
 
@@ -189,12 +189,16 @@ combined paths and fix any demonstrated defect within the existing contracts:
   state. Neither recovery loop loses the other's pending intent or generation.
 - WP-025 preparation during active work/approval leaves collaboration available;
   accepted idle activation preserves rooms, membership, receipts and delivery
-  guards while exact process/session identities reconcile. The updater's accepted
+  guards while the same task's current agent route is refreshed. Collaboration
+  compares task identity, not process generations. The updater's accepted
   independent-work race remains an uncertain outcome, never automatic resend.
   Collaboration enablement and delivery themselves require no restart or idle wait.
 
 These interaction checks are remaining qualification work, not a claim of a
-known production defect. If a check requires a new interface or changed product
+known production defect. The task identity amendment adds automated Hub route/
+version-change and policy reconnect/retry coverage; it does not establish an
+installed WP-025 update through the complete Slack/client journey. If a check
+requires a new interface or changed product
 invariant, present that exact expansion to the owner before implementing it.
 
 ### 2. Freeze packages and select the live test installation (agent and owner)

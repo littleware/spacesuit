@@ -104,30 +104,31 @@ fn participant(state: &HubState, service: &HubRadioService) -> Option<Participan
     {
         return None;
     }
-    let identity = wire::digest(
-        &wire::canonical(&(
-            route.project_id.as_str(),
-            route.environment_id.as_str(),
-            route.environment_generation,
-            route.app_server_instance_id.as_str(),
-            route.app_server_process_generation,
-            thread.as_str(),
-        ))
-        .ok()?,
-    );
-    Some(Participant {
-        id: identity,
-        project: route.project_id.as_str().into(),
-        environment: route.environment_id.as_str().into(),
-        environment_generation: route.environment_generation,
-        app_server: route.app_server_instance_id.as_str().into(),
-        process_generation: route.app_server_process_generation,
-        thread: thread.as_str().into(),
+    task_participant(
+        environment,
+        thread.as_str(),
+        state.environment_ready(&route.environment_id),
+    )
+    .ok()
+}
+
+fn task_participant(
+    environment: &HubEnvironmentRoute,
+    thread: &str,
+    ready: bool,
+) -> Result<Participant, RadioError> {
+    Ok(Participant {
+        id: wire::digest(
+            &wire::canonical(&(environment.project_id.as_str(), thread)).map_err(|_| error())?,
+        ),
+        project: environment.project_id.as_str().into(),
+        environment: environment.environment_id.as_str().into(),
+        thread: thread.into(),
         description: environment.session_name.as_ref().map_or_else(
-            || format!("Agent in {}", route.environment_id),
+            || format!("Agent in {}", environment.environment_id),
             |name| format!("Agent in {name}"),
         ),
-        ready: state.environment_ready(&route.environment_id),
+        ready,
     })
 }
 
@@ -145,8 +146,8 @@ fn facts(
         && !state.mode().panic_locked()
         && state.project(project_id).is_some();
     let mut participants = Vec::new();
-    // Unavailable is distinct from retired: retain the exact registered
-    // incarnation while transport readiness is false.
+    // Task identity survives deployment, process and session recovery. Readiness
+    // describes the current route; it never removes an existing task's identity.
     for thread in state
         .thread_routes()
         .filter(|t| &t.project_id == project_id && !t.lifecycle.is_terminal())
@@ -154,50 +155,17 @@ fn facts(
         let Some(environment) = state.environment(&thread.environment_id) else {
             continue;
         };
-        let Some(deployment) = state
-            .collaboration()
-            .and_then(|m| m.environments.get(&thread.environment_id))
-        else {
-            continue;
-        };
-        if !deployment.ready
-            || deployment.cleanup_pending
-            || deployment.configuration_generation != project.generation
-            || deployment.environment_generation != environment.environment_generation
-        {
-            continue;
-        }
-        let identity = wire::digest(
-            &wire::canonical(&(
-                project_id.as_str(),
-                environment.environment_id.as_str(),
-                environment.environment_generation,
-                environment.app_server_instance_id.as_str(),
-                environment.app_server_process_generation,
-                thread.codex_thread_id.as_str(),
-            ))
-            .map_err(|_| error())?,
-        );
         let ready = live.is_some_and(|l| {
             l.services
                 .get(&thread.driver_route_id)
                 .and_then(|s| participant(state, s))
                 .is_some_and(|p| p.ready)
         });
-        participants.push(Participant {
-            id: identity,
-            project: project_id.as_str().into(),
-            environment: environment.environment_id.as_str().into(),
-            environment_generation: environment.environment_generation,
-            app_server: environment.app_server_instance_id.as_str().into(),
-            process_generation: environment.app_server_process_generation,
-            thread: thread.codex_thread_id.as_str().into(),
-            description: environment.session_name.as_ref().map_or_else(
-                || format!("Agent in {}", environment.environment_id),
-                |name| format!("Agent in {name}"),
-            ),
+        participants.push(task_participant(
+            environment,
+            thread.codex_thread_id.as_str(),
             ready,
-        });
+        )?);
     }
     participants.sort_by(|a, b| a.id.cmp(&b.id));
     if participants.len() > wire::MAX_PARTICIPANTS {
@@ -576,30 +544,6 @@ impl Collaboration {
                 .position(|q| self.last_project.as_ref() != Some(&q.project))
                 .unwrap_or(0);
             self.queue.remove(index).ok_or_else(error)?
-        } else if let Some(guard) = metadata.policy.guards.iter().find(|guard| {
-            id(&guard.participant.environment)
-                .ok()
-                .and_then(|id| runtime.state.environment(&id))
-                .is_some_and(|environment| {
-                    environment.project_id.as_str() == guard.participant.project
-                        && (environment.environment_generation
-                            > guard.participant.environment_generation
-                            || (environment.app_server_instance_id.as_str()
-                                == guard.participant.app_server
-                                && environment.app_server_process_generation
-                                    > guard.participant.process_generation))
-                })
-        }) {
-            Queued {
-                project: id(&guard.participant.project)?,
-                event: Event::RetireProcess {
-                    environment: guard.participant.environment.clone(),
-                    app_server: guard.participant.app_server.clone(),
-                    process_generation: guard.participant.process_generation,
-                },
-                acknowledgement: None,
-                owner_mirror_thread: None,
-            }
         } else {
             let eligible = |p: &&RadioId| self.due.get(*p).is_none_or(|at| *at <= now());
             let project = keys
@@ -638,7 +582,7 @@ impl Collaboration {
         let metadata = runtime.state.collaboration().ok_or_else(error)?;
         let request = wire::Evaluate {
             correlation: wire::Correlation {
-                version: wire::VERSION,
+                version: wire::WORKER_VERSION,
                 release: descriptor.release,
                 worker_generation: self.generation,
                 request_sequence: self.sequence,
@@ -1153,7 +1097,7 @@ impl Collaboration {
                     || !current
                         .participants
                         .iter()
-                        .any(|p| p.ready && p.same_incarnation(&source))
+                        .any(|p| p.ready && p.same_task(&source))
                     || !project.receipts.iter().any(|r| {
                         r.source == source
                             && r.receipt == receipt
@@ -1240,7 +1184,7 @@ impl Collaboration {
                         !current
                             .participants
                             .iter()
-                            .any(|current| current.same_incarnation(p))
+                            .any(|current| current.same_task(p))
                     })
                 {
                     return Err(error());
@@ -1376,17 +1320,21 @@ impl Collaboration {
                     .policy
                     .guards
                     .iter()
-                    .any(|g| g.participant.same_incarnation(&recipient))
+                    .any(|g| g.participant.same_task(&recipient))
                 {
                     return Err(error());
                 }
                 let text = self.read_body(config, project_id, record)?;
-                let service = live.and_then(|l| {
-                    l.services.values_mut().find(|s| {
+                let task = runtime
+                    .state
+                    .thread(&id(&recipient.thread)?)
+                    .filter(|task| task.project_id.as_str() == recipient.project);
+                let service = live
+                    .and_then(|l| l.services.get_mut(&task?.driver_route_id))
+                    .filter(|s| {
                         participant(&runtime.state, s)
-                            .is_some_and(|p| p.ready && p.same_incarnation(&recipient))
-                    })
-                });
+                            .is_some_and(|p| p.ready && p.same_task(&recipient))
+                    });
                 let outcome = if let Some(service) = service {
                     let controller = service.service.controller_mut();
                     let new = NewDriverThreadBinding::new(
@@ -1453,7 +1401,7 @@ fn disabled_settled(metadata: &HubCollaborationState) -> bool {
         p.rooms.iter().all(|r| r.closed)
             && p.messages.iter().all(|m| {
                 // A committed Unknown transition already persisted its guard.
-                // Exact settlement or process retirement can subsequently remove
+                // Exact settlement or task deletion can subsequently remove
                 // that guard while the historical message still says Unknown.
                 m.recipients.iter().all(|r| r.disposition.terminal())
             })
@@ -1479,21 +1427,16 @@ fn require_message_authority(
     let valid_source = match &message.source {
         wire::Source::Owner => facts.configuration.allow_owner_messages,
         wire::Source::Agent { participant } => {
-            room.members.iter().any(|p| p.same_incarnation(participant))
-                && facts
-                    .participants
-                    .iter()
-                    .any(|p| p.same_incarnation(participant))
+            room.members.iter().any(|p| p.same_task(participant))
+                && facts.participants.iter().any(|p| p.same_task(participant))
         }
     };
     if !facts.configuration.enabled
         || !valid_source
-        || message.recipients.iter().any(|r| {
-            !room
-                .members
-                .iter()
-                .any(|p| p.same_incarnation(&r.participant))
-        })
+        || message
+            .recipients
+            .iter()
+            .any(|r| !room.members.iter().any(|p| p.same_task(&r.participant)))
     {
         return Err(error());
     }
@@ -1546,9 +1489,14 @@ fn receipt_session(
     runtime: &HubRuntime,
     source: &Participant,
 ) -> Result<crate::EnvironmentSession<crate::HubSshReader, crate::HubSshWriter>, RadioError> {
+    let task = runtime
+        .state
+        .thread(&id(&source.thread)?)
+        .filter(|task| task.project_id.as_str() == source.project)
+        .ok_or_else(error)?;
     let environment = runtime
         .state
-        .environment(&id(&source.environment)?)
+        .environment(&task.environment_id)
         .filter(|e| e.project_id.as_str() == source.project)
         .ok_or_else(error)?;
     runtime
@@ -1705,19 +1653,6 @@ fn validate_proposal(
                     && recipient == &guard.participant.id
                     && attempt == &guard.attempt
             }
-            Event::RetireProcess {
-                environment,
-                app_server,
-                process_generation,
-            } => {
-                environment == &guard.participant.environment
-                    && app_server == &guard.participant.app_server
-                    && *process_generation == guard.participant.process_generation
-                    && !current
-                        .participants
-                        .iter()
-                        .any(|p| p.same_incarnation(&guard.participant))
-            }
             _ => false,
         };
         if !settled {
@@ -1763,7 +1698,7 @@ fn validate_proposal(
                 && previous.is_some_and(|r| r.disposition == wire::Delivery::Attempting)
                 && !proposal.state.guards.iter().any(|g| {
                     g.message == message.id
-                        && g.participant.same_incarnation(&recipient.participant)
+                        && g.participant.same_task(&recipient.participant)
                         && recipient.attempt.as_ref() == Some(&g.attempt)
                 })
             {

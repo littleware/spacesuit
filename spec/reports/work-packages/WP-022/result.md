@@ -24,6 +24,116 @@ now schedules recovery of every committed project immediately, before new effect
 Payload and native packaging sources are unchanged by that amendment.
 All measurements are from 2026-10-02 unless stated otherwise.
 
+## Task identity amendment (2026-10-02)
+
+The owner directed one collaboration agent per existing task, with no separate
+process identity or process-generation membership checks. This amendment is
+based on `58547a076ab351f7ac6a6bcaabba9d924446cfed` and preserves the main merge
+above. The Hub derives the agent ID from the existing project/Codex task ID and
+resolves that task's current registered agent for input and receipt staging.
+An unavailable task remains known. Codex versions, process replacement and
+session recovery cannot change its ID, room membership, logical-request history,
+traffic budget, receipts or delivery ordering. Different tasks remain isolated.
+
+Participant records no longer retain app-server identity or process/environment
+generations. The process-retirement worker event and retirement polling are
+removed. An uncertain input stays attached to the task until exact settlement or
+confirmed task/environment deletion; it cannot be resent after an update. Task
+deletion uses the existing lifecycle owner, preserves historical uncertainty and
+does not clear another task's hold. No new store, service, dependency or runtime
+process is added.
+
+The private worker/state format is v2; bundle, agent request, command frame and
+receipt formats remain v1. The unreleased v1 worker/state format is incompatible
+and is not an accepted downgrade or migration source. Retained unsupported state
+is preserved and reported unavailable. Historical v1 payload/package measurements
+below do not qualify the amended payload. Codex updates do not change this private
+format or participate in the task ID.
+
+The amended canonical contract passed the trusted full agent-profile validation
+before implementation (exit 0; 313,753 ms) against main
+`eb2369396d4a1d317dc8eeda8a7cd93d30f877da`, head
+`58547a076ab351f7ac6a6bcaabba9d924446cfed` and its local amendments, with the
+unchanged enforcement root. Automated regressions exercise direct/group reuse,
+receipt/logical-request replay, queued and definitely-unsubmitted delivery,
+uncertain-delivery order, current Codex version/route changes, task isolation and
+confirmed task deletion. Final-source Linux
+`cargo test --locked --workspace --all-features` passes **1,203 tests** with
+22 existing opt-in ignores. Native Windows
+`cargo test --locked -p spacesuit-cli -p spacesuit-provider-docker -p spacesuit-radio --lib --bins`
+passes **764 tests** with eight existing ignores; the final task-deletion change
+was additionally checked by `cargo test --locked -p spacesuit-radio --lib`
+(371 passed, one existing ignore). Native
+`cargo test --locked -p spacesuit-collaboration -p spacesuit-collaboration-protocol`
+passes 24 tests. The Linux selection
+`cargo test --locked -p spacesuit-radio --lib collaboration` passes 16 tests with
+one opt-in release-worker ignore. These tests require no live provider or shared
+service changes.
+
+Formatting and
+`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+pass. `python -X utf8 -B -m unittest discover -s packaging/collaboration -p test_build_bundle.py`
+passes all three packaging-integrity tests. The default normal dependency trees
+for CLI, Radio and Docker provider still contain only the wire crate, not the
+exclusive worker policy.
+
+`python -X utf8 -B packaging/collaboration/build_bundle.py --output target/wp022-qualification/task-identity-bundle.json`
+builds both static Linux targets from these sources and verifies their ELF
+architecture, lack of a dynamic loader, manifest integrity, permissions and
+byte ceilings. The encoded bundle is **4,901,511 bytes** within 16 MiB. Worker /
+helper sizes are **1,143,512 / 811,704 bytes** on x86-64 and
+**987,320 / 725,136 bytes** on aarch64, within 3 MiB / 2 MiB; each skill is
+3,721 bytes. This establishes build/integrity/size cells, not native aarch64
+runtime or installed package qualification.
+Bundle SHA-256 is
+`7f51729550636142a878646516661bfbf1ebd2e2b938a95becf2f1b920a54ca9`.
+
+With `SPACESUIT_COLLABORATION_TEST_BUNDLE` selecting that rebuilt bundle,
+`cargo test --locked -p spacesuit-radio --lib release_worker_is_shared_and_final_revocation_reaps_without_provider -- --ignored --nocapture`
+passes against the production Hub loop and actual x86-64 release child. It
+proves one shared worker, three-attempt restart exhaustion, explicit refresh,
+compatible replacement and provider-independent final cleanup in **59 ms**, with
+two task delivery-unknown guards retained. Test duration is 6.89 seconds. This
+does not claim useful model delivery or live Slack/client update acceptance.
+
+The final-source trusted full specification validation also **passes** (exit 0;
+316,985 ms), using the same exact main/head/enforcement root and local amendments.
+Its validator arguments are the command below; the isolated trusted bootstrap
+verified the enforcement root before running it. Generated traces and build
+outputs remain ignored.
+
+```text
+python -I -B bin/spec-tools validate --profile agent --base-ref eb2369396d4a1d317dc8eeda8a7cd93d30f877da --head-ref 58547a076ab351f7ac6a6bcaabba9d924446cfed --expected-base-commit eb2369396d4a1d317dc8eeda8a7cd93d30f877da --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+```
+
+Files changed for this amendment:
+
+- `crates/spacesuit-collaboration-protocol/src/lib.rs` and
+  `crates/spacesuit-collaboration/src/lib.rs`: task records and policy.
+- `crates/spacesuit-radio/src/hub_collaboration.rs`,
+  `crates/spacesuit-radio/src/hub_collaboration_state.rs`,
+  `crates/spacesuit-radio/src/hub_state.rs` and
+  `crates/spacesuit-radio/src/collaboration_worker.rs`: current-task routing,
+  lifecycle cleanup and private protocol.
+- `crates/spacesuit-collaboration/src/tests.rs` and
+  `crates/spacesuit-radio/src/hub_collaboration_tests.rs`: regression coverage.
+- `packaging/collaboration/SKILL.md`: stable task identity guidance.
+- `spec/modules/radio/requirements/fr/FR-RADIO-012-COLLABORATION.md`,
+  `spec/modules/radio/specs/SPEC-RADIO-004-AGENT-COLLABORATION.md`,
+  `spec/modules/radio/testcases/contract/TC-CON-RADIO-004.md`,
+  `spec/modules/radio/testcases/security/TC-SEC-RADIO-005.md` and
+  `spec/modules/radio/testcases/acceptance/TC-ACC-RADIO-004.md`: task identity
+  contract and direct acceptance intent.
+- `spec/system/security/trust-boundaries.md`: the same task identity and
+  delivery-hold lifetime in the security summary.
+- `spec/work-packages/022-agent-collaboration/spec.md`, `plan.md`, `tasks.md`
+  and `contracts/collaboration.md`, plus this report: owner direction, private
+  record definitions, qualification status and concise evidence.
+
+The installed Codex-update/Slack/client journey remains unproven and is still
+part of the completion plan. Shared live services remain unchanged under the
+owner's pause; the separate MacBook run remains deferred. G11 is not claimed.
+
 ## Main integration and remaining work
 
 The merge includes the final WP-024 runtime launch and WP-025 background Codex

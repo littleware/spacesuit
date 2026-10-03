@@ -1,6 +1,215 @@
 //! TC-CON-RADIO-004 / TC-SEC-RADIO-005: independently reject unsafe proposals.
 use super::*;
 
+fn registered_tasks() -> HubState {
+    let mut state = HubState::new();
+    state.local_enable();
+    state
+        .register_provider(crate::HubProviderRegistration {
+            provider_registration_id: id("provider").unwrap(),
+            provider_kind: id("slack").unwrap(),
+            installation_id: id("installation").unwrap(),
+            tenant_id: id("tenant").unwrap(),
+            application_id: id("application").unwrap(),
+            owner_user_id: id("owner").unwrap(),
+            credential_ref: id("provider-credential").unwrap(),
+        })
+        .unwrap();
+    state
+        .register_project(crate::HubProjectRoute {
+            project_id: id("project").unwrap(),
+            display_name: Some("Project".into()),
+            project_channel_registration_id: id("project-channel").unwrap(),
+            provider_registration_id: id("provider").unwrap(),
+            conversation_id: id("channel").unwrap(),
+            default_environment_id: None,
+            notification_policy: crate::ProjectNotificationPolicy::NeedsAttention,
+            authorized_principals: [id("owner").unwrap()].into(),
+        })
+        .unwrap();
+    state
+        .bind_environment(
+            None,
+            HubEnvironmentRoute {
+                project_id: id("project").unwrap(),
+                environment_id: id("environment").unwrap(),
+                session_name: None,
+                route_generation: 1,
+                environment_generation: 1,
+                app_server_instance_id: id("app-server").unwrap(),
+                app_server_process_generation: 1,
+                plan_fingerprint: Digest::of_text("plan"),
+                driver_compatibility: crate::AcceptedDriverCompatibility::new(
+                    "0.150.0",
+                    Digest::of_text("runtime"),
+                    crate::DriverArchitecture::LinuxAmd64,
+                    crate::RequestUserInputCapability::UnsupportedFailVisible,
+                )
+                .unwrap(),
+                session: crate::HubEnvironmentSessionRoute {
+                    host: id("environment.internal").unwrap(),
+                    port: 22,
+                    user: id("spacesuit").unwrap(),
+                    credential_ref: id("environment-credential").unwrap(),
+                },
+            },
+        )
+        .unwrap();
+    for name in ["source", "recipient"] {
+        state
+            .bind_thread(
+                id("project").unwrap(),
+                id("environment").unwrap(),
+                id(&format!("thread-{name}")).unwrap(),
+                id(&format!("driver-{name}")).unwrap(),
+                None,
+                1,
+                1,
+                crate::RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+    }
+    // Identity remains observable in internal facts while deployment is unavailable.
+    state
+        .replace_collaboration(HubCollaborationState {
+            projects: BTreeMap::from([(
+                id("project").unwrap(),
+                crate::CollaborationProject {
+                    configuration: wire::Configuration::default(),
+                    generation: 1,
+                    descriptor: None,
+                    cleanup_pending: false,
+                    refresh: 1,
+                },
+            )]),
+            ..Default::default()
+        })
+        .unwrap();
+    state
+}
+
+#[test]
+fn codex_updates_preserve_task_identity_and_unknown_delivery_history() {
+    let mut state = registered_tasks();
+    let before = facts(&state, None, &id("project").unwrap()).unwrap();
+    assert_eq!(before.participants.len(), 2);
+    assert!(before.participants.iter().all(|p| !p.ready));
+    let task = before.participants[0].clone();
+    let guard = wire::Guard {
+        participant: task.clone(),
+        message: "a".repeat(64),
+        attempt: "b".repeat(64),
+    };
+    let mut metadata = state.collaboration().unwrap().clone();
+    metadata.policy.guards.push(guard.clone());
+    state.replace_collaboration(metadata).unwrap();
+    let mut current = state
+        .environment(&id("environment").unwrap())
+        .unwrap()
+        .clone();
+    current.route_generation += 1;
+    current.environment_generation += 1;
+    current.app_server_process_generation += 1;
+    current.app_server_instance_id = id("updated-app-server").unwrap();
+    current.driver_compatibility = crate::AcceptedDriverCompatibility::new(
+        "0.160.0",
+        Digest::of_text("updated-runtime"),
+        crate::DriverArchitecture::LinuxAmd64,
+        crate::RequestUserInputCapability::UnsupportedFailVisible,
+    )
+    .unwrap();
+    state.bind_environment(Some(1), current.clone()).unwrap();
+    state = serde_json::from_slice(&wire::canonical(&state).unwrap()).unwrap();
+    let after = facts(&state, None, &id("project").unwrap()).unwrap();
+    assert_eq!(before.participants, after.participants);
+    assert!(task.same_task(&task_participant(&current, &task.thread, true).unwrap()));
+    assert_ne!(after.participants[0].id, after.participants[1].id);
+    assert_eq!(state.collaboration().unwrap().policy.guards, vec![guard]);
+    let before_cleanup = state.clone();
+    assert!(
+        state
+            .retire_deleted_collaboration_environment(
+                &id("project").unwrap(),
+                &id("environment").unwrap(),
+            )
+            .is_err()
+    );
+    assert_eq!(state, before_cleanup);
+}
+
+#[test]
+fn only_confirmed_task_deletion_retires_that_tasks_hold() {
+    let mut state = registered_tasks();
+    let tasks = facts(&state, None, &id("project").unwrap())
+        .unwrap()
+        .participants;
+    let guards = tasks
+        .iter()
+        .map(|participant| wire::Guard {
+            participant: participant.clone(),
+            message: "a".repeat(64),
+            attempt: "b".repeat(64),
+        })
+        .collect::<Vec<_>>();
+    let mut metadata = state.collaboration().unwrap().clone();
+    metadata.policy.guards = guards.clone();
+    state.replace_collaboration(metadata).unwrap();
+    let task = state
+        .thread(&id(&tasks[0].thread).unwrap())
+        .unwrap()
+        .clone();
+    let mut saturated = state.clone();
+    let mut full = saturated.collaboration().unwrap().clone();
+    full.policy.revision = u64::MAX;
+    saturated.replace_collaboration(full).unwrap();
+    let before = saturated.clone();
+    assert!(
+        saturated
+            .tombstone_thread(
+                &task.codex_thread_id,
+                &task.driver_route_id,
+                1,
+                2,
+                task.radio_fence,
+                crate::ThreadLifecycle::Deleted,
+            )
+            .is_err()
+    );
+    assert_eq!(saturated, before);
+    assert!(
+        state
+            .retire_deleted_collaboration_task(&task.project_id, &task.codex_thread_id)
+            .is_err()
+    );
+    state
+        .tombstone_thread(
+            &task.codex_thread_id,
+            &task.driver_route_id,
+            1,
+            2,
+            task.radio_fence,
+            crate::ThreadLifecycle::Archived,
+        )
+        .unwrap();
+    assert_eq!(state.collaboration().unwrap().policy.guards, guards);
+    state
+        .tombstone_thread(
+            &task.codex_thread_id,
+            &task.driver_route_id,
+            1,
+            2,
+            task.radio_fence,
+            crate::ThreadLifecycle::Deleted,
+        )
+        .unwrap();
+    assert_eq!(
+        state.collaboration().unwrap().policy.guards,
+        vec![guards[1].clone()]
+    );
+    let restored: HubState = serde_json::from_slice(&wire::canonical(&state).unwrap()).unwrap();
+    assert_eq!(restored, state);
+}
+
 #[test]
 fn idle_and_fully_disabled_collaboration_schedule_no_periodic_work() {
     let mut collaboration = Collaboration::default();
@@ -36,12 +245,13 @@ fn retired_unknown_history_does_not_keep_a_disabled_worker_alive() {
 }
 
 #[test]
-fn exact_deleted_generation_cannot_retire_newer_or_foreign_holds() {
+fn confirmed_environment_deletion_retires_only_its_tasks_delivery_holds() {
     let (input, _) = fixture();
     let original = input.facts.participants[1].clone();
-    let mut newer = original.clone();
-    newer.environment_generation = 2;
-    newer.id = "replacement".into();
+    let mut neighbor = original.clone();
+    neighbor.environment = "neighbor-environment".into();
+    neighbor.thread = "neighbor-task".into();
+    neighbor.id = "neighbor-agent".into();
     let mut foreign = original.clone();
     foreign.project = "foreign".into();
     let guard = |participant: Participant| wire::Guard {
@@ -53,7 +263,7 @@ fn exact_deleted_generation_cannot_retire_newer_or_foreign_holds() {
         policy: wire::State {
             guards: vec![
                 guard(original.clone()),
-                guard(newer.clone()),
+                guard(neighbor.clone()),
                 guard(foreign.clone()),
             ],
             ..Default::default()
@@ -66,12 +276,11 @@ fn exact_deleted_generation_cannot_retire_newer_or_foreign_holds() {
         .retire_deleted_collaboration_environment(
             &id("project").unwrap(),
             &id(&original.environment).unwrap(),
-            1,
         )
         .unwrap();
     assert_eq!(
         state.collaboration().unwrap().policy.guards,
-        vec![guard(newer), guard(foreign)]
+        vec![guard(neighbor), guard(foreign)]
     );
 }
 
@@ -80,9 +289,6 @@ fn fixture() -> (wire::Evaluate, wire::Proposal) {
         id: name.into(),
         project: "project".into(),
         environment: format!("env-{name}"),
-        environment_generation: 1,
-        app_server: format!("app-{name}"),
-        process_generation: 1,
         thread: format!("thread-{name}"),
         description: String::new(),
         ready: true,
@@ -149,7 +355,7 @@ fn fixture() -> (wire::Evaluate, wire::Proposal) {
     };
     let input = wire::Evaluate {
         correlation: wire::Correlation {
-            version: 1,
+            version: wire::WORKER_VERSION,
             release: "d".repeat(64),
             worker_generation: 1,
             request_sequence: 2,

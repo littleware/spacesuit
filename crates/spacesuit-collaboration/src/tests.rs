@@ -23,9 +23,6 @@ impl Harness {
                         id: id.into(),
                         project: "project".into(),
                         environment: format!("env-{id}"),
-                        environment_generation: 1,
-                        app_server: format!("app-{id}"),
-                        process_generation: 1,
                         thread: format!("thread-{id}"),
                         description: String::new(),
                         ready: true,
@@ -41,7 +38,7 @@ impl Harness {
         self.sequence += 1;
         Evaluate {
             correlation: Correlation {
-                version: VERSION,
+                version: WORKER_VERSION,
                 release: "0".repeat(64),
                 worker_generation: 1,
                 request_sequence: self.sequence,
@@ -336,19 +333,12 @@ fn crash_after_attempt_preserves_unknown_hold_through_expiry_and_reenable() {
     h.facts.configuration_generation += 1;
     h.event(Event::Drive);
     assert_eq!(h.state.guards.len(), 1);
-    let input = h.input(Event::RetireProcess {
-        environment: "env-b".into(),
-        app_server: "app-b".into(),
-        process_generation: 1,
-    });
-    assert_eq!(evaluate(input), Err(Error::Authority));
+    let recipient = h.facts.participants[1].clone();
     h.facts.participants.retain(|p| p.id != "b");
-    h.event(Event::RetireProcess {
-        environment: "env-b".into(),
-        app_server: "app-b".into(),
-        process_generation: 1,
-    });
-    assert!(h.state.guards.is_empty());
+    h.event(Event::Drive);
+    h.facts.participants.push(recipient);
+    h.event(Event::Drive);
+    assert_eq!(h.state.guards.len(), 1);
 }
 
 #[test]
@@ -420,7 +410,122 @@ fn missing_mirror_confirmation_never_submits_agent_input() {
 }
 
 #[test]
-fn forged_member_crossed_project_and_replaced_process_have_no_authority() {
+fn task_reconnect_preserves_rooms_receipts_deduplication_and_ordering() {
+    for kind in [RoomKind::Direct, RoomKind::Group] {
+        let mut h = Harness::new();
+        let room = h.open(kind);
+        let message = h.send("message", 2, &room);
+        let members = h.project().rooms[0].members.clone();
+        for participant in &mut h.facts.participants {
+            participant.ready = false;
+            participant.description = "Reconnected task agent".into();
+        }
+        h.event(Event::Drive);
+        h.state = serde_json::from_slice(&canonical(&h.state).unwrap()).unwrap();
+        h.event(Event::Recover);
+        assert_eq!(h.project().rooms[0].members, members);
+        assert_eq!(h.state.guards.len(), 1);
+        for participant in &mut h.facts.participants {
+            participant.ready = true;
+        }
+        let discovered = h.request("a", "discover", 3, Operation::Discover);
+        assert!(
+            matches!(discovered, Outcome::Participants { you, participants }
+            if you == "a" && participants.iter().map(|p| p.id.as_str()).collect::<Vec<_>>() == ["a", "b", "c"])
+        );
+        let reused = h.request(
+            "a",
+            "reuse",
+            4,
+            Operation::Open {
+                room_kind: kind,
+                scope: RoomScope::Consultation,
+                members: members.iter().map(|p| p.id.clone()).collect(),
+            },
+        );
+        assert_eq!(
+            reused,
+            Outcome::Room {
+                room: room.clone(),
+                generation: 1
+            }
+        );
+        assert_eq!(h.send("message", 5, &room), message);
+        assert_eq!(h.project().rooms.len(), 1);
+        assert_eq!(h.project().messages.len(), 1);
+        assert_eq!(h.project().traffic.len(), 1);
+        assert_eq!(
+            h.project().messages[0].recipients[0].disposition,
+            Delivery::Unknown
+        );
+        assert_eq!(h.project().messages[0].recipients[0].attempts, 1);
+        assert_eq!(h.state.guards.len(), 1);
+        let changed = h.request(
+            "a",
+            "message",
+            6,
+            Operation::Send {
+                room,
+                generation: 1,
+                text: "A different request".into(),
+            },
+        );
+        assert_eq!(
+            changed,
+            Outcome::Rejected {
+                error: Error::Conflict
+            }
+        );
+    }
+}
+
+#[test]
+fn queued_and_definitely_unsubmitted_input_follow_the_same_tasks_current_agent() {
+    let mut h = Harness::new();
+    let room = h.open(RoomKind::Direct);
+    h.facts.participants[1].ready = false;
+    let message = h.send("message", 2, &room);
+    assert_eq!(
+        h.project().messages[0].recipients[0].disposition,
+        Delivery::Queued
+    );
+    h.facts.participants[1].description = "Current task agent".into();
+    h.facts.participants[1].ready = true;
+    let actions = h.event(Event::Drive);
+    let [
+        Action::Deliver {
+            recipient,
+            attempt: first_attempt,
+            ..
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("the task's queued input must become deliverable");
+    };
+    assert!(recipient.same_task(&h.facts.participants[1]));
+    h.input_result(&message, "b", Delivery::DefinitelyUnsubmitted);
+    h.facts.participants[1].ready = false;
+    h.facts.now += 1;
+    assert!(h.event(Event::Drive).is_empty());
+    h.facts.participants[1].ready = true;
+    let retry = h.event(Event::Drive);
+    assert!(
+        matches!(retry.as_slice(), [Action::Deliver { recipient, attempt, .. }]
+        if recipient.same_task(&h.facts.participants[1]) && attempt != first_attempt)
+    );
+    let settled = h.input_result(&message, "b", Delivery::Accepted);
+    h.finish_non_delivery(settled);
+    assert!(h.event(Event::Recover).is_empty());
+    assert!(h.state.guards.is_empty());
+    assert_eq!(h.project().messages[0].recipients[0].attempts, 2);
+    assert_eq!(
+        h.project().messages[0].recipients[0].disposition,
+        Delivery::Accepted
+    );
+}
+
+#[test]
+fn forged_member_crossed_project_and_another_task_have_no_authority() {
     let mut h = Harness::new();
     let rejected = h.request(
         "a",
@@ -455,10 +560,11 @@ fn forged_member_crossed_project_and_replaced_process_have_no_authority() {
             error: Error::Authority
         }
     );
-    h.facts.participants[0].process_generation += 1;
-    let replaced = h.request(
-        "a",
-        "replaced",
+    h.facts.participants[0].id = "another-task".into();
+    h.facts.participants[0].thread = "another-thread".into();
+    let another_task = h.request(
+        "another-task",
+        "send",
         3,
         Operation::Send {
             room,
@@ -467,7 +573,7 @@ fn forged_member_crossed_project_and_replaced_process_have_no_authority() {
         },
     );
     assert_eq!(
-        replaced,
+        another_task,
         Outcome::Rejected {
             error: Error::Authority
         }

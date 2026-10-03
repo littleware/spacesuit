@@ -220,7 +220,7 @@ pub fn evaluate(input: Evaluate) -> Result<Proposal, Error> {
                     state.guards.retain(|g| {
                         !(g.attempt == attempt
                             && g.message == message.id
-                            && g.participant.same_incarnation(&recipient.participant))
+                            && g.participant.same_task(&recipient.participant))
                     });
                 }
             } else if !settled {
@@ -254,26 +254,6 @@ pub fn evaluate(input: Evaluate) -> Result<Proposal, Error> {
                 .ok_or(Error::Stale)?
                 .body_removed = true;
         }
-        Event::RetireProcess {
-            environment,
-            app_server,
-            process_generation,
-        } => {
-            // This event is supplied only by the Hub after authoritative lifecycle proof.
-            if facts.participants.iter().any(|p| {
-                p.environment == environment
-                    && p.app_server == app_server
-                    && p.process_generation == process_generation
-            }) {
-                return Err(Error::Authority);
-            }
-            state.guards.retain(|g| {
-                !(g.participant.project == facts.project
-                    && g.participant.environment == environment
-                    && g.participant.app_server == app_server
-                    && g.participant.process_generation == process_generation)
-            });
-        }
         Event::Recover => recover(project, &mut state.guards)?,
         Event::Drive => {}
     }
@@ -306,7 +286,7 @@ pub fn evaluate(input: Evaluate) -> Result<Proposal, Error> {
 }
 
 fn validate_input(c: &Correlation, state: &State, facts: &Facts) -> Result<(), Error> {
-    if c.version != VERSION
+    if c.version != WORKER_VERSION
         || c.state_revision != state.revision
         || c.worker_generation == 0
         || c.request_sequence == 0
@@ -378,7 +358,7 @@ fn accept_request(
         .iter()
         .find(|r| r.receipt.attempt == frame.attempt)
     {
-        return if receipt.source.same_incarnation(source)
+        return if receipt.source.same_task(source)
             && receipt.receipt.digest == digest
             && receipt.receipt.request_id == request.request_id
         {
@@ -410,7 +390,7 @@ fn accept_request(
         }
     } else if let Some(previous) = project.receipts.iter().find(|r| {
         r.expires_at > facts.now
-            && r.source.same_incarnation(source)
+            && r.source.same_task(source)
             && r.receipt.request_id == request.request_id
     }) {
         if previous.receipt.digest == digest {
@@ -491,10 +471,7 @@ fn apply_operation(
                 !r.closed
                     && r.kind == *room_kind
                     && r.scope == *scope
-                    && r.members
-                        .iter()
-                        .zip(&selected)
-                        .all(|(a, b)| a.same_incarnation(b))
+                    && r.members.iter().zip(&selected).all(|(a, b)| a.same_task(b))
                     && r.members.len() == selected.len()
             }) {
                 return Ok(Outcome::Room {
@@ -654,7 +631,7 @@ fn authorized_room<'a>(
     if room.generation != generation {
         return Err(Error::Stale);
     }
-    if !room.members.iter().any(|p| p.same_incarnation(source)) {
+    if !room.members.iter().any(|p| p.same_task(source)) {
         return Err(Error::Authority);
     }
     Ok(room)
@@ -688,8 +665,20 @@ fn admit_message(
     {
         return Err(Error::Limit);
     }
-    let recipients = room.members.iter().filter(|p| !matches!(&input.source, Source::Agent { participant } if participant.same_incarnation(p)))
-        .map(|p| Recipient { participant: p.clone(), disposition: Delivery::Queued, attempts: 0, last_attempt_at: 0, attempt: None }).collect();
+    let recipients = room
+        .members
+        .iter()
+        .filter(
+            |p| !matches!(&input.source, Source::Agent { participant } if participant.same_task(p)),
+        )
+        .map(|p| Recipient {
+            participant: p.clone(),
+            disposition: Delivery::Queued,
+            attempts: 0,
+            last_attempt_at: 0,
+            attempt: None,
+        })
+        .collect();
     project.next_position = project.next_position.checked_add(1).ok_or(Error::Limit)?;
     project.traffic.push(Traffic {
         source: source_key.to_owned(),
@@ -764,11 +753,8 @@ fn revalidate(project: &mut ProjectState, facts: &Facts) {
         let source_valid = match &message.source {
             Source::Owner => facts.configuration.allow_owner_messages,
             Source::Agent { participant } => {
-                room.is_some_and(|r| r.members.iter().any(|p| p.same_incarnation(participant)))
-                    && facts
-                        .participants
-                        .iter()
-                        .any(|p| p.same_incarnation(participant))
+                room.is_some_and(|r| r.members.iter().any(|p| p.same_task(participant)))
+                    && facts.participants.iter().any(|p| p.same_task(participant))
             }
         };
         for recipient in &mut message.recipients {
@@ -785,12 +771,12 @@ fn revalidate(project: &mut ProjectState, facts: &Facts) {
                 || room.is_none_or(|r| {
                     !r.members
                         .iter()
-                        .any(|p| p.same_incarnation(&recipient.participant))
+                        .any(|p| p.same_task(&recipient.participant))
                 })
                 || !facts
                     .participants
                     .iter()
-                    .any(|p| p.same_incarnation(&recipient.participant))
+                    .any(|p| p.same_task(&recipient.participant))
             {
                 Delivery::Revoked
             } else {
@@ -808,10 +794,7 @@ fn add_guard(
     message: &str,
     attempt: &str,
 ) -> Result<(), Error> {
-    if guards
-        .iter()
-        .any(|g| g.participant.same_incarnation(participant))
-    {
+    if guards.iter().any(|g| g.participant.same_task(participant)) {
         return Ok(());
     }
     if guards.len() >= MAX_GUARDS {
@@ -886,7 +869,7 @@ fn next_action(
             && facts
                 .participants
                 .iter()
-                .any(|p| p.ready && p.same_incarnation(&r.source))
+                .any(|p| p.ready && p.same_task(&r.source))
     }) {
         r.stage_attempts += 1;
         r.retry_at = facts.now.saturating_add(5);
@@ -931,19 +914,17 @@ fn next_action(
             if recipient.disposition.terminal() {
                 continue;
             }
-            let blocked = waiting
-                .iter()
-                .any(|p| p.same_incarnation(&recipient.participant))
+            let blocked = waiting.iter().any(|p| p.same_task(&recipient.participant))
                 || guards
                     .iter()
-                    .any(|g| g.participant.same_incarnation(&recipient.participant));
+                    .any(|g| g.participant.same_task(&recipient.participant));
             waiting.push(recipient.participant.clone());
             if blocked
                 || message.mirror != Publication::Confirmed
                 || !facts
                     .participants
                     .iter()
-                    .any(|p| p.ready && p.same_incarnation(&recipient.participant))
+                    .any(|p| p.ready && p.same_task(&recipient.participant))
                 || !matches!(
                     recipient.disposition,
                     Delivery::Queued | Delivery::DefinitelyUnsubmitted

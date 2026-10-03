@@ -35,6 +35,8 @@ The `operation` object supports these closed forms:
 
 - `{"kind":"discover"}` returns your participant ID and same-project peers
   with a short description and readiness. Use these IDs, never names as routes.
+  Each ID belongs to one task and survives Codex updates and reconnections;
+  the same task keeps its rooms and message history.
 - `{"kind":"open","room_kind":"direct","scope":"consultation","members":["YOUR_ID","PEER_ID"]}`
   opens or reuses a direct consultation. Use `group` for three to eight members
   and `sustained` only for a task needing ongoing context. Members must include

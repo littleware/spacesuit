@@ -66,7 +66,9 @@ authorization persists and the physical MacBook run is deferred to the owner.
      skills. Preserve current environments and exact configuration revisions.
   2. Reuse the existing Rust Radio Hub to create exact same-project direct and
      selected-member group rooms and validate every source against current
-     room membership.
+     room membership. Use one stable collaboration agent per existing task;
+     preserve identity and message state through Codex updates, resolve its
+     current agent at dispatch, and remove process-identity membership matching.
   3. Admit runtime-attributed requests durably and publish separate receipts.
      Attach each room to one private project Slack mirror; confirm publication
      before advisory dispatch to the revalidated admitted recipient snapshot.

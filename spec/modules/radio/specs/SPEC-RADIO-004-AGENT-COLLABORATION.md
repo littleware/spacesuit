@@ -51,6 +51,12 @@ storage, or migration layer.
    thread, agent, generation, and writer-fence identity. WP-022 creates no
    agent, thread, environment, workspace, task, role, assignment, or lifecycle
    record and cannot migrate any of them.
+   The existing project/Codex task ID identifies its one collaboration agent.
+   Process versions and generations are not collaboration identities. Resolve
+   the task's current registered agent for effects; preserve rooms, receipts,
+   deduplication, traffic budgets and delivery ordering through Codex updates
+   and session/process replacement. Unavailable registered tasks remain known
+   participants with false readiness. Another task never inherits membership.
 2. The Hub owns a stable logical-room identity and exact membership generation.
    A direct room has exactly two current same-project agent members. A group
    room has one explicit bounded set of current same-project agent members.
@@ -111,10 +117,13 @@ storage, or migration layer.
     expiry behavior. One logical message causes at most one input for each exact
     authorized recipient. Persist attempts before possible submission; never
     resend uncertain input. Keep bounded per-recipient ordering guards until
-    exact settlement or authoritative old-process-generation retirement, even
+    exact settlement or authoritative task/environment deletion, even
     after content expires. Provider presentation uncertainty is separate from
     recipient input and must be reported honestly; an unconfirmed mirror does
     not authorize agent-origin dispatch.
+    Codex updates/process replacement preserve guards. Queued or definitely
+    unsubmitted input may reach the same task's current agent; uncertain or
+    accepted input is never replayed to it.
 
 ## Optional payload and authority
 

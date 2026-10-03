@@ -13,6 +13,8 @@ use std::{
 pub mod payload;
 
 pub const VERSION: u32 = 1;
+/// Private worker records; independent of bundle and agent command formats.
+pub const WORKER_VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
 pub const MAX_STATE: usize = 1024 * 1024;
 pub const MAX_REQUEST: usize = 16 * 1024;
@@ -118,9 +120,6 @@ pub struct Participant {
     pub id: String,
     pub project: String,
     pub environment: String,
-    pub environment_generation: u64,
-    pub app_server: String,
-    pub process_generation: u64,
     pub thread: String,
     pub description: String,
     pub ready: bool,
@@ -151,18 +150,10 @@ impl From<&Participant> for Peer {
 }
 impl Participant {
     pub fn validate(&self) -> Result<(), Error> {
-        if [
-            &self.id,
-            &self.project,
-            &self.environment,
-            &self.app_server,
-            &self.thread,
-        ]
-        .into_iter()
-        .all(|v| identifier(v))
+        if [&self.id, &self.project, &self.environment, &self.thread]
+            .into_iter()
+            .all(|v| identifier(v))
             && self.id.len() <= 64
-            && self.environment_generation > 0
-            && self.process_generation > 0
             && self.description.len() <= 256
             && !self.description.contains('\0')
         {
@@ -171,15 +162,9 @@ impl Participant {
             Err(Error::Invalid)
         }
     }
-    /// Incarnation, not a display name or a volatile turn/writer generation.
-    pub fn same_incarnation(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.project == other.project
-            && self.environment == other.environment
-            && self.environment_generation == other.environment_generation
-            && self.app_server == other.app_server
-            && self.process_generation == other.process_generation
-            && self.thread == other.thread
+    /// One agent per task. Runtime versions and routes do not change identity.
+    pub fn same_task(&self, other: &Self) -> bool {
+        self.id == other.id && self.project == other.project && self.thread == other.thread
     }
 }
 
@@ -582,7 +567,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            version: VERSION,
+            version: WORKER_VERSION,
             revision: 0,
             projects: BTreeMap::new(),
             guards: Vec::new(),
@@ -591,7 +576,7 @@ impl Default for State {
 }
 impl State {
     pub fn validate_bounds(&self) -> Result<(), Error> {
-        if self.version != VERSION {
+        if self.version != WORKER_VERSION {
             return Err(Error::Unavailable);
         }
         if self.projects.len() > MAX_PROJECTS
@@ -708,14 +693,7 @@ impl State {
             if p.validate().is_err()
                 || !payload::is_digest(&guard.message)
                 || !payload::is_digest(&guard.attempt)
-                || !guarded.insert((
-                    &p.project,
-                    &p.environment,
-                    &p.app_server,
-                    p.process_generation,
-                    &p.thread,
-                    &p.id,
-                ))
+                || !guarded.insert((&p.project, &p.thread))
             {
                 return Err(Error::Invalid);
             }
@@ -775,11 +753,6 @@ pub enum Event {
     },
     BodyRemoved {
         message: String,
-    },
-    RetireProcess {
-        environment: String,
-        app_server: String,
-        process_generation: u64,
     },
     Recover,
     Drive,

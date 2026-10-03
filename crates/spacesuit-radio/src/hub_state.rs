@@ -1539,6 +1539,7 @@ impl HubState {
         {
             return Ok(false);
         }
+        let previous_route = route.clone();
         route.route_generation = route.route_generation.checked_add(1).ok_or_else(|| {
             error(
                 RadioErrorCode::Conflict,
@@ -1547,6 +1548,14 @@ impl HubState {
         })?;
         route.thread_generation = thread_generation;
         route.lifecycle = lifecycle.max(route.lifecycle);
+        if route.lifecycle == ThreadLifecycle::Deleted {
+            let project_id = route.project_id.clone();
+            if let Err(error) = self.retire_deleted_collaboration_task(&project_id, codex_thread_id)
+            {
+                self.threads.insert(codex_thread_id.clone(), previous_route);
+                return Err(error);
+            }
+        }
         Ok(true)
     }
 
@@ -2604,14 +2613,8 @@ impl HubState {
             RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Uncertain
         );
         next_job.result = Some(result);
-        if receipt.outcome == RuntimeControllerOutcome::Deleted
-            && let Some(generation) = job.expected_environment_generation
-        {
-            next.retire_deleted_collaboration_environment(
-                &job.project_id,
-                &job.environment_id,
-                generation,
-            )?;
+        if receipt.outcome == RuntimeControllerOutcome::Deleted {
+            next.retire_deleted_collaboration_environment(&job.project_id, &job.environment_id)?;
         }
         next.validate()?;
         *self = next;
@@ -4600,9 +4603,6 @@ mod tests {
                     id: name.into(),
                     project: "p1".into(),
                     environment: format!("env-{name}"),
-                    environment_generation: 1,
-                    app_server: format!("app-{name}"),
-                    process_generation: 1,
                     thread: format!("thread-{name}"),
                     description: String::new(),
                     ready: true,
