@@ -169,8 +169,10 @@ approval, and receipt cleanup after a file is already absent. The latter's
 proposed environment-session v4 expansion requires separate owner direction
 under AGENTS.md and the interface's versioning policy. The result report records
 the exact proposal and each D1 disposition; no interface change is authorized by
-this evidence update. Collaboration is disabled while ordinary Radio, the test
-histories and the pending approval remain available.
+this evidence update. Collaboration is disabled while ordinary Radio and the test
+histories remain available. After the owner reported Deny on 2026-10-03, the
+approval is no longer pending and the same native task completes a new turn;
+the earlier failure while approval was pending remains unqualified.
 
 ### 1. Finish code integration and automated regression (agent)
 

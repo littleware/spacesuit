@@ -107,8 +107,8 @@ The corrected installed journey produces these separate observations:
   native Codex 0.153.4 disconnects when C requests approval, and both 0.153.4
   and already installed 0.159.0-alpha.12.1 fail to reopen C with
   `failed to load a bounded thread history page`. No client was upgraded to
-  bypass the failure. The real approval remains visible in Slack; recovery after
-  the owner denies it is pending. This is not a passed supported-client case.
+  bypass the failure. Recovery after the owner's reported Deny is recorded below;
+  it does not make the pending-approval client case pass.
 - Both consultations expire and their transient room/message state is collected;
   ordinary task histories remain. No duplicated input or delivery-unknown guard
   is observed in the successful live exchanges.
@@ -153,6 +153,28 @@ consumers and direct tests, plus rebuilt matching Hub and development-base/sessi
 peers and installed recovery qualification. No new service, store or permission
 is proposed. AGENTS.md requires owner direction before this interface expansion;
 no v4 specification or implementation change has been made.
+
+### Recovery after the reported owner denial (2026-10-03)
+
+The owner reported clicking the real Slack Deny control. The installed candidate
+and both service images remain `418f1f7`; no client or service was upgraded for
+this follow-up. The first native reconnect fails with Windows socket error 10053.
+A second `spacesuit launch --project <owned-test-project> --connect -- --no-alt-screen resume <same-task-id>`
+using Codex 0.153.4 reopens C's same history, with the prior approval turn marked
+interrupted. The Radio controller has no active turn or pending interaction, and
+the marker file is absent. No separate accepted-denial receipt was recovered, so
+the reported click alone is not treated as proof of the end-to-end denial path.
+
+A new native prompt asks only for recall of C's earlier boundary finding, with
+commands, edits, approvals and peer messages prohibited. The client briefly loses
+its connection, then reconnects with its explicit no-resend notice. The same
+task's native history records exactly one new input and a completed reply at
+14:09:14.131 UTC; C correctly recalls the adjacent-inclusive-range finding.
+The client disconnects cleanly afterward. Recovery of usable history and a new
+turn is observed; the earlier failure while approval was pending remains failed.
+Collaboration stays disabled, both shared services remain healthy, and the
+absent-receipt cleanup record remains pending. No additional Slack test post,
+manual state clearing or production change is made by this follow-up.
 
 ### Corrected payload and runtime measurements
 
@@ -222,9 +244,9 @@ the narrower passed observations without claiming the complete case.
 | D1-A12 | TC-CON-RADIO-004, TC-SEC-RADIO-005 | Partial: stale proposal/configuration, revoked membership and recipient-snapshot regressions pass; installed revocation at each commit/dispatch boundary remains. |
 | D1-A13 | TC-CON-RADIO-004 | Partial: exact settlement, no replay/overtaking, retained task guards and deletion regressions pass; all installed lost-acknowledgement/update/expiry boundaries remain. |
 | D1-A14 | TC-CON-RADIO-004 | Partial: actual-child compatible replacement, interrupted staging/removal and automated unsupported-state denial pass; installed incompatible-state and interrupted upgrade cells remain. |
-| D1-A15 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Failed client cell: ordinary live history/work remain usable, and owner advice preserves C's pending approval; both tested native client versions fail to resume that pending history. |
+| D1-A15 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Failed pending-client cell: owner advice preserves C's pending approval, but both tested native clients fail to resume that pending history. After the reported Deny and interrupted turn, the same task reopens and completes one new native input without resend; this recovery does not qualify the failed pending case. |
 | D1-A16 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: stable task IDs survive installed Hub/Controller/helper replacement, and version/reconnect/deletion regressions pass; room-preserving installed Codex update and unavailable-environment recovery remain. |
-| D1-A17 | TC-ACC-RADIO-004 | Partial: direct useful fix/reply, group fanout, owner attribution, mirror-first order and ordinary workflow wording pass; real non-owner and crossed-project/thread controls, outage/restart cells and approval recovery remain. |
+| D1-A17 | TC-ACC-RADIO-004 | Partial: direct useful fix/reply, group fanout, owner attribution, mirror-first order, ordinary workflow wording and subsequent task recovery pass; real non-owner and crossed-project/thread controls, outage/restart cells and the failed pending-client case remain. |
 | D1-A18 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: current bundle/core sizes and native x86-64 bounded-state/idle/replacement/cleanup metrics pass; native ARM and the complete installed overload/disk/latency inventory remain. |
 
 Validation of the correction, at `ae1915e` plus these local amendments:
