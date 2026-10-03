@@ -24,6 +24,64 @@ now schedules recovery of every committed project immediately, before new effect
 Payload and native packaging sources are unchanged by that amendment.
 All measurements are from 2026-10-02 unless stated otherwise.
 
+## Installed acceptance attempt (2026-10-02)
+
+The owner authorized testing before merge and a maintenance window on the
+shared installation, superseding the earlier live-test pause. A private,
+access-restricted recovery backup preceded the CLI/Hub/Controller upgrade to
+`ae1915e57c8a46e63bf468f1df54787a35c9795d`. The owner also required removal of the
+manually placed CLI; executable lookup now resolves only the installer-managed
+copy, whose bytes match its release manifest. An orphaned registration left
+by an earlier, removed test environment prevented reattachment. With explicit
+owner approval, its exact remaining registration files were archived recoverably;
+ordinary Hub ensure and the owned test-project launch then passed.
+
+At that revision, the complete [macOS package workflow]([historical workflow run])
+passed on Intel and Apple Silicon, and the [Windows candidate workflow]([historical workflow run])
+passed hosted Rust/Clippy, bundle integrity and package lifecycle checks. Local
+Windows 10 install/reinstall/uninstall also passed with PATH restored and all
+seven manifest hashes verified. Hosted packages do not qualify the deferred
+physical MacBook runtime or native ARM container footprint.
+
+The live default-off observation used ordinary Radio with collaboration disabled:
+the owned agent environment had no payload and the Hub had no collaboration
+child. Three existing conversations were then created through real owner Slack
+messages. Enabling the project staged the verified helper and rendered skill and
+started one worker. A native Codex client reopened the implementer's same
+conversation and history. A real Codex 0.157.0-to-0.160.0 update occurred before
+room creation; this does not yet prove room preservation through an update.
+
+The first actual native discovery request exposed a receipt-path defect. The
+Hub admitted it and published its separate receipt, but five native receipt
+reads returned unavailable. The helper derived a filename directly from the
+owned receipt ID; the existing session adapter first derives an attachment ID,
+then the environment file store derives the filename. The reader now follows
+both existing derivations. A regression stages a receipt through the actual
+adapter identifier and environment file store and compares the reader's path;
+it failed before the correction and passes afterward on native Windows.
+
+This bounded correction changes only the wire helper's path calculation, its
+command consumer and the session regression test. It adds no dependency,
+process, store or permission. The failed candidate did not complete receipt
+consumption, create a room or send advice. D1-A02 and the live D1-A17 journey
+remain unpassed until the rebuilt installer-managed candidate is exercised.
+
+Validation of the correction, at `ae1915e` plus these local amendments:
+
+- `cargo test --locked --workspace --all-features`: native Linux **1,204 passed,
+  22 existing opt-in ignores**.
+- `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`:
+  **passed** on Linux.
+- `cargo test --locked -p spacesuit-cli -p spacesuit-provider-docker -p spacesuit-radio --lib --bins`:
+  native Windows **765 passed, 8 existing opt-in ignores**.
+- `cargo fmt --all -- --check`, `git diff --check` and
+  `python -B packaging/collaboration/test_build_bundle.py`: **passed** (three
+  packaging trust tests).
+- Trusted full `bin/spec-tools validate --profile agent` through the unchanged
+  enforcement bootstrap, base `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`, head
+  `ae1915e57c8a46e63bf468f1df54787a35c9795d` and local amendments: **passed**, exit
+  zero in 365,609 ms. The native receipt regression passed on both targets.
+
 ## Task identity amendment (2026-10-02)
 
 The owner directed one collaboration agent per existing task, with no separate
@@ -393,10 +451,10 @@ isolated UTF-8 drift checks pass against the same base and enforcement root.
 
 ## Live acceptance preparation
 
-On 2026-10-02 the owner authorized a new private Slack channel and test messages,
+Earlier on 2026-10-02 the owner authorized a new private Slack channel and test messages,
 and explicitly deferred the separate physical MacBook run. The existing Hub
 created the private test channel, invited its configured owner and reported
-the setup ready. No collaboration test messages have been sent yet.
+the setup ready. This historical preparation preceded the installed attempt above.
 
 Before the main merge, the local installation contained launch/client changes
 newer than this PR's former base.
@@ -415,17 +473,17 @@ Current service/container/volume names are fixed within a Docker engine, and
 the available Slack installation cannot isolate a second Hub by channel:
 [Slack may deliver an event to any active Socket Mode connection for the app](https://docs.slack.dev/apis/events-api/using-socket-mode/#using-multiple-connections).
 A separate Docker backend and Slack app would be needed for an independent
-installed run with the current product. Live acceptance is therefore paused;
-no shared service was restarted and no extra Slack connection was opened.
+installed run with the current product. Live acceptance was therefore paused
+at that point; the later owner-authorized maintenance window superseded it.
 
 ## Acceptance still required
 
 - Live Slack direct/group/optional-owner exchanges with three exact agents,
   a useful live-model outcome and negative owner/project controls (D1-A17 and
   the main TC-ACC-RADIO-004 journey). The private destination and test messages
-  are authorized. Live execution is paused until a separate test installation
-  or an owner-approved shared-runtime window is available; owner-side Slack
-  access is also required. No test messages were sent.
+  are authorized and the maintenance window and owner-side Slack access are
+  available. The receipt-path failure above must be repaired and the journey
+  rerun; real non-owner access remains required for its negative control.
 - Supported-client connect/read/resume during real active work and approval,
   without changing that work or decision (D1-A15).
 - Native ARM and physical macOS container runtime cells; emulation and hosted

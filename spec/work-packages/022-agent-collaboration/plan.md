@@ -154,11 +154,13 @@ specification validation. Step 1's combined-feature checks remain; rerun the
 affected baseline commands when those checks produce code changes. Current
 counts and validation scope are in the result report.
 
-The owner has authorized the private test channel and test messages and deferred
-the separate MacBook run. The owner has **not** authorized replacing or restarting
-the actively used shared Hub/Controller. Repository integration and isolated
-checks can proceed. Steps 3-6 require the test installation in step 2; waiting
-does not waive those results. MacBook testing is a separate owner follow-up.
+The owner authorized the private test channel and test messages and deferred
+the separate MacBook run. On 2026-10-02 the owner subsequently authorized a
+maintenance window on the shared installation, superseding the earlier pause.
+The installer-managed CLI, Hub and Controller were upgraded together after a
+recoverable state backup; only the owned test project enables collaboration.
+The connected Slack plugin provides the real owner's test actions. A non-owner
+principal and the separate MacBook runtime cells remain required follow-ups.
 
 ### 1. Finish code integration and automated regression (agent)
 
@@ -232,7 +234,8 @@ For the live run, the owner selects one of the following concrete prerequisites:
 
 A second channel on the same Slack app is insufficient isolation. Do not invent
 a private-instance mode, proxy, new Docker engine or replacement Slack app as
-part of this package. Until a prerequisite is provided, the live steps stay paused.
+part of this package. The owner selected the maintenance-window prerequisite on
+2026-10-02. Record the candidate and actual results separately from this authorization.
 
 ### 3. Qualify default-off, activation and identity (agent; D1-A01-A04, A07-A09, A16)
 

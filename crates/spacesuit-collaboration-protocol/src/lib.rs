@@ -321,6 +321,16 @@ pub struct CommandFrame {
     pub request: Request,
 }
 impl CommandFrame {
+    pub fn receipt_path(&self) -> std::path::PathBuf {
+        // The Radio adapter derives an attachment ID from the owned receipt
+        // ID; the environment file store derives its filename from that ID.
+        let attachment_id = format!(
+            "attachment-{}",
+            digest(format!("collaboration-{}", self.attempt).as_bytes())
+        );
+        let name = format!("attachment-{}", digest(attachment_id.as_bytes()));
+        std::path::Path::new(RECEIPT_ROOT).join(name)
+    }
     pub fn decode(encoded: &str) -> Result<Self, Error> {
         if encoded.len() > MAX_REQUEST * 2 {
             return Err(Error::Limit);

@@ -18,9 +18,10 @@ completion still requires the stated functional, security and acceptance evidenc
 The ordered completion procedure is in plan.md, "Completion sequence after the
 main merge". Its step numbers below identify execution order, not new gates.
 The latest main integration is `93e2709aa68334ecafb735788b5d507536750b7c` over
-`eb2369396d4a1d317dc8eeda8a7cd93d30f877da`. Live shared-service changes remain
-paused under the owner's 2026-10-02 direction; the private-channel/message
-authorization persists and the physical MacBook run is deferred to the owner.
+`eb2369396d4a1d317dc8eeda8a7cd93d30f877da`. The owner subsequently authorized a
+shared-installation maintenance window on 2026-10-02. Private-channel/message
+authorization persists, the owner's Slack plugin is connected, and the physical
+MacBook run is deferred to the owner. Installed verification is in progress.
 
 ### T001 - Freeze the logical-room message path
 
@@ -110,7 +111,7 @@ authorization persists and the physical MacBook run is deferred to the owner.
      unsupported cells, without user content, secrets or bulk probe artifacts.
 - Definition of done:
   - G11 has reviewable evidence for communication only.
-- Remaining: select the authorized live installation (plan step 2), execute the
+- Remaining: use the authorized maintenance-window installation (plan step 2), execute the
   three direct testcase intents and all D1-A01-A18 cells (steps 3-6), then publish
   the final per-cell result and request owner review (step 7). Owner and non-owner
-  Slack actions and the deferred MacBook run remain explicit manual steps.
+  Slack negative control and the deferred MacBook run remain explicit manual steps.

@@ -34,14 +34,10 @@ fn run() -> Result<(), Error> {
         }
         [operation, encoded] if operation == "receipt" => {
             let frame = CommandFrame::decode(encoded)?;
+            let path = frame.receipt_path();
             let attempt = frame.attempt;
             let request_id = frame.request.request_id.clone();
             let expected_digest = frame.request.content_digest()?;
-            let name = format!(
-                "attachment-{}",
-                digest(format!("collaboration-{attempt}").as_bytes())
-            );
-            let path = std::path::Path::new(RECEIPT_ROOT).join(name);
             let before = fs::symlink_metadata(&path).map_err(|_| Error::Unavailable)?;
             if !before.is_file() || before.len() > MAX_RECEIPT as u64 {
                 return Err(Error::Invalid);
