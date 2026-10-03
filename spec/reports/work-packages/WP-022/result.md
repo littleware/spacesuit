@@ -5,7 +5,12 @@ Qualification is partial; this report does not claim G11 acceptance. The owner's
 2026-10-01 direction activates implementation without the former G10/T001
 sequencing. It does not replace the three direct testcase acceptance requirements.
 
-The checkout base is `8df98124fe656260c7f9730e8d98f39193e644d0` from PR 166.
+The current checkout includes main `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`
+through merge `93e2709aa68334ecafb735788b5d507536750b7c`. The completion sequence,
+remaining implementation checks, owners and manual prerequisites are in
+`spec/work-packages/022-agent-collaboration/plan.md`.
+
+The earlier qualification base was `8df98124fe656260c7f9730e8d98f39193e644d0` from PR 166.
 Runtime, protocol and both payloads were exercised at
 `d7fc93d23602f9e1795958764a7bfcd807006ed9`; native package cleanup and output were
 repaired at `5cb9935e49de04dc04e0a5a8ecd074be7e89e30b`. That repair changes only the
@@ -18,6 +23,57 @@ test exposed deadlines from the exited worker delaying successor recovery. Start
 now schedules recovery of every committed project immediately, before new effects.
 Payload and native packaging sources are unchanged by that amendment.
 All measurements are from 2026-10-02 unless stated otherwise.
+
+## Main integration and remaining work
+
+The merge includes the final WP-024 runtime launch and WP-025 background Codex
+updater. PR 166 was squash-merged, so resolution uses its original reviewed
+`8df9812` tree to distinguish WP-022 changes from superseded inherited content.
+Both Controller state records, validation, lifecycle methods, recovery paths and
+admin operations are retained. The merge preserves early workspace launch and
+applies collaboration after the current launch result. The WP-024/WP-025 package
+files are unchanged relative to main.
+
+At the merged source, `cargo test --locked --workspace --all-features` passes
+1,199 Linux tests with 22 existing opt-in ignores, and strict workspace Clippy
+and formatting pass. Native Windows
+`cargo test --locked -p spacesuit-cli --bins -p spacesuit-provider-docker --lib`
+passes 393 tests with seven existing ignores (CLI 161, setup 10, provider 219,
+Controller binary 3). The existing real release-worker opt-in test passes:
+one shared child, three-attempt restart budget, explicit refresh, compatible
+replacement, two preserved uncertainty guards and provider-independent final
+cleanup in 67 ms. It uses the previously qualified unchanged payload; it does
+not establish a newly packaged release. The three packaging integrity tests pass,
+and default dependency closures still exclude the exclusive policy crate.
+
+The initial trusted full validation of the merge failed on configuration contract
+versioning: both independently developed changes selected `7.0.0`. The combined
+interface and both schema copies now use `8.0.0`, preserving the merged update
+settings and adding the already implemented collaboration settings. No behavior,
+validator or policy is relaxed. All other focused checks, including work-package
+readiness, pass; the older WP-024 placeholder failure is resolved in main.
+After correcting the schema identity, the native configuration test selection
+passes all 75 tests and the focused interface validation passes.
+
+The trusted full agent-profile validation then **passes** (exit 0; 310,116 ms),
+using the bootstrap extracted from exact main `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`,
+the unchanged enforcement root below and merge head
+`93e2709aa68334ecafb735788b5d507536750b7c`, including the local v8 schema and
+WP-022 completion-plan/report amendments. It runs tooling tests, all gates and
+trace generation. A separate isolated UTF-8 drift check also passes without
+the Windows wrapper's inherited decoding warning. Generated traces remain ignored.
+The bootstrap's exact validator arguments are:
+
+```text
+python -I -B bin/spec-tools validate --profile agent --base-ref eb2369396d4a1d317dc8eeda8a7cd93d30f877da --head-ref 93e2709aa68334ecafb735788b5d507536750b7c --expected-base-commit eb2369396d4a1d317dc8eeda8a7cd93d30f877da --expected-enforcement-root-digest sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e
+```
+
+The remaining work is combined-path launch/recovery/updater qualification,
+packages and measurements from the final merged revision, installed D1-A01-A18
+and live Slack/client acceptance, followed by G11 review. The earlier temporary
+qualification images are superseded. The shared running services remain untouched,
+the private-channel/message authorization remains valid, and the separate
+MacBook runtime check remains deferred to the owner.
 
 ## Implemented behavior
 
@@ -188,7 +244,7 @@ matched its manifest hash. Installation/reinstallation took 2,434.938/2,569.751 
 `spacesuit-setup uninstall --root` removed the whole owned root and restored user
 and machine PATH exactly. Only `spacesuit` was added as a host command.
 
-Current clean-revision hosted packaging runs are
+Earlier clean-revision hosted packaging runs are
 [macOS Apple Silicon/Intel]([historical workflow run])
 and [Windows]([historical workflow run]).
 Both completed successfully at `5cb9935`. Each native macOS cell passed unsigned
@@ -199,7 +255,7 @@ and manifest verification plus install/reinstall/uninstall and exact PATH
 restoration. No signing, notarization, registry publication or Homebrew
 distribution is claimed.
 
-## Specification validation
+## Earlier specification validation
 
 The trusted external bootstrap verified the unchanged enforcement root
 `sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`
@@ -217,8 +273,9 @@ individually against the same checkout/base. Windows subprocess decoding produce
 an inherited cp1252 warning during the wrapper's drift check; a direct isolated
 UTF-8 run of `check_spec_as_source_drift.py` against the exact base passed without
 that warning. No policy, validator, anchor, status or gate was weakened to obtain
-these results. The full specification result remains failed until the inherited
-readiness issue is resolved and the trusted full run passes.
+these results. That earlier full specification result remains a failed historical
+run. Main resolves the readiness issue; the current merge's validation is recorded
+above.
 
 At `9b98805` with this report amendment, focused schema, traces, tasks,
 work-package, code-linkage, trusted front-door, workflow-policy, interface and
@@ -231,7 +288,8 @@ and explicitly deferred the separate physical MacBook run. The existing Hub
 created the private test channel, invited its configured owner and reported
 the setup ready. No collaboration test messages have been sent yet.
 
-The local installation contains launch/client changes newer than this PR's base.
+Before the main merge, the local installation contained launch/client changes
+newer than this PR's former base.
 A separate, unpushed qualification checkout at `0eb0cbda80ef673cc1e9a6ea70c3a148ad87710e`
 combines this PR's `5f6784e` with those installed changes through `05bf748`.
 Its `cargo test --locked --workspace --all-features` run passed 1,193 tests with

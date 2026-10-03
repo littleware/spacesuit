@@ -8,11 +8,11 @@ module: configuration-policy
 owners: ['@emyhrer']
 created: '2026-07-20'
 updated: '2026-10-02'
-version: 7.0.0
+version: 8.0.0
 provided_by:
   module: configuration-policy
   spec: SPEC-CONFIGURATION-POLICY-001-PLAN
-breaking_change_from: '6.x'
+breaking_change_from: '7.x'
 deprecation_date: null
 ---
 
@@ -57,7 +57,8 @@ uses only discriminated opaque sources and typed delivery targets.
 
 ## Optional collaboration configuration
 
-Version 7 adds closed optional `radio.collaboration`: `enabled` defaults false;
+Version 8 adds closed optional `radio.collaboration` to the version 7 periodic
+Codex update contract: `enabled` defaults false;
 `allow_direct`, `allow_group`, `allow_membership_changes`, `allow_close` and
 `allow_owner_messages` default true; `instructions` defaults empty and is bounded
 to 4096 UTF-8 bytes. The project document overrides only explicitly present

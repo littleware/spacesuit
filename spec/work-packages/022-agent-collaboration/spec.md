@@ -144,9 +144,11 @@ runtime. A room thread has only its containing channel's privacy boundary.
 - Entry: explicit owner implementation direction on 2026-10-01 overrides the
   earlier G10 and T001 sequencing prerequisites. Acceptance remains unclaimed.
 - Contribution: G11, with TC-ACC-RADIO-004, TC-CON-RADIO-004 and TC-SEC-RADIO-005.
-- Integration: implementation is stacked on PR #166/WP-024 at
-  `8df98124fe656260c7f9730e8d98f39193e644d0`; reuse its Controller lifecycle
-  ownership and refresh the base before final submission.
+- Integration: merge `93e2709aa68334ecafb735788b5d507536750b7c` includes
+  `origin/main` at `eb2369396d4a1d317dc8eeda8a7cd93d30f877da`, including merged
+  PR #166/WP-024 and PR #168/WP-025. Reuse their Controller lifecycle ownership,
+  prepared launches and background Codex updates. The remaining integration and
+  installed acceptance sequence is in plan.md.
 - Evidence: plan.md owns D1-D6 status; research.md records the source analysis
   and its limits. Current commands, measurements and unproven acceptance cells
   are in `spec/reports/work-packages/WP-022/result.md`. Schema validation alone

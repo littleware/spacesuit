@@ -15,6 +15,13 @@ The owner directed full implementation on 2026-10-01 without the former G10 or
 T001 sequencing prerequisites. Work proceeds under that direction; task
 completion still requires the stated functional, security and acceptance evidence.
 
+The ordered completion procedure is in plan.md, "Completion sequence after the
+main merge". Its step numbers below identify execution order, not new gates.
+The latest main integration is `93e2709aa68334ecafb735788b5d507536750b7c` over
+`eb2369396d4a1d317dc8eeda8a7cd93d30f877da`. Live shared-service changes remain
+paused under the owner's 2026-10-02 direction; the private-channel/message
+authorization persists and the physical MacBook run is deferred to the owner.
+
 ### T001 - Freeze the logical-room message path
 
 - Depends on: []
@@ -28,7 +35,8 @@ completion still requires the stated functional, security and acceptance evidenc
   2. Complete the D1-D6 decisions in plan.md, including measured numeric
      budgets, ownership, container-only deployment, effective configuration,
      room lifecycle and versioned request/receipt/advisory/mirror contracts.
-     Refresh PR #166 integration and qualify any necessary bounded disposable
+     Preserve the merged WP-024/WP-025 integration and qualify the combined
+     revision using plan steps 1-2; qualify any necessary bounded disposable
      probe before freezing the production design.
   3. Specify allowed authenticated room operations, runtime execution source,
      separate admission/publication/input outcomes, mirror-first delivery,
@@ -40,6 +48,8 @@ completion still requires the stated functional, security and acceptance evidenc
     exact reviewed schemas, numeric bounds and qualification outcomes; direct
     interface consumers and testcase intent agree; full specification validation
     passes. T001 remains incomplete until then.
+- Remaining: complete combined-revision validation and native budget/target
+  qualification in plan steps 1, 2 and 6; retain precise pass/deferred/fail results.
 
 ### T002 - Implement Hub rooms and Slack mirrors
 
@@ -74,6 +84,9 @@ completion still requires the stated functional, security and acceptance evidenc
     projection or provider-owned routing identity. Only the declared optional
     container child and bounded agent command invocations are added; no host
     executable, new container/service/store or client-access barrier exists.
+- Remaining: run the prepared-launch/Controller-recovery/Codex-update interaction
+  checks in plan step 1, repair demonstrated defects, then prove installed behavior
+  in steps 3-5. Feature code is present; end-to-end completion is not yet claimed.
 
 ### T003 - Qualify and submit G11
 
@@ -95,3 +108,7 @@ completion still requires the stated functional, security and acceptance evidenc
      unsupported cells, without user content, secrets or bulk probe artifacts.
 - Definition of done:
   - G11 has reviewable evidence for communication only.
+- Remaining: select the authorized live installation (plan step 2), execute the
+  three direct testcase intents and all D1-A01-A18 cells (steps 3-6), then publish
+  the final per-cell result and request owner review (step 7). Owner and non-owner
+  Slack actions and the deferred MacBook run remain explicit manual steps.
