@@ -10,6 +10,140 @@ through merge `93e2709aa68334ecafb735788b5d507536750b7c`. The completion sequenc
 remaining implementation checks, owners and manual prerequisites are in
 `spec/work-packages/022-agent-collaboration/plan.md`.
 
+## Code merge preparation (2026-10-03)
+
+The owner explicitly directed: prepare the code merge and keep G11 unaccepted.
+This disposition permits review of PR #169 without declaring the remaining
+installed acceptance cells passed. The owner also directed local builds/tests
+and strictly necessary Actions use. Three overlapping qualification runs were
+cancelled; no further hosted run is required for this code handoff.
+
+The current code candidate is `9d734a6bb2c2adbfe69045c7c338d9cea1a2b08c`.
+Its CLI, Hub and Controller are installed and healthy. The owned primary
+environment retains the compatible `fb0fce8` session endpoint and wire 3.0.0.
+The following bounded fixes supersede the corresponding earlier failures:
+
+- `647df94` maps the existing command-approval `cwd` through the native tunnel's
+  path normalizer. The regression fails before the change. Stock native 0.153.4
+  clients now attach to the same history with a real approval pending; two
+  clients display C's pending decision, and cancelling from one reaches both.
+  In B, one mirrored peer advisory is accepted while its harmless command
+  approval remains pending. The owner explicitly confirms approving that
+  command; B completes in the same history. No runtime approval is inferred.
+- C's older interrupted history separately exposes two `inProgress` turns in
+  stock 0.160.0 `thread/read`, `thread/resume` and `thread/turns/list` while a new
+  approval is pending. Radio correctly fences advisory dispatch on ambiguous
+  active-turn identity. The contract guard is retained; this upstream-history
+  case is not claimed as successful advice delivery.
+- `349220f` bounds Controller cleanup scheduling and collects its payload cache
+  after the Hub confirms final reaping. Earlier complete-disable observations
+  of approximately 8.5 and 22 seconds failed the five-second budget. Focused
+  restart/backoff/reaping regressions pass; final installed timing is recorded
+  below. No delivery guard or ownership validation was removed.
+- `9d734a6` permits only the validated fixed Radio route/key transition when
+  reconciling retained compute. Radio-off to Radio-on previously rejected the
+  same owned neighbor container as changed ownership. The regression fails
+  before the fix; owner, network, image, mount, host-key and process changes
+  remain rejected. Ordinary launch now enables Radio on the same container,
+  with environment and app-server generations both still 1.
+
+Final local validation uses Rust 1.94.1:
+
+| Command / target | Result at `9d734a6` |
+| --- | --- |
+| `cargo test --locked --workspace --all-features`, Linux x86-64 | 1,211 passed, 23 opt-in ignored, 24 suites. |
+| `cargo test --locked -p spacesuit-provider-docker --all-features`, native Windows | 227 passed, 14 opt-in ignored, five suites. |
+| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`, Linux and Windows | Pass on both. |
+| `cargo fmt --all -- --check`; `git diff --check` | Pass. |
+| `python -B packaging/collaboration/test_build_bundle.py` | Three tests pass; unchanged packaging logic. |
+| Native Windows package and owned install/reinstall/uninstall | All seven manifest entries and the two-host-executable allowlist pass; installs take 2,266.307 / 2,374.368 ms; exact user/machine PATH restored after temporary uninstall. |
+
+Trusted full `bin/spec-tools validate --profile agent` passes through the external
+bootstrap extracted from exact main, with `GITHUB_BASE_REF=main`, base
+`eb2369396d4a1d317dc8eeda8a7cd93d30f877da`, source head
+`9d734a6bb2c2adbfe69045c7c338d9cea1a2b08c` and the three local qualification
+report/plan/tasks amendments. The validator exits zero in **336,564 ms** under
+unchanged enforcement root
+`sha256:b8f99eee3cdc5a7946970e169558d2802c15a5519f1c8851121d0f24cac69e0e`.
+This validates specification consistency, not the remaining G11 runtime claims.
+
+The Windows command is `packaging/windows/package.ps1 -OutputDirectory
+target/wp022-native-9d734a6-qualified`, with `SPACESUIT_COLLABORATION_BUNDLE`
+selecting the verified `receipt-fix-bundle.json` described below. The ZIP is
+9,778,827 bytes, SHA-256
+`8a9f8b95305d8c0257f4ae16ec1aa988605104cd2b191e1f5aba48d4565f7675`.
+CLI/setup sizes remain 18,926,592 / 949,248 bytes. Linux Hub/Controller sizes
+are 13,730,784 / 21,407,240 bytes: growth of 1,590,168 / 395,000 bytes over
+exact main, within the 2,097,152 / 524,288-byte ceilings. Both hardened local
+startup fixtures pass and are removed after their ownership checks.
+
+Native ARM resource qualification is now observed, not inferred from QEMU.
+The existing image matrix runs `packaging/collaboration/qualify_resources.py`
+against both bundled static targets, checking the runner's actual architecture
+before a network-isolated, read-only, UID-10001 container with dropped
+capabilities, no-new-privileges, noexec temporary storage and bounded executable
+state storage. At 1,042,353 bytes of policy state, the
+[native resource jobs]([historical workflow run])
+report:
+
+| Native target | Idle RSS KiB | Peak worker/helper RSS KiB | Max worker/helper ms | Shutdown ms |
+| --- | ---: | ---: | ---: | ---: |
+| Linux aarch64 | 548 | 6,024 / 756 | 13.490 / 0.665 | 5.058 |
+| Linux x86-64 | 692 | 6,296 / 864 | 21.137 / 0.965 | 5.694 |
+
+Both have one thread, three FDs, zero idle CPU ticks/context switches over the
+one-second sample, and pass the existing RSS/response/shutdown ceilings. These
+steps pass independently of the later image-build result. Hosted native Intel
+and Apple Silicon [full macOS packages at `349220f`]([historical workflow run])
+pass. The subsequent route guard is locally tested on Linux/Windows; macOS was
+not rerun after the owner's Actions restriction. Physical MacBook runtime is
+still deferred.
+
+Image publication has a separate baseline limitation: the
+[image build at `349220f`]([historical workflow run])
+fails on OS-package notice version drift. `images/base/Dockerfile`,
+`release/os-notice-sources.json` and `release/upstream-notice-sources.json` are
+unchanged from exact main. The first earlier attempt also used 0.160.0 against
+the pinned 0.157.0 attribution input; correcting that input passes the upstream
+check but exposes the OS-notice mismatch. Neither complete image publication
+nor the cancelled final workflows is reported as passing. Refreshing the
+baseline OS notice inventory is outside WP-022's code merge.
+
+### Final installed isolation and cleanup
+
+The owner authorized a second private test destination for the same owner.
+The neighbor passes the Radio-off and ordinary-Radio/collaboration-off baseline.
+Its helper and skill are absent; a verified temporary copy can emit a valid
+native request but its separate receipt is `Unavailable`, and the Hub creates
+no neighbor policy state. An initial invalid generation-zero request and a
+receipt invocation with the frame prefix were test-input mistakes; only the
+corrected invocation above qualifies the negative result. The copy is removed.
+
+Enabling both projects through ordinary registration while their native clients
+remain attached yields one shared worker and ready environments without changing
+either app-server generation. A's fresh receipt lists exactly B/C, both ready.
+After disabling the neighbor, the same worker remains and A consumes another
+fresh receipt with those same two peers. The neighbor's official native request
+has no receipt, and its newly created task is absent from the Hub task registry,
+including after ordinary launch. Thus two-project deployment/sharing and
+continued primary operation are observed; neighbor admission and its crossed-
+project room control remain unqualified. No room or message is created by these
+checks. Both extra native clients are closed normally after their completed turns.
+
+Final disable through ordinary `spacesuit project register` completes with a
+conservative **4,399.058 ms** upper bound from the last enabled status sample to
+confirmed absence of the Hub payload, Controller cache, agent helper, skill and
+receipt files (5,000 ms ceiling). The worker is observed stopped by 1,213.869 ms;
+all cleanup-pending counts are zero by 2,654.712 ms. Independent Docker file
+checks finish within the upper bound. The neighbor's helper/skill/copy and inbox
+are also empty. Both projects report disabled, zero pending cleanup/content and
+no worker; ordinary Radio remains enabled and both shared services are healthy.
+The probe retains only timing, status and absence counts, with no transcript or
+payload copy. This closes the fresh no-fault disable measurement; provider-loss
+and interrupted-cleanup installed rows remain separate.
+
+## Earlier candidate history
+
 The earlier qualification base was `8df98124fe656260c7f9730e8d98f39193e644d0` from PR 166.
 Runtime, protocol and both payloads were exercised at
 `d7fc93d23602f9e1795958764a7bfcd807006ed9`; native package cleanup and output were
@@ -325,31 +459,31 @@ substitute for unexecuted installed boundary/target cases.
 
 ### Current D1 acceptance disposition
 
-Every row below refers to candidate `418f1f7`, with the qualified `fb0fce8`
-environment endpoint where stated, the native Windows 10 host and x86-64 Linux
-containers unless another target is stated. Partial rows include
-the narrower passed observations without claiming the complete case.
+Current installed observations below use candidate `9d734a6`, with the qualified
+`fb0fce8` primary environment endpoint, native Windows 10 and x86-64 Linux unless
+another target is stated. Earlier tests and hosted targets retain the exact
+revisions recorded above. Partial rows do not claim the complete case passed.
 
 | Case | Direct testcase | Disposition and remaining evidence |
 | --- | --- | --- |
-| D1-A01 | TC-ACC-RADIO-004 | Partial: installed bundle/core separation, ordinary Radio with collaboration off and zero child/agent payload observed; separate installed Radio-off baseline remains. |
-| D1-A02 | TC-ACC-RADIO-004 | Partial: same tasks, verified activation, one child and real native request/receipt pass; initial activation while another client is attached was not observed. |
-| D1-A03 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: only the owned project is enabled and automated disabled/cross-project denial passes; copied-helper denial in a second live project remains. |
-| D1-A04 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: real release-child two-project sharing and isolated activation/recovery pass; two live installed projects were not enabled. |
-| D1-A05 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: worker/agent payload removal is observed within 1,668.523 ms and Hub payload is absent. The corrected endpoint settles the retained absent receipt with the unchanged v3 Hub; all cleanup state is empty. A fresh complete timed disable with that endpoint remains. Real-child fixture cleanup passes in 74 ms. |
+| D1-A01 | TC-ACC-RADIO-004 | Observed in the Windows/Linux x86-64 installed cell: bundle/core separation, Radio-off then ordinary-Radio launch, with no collaboration payload/skill/state in the never-enabled neighbor. Physical Mac runtime remains in A09. |
+| D1-A02 | TC-ACC-RADIO-004 | Observed in the primary installed cell: same tasks and attached client, verified activation, one child, actual native request and consumed receipt, with unchanged app-server generation. |
+| D1-A03 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: disabled neighbor has no exposure/policy state and a copied helper gains no receipt. Its new native task is not in the Hub registry; registered-neighbor and crossed-project room controls remain. |
+| D1-A04 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: two installed enabled projects share one worker; disabling the neighbor preserves the primary's fresh request/receipt and two ready peers. Neighbor native admission is unqualified; interrupted activation is covered by the isolated fixture. |
+| D1-A05 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: fresh complete installed disable at `9d734a6` passes in at most 4,399.058 ms, including Controller cache and receipts. Compatible endpoint recovery settles the earlier absent receipt without manual state edits. Provider-independent real-child fixture cleanup passes in 74 ms; installed provider-loss/interruption boundaries remain. |
 | D1-A06 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: parent revocation and Controller restart/cleanup regressions pass; active shared-service fault injection is outside the approved test scope. |
 | D1-A07 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: installed stale-generation denial, same-task current discovery and changed-policy group denial pass with consumed receipts; uncertain-delivery preservation is automated, not a live uncertain-input observation. |
 | D1-A08 | TC-SEC-RADIO-005 | Partial: integrity, ownership, link, argument/frame and source-attribution denial tests pass; the complete installed denial matrix remains. |
-| D1-A09 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: real hardened x86-64 staging/execution/removal and both hosted native package targets pass; native ARM container and owner-deferred physical MacBook runtime remain. |
+| D1-A09 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: hardened native x86-64 and ARM payload execution/resource checks and hosted Intel/Apple Silicon packages pass at their recorded revisions. Full installed ARM Hub/agent lifecycle and owner-deferred physical MacBook runtime remain. |
 | D1-A10 | TC-CON-RADIO-004 | Partial: child exit/hang/malformed/stale/oversized transport tests pass; installed durable-boundary fault cells remain. |
 | D1-A11 | TC-CON-RADIO-004 | Partial: durable intent/commit/receipt/mirror/input outcome regressions and isolated interrupted staging pass; all installed crash boundaries are not exercised. |
 | D1-A12 | TC-CON-RADIO-004, TC-SEC-RADIO-005 | Partial: stale proposal/configuration, revoked membership and recipient-snapshot regressions pass; installed revocation at each commit/dispatch boundary remains. |
 | D1-A13 | TC-CON-RADIO-004 | Partial: exact settlement, no replay/overtaking, retained task guards and deletion regressions pass; all installed lost-acknowledgement/update/expiry boundaries remain. |
 | D1-A14 | TC-CON-RADIO-004 | Partial: actual-child compatible replacement, interrupted staging/removal and automated unsupported-state denial pass; installed incompatible-state and interrupted upgrade cells remain. |
-| D1-A15 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Failed pending-client cell: owner advice preserves C's pending approval, but both tested native clients fail to resume that pending history. After the reported Deny and interrupted turn, the same task reopens and completes one new native input without resend; this recovery does not qualify the failed pending case. |
+| D1-A15 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | The reproduced tunnel failure is fixed: two native clients display C's same pending decision; B accepts one mirrored advisory before the owner's confirmed approval and completes in the same history. The separate upstream ambiguous-active-history case stays fenced, without a successful advisory-delivery claim. |
 | D1-A16 | TC-ACC-RADIO-004, TC-SEC-RADIO-005 | Partial: stable task IDs survive installed Hub/Controller/helper replacement and endpoint upgrade/rollback/restoration; all three histories and both workspace files retain their verified prefixes. Version/reconnect/deletion regressions pass; room-preserving installed Codex update and the complete unavailable-environment recovery cell remain. |
-| D1-A17 | TC-ACC-RADIO-004 | Partial: direct useful fix/reply, group fanout, owner attribution, mirror-first order, ordinary workflow wording and subsequent task recovery pass; real non-owner and crossed-project/thread controls, outage/restart cells and the failed pending-client case remain. |
-| D1-A18 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: current bundle/core sizes and native x86-64 bounded-state/idle/replacement/cleanup metrics pass; native ARM and the complete installed overload/disk/latency inventory remain. |
+| D1-A17 | TC-ACC-RADIO-004 | Partial: useful direct fix/reply, group fanout, owner attribution, mirror-first order, ordinary workflow wording, pending-approval peer input and native task recovery pass. Real non-owner and crossed-project/thread controls plus outage/restart/expiry cells remain. |
+| D1-A18 | TC-ACC-RADIO-004, TC-CON-RADIO-004 | Partial: current bundle/core sizes and native x86-64/ARM bounded-state and idle resource metrics pass. The complete installed overload/disk/latency inventory remains. |
 
 Validation of the correction, at `ae1915e` plus these local amendments:
 
@@ -764,37 +898,38 @@ at that point; the later owner-authorized maintenance window superseded it.
 
 ## Acceptance still required
 
-- Measure a fresh complete final disable with the corrected v3 endpoint. The
-  reproduced absent-receipt failure is repaired and its retained cleanup settles;
-  this recovery does not provide a new complete-disable latency measurement.
 - Complete the remaining D1-A17 controls after the successful corrected
-  direct/group/owner exchange: real non-owner rejection, second live project,
-  crossed thread/project input, and installed outage/restart/expiry boundaries.
+  direct/group/owner exchange: real non-owner rejection, registered neighbor
+  native admission, crossed thread/project input, and installed
+  outage/restart/expiry boundaries. The second project is deployed and shares
+  the worker, but its new native task is absent from the Hub registry and does
+  not receive an admission receipt.
   The owner has no second human principal; automated wrong-owner checks are
   not a replacement for that live observation.
-- Resolve the failed supported-client pending-approval resume case (D1-A15).
-  Recovery after the reported Deny is observed, but the complete pending case
-  and a separate accepted-denial receipt remain unqualified.
+- Retain the upstream ambiguous-active-history limitation: supported client
+  attachment works after the tunnel fix, while Radio correctly refuses advisory
+  dispatch when stock history reports more than one active turn.
 - Prove an installed Codex update preserves already existing rooms, membership,
   receipts and delivery ordering (D1-A16); the observed update preceded rooms.
-- Native ARM and physical macOS container runtime cells; emulation and hosted
-  package checks do not replace them (D1-A09). The owner will test the separate
-  MacBook later; that cell is deferred, not passed.
+- Complete installed ARM Hub/agent lifecycle and physical macOS runtime cells;
+  native ARM payload/resource and hosted macOS package checks do not replace
+  those full journeys (D1-A09). The owner will test the separate MacBook later;
+  that cell is deferred, not passed.
 - Complete installed lifecycle/fault matrix across D1-A01 through D1-A18,
   including compatible replacement, every durable crash boundary, unavailable
   environment recovery and ordinary installed Radio regression journeys.
 - Finish remaining acceptance work, rerun affected validation and obtain G11
-  owner review. This contribution preserves partial evidence without declaring
-  the remaining cases passed.
+  owner review. The owner's explicit code merge disposition keeps G11 unaccepted
+  and does not declare these remaining cases passed.
 
-At handoff, collaboration is disabled on the owned test project and both shared
-services are healthy on `418f1f7`. The corrected `fb0fce8` environment endpoint is
-restored after rollback qualification, cleanup is settled, all three task histories
-and both fixture files are preserved, and no approval is pending. The disposable
-test environment is retained for the remaining acceptance work. Its temporary
-interpreter lived outside the retained storage and was not carried through
-replacement. All isolated deployment/resource test containers and extra native
-clients are closed. The physical MacBook follow-up remains deferred.
+At handoff, collaboration is disabled on both owned test projects and both shared
+services are healthy on `9d734a6`. The corrected `fb0fce8` primary environment
+endpoint is retained, cleanup is settled, and the three original task histories
+and both fixture files are preserved. No approval is pending. Both test
+environments and the neighbor's native task history remain for later acceptance;
+temporary copied helpers are removed. All isolated deployment/resource test
+containers and extra native clients are closed. The physical MacBook follow-up
+remains deferred. No further Actions run was started after the owner's restriction.
 
 Disposable probes, model fixtures, raw logs and build caches stay ignored. Only
 the bounded aggregate outcomes above are retained as authored evidence; no user

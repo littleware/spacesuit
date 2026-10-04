@@ -186,6 +186,21 @@ histories remain available. After the owner reported Deny on 2026-10-03, the
 approval is no longer pending and the same native task completes a new turn;
 the earlier failure while approval was pending remains unqualified.
 
+The subsequent `9d734a6` candidate fixes native command-approval path translation,
+bounded final cleanup scheduling and the exact retained-compute Radio route
+transition. Local Linux/Windows tests and strict Clippy pass; native ARM resource
+measurements and hosted Intel/Apple Silicon packages now have actual passing
+evidence. The current result section supersedes the historical dispositions
+above without erasing the failed attempts or remaining installed cells.
+
+On 2026-10-03 the owner explicitly selected code merge preparation with G11
+unaccepted. Prepare PR #169 for code review after local validation and evidence
+reconciliation; do not mark T001/T002/T003 complete or waive acceptance cases.
+The owner also requires local compiles/tests whenever possible and Actions only
+when strictly necessary. Overlapping runs were cancelled. Do not automatically
+dispatch another full matrix for each corrective commit; reuse unchanged-input
+target evidence with its exact revision and state any platform gap explicitly.
+
 ### 1. Finish code integration and automated regression (agent)
 
 Run these from the merged checkout with Rust 1.94.1; retain exact revision,
@@ -229,14 +244,12 @@ invariant, present that exact expansion to the owner before implementing it.
 
 ### 2. Freeze packages and select the live test installation (agent and owner)
 
-Freeze one clean, pushed full commit SHA after step 1. Build both payload targets
-and the complete native packages from it. Existing workflow dispatches are:
-
-```powershell
-$revision = git rev-parse HEAD
-gh workflow run quick-macos.yml --ref codex/wp-022-container-collaboration -f ref=$revision -f package_precheck=true -f homebrew_precheck=false -f retain_packages=true
-gh workflow run release-candidate.yml --ref codex/wp-022-container-collaboration -f ref=$revision -f windows_only=true -f publish_image=false
-```
+Freeze one clean, pushed full commit SHA after step 1. Prefer local builds of
+both payload targets, the native Windows package and Linux Hub/Controller.
+Hosted workflows are reserved for an otherwise unavailable required native
+platform check; avoid overlapping or duplicate matrices. Existing successful
+native ARM resource and macOS package evidence must retain their actual source
+revisions. They do not claim an unexecuted final-source platform result.
 
 Require successful native Rust/Clippy checks, manifest/integrity verification,
 install/reinstall/tamper denial/uninstall and PATH/foreign-file preservation.
@@ -338,8 +351,10 @@ request G11 review only with all required results or explicit owner disposition
 of remaining cells. A deferred MacBook run stays visible as deferred.
 
 Remove only owned disposable test resources, preserve required guards/histories,
-and retain no credentials, transcripts or bulk evidence. PR #169 remains a draft
-until the acceptance work is reviewable; this plan does not publish or deploy it.
+and retain no credentials, transcripts or bulk evidence. Under the explicit
+owner disposition, PR #169 may be ready for code review while G11 remains
+unaccepted and the per-cell acceptance gaps remain visible. Preparing the code
+merge does not authorize release publication or declare those cells passed.
 
 Measure compressed/unpacked payload and generic-core deltas; worker/helper RSS,
 CPU/wakeups/processes/threads/FDs; protocol/state/content/queue/log limits;

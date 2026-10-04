@@ -23,6 +23,12 @@ shared-installation maintenance window on 2026-10-02. Private-channel/message
 authorization persists, the owner's Slack plugin is connected, and the physical
 MacBook run is deferred to the owner. Installed verification is in progress.
 
+On 2026-10-03 the owner directed code merge preparation with G11 unaccepted,
+and local compilation/tests wherever possible with Actions restricted to
+strictly necessary runs. The current code is `9d734a6`; its bounded fixes,
+local validation and remaining acceptance cells are recorded in result.md.
+Code-review readiness does not complete the tasks below or waive their evidence.
+
 ### T001 - Freeze the logical-room message path
 
 - Depends on: []
@@ -49,8 +55,11 @@ MacBook run is deferred to the owner. Installed verification is in progress.
     exact reviewed schemas, numeric bounds and qualification outcomes; direct
     interface consumers and testcase intent agree; full specification validation
     passes. T001 remains incomplete until then.
-- Remaining: complete combined-revision validation and native budget/target
-  qualification in plan steps 1, 2 and 6; retain precise pass/deferred/fail results.
+- Verified: combined Linux workspace and native Windows affected tests, strict
+  Clippy, native ARM/x86-64 resource bounds and hosted macOS package checks pass
+  at the exact revisions in result.md.
+- Remaining: complete the installed budget/target inventory in plan steps 2
+  and 6, including the owner-deferred MacBook; retain precise dispositions.
 
 ### T002 - Implement Hub rooms and Slack mirrors
 
@@ -96,10 +105,15 @@ MacBook run is deferred to the owner. Installed verification is in progress.
   pending cleanup with the unmodified v3 Hub. Managed endpoint upgrade, rollback
   and restoration preserve all three task histories and both fixture files;
   native same-task history and a new recall-only turn are observed.
-- Remaining: resolve the pending-approval client failure, qualify uninterrupted
-  attachment and measure a fresh complete final disable. Complete the
-  prepared-launch/Controller-recovery/Codex-update interactions and remaining
-  installed cases in plan steps 1 and 3-5.
+- Verified: the native approval path correction permits the same pending history
+  in two clients; B accepts one peer advisory before the owner's explicit
+  approval. Radio-off to Radio-on preserves the neighbor's existing compute.
+  Activation while clients remain attached and one shared worker are observed.
+  Fresh complete installed disable removes runtime payloads and receipts within
+  a conservative 4,399.058 ms bound; both projects settle with zero cleanup pending.
+- Remaining: complete the prepared-launch/Controller-recovery/Codex-update
+  interactions and remaining installed cases in plan steps 1 and 3-5. The
+  separate upstream ambiguous-history case correctly fences advisory dispatch.
   Useful direct/group/owner exchanges pass; end-to-end completion is not claimed.
 
 ### T003 - Qualify and submit G11
@@ -126,3 +140,4 @@ MacBook run is deferred to the owner. Installed verification is in progress.
   three direct testcase intents and all D1-A01-A18 cells (steps 3-6), then publish
   the final per-cell result and request owner review (step 7). Owner and non-owner
   Slack negative control and the deferred MacBook run remain explicit manual steps.
+  The owner-directed code merge proceeds separately with G11 unaccepted.
