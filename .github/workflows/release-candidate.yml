@@ -153,7 +153,7 @@ jobs:
   build-platforms:
     name: Build candidate images on native ${{ matrix.architecture }}
     if: ${{ !inputs.windows_only }}
-    needs: source
+    needs: [source, collaboration-payload]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -197,6 +197,34 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Download the verified collaboration payload
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-payload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/collaboration-resource-input
+
+      - name: Qualify native collaboration resource limits
+        shell: bash
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          PRODUCT_VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          case "$ARCHITECTURE" in
+            amd64) test "$(uname -m)" = x86_64 ;;
+            arm64) test "$(uname -m)" = aarch64 ;;
+            *) exit 1 ;;
+          esac
+          docker run --rm --network none --read-only --user 10001:10001 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+            --tmpfs /var/lib/spacesuit/state:rw,exec,nosuid,nodev,uid=10001,gid=10001,mode=0700,size=32m \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/packaging/collaboration,dst=/qualification,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/collaboration-resource-input,dst=/payload,readonly" \
+            python:3.13-slim-bookworm@sha256:5024f48ba9441d4b13a95d3945abc6365538e3a31109833367a1923523c6efed \
+            python -B /qualification/qualify_resources.py \
+            --bundle /payload/collaboration.bundle.json --version "$PRODUCT_VERSION"
 
       - name: Authenticate to GHCR when publishing
         if: ${{ github.event_name == 'push' || inputs.publish_image }}
