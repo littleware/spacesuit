@@ -1,11 +1,18 @@
 """Exercise the native release packager's prebuilt-payload trust boundary."""
 import base64
+import contextlib
 import copy
 import hashlib
+import io
 import json
+from pathlib import Path
 import struct
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
+import build_bundle
 from build_bundle import ARTIFACTS, BUNDLE_LIMIT, TARGETS, unique_object, verify_bundle
 
 
@@ -65,6 +72,44 @@ class BundleVerification(unittest.TestCase):
                 bundle["manifest"]["targets"][0]["artifacts"][0]["sha256"] = hashlib.sha256(data).hexdigest()
                 with self.assertRaises(ValueError):
                     verify_bundle(bundle, "0.1.0")
+
+    def test_assembly_requires_both_complete_correct_static_targets(self):
+        for case in ("valid", "wrong-architecture", "missing-helper"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                script = root / "packaging/collaboration/build_bundle.py"
+                script.parent.mkdir(parents=True)
+                (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
+                (root / "Cargo.lock").write_text("")
+                (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.94.1"\n')
+                expected = bundle_fixture()
+                for architecture, platform, _ in TARGETS:
+                    release = root / "target/collaboration" / platform / "release"
+                    release.mkdir(parents=True)
+                    for entry in expected["files"]:
+                        if entry["architecture"] != architecture:
+                            continue
+                        path = script.parent / "SKILL.md" if entry["name"] == "SKILL.md" else release / entry["name"]
+                        path.write_bytes(base64.b64decode(entry["data"]))
+                arm = root / "target/collaboration/arm64/release"
+                if case == "wrong-architecture":
+                    (arm / "spacesuit-collaboration-worker").write_bytes(base64.b64decode(expected["files"][0]["data"]))
+                elif case == "missing-helper":
+                    (arm / "spacesuit-collaborate").unlink()
+                output = root / "bundle.json"
+                with (
+                    patch.object(build_bundle, "__file__", str(script)),
+                    patch.object(sys, "argv", ["build_bundle", "--output", str(output), "--assemble-only"]),
+                    patch.object(build_bundle, "build_target", side_effect=AssertionError("assembly must not build")),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    if case == "valid":
+                        build_bundle.main()
+                        self.assertEqual(json.loads(output.read_bytes()), expected)
+                    else:
+                        with self.assertRaises((ValueError, FileNotFoundError)):
+                            build_bundle.main()
+                        self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

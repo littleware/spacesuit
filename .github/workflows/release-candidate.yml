@@ -95,11 +95,19 @@ jobs:
           echo "release=tags/$tag" >> "$GITHUB_OUTPUT"
           printf 'Source: `%s`\n\nCodex release: `%s`\n' "$SOURCE_REVISION" "$tag" >> "$GITHUB_STEP_SUMMARY"
 
-  collaboration-payload:
-    name: Build the fixed Linux collaboration payload
+  collaboration-targets:
+    name: Build native ${{ matrix.architecture }} collaboration payload
     needs: source
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -107,15 +115,59 @@ jobs:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
 
-      - name: Enable the second Linux build architecture
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-        with:
-          platforms: arm64
+      - name: Build the fixed target on its native architecture
+        env:
+          PAYLOAD_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          python3 -B - <<'PY'
+          import os, platform, sys
+          from pathlib import Path
+          sys.path.insert(0, "packaging/collaboration")
+          from build_bundle import build_target
+          architecture = os.environ["PAYLOAD_ARCHITECTURE"]
+          assert platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
+          build_target(Path.cwd(), architecture)
+          PY
 
-      - name: Build and verify both Linux targets
+      - name: Transfer the fixed target for bundle verification
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: collaboration-native-${{ matrix.architecture }}-${{ github.run_attempt }}
+          path: |
+            target/collaboration/${{ matrix.architecture }}/release/spacesuit-collaboration-worker
+            target/collaboration/${{ matrix.architecture }}/release/spacesuit-collaborate
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  collaboration-payload:
+    name: Assemble and verify the fixed Linux collaboration payload
+    needs: [source, collaboration-targets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the frozen revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+
+      - name: Retrieve the fixed x86-64 target
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-native-amd64-${{ github.run_attempt }}
+          path: target/collaboration/amd64/release
+
+      - name: Retrieve the fixed ARM64 target
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: collaboration-native-arm64-${{ github.run_attempt }}
+          path: target/collaboration/arm64/release
+
+      - name: Assemble and verify both Linux targets
         run: |
           python3 -B packaging/collaboration/test_build_bundle.py
-          python3 -B packaging/collaboration/build_bundle.py --output "$RUNNER_TEMP/collaboration.bundle.json"
+          python3 -B packaging/collaboration/build_bundle.py --assemble-only --output "$RUNNER_TEMP/collaboration.bundle.json"
 
       - name: Transfer the verified payload to native packaging
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

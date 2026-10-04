@@ -95,10 +95,39 @@ def verify_bundle(bundle, version):
             verify_elf(data, machines[file["architecture"]])
 
 
+def build_target(repository, platform):
+    """Build one fixed target; CI calls this on the matching native runner."""
+    if platform not in {entry[1] for entry in TARGETS}:
+        raise ValueError("unknown build platform")
+    with (repository / "rust-toolchain.toml").open("rb") as stream:
+        toolchain = tomllib.load(stream)["toolchain"]["channel"]
+    cache = repository / "target" / "collaboration"
+    registry, build = cache / "registry", cache / platform
+    registry.mkdir(parents=True, exist_ok=True)
+    build.mkdir(parents=True, exist_ok=True)
+    subprocess.run([
+        "docker", "run", "--rm", "--label", "spacesuit.build=collaboration",
+        "--platform", f"linux/{platform}",
+        "--mount", f"type=bind,source={repository},target=/source,readonly",
+        "--mount", f"type=bind,source={build},target=/build",
+        "--mount", f"type=bind,source={registry},target=/usr/local/cargo/registry",
+        "--workdir", "/source", "--env", "CARGO_TARGET_DIR=/build",
+        "--env", f"RUSTUP_TOOLCHAIN={toolchain}",
+        "--env", "CARGO_PROFILE_RELEASE_STRIP=symbols",
+        "--env", "CARGO_PROFILE_RELEASE_LTO=thin",
+        "--env", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1",
+        f"rust:{toolchain}-alpine", "cargo", "build", "--locked", "--release",
+        "--package", "spacesuit-collaboration", "--bins",
+    ], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--source-bundle", type=Path, help="Verify and use a bundle built from the same release revision")
+    input_mode = parser.add_mutually_exclusive_group()
+    input_mode.add_argument("--source-bundle", type=Path, help="Verify and use a bundle built from the same release revision")
+    input_mode.add_argument("--assemble-only", action="store_true",
+                            help="Verify and package both fixed targets already built from this revision in target/collaboration")
     args = parser.parse_args()
     repository = Path(__file__).resolve().parents[2]
     def source_fingerprint():
@@ -122,29 +151,12 @@ def main():
         verify_bundle(bundle, version)
         write_bundle(bundle, output)
         return
-    with (repository / "rust-toolchain.toml").open("rb") as stream:
-        toolchain = tomllib.load(stream)["toolchain"]["channel"]
     cache = repository / "target" / "collaboration"
-    registry = cache / "registry"
-    registry.mkdir(parents=True, exist_ok=True)
     targets, files = [], []
     for architecture, platform, machine in TARGETS:
+        if not args.assemble_only:
+            build_target(repository, platform)
         build = cache / platform
-        build.mkdir(parents=True, exist_ok=True)
-        subprocess.run([
-            "docker", "run", "--rm", "--label", "spacesuit.build=collaboration",
-            "--platform", f"linux/{platform}",
-            "--mount", f"type=bind,source={repository},target=/source,readonly",
-            "--mount", f"type=bind,source={build},target=/build",
-            "--mount", f"type=bind,source={registry},target=/usr/local/cargo/registry",
-            "--workdir", "/source", "--env", "CARGO_TARGET_DIR=/build",
-            "--env", f"RUSTUP_TOOLCHAIN={toolchain}",
-            "--env", "CARGO_PROFILE_RELEASE_STRIP=symbols",
-            "--env", "CARGO_PROFILE_RELEASE_LTO=thin",
-            "--env", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1",
-            f"rust:{toolchain}-alpine", "cargo", "build", "--locked", "--release",
-            "--package", "spacesuit-collaboration", "--bins",
-        ], check=True)
         artifacts = []
         for name, (mode, maximum) in ARTIFACTS.items():
             source = (repository / "packaging" / "collaboration" / name
