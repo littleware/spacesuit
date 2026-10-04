@@ -5,7 +5,7 @@ title: Spacesuit formal specification baseline
 status: active
 owners: ['@emyhrer']
 created: '2026-07-20'
-updated: '2026-09-18'
+updated: '2026-10-03'
 modules_touched:
 - platform
 - configuration-policy
@@ -449,7 +449,7 @@ implementation before the applicable gates pass.
   FR-ENVIRONMENT-004-BUILD, FR-HOST-CONTROL-001-COMMAND,
   FR-HOST-CONTROL-002-LIFECYCLE, FR-HOST-CONTROL-003-OWNERSHIP,
   FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-005-CONCURRENCY,
-  FR-HOST-CONTROL-006-OPERATIONS, FR-HOST-CONTROL-007-POOLS,
+  FR-HOST-CONTROL-006-OPERATIONS,
   FR-NETWORK-CONTROL-001-PROGRAM, FR-NETWORK-CONTROL-002-EGRESS,
   FR-NETWORK-CONTROL-003-INGRESS, FR-NETWORK-CONTROL-004-HEALTH,
   FR-PLATFORM-001-SCOPE, FR-PLATFORM-002-PLATFORM,
@@ -458,6 +458,9 @@ implementation before the applicable gates pass.
   FR-PROJECTIONS-004-SECRETS, FR-PROJECTIONS-005-REFRESH,
   FR-WORKSPACE-001-ACQUIRE, FR-WORKSPACE-002-REFS,
   FR-WORKSPACE-003-DURABILITY, and FR-WORKSPACE-004-BOUNDARY.
+- Deferred outside this delta: the reusable worker pool requirement recorded
+  under `SCOPE-036`. It carries no test intent until an owner-ratified package
+  activates it.
 - Radio functional requirements: FR-RADIO-001-BINDING through
   FR-RADIO-007-LIFECYCLE, plus FR-CODEX-006-CONTROL,
   FR-CONFIGURATION-POLICY-007-RADIO, FR-HOST-CONTROL-008-RADIO, and
