@@ -7498,6 +7498,7 @@ mod tests {
         release: Option<String>,
         failure: Option<&'static str>,
         agent_available: bool,
+        worker_running: bool,
         payloads: Vec<(Option<Id>, bool, u64)>,
         registered: BTreeMap<Id, serde_json::Value>,
     }
@@ -7509,6 +7510,7 @@ mod tests {
                 release: None,
                 failure: None,
                 agent_available: true,
+                worker_running: false,
                 payloads: Vec::new(),
                 registered: BTreeMap::new(),
             }
@@ -7593,7 +7595,7 @@ mod tests {
                 "enabled": self.configuration.as_ref().is_some_and(|c| c.enabled),
                 "radioEnabled": true,
                 "readyEnvironments": self.registered.values().filter(|v| v["ready"] == true).count(),
-                "cleanupPending": 0, "pendingContent": 0, "workerRunning": false,
+                "cleanupPending": 0, "pendingContent": 0, "workerRunning": self.worker_running,
             }))
         }
     }
@@ -7807,6 +7809,112 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    // TC-ACC-RADIO-004 D1-A05: explicit revocation must not inherit the
+    // enabled deployment's idle retry deadline before local collection.
+    #[test]
+    fn collaboration_disable_collects_settled_payload_without_idle_backoff() {
+        use spacesuit_collaboration_protocol::Configuration;
+        let (root, mut service, fake) = recovery_fixture(true);
+        let project = Id::new("project-1").unwrap();
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("enabled"),
+                &Configuration {
+                    enabled: true,
+                    ..Default::default()
+                },
+                Some(&collaboration_bundle("first")),
+            )
+            .unwrap();
+        service.reconcile_collaboration().unwrap();
+        assert_eq!(service.collaboration_cleanup_wait_bound(0), None);
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("disabled"),
+                &Configuration::default(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            service.collaboration_cleanup_wait_bound(0),
+            Some(std::time::Duration::ZERO)
+        );
+        service.recover_collaboration_cleanup(0).unwrap();
+        assert!(service.backend.state.collaboration.is_none());
+        assert_eq!(service.collaboration_cleanup_wait_bound(0), None);
+        assert!(!root.join("docker/collaboration").exists());
+        assert_eq!(service.backend.state.environments.len(), 1);
+        assert!(
+            !fake
+                .lock()
+                .unwrap()
+                .collaboration
+                .configuration
+                .as_ref()
+                .unwrap()
+                .enabled
+        );
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // A reachable worker may need its termination grace. Keep its bytes until
+    // the Hub confirms reaping, then use a short cleanup deadline across restart.
+    #[test]
+    fn collaboration_cleanup_waits_for_reaping_without_an_idle_delay() {
+        use spacesuit_collaboration_protocol::Configuration;
+        let (root, mut service, fake) = recovery_fixture(true);
+        let project = Id::new("project-1").unwrap();
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("enabled"),
+                &Configuration {
+                    enabled: true,
+                    ..Default::default()
+                },
+                Some(&collaboration_bundle("first")),
+            )
+            .unwrap();
+        fake.lock().unwrap().collaboration.worker_running = true;
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("disabled"),
+                &Configuration::default(),
+                None,
+            )
+            .unwrap();
+        service.recover_collaboration_cleanup(0).unwrap();
+        assert!(root.join("docker/collaboration").exists());
+        assert_eq!(deployment(&service)["hubRemoved"], false);
+        let deadline = deployment(&service)["retryAt"].as_u64().unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(deadline <= now + 1);
+        drop(service);
+        let mut service = open_recovery_service(&root, &fake);
+        assert_eq!(deployment(&service)["retryAt"], deadline);
+        fake.lock().unwrap().collaboration.worker_running = false;
+        // An explicit refresh can immediately retry the newly settled state.
+        service
+            .configure_collaboration(
+                &project,
+                &Digest::of_text("disabled"),
+                &Configuration::default(),
+                None,
+            )
+            .unwrap();
+        service.recover_collaboration_cleanup(0).unwrap();
+        assert!(!root.join("docker/collaboration").exists());
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn collaboration_final_removal_preserves_pending_unavailable_environment() {
         use spacesuit_collaboration_protocol::Configuration;
@@ -7842,8 +7950,10 @@ mod tests {
         assert!(service.reconcile_collaboration().is_err());
         assert_eq!(deployment(&service)["hubRemoved"], true);
         assert!(root.join("docker/collaboration").exists());
+        let retry = deployment(&service)["retryAt"].as_u64().unwrap();
         drop(service);
         let mut service = open_recovery_service(&root, &fake);
+        assert_eq!(deployment(&service)["retryAt"], retry);
         fake.lock().unwrap().collaboration.agent_available = true;
         let environment = service
             .backend
@@ -7860,9 +7970,12 @@ mod tests {
             fake.lock().unwrap().collaboration.registered[&environment]["ready"],
             false
         );
-        // Respect the persisted recovery backoff, including across restart.
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        service.reconcile_collaboration().unwrap();
+        // Positive cleanup progress releases the failure backoff immediately.
+        assert_eq!(
+            service.collaboration_cleanup_wait_bound(0),
+            Some(std::time::Duration::ZERO)
+        );
+        service.recover_collaboration_cleanup(0).unwrap();
         assert!(service.backend.state.collaboration.is_none());
         assert!(!root.join("docker/collaboration").exists());
         assert_eq!(service.backend.state.environments.len(), 1);

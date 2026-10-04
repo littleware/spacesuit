@@ -218,6 +218,7 @@ impl DockerRuntimeControllerService {
             digest: digest.clone(),
             configuration: configuration.clone(),
         });
+        deployment.retry_at = 0;
         self.backend.store.save(&state)?;
         self.backend.state = state;
         // Stage verified executable bytes before changing any Hub authority.
@@ -498,15 +499,16 @@ impl DockerRuntimeControllerService {
             "configurationGeneration": project.generation, "descriptor": descriptor, "ready": project.configuration.enabled, "cleanupPending": false,
         }))?;
         let mut state = self.backend.state.clone();
-        state
-            .collaboration
-            .as_mut()
-            .ok_or_else(invalid)?
+        let deployment = state.collaboration.as_mut().ok_or_else(invalid)?;
+        deployment
             .projects
             .get_mut(&project_id)
             .ok_or_else(invalid)?
             .environments
             .insert(environment_id.clone(), environment.environment_generation);
+        if !project.configuration.enabled {
+            deployment.retry_at = 0;
+        }
         self.backend.store.save(&state)?;
         self.backend.state = state;
         Ok(())
@@ -545,6 +547,42 @@ impl DockerRuntimeControllerService {
             ready_environments: value_u64(&status, "readyEnvironments")? as usize,
             cleanup_pending: (value_u64(&status, "cleanupPending")? as usize).max(pending),
         })
+    }
+
+    /// Wake the existing service loop for known cleanup, without speeding up
+    /// ordinary environment recovery or scheduling work for enabled idle projects.
+    pub fn collaboration_cleanup_wait_bound(&self, now: u64) -> Option<std::time::Duration> {
+        let deployment = self.backend.state.collaboration.as_ref()?;
+        let all_disabled = deployment
+            .projects
+            .values()
+            .all(|p| !p.configuration.enabled);
+        let pending =
+            deployment.removing
+                || deployment
+                    .pending_configuration
+                    .as_ref()
+                    .is_some_and(|p| !p.configuration.enabled)
+                || deployment.projects.iter().any(|(id, project)| {
+                    !project.configuration.enabled
+                        && (all_disabled
+                            || self.backend.state.environments.iter().any(
+                                |(environment, state)| {
+                                    &state.resources.owner_id == id
+                                        && project.environments.get(environment)
+                                            != Some(&state.environment_generation)
+                                },
+                            ))
+                });
+        pending.then(|| std::time::Duration::from_secs(deployment.retry_at.saturating_sub(now)))
+    }
+
+    /// Perform one already-due cleanup step in the Controller's serialized loop.
+    pub fn recover_collaboration_cleanup(&mut self, now: u64) -> Result<(), HostControlError> {
+        if self.collaboration_cleanup_wait_bound(now) == Some(std::time::Duration::ZERO) {
+            self.reconcile_collaboration()?;
+        }
+        Ok(())
     }
 
     /// Called by the existing serialized service-recovery pass. One owned
@@ -725,6 +763,13 @@ impl DockerRuntimeControllerService {
                 .and_then(serde_json::Value::as_bool)
                 != Some(false)
         {
+            // A reachable Hub is still reaping its child or collecting content.
+            // Retry promptly; transport/storage failures retain the five-second
+            // backoff committed before the attempt above.
+            let mut state = self.backend.state.clone();
+            state.collaboration.as_mut().ok_or_else(invalid)?.retry_at = now.saturating_add(1);
+            self.backend.store.save(&state)?;
+            self.backend.state = state;
             return Ok(());
         }
         let mut state = self.backend.state.clone();
