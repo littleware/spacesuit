@@ -125,8 +125,9 @@ the symbol height (symbol alone). Keep X clear on all sides.
 Use the small cut from 16 to 24 px and the master from 32 px up. In browser
 tabs and on Windows the mark sits on the Graphite visor tag.
 
-- The body grows from 4u to 5.2u, and the gleam's tips grow from r 1.45u and
-  0.5u to r 1.5u and 0.9u, so the tail never drops below one pixel at 16 px.
+- The body grows from 4u to 5.2u. The gleam's top grows with it, its widest
+  point from 4.8u to 5.76u, and its tail from r 0.45u to r 0.9u, so the tail
+  never drops below one pixel at 16 px.
 - The gaps at the ends of the gate grow from 1.25u to 2.1u, so the opening
   survives anti-aliasing.
 - The loop is slightly wider (17u by 12u) to keep the inside open.

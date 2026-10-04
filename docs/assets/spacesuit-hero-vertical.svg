@@ -3,7 +3,7 @@
   <desc id="desc">The owner uses official Codex Remote locally or optional Slack Radio from anywhere. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio, connecting both routes to the same official Codex app-server and thread inside one primary project environment behind explicit authority gates.</desc>
 
   <defs>
-    <path id="gate" d="M-0.22 -14.67L9.95 15.38C10.09 15.82 9.97 16.29 9.63 16.61C9.29 16.92 8.81 17.00 8.39 16.81C-3.69 11.56 -10.09 -1.76 -6.64 -14.48C-6.25 -15.91 -4.98 -16.91 -3.50 -16.95C-2.03 -17.00 -0.69 -16.07 -0.22 -14.67Z" fill="#FFC72C" stroke="#1F2022" stroke-width="2" stroke-linejoin="round"/>
+    <path id="gate" d="M-8.32 -14.82L-2.59 -16.76C-1.88 -17.00 -1.10 -16.61 -0.86 -15.90L9.79 15.57C9.92 15.97 9.79 16.42 9.47 16.69C9.14 16.96 8.68 17.00 8.31 16.79C-2.34 10.74 -9.19 -0.31 -9.87 -12.54C-9.92 -13.56 -9.29 -14.49 -8.32 -14.82Z" fill="#FFC72C" stroke="#1F2022" stroke-width="2" stroke-linejoin="round"/>
   </defs>
 
   <style>

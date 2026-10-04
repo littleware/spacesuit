@@ -150,9 +150,10 @@ every logo file with its digest.
 ### Open items
 
 - `docs/assets/logo/guidelines/spacesuit-logo-guidelines.pdf` is a rendered
-  document whose source is outside the repository. It names the earlier
-  `docs/brand/` location and uses em dashes, so it needs a new export. A search
-  of the owner's computer on 2026-10-03 found no copy of the source.
+  document whose source is outside the repository. Resolved on 2026-10-03: it
+  was exported again from that source with the `docs/assets/logo/` location and
+  plain punctuation, together with the owner's revised gleam, and its editable
+  HTML source now ships with the delivered logo package.
 - Owner decision, 2026-10-03: the taglines on the social cards and the terminal
   banner stay as delivered for now. They are not the closed identity strings of
   INV-2a; the owner will revise those strings with the coming README and

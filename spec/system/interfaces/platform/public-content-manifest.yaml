@@ -1,5 +1,5 @@
 contractVersion: "2.0.0"
-contentRevision: "sha256:411ac34f383f1ce4735cf9e54682365448dd623a1938da5f3cac01799c159a85"
+contentRevision: "sha256:13553873567c32a3f40a38c9ff5309ea564d39c56e4351005aac636800691588"
 productName: "Spacesuit"
 valueProposition: "A fully equipped development environment for coding agents, with you in control."
 shortPromise: "Everything your agent needs. Exactly the access you allow."
@@ -501,7 +501,7 @@ assets:
     purpose: "macOS application and disk-image icon on the macOS grid, with its icon set and icns container."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/app-icon/macos/spacesuit-app-icon-macos.svg"
-    sourceDigest: "sha256:7a43fad96d1afbfcd951b7895f58ec30efb52d716801127f762981d3ddd9ba30"
+    sourceDigest: "sha256:716ca3f1ff763e65e1c347a8d9926c5067f33d9d9b938eb08f832fe5cf4d5786"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -511,75 +511,75 @@ assets:
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:2f02e9b118e825659f1dd459ae039a896309b28057905e19d18b0bb26eb3e883"
+        digest: "sha256:951707a41955db8459ec2d5bc0539b8bf6b9fbb18aa1ad81c9a0ca5926f94b20"
       - path: "docs/assets/logo/app-icon/macos/spacesuit-app-icon-macos.icns"
         format: "icns"
-        digest: "sha256:c027fb9cb6c54056fba5aa8a0bba4f1cc28e9ed9ba79b4f8b278284e80dc667e"
+        digest: "sha256:50931985495c2d96b462e479b80a74239b3c13608bf89c6911ce8f1db9adc213"
       - path: "docs/assets/logo/app-icon/macos/spacesuit-app-icon-macos.pdf"
         format: "pdf"
-        digest: "sha256:fba572436ef7c5b5c520e3ff60b5669806a9f833e24843121df6dfa6908f4714"
+        digest: "sha256:3910552e6dd00a0576f54dbe1e4189e5efa82ad61a696e1583688189db9c0474"
       - path: "docs/assets/logo/app-icon/macos/spacesuit-app-icon-macos.svg"
         format: "svg"
         width: 1024
         height: 1024
-        digest: "sha256:7a43fad96d1afbfcd951b7895f58ec30efb52d716801127f762981d3ddd9ba30"
+        digest: "sha256:716ca3f1ff763e65e1c347a8d9926c5067f33d9d9b938eb08f832fe5cf4d5786"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_128x128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:313e9452f0a101a0f14a019e702b973b9154fe23004779b30697342896f868f2"
+        digest: "sha256:36904e2df16d064b2b723341c92d91c921e6e9a1b4b908babe0896345e2a8057"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_128x128@2x.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:0811f2a6d74f3abcb70ae09829ddc85b3f641040aeb5f0cc20e011ac094e4e84"
+        digest: "sha256:0fd0320ca49d231ae3c8e2fda53e6f8448d18cf2d2919d0ef0d30fdbfa0f1c1b"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_16x16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:74f75094bc0cef348b7646cd006679d2c3919e043c17e1e32b01ccd2aba3d76b"
+        digest: "sha256:809b0a1c76a5e760eab02474039bc5e5838b0c9053176d4104a6329c56c2ddde"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_16x16@2x.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:d9c2696a5139523ad1f6cfe95d307223eb8fc8d6270cbbbaa54a5be5f2cadfe6"
+        digest: "sha256:bc550774077442444608fbc55792b02bb5bbaf1992c53ed636294c0e4834dc24"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_256x256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:0811f2a6d74f3abcb70ae09829ddc85b3f641040aeb5f0cc20e011ac094e4e84"
+        digest: "sha256:0fd0320ca49d231ae3c8e2fda53e6f8448d18cf2d2919d0ef0d30fdbfa0f1c1b"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_256x256@2x.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:1e0fb547ea53f6f3bb7b0f534cafcef9ee4444f2a692ca93297ae83ca898bc44"
+        digest: "sha256:591c8b24dd15c3954793ac0cae0c588e5491a530687c43a489cc8839090b1bf5"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_32x32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:d9c2696a5139523ad1f6cfe95d307223eb8fc8d6270cbbbaa54a5be5f2cadfe6"
+        digest: "sha256:bc550774077442444608fbc55792b02bb5bbaf1992c53ed636294c0e4834dc24"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_32x32@2x.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:fdb30f4fb63a7ace1903e0f45355cce21a3ac915dcdc35501d93259ac9a76b14"
+        digest: "sha256:1d0b6a5cbedf3ee3fbfb5b7dc0b92c5f8252739b0a110f58ad64dae87ae9feb3"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_512x512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:1e0fb547ea53f6f3bb7b0f534cafcef9ee4444f2a692ca93297ae83ca898bc44"
+        digest: "sha256:591c8b24dd15c3954793ac0cae0c588e5491a530687c43a489cc8839090b1bf5"
       - path: "docs/assets/logo/app-icon/macos/spacesuit.iconset/icon_512x512@2x.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:2f02e9b118e825659f1dd459ae039a896309b28057905e19d18b0bb26eb3e883"
+        digest: "sha256:951707a41955db8459ec2d5bc0539b8bf6b9fbb18aa1ad81c9a0ca5926f94b20"
     renderContexts: ["light", "dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the same geometry, with the 16 to 32 px slots built from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-APP-ICON-SLACK"
     purpose: "Radio Slack application icon at 512 and 1024 px."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/app-icon/slack/spacesuit-app-icon-slack.svg"
-    sourceDigest: "sha256:6c2f19ee05ce2abfc5fe3583081e4dca8e38b59d23e55c83d73808bb73b670ab"
+    sourceDigest: "sha256:7693b2e5b86f3b8e353ce9d9ae8a3e5c16eef78a00fb6627b50a4d2f98608f2b"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -589,24 +589,24 @@ assets:
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:27ddfbfddafb257b7ba72497132346f8ff8dfc08dc6c289bf93e799b8549fc49"
+        digest: "sha256:97df42c236f211a5f1941b362e3ce576083c715bc03e478f6eea1012793b86ad"
       - path: "docs/assets/logo/app-icon/slack/spacesuit-app-icon-slack-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:2f67e5314a20327b294cab6a7eb79855fe4676ad838624a9b3ce24c3876af07b"
+        digest: "sha256:f9171738bd7c6a532eae63a1197dfce21db85bf2c07173df264674b0d738216a"
       - path: "docs/assets/logo/app-icon/slack/spacesuit-app-icon-slack.svg"
         format: "svg"
         width: 1024
         height: 1024
-        digest: "sha256:6c2f19ee05ce2abfc5fe3583081e4dca8e38b59d23e55c83d73808bb73b670ab"
+        digest: "sha256:7693b2e5b86f3b8e353ce9d9ae8a3e5c16eef78a00fb6627b50a4d2f98608f2b"
     renderContexts: ["light", "dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-APP-ICON-WINDOWS"
     purpose: "Windows installer and taskbar icon with its 16, 24, 32, 48, and 256 px frames."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/app-icon/windows/spacesuit-app-icon-windows-256.png"
-    sourceDigest: "sha256:bbf338f2f42dab08b8e4596b6177460aa43cce58bb280178e0a8c7bccb68d1c0"
+    sourceDigest: "sha256:c1ee1dbb266f5574b6750c66fb3afdcf083873167339eb0dce37b8759bd4cf1a"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -616,37 +616,37 @@ assets:
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:728787b30ef9300a84e6a04f05857005e0d4b2062de7e22227e1c8dbd65b50be"
+        digest: "sha256:fa93438f033bff4c2711a6879382a8355c9c74140d6c2718223b08755edf2939"
       - path: "docs/assets/logo/app-icon/windows/spacesuit-app-icon-windows-24.png"
         format: "png"
         width: 24
         height: 24
-        digest: "sha256:fcf716795af199bae0eca8a8c3e7584c408fcd054265b16119a157939445f50f"
+        digest: "sha256:f4be64724ec76e80795dbbf506ff7f9302ebef0e10b9567b23f6cda5030c8bd5"
       - path: "docs/assets/logo/app-icon/windows/spacesuit-app-icon-windows-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:bbf338f2f42dab08b8e4596b6177460aa43cce58bb280178e0a8c7bccb68d1c0"
+        digest: "sha256:c1ee1dbb266f5574b6750c66fb3afdcf083873167339eb0dce37b8759bd4cf1a"
       - path: "docs/assets/logo/app-icon/windows/spacesuit-app-icon-windows-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:416b7f73f7c0c1300737b1564740ea1ab3e19b61f245d1310d1ce17d7e55f243"
+        digest: "sha256:9a471c07387040a19f3af450af2862c20b9df7c4586151d580da7edef4a9b5fd"
       - path: "docs/assets/logo/app-icon/windows/spacesuit-app-icon-windows-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:208ee81f56852847064b3f95badb8ed3b93572264f491ea537337936f8ca630e"
+        digest: "sha256:6a2c70fab5995c474bc11efe2db16a04f3f094a53a5b90ab2126baef972ae379"
       - path: "docs/assets/logo/app-icon/windows/spacesuit-app-icon-windows.ico"
         format: "ico"
-        digest: "sha256:a77c1592ce0374d6f739716be21134a0ea0c223859581428373279f0e36c11ce"
+        digest: "sha256:b750ece18233220bbdcf00427467e4a87e52142db8fd9aadfa0415a30b85ecae"
     renderContexts: ["light", "dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; frames rendered from the logo geometry, with the 16 to 32 px frames built from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-FAVICON-ADAPTIVE"
     purpose: "Website favicon variant: the bare mark, whose colors follow the browser's light or dark theme."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/favicon/favicon-adaptive.svg"
-    sourceDigest: "sha256:26c503ded31cf918f9d8a583ef1f2051c8606357416c1cbd001509613868a13f"
+    sourceDigest: "sha256:0fa6491488daa312eab0140cc38c7fd542d47c0522ddf4ce625f178703dadaf4"
     license: "Apache-2.0"
     accessibility:
       role: "decorative"
@@ -655,14 +655,14 @@ assets:
         format: "svg"
         width: 106
         height: 106
-        digest: "sha256:26c503ded31cf918f9d8a583ef1f2051c8606357416c1cbd001509613868a13f"
+        digest: "sha256:0fa6491488daa312eab0140cc38c7fd542d47c0522ddf4ce625f178703dadaf4"
     renderContexts: ["light", "dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. One style block switches the colors with the browser theme. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-FAVICON"
     purpose: "Website favicon: the mark on its Graphite tag, with ico, PNG, and touch-icon exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/favicon/favicon.svg"
-    sourceDigest: "sha256:62084d0ceffba7a740071dc8dbed007c4845888a6e356804b835bbe230069710"
+    sourceDigest: "sha256:78cc9e6a16e05665783550fa8b6a9546eb3d2675e739eb702ae896e1cd7013ba"
     license: "Apache-2.0"
     accessibility:
       role: "decorative"
@@ -671,47 +671,47 @@ assets:
         format: "png"
         width: 180
         height: 180
-        digest: "sha256:0219466d2195cae74accd9cf2ffd3fe0583efedd5f2c757f949f410df13c4941"
+        digest: "sha256:f57464a899224b8cb9a7b607c7e0b2236b6ed2333619f61c779471da5fc55900"
       - path: "docs/assets/logo/favicon/favicon-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:6f0c9cff5f4bf554c750c758d746e984bae43ccea6999e0865ee83236411e843"
+        digest: "sha256:6b9b5538e96af51c33d11261236873beb1a58a4c60d523c9df0699d301f2a166"
       - path: "docs/assets/logo/favicon/favicon-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:800522b96b58d6823b216751e123aed95993bc3350264f01a0d9c70280c3e5e0"
+        digest: "sha256:0a0088d2ffb94eca202dd688aa26b4d4fb112f1ad277150c40e7b90bdc3ebbb9"
       - path: "docs/assets/logo/favicon/favicon-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:5d68c2b7f51761bd18365ef2bdbb91e68f6383ce45c8ce12f8df537ffbb505df"
+        digest: "sha256:7dc7e16f0137e197eba108ef0c18c164619ca1ec45170ae330ba75a5e6303a61"
       - path: "docs/assets/logo/favicon/favicon.ico"
         format: "ico"
-        digest: "sha256:814e825028066c7230848ad8b0b172dd981ae527d18715835abaed161aa72a0b"
+        digest: "sha256:eee04065582fbe5d72eef2f18ee05a1e7e484eed35ee94d98837509dc9597f63"
       - path: "docs/assets/logo/favicon/favicon.svg"
         format: "svg"
         width: 512
         height: 512
-        digest: "sha256:62084d0ceffba7a740071dc8dbed007c4845888a6e356804b835bbe230069710"
+        digest: "sha256:78cc9e6a16e05665783550fa8b6a9546eb3d2675e739eb702ae896e1cd7013ba"
       - path: "docs/assets/logo/favicon/icon-192.png"
         format: "png"
         width: 192
         height: 192
-        digest: "sha256:b366806bb79f2e8f779cbad0a8b5425ec211997087f0d5f6e1b4007b2d34b1d2"
+        digest: "sha256:14d2489a5dd4e749380011609483123b28e65292065fdc7fe65fe5b01b4a0c0a"
       - path: "docs/assets/logo/favicon/icon-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:9467e00b660b96cc143bc5ed328cbb8c0205ab4b720b5d4a183373490b50b32c"
+        digest: "sha256:c5bb5e41f3eb8e1d18d1b5c8d64edf49ef7fc9442dc73bbc777c22b6e4081a71"
     renderContexts: ["light", "dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-GUIDELINES"
     purpose: "Illustrated logo guidelines, 15 pages: idea, construction, family, clear space, color, contrast, type, small sizes, icons, rules, diagrams, and files."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/guidelines/spacesuit-logo-guidelines.pdf"
-    sourceDigest: "sha256:529a20a67a3da2c181df4cb46837ceb5b692a1fbf3d4e8f802d37a3a62807cd7"
+    sourceDigest: "sha256:ea5e6a346a592f9a2dff42f5d7c1b201a849a78d7cc5a6e38681c47ac9774012"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -719,15 +719,15 @@ assets:
     exports:
       - path: "docs/assets/logo/guidelines/spacesuit-logo-guidelines.pdf"
         format: "pdf"
-        digest: "sha256:529a20a67a3da2c181df4cb46837ceb5b692a1fbf3d4e8f802d37a3a62807cd7"
+        digest: "sha256:ea5e6a346a592f9a2dff42f5d7c1b201a849a78d7cc5a6e38681c47ac9774012"
     renderContexts: ["light"]
-    toolMetadata: "Rendered document with embedded subsets of open-licensed fonts. The editable source is kept with the delivered logo package outside this repository."
-    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
+    toolMetadata: "Rendered document with embedded subsets of open-licensed fonts. The editable source, an HTML file printed to PDF, is kept with the delivered logo package outside this repository."
+    fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1", "JetBrains Mono, SIL Open Font License 1.1"]
   - assetId: "ASSET-SOCIAL-AVATAR"
     purpose: "Profile avatar with the mark kept inside a circular-crop safe area."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/social/spacesuit-avatar-400x400.svg"
-    sourceDigest: "sha256:7033faf49ee54e5ae71b2e44c126747ca953db40542e66ee5afce6300fa60c1d"
+    sourceDigest: "sha256:b11618d76993b628b43a57b4e53813247374998e01fefb2dada3fbb20d632ab7"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -737,19 +737,19 @@ assets:
         format: "png"
         width: 400
         height: 400
-        digest: "sha256:b04a1c6aa7dabb1c2b6ad27b8ca4a5ee3ece83d008188829f5506253686bc405"
+        digest: "sha256:f078d91b49e76e550c3440835d4787b87fd4de8e926b5f44da6b1d006a2a6742"
       - path: "docs/assets/logo/social/spacesuit-avatar-400x400.svg"
         format: "svg"
         width: 400
         height: 400
-        digest: "sha256:7033faf49ee54e5ae71b2e44c126747ca953db40542e66ee5afce6300fa60c1d"
+        digest: "sha256:b11618d76993b628b43a57b4e53813247374998e01fefb2dada3fbb20d632ab7"
     renderContexts: ["social"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; exports rendered from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-SOCIAL-PREVIEW"
     purpose: "Repository social preview card, 1280 by 640."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/social/spacesuit-github-social-preview-1280x640.png"
-    sourceDigest: "sha256:548817d190a25aadb9eebbbef6cb6b1f1901db663824006f160615fe830cdef5"
+    sourceDigest: "sha256:bf893830b2b5292576b5fcc54b72de087adc18f5691ade0611baa2d72fc3ef63"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -759,7 +759,7 @@ assets:
         format: "png"
         width: 1280
         height: 640
-        digest: "sha256:548817d190a25aadb9eebbbef6cb6b1f1901db663824006f160615fe830cdef5"
+        digest: "sha256:bf893830b2b5292576b5fcc54b72de087adc18f5691ade0611baa2d72fc3ef63"
     renderContexts: ["social"]
     toolMetadata: "Rendered card with its text set in Big Shoulders Bold and Inter. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
@@ -767,7 +767,7 @@ assets:
     purpose: "Open Graph link-preview card, 1200 by 630."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/social/spacesuit-open-graph-1200x630.png"
-    sourceDigest: "sha256:c0a91c6fdedb22da4cc4831a450d08e9dccce005a81c92aa506fb13103a923e1"
+    sourceDigest: "sha256:f770cf331ea786c843651106836ed57b60594e5a10c8833d8078bbecb783f327"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -777,7 +777,7 @@ assets:
         format: "png"
         width: 1200
         height: 630
-        digest: "sha256:c0a91c6fdedb22da4cc4831a450d08e9dccce005a81c92aa506fb13103a923e1"
+        digest: "sha256:f770cf331ea786c843651106836ed57b60594e5a10c8833d8078bbecb783f327"
     renderContexts: ["social"]
     toolMetadata: "Rendered card with its text set in Big Shoulders Bold and Inter. The editable source is kept with the delivered logo package outside this repository. No image generator, trace, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1", "Inter, SIL Open Font License 1.1"]
@@ -785,7 +785,7 @@ assets:
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in full color for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-horizontal-color-reversed.svg"
-    sourceDigest: "sha256:54f9778ae4d8d0035db3003e289e02104da37f0f7ac4d99c66964774328e6843"
+    sourceDigest: "sha256:c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -793,46 +793,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-horizontal-color-reversed.pdf"
         format: "pdf"
-        digest: "sha256:bae125a4b60dcb856eca463bc5ebfedfa99e739c40327c23902fd19e8d1175f1"
+        digest: "sha256:07e25b4b950800dc4bacf1de0e2fa3548e048cf6e34dd79d24c284d9eaa4d679"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-reversed-1024.png"
         format: "png"
         width: 1024
         height: 322
-        digest: "sha256:6ef4a9c4d4f150fccae2e48725b6243a050570058e7ef07ccb7c0b82e2826f5c"
+        digest: "sha256:10161ac41327bf648598f0539eda1e4fab02e87e5bbae3c6f034d36ac3f15796"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-reversed-128.png"
         format: "png"
         width: 128
         height: 40
-        digest: "sha256:ef84b98f438f3fcca29b4c65d895b75988dd3c8c35464ea6bc30072ff42b99eb"
+        digest: "sha256:d58bbca4167115a66a43b8f6897373444f956a80e2487055b600584846663e0d"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-reversed-2048.png"
         format: "png"
         width: 2048
         height: 643
-        digest: "sha256:974e8f7354a1c1ee5a4fe481173fd27b353efb4c5221331fa785f6240fd21806"
+        digest: "sha256:72ea37bde95ac07da253efac18f561589a6abddbdeb733ed0fd3446056667968"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-reversed-256.png"
         format: "png"
         width: 256
         height: 80
-        digest: "sha256:7c521f2a3b6d25fc3a5d4470c7c4ad308f5ed2cf9ca56c873215352b53f64a4c"
+        digest: "sha256:e5cd42ee74d5a384514c851f437eba43d56c134dff83afe0d215d57df384bd47"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-reversed-512.png"
         format: "png"
         width: 512
         height: 161
-        digest: "sha256:4483949765c88424ea0c2198aa8f6999f890fb407d57afd2a9764ff13751e576"
+        digest: "sha256:37bf546e9779172cd3d2acf6f924d2e0f4eee41595c6b6d326d6000841b1a6d0"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-reversed-64.png"
         format: "png"
         width: 64
         height: 20
-        digest: "sha256:72ebd67ae349078b92f54fcef40eba975e216759a2e68574d34c758f15f4088e"
+        digest: "sha256:278d757f55caea36c1785fbcb5d83e357f2667fb1128ab7eb01247939afb7b78"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-color-reversed-cmyk.eps"
         format: "eps"
-        digest: "sha256:d25fbf3f05a396e7364a7ac2d30206a1de9eca7fbd52ae8383c30d6cebf01835"
+        digest: "sha256:1b399915df82ad0f7f47ee374ccce6503310c6188dbe7a5946c4bbca9f4d6ea9"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-color-reversed-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:b615689110de201820634d1fb36d33b729108c68d1f56ef40a898e07d32bdd0a"
+        digest: "sha256:99a5231930e8d9a8272e78e2e28bc9525d1c0b57f6cf2911f27fbc5791b932b9"
       - path: "docs/assets/logo/svg/spacesuit-lockup-horizontal-color-reversed.svg"
         format: "svg"
-        digest: "sha256:54f9778ae4d8d0035db3003e289e02104da37f0f7ac4d99c66964774328e6843"
+        digest: "sha256:c57434270eec830dfc3d4cc99f349546639d6d69247e2eedfe20cc22d788984d"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -840,7 +840,7 @@ assets:
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in full color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-horizontal-color.svg"
-    sourceDigest: "sha256:3af57c2a0ff9d3b6223aeb34c91cc5228ddd51122560f33178a0cf5cf81ea78e"
+    sourceDigest: "sha256:ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -848,49 +848,49 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-horizontal-color.pdf"
         format: "pdf"
-        digest: "sha256:1b6944ae668e9368203fed93e90e611cb7fe854b3f0204efd2d3ff69fcba4686"
+        digest: "sha256:8dfc6c0b65c23235bec093366a1bb533308627d87847c9446e1b1e4082dde910"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-1024.png"
         format: "png"
         width: 1024
         height: 299
-        digest: "sha256:9d305349bd3f70a10fdcb84f89abab5ffb4220f0c5c09d8ab1d3239b561ce0e4"
+        digest: "sha256:582a71c88faf310c4e96819a701d967f6f7dc7eeccade075d97630577be2af2e"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-128.png"
         format: "png"
         width: 128
         height: 37
-        digest: "sha256:5b22e60058a4555ebb6099d39d3ec90571a308e16f88f1632ad153fab01dbb5a"
+        digest: "sha256:e6e093e93aff272e62327e7fe8e9a3eb1e114155d6fbcc4fe00a8fae5ede36e4"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-2048.png"
         format: "png"
         width: 2048
         height: 599
-        digest: "sha256:c81b519cb4e94e0d5d0e4b339d33f3fbb82a4e78a1cb5aa38cdfee8c785446f2"
+        digest: "sha256:f2010c815f81cc1afdf04cd81e1736a94afb4a089b83e364bd68848f3cb993da"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-256.png"
         format: "png"
         width: 256
         height: 75
-        digest: "sha256:bcf1b01139e69a38b7c719fdfe2aec889482319b5c8167712423871f66bc5244"
+        digest: "sha256:8e5ae4292e0932f9b22e997aa2127628c812e6a72663b02c61dfa4eabf5176e5"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-512.png"
         format: "png"
         width: 512
         height: 150
-        digest: "sha256:1abd36b0486e8bbbff144303f91398f62dec301ffe60b37c72a6e119918057b7"
+        digest: "sha256:ee63424d37e9f37761e79a95e197572cf2761aa6682deb3c8a581f8ed535901a"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-color-64.png"
         format: "png"
         width: 64
         height: 19
-        digest: "sha256:bef6cb43870d94f0350736350b88c06fc5f89001d1809dc6d1b15aead1952a74"
+        digest: "sha256:755b99a32add2c4d3a5183b699d574f958fa1ce799d14de7e8281a329275e6f5"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-color-cmyk.eps"
         format: "eps"
-        digest: "sha256:3180a2a2301e154aaf37da485ba1a8336ecc80f6e477dc600bce6f28797bf4b3"
+        digest: "sha256:37cb6fc48dbdb7b00b66272f85d6f436c0694ad70bfca7e3bb9dc23c4643f8df"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-color-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:0e2f41734d12f32bf8e3702982894a7a75320e3011ba76f690d0f1f72275f1f8"
+        digest: "sha256:cb385dd53b6c28fc7cf425d8a9d2b5a2e92df451bb426435cb4a438f3e91a1e8"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-color-spot.pdf"
         format: "pdf"
-        digest: "sha256:9be46fde1d92e461074c138e4b0a53b6896220228afab2fb9472330c800e0ef8"
+        digest: "sha256:f2978138ce6c6295475ed5d9bf7941d006f49e0f70e8950138c1731c8f5d9b71"
       - path: "docs/assets/logo/svg/spacesuit-lockup-horizontal-color.svg"
         format: "svg"
-        digest: "sha256:3af57c2a0ff9d3b6223aeb34c91cc5228ddd51122560f33178a0cf5cf81ea78e"
+        digest: "sha256:ae1f35fd763681fc26bbdb0a24d8a20abb6c7afba69149863f1394b16209bcc7"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -898,7 +898,7 @@ assets:
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-horizontal-grayscale.svg"
-    sourceDigest: "sha256:873037756d1eb4936e7b3fc715620c01cc2186122b12422e42cb6d20262aa5ee"
+    sourceDigest: "sha256:5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -906,46 +906,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-horizontal-grayscale.pdf"
         format: "pdf"
-        digest: "sha256:f0a13f451928dade0dd30aaa4592285adda85f57769302e4feb5ee65958903bd"
+        digest: "sha256:0d27115144f06aede637f481ab536c4a51da144096b5eacfd0e5aee98e27f568"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-grayscale-1024.png"
         format: "png"
         width: 1024
         height: 299
-        digest: "sha256:c03795cb77f19aea77f8d3a49c2167d3f9c1460de4594f7102d2edffe2e162c4"
+        digest: "sha256:715c23e13a26b934506ac1915cfbb2a5a1707364da46a1079ffef0814e9f5922"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-grayscale-128.png"
         format: "png"
         width: 128
         height: 37
-        digest: "sha256:be1f2a92cac41d36bbc22edb58bb15e6c1d8e0497d3a4f7fb9900bc6f61c1a58"
+        digest: "sha256:84dcb829174bacc746e5be5694af1cefbee04297d58d6d24f8799da454cbb06a"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-grayscale-2048.png"
         format: "png"
         width: 2048
         height: 599
-        digest: "sha256:f87a09d1c9c34254c22ed307c7eddcc71e198f46b5f715a4ec78b7a711254b59"
+        digest: "sha256:003ef31342ceedb3909f6686b0af6cd98b192230bd3fe3337a1fcd50e79faa7f"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-grayscale-256.png"
         format: "png"
         width: 256
         height: 75
-        digest: "sha256:6536280d690181f29012bffe3e0072ed2cf13131e155b6793f26dd6406e05ef6"
+        digest: "sha256:b3b8934c65a1153929eb24548d1bd303da1c0d3eb0116c5c4219affec22b0c1e"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-grayscale-512.png"
         format: "png"
         width: 512
         height: 150
-        digest: "sha256:7cf0633b1a33301bee1d3a522ff6ec844174f309c8c10a77adfd6b12b791d3b6"
+        digest: "sha256:2644028e730cbb769de02ea563c18d2c97c44d21b0e29a4e8b0b6da9d34da68f"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-grayscale-64.png"
         format: "png"
         width: 64
         height: 19
-        digest: "sha256:5d9d6d0fdfd3bcc12318b5cdbb02bd1190d654f6ef13b85a3dfedbab04c6adce"
+        digest: "sha256:4601694599f668dea4ef5ea6083a993a232da48c05ebf580eb306190abf87d86"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-grayscale-cmyk.eps"
         format: "eps"
-        digest: "sha256:47e2bf855ab39ca1f29eb2c95e212c4b42fb5d036ae5e0605e8cb95aa313e31a"
+        digest: "sha256:e9e4c312841a04fc071288ea7dd4857ee144ee81b5ac8f79445376503cab2e0f"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-grayscale-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:289f833dcf085d569f3f3b21cb993def57dc0c3840aa5c79ddde812832df90f0"
+        digest: "sha256:e57adedbb72c96dd325d9175c728f52641f326f2a3ac44e7e3760b3aa860b968"
       - path: "docs/assets/logo/svg/spacesuit-lockup-horizontal-grayscale.svg"
         format: "svg"
-        digest: "sha256:873037756d1eb4936e7b3fc715620c01cc2186122b12422e42cb6d20262aa5ee"
+        digest: "sha256:5e8c0a93954aeacb2bdbb1f802e5f5f86fb55ce750c98100bc3dbede3c7f8afc"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -953,7 +953,7 @@ assets:
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in one color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-horizontal-mono-dark.svg"
-    sourceDigest: "sha256:27c3968e7b036a844a688bf0da0d744e95b5d3b688edaaa97ba72a8ccb154e00"
+    sourceDigest: "sha256:bd5db17a5e556a31afba1664e84b857a310f7c796ec0d4685f31a64e8a0e7223"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -961,46 +961,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-horizontal-mono-dark.pdf"
         format: "pdf"
-        digest: "sha256:c129aa3ca2024048b62778923a2c0a006158dd48aa9155d8cc313d3a0e4c1f2d"
+        digest: "sha256:2601e8b5c0d82e2b3199d5f74c8e22400b79334c7dd8d33974f364cbdc597b01"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-dark-1024.png"
         format: "png"
         width: 1024
         height: 322
-        digest: "sha256:f74ec67bcb12788ce9f876ff1144a9b8dd1f5f576fb991192cbebdb0e54bb6b6"
+        digest: "sha256:c96fbdab21ae8140a5981bc2afb23f9835800d217af0116dc404fbf5dfad4e0b"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-dark-128.png"
         format: "png"
         width: 128
         height: 40
-        digest: "sha256:dabe08b03288e40a1af0d5164b0e0dd6c5601d7273fa4d97ee0a9e61ce795d3f"
+        digest: "sha256:617edf8f51a34b6fd6d29a2c2d450588859e6fe4a033b43c24b5f48a280973af"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-dark-2048.png"
         format: "png"
         width: 2048
         height: 643
-        digest: "sha256:7b267b9e255fdff2f789f115ed620df9edf15b2d97471abe64efc63b91d05513"
+        digest: "sha256:8d3fee0f67e511d6ae159dcfb4e2ab5a98c4fdd888a41ec8dde424ab342d35af"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-dark-256.png"
         format: "png"
         width: 256
         height: 80
-        digest: "sha256:f2f401e99d219ebcd5b81d44c038954185e73f22bf8660356cd7269d9b480b43"
+        digest: "sha256:38af3f1a185e71a335fc9ced1b1f453c9e99bcb92de4da68ff58be4087490868"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-dark-512.png"
         format: "png"
         width: 512
         height: 161
-        digest: "sha256:eaf94eba5edb114391f6e203dacad54cae8dd76d2c5a409f0a1dde737647dd83"
+        digest: "sha256:0595f62371ccb8b393088e9d7d16141bb1ede3e2c200105c99f3a2acf10fe1a8"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-dark-64.png"
         format: "png"
         width: 64
         height: 20
-        digest: "sha256:0d11d6092451c0d557bff85c6d6b9d5dd2e58484885ead2026eb0374377f72e6"
+        digest: "sha256:34a06132795ca6ac4e3236b2554761809a3e32db9b3aafbf4b6939115001a017"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-mono-dark-cmyk.eps"
         format: "eps"
-        digest: "sha256:360299c60c0cf98e397a374007315a99357eb8c9410a80391756a4dbed86d041"
+        digest: "sha256:42f6dd2db799de78b5276fb65b353765705ebc72709c11ceae87b70b67fa0cd7"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-mono-dark-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:f1727420efdaf278bd0e20b463b34fad4060caf90f429bcdd937be679d7af93b"
+        digest: "sha256:ae826e39e14311374e30e2571cb26fbe92e73bd7d3d255ccc039191697867ac4"
       - path: "docs/assets/logo/svg/spacesuit-lockup-horizontal-mono-dark.svg"
         format: "svg"
-        digest: "sha256:27c3968e7b036a844a688bf0da0d744e95b5d3b688edaaa97ba72a8ccb154e00"
+        digest: "sha256:bd5db17a5e556a31afba1664e84b857a310f7c796ec0d4685f31a64e8a0e7223"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -1008,7 +1008,7 @@ assets:
     purpose: "Spacesuit logo horizontal lockup of symbol and wordmark, the primary logo, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-horizontal-mono-light.svg"
-    sourceDigest: "sha256:d7a203522c0b4e1186c8ade9cbce4a98cfcce3c2722df46401e5552566139717"
+    sourceDigest: "sha256:cf778ee01807bd5b19d307d94402467e4648bc3e5d68e7d16ec6e82fa99eb978"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1016,46 +1016,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-horizontal-mono-light.pdf"
         format: "pdf"
-        digest: "sha256:2ee5c7e8f2091197e0aa72fe48d93f23975de14eb4fd75d544838d66dd9be359"
+        digest: "sha256:83a347a1fc9a84ea3a100457ce84f8e144dd55851535773515bc4aca2512d75b"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-light-1024.png"
         format: "png"
         width: 1024
         height: 322
-        digest: "sha256:674a774110fce4b311307321c5eafea4e98ede4e5de4aba528365cae87dd0e95"
+        digest: "sha256:5e4b6e57cd402214de16635616bd69901b9eff035c46e7b6848156a8c1b10606"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-light-128.png"
         format: "png"
         width: 128
         height: 40
-        digest: "sha256:63df8b1256c770c7f0d0948bdf276c8b4836814df3f0065d2a7d866c3cd4f49d"
+        digest: "sha256:c94b7031fa76bba98b6b506ab39ac231c6b17c1d94be2a21ed007df7578fd73f"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-light-2048.png"
         format: "png"
         width: 2048
         height: 643
-        digest: "sha256:b20a92f14f44d9e1e428c19fd2e716996b3d7533750f61c04345d4ddb83967c1"
+        digest: "sha256:88278e9b19d61948c8372ba820a36b1ee40bc03e9341e350470dbb0cbef60af2"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-light-256.png"
         format: "png"
         width: 256
         height: 80
-        digest: "sha256:b017fcaf6f0f84a64d5edd2e32a94b871e99bb52233fc172ebcdee249c00937b"
+        digest: "sha256:b52187117b65194824147080b90d173c1cf898b6320f723af921ff9bfe785d93"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-light-512.png"
         format: "png"
         width: 512
         height: 161
-        digest: "sha256:b8cb1ba31fb5b7d2ab6860900cce69841dac3fc62aa28d572952f40a80bfd015"
+        digest: "sha256:db809ce36756ec1b1463bcdec3cf70165ba286167430e4e80b371a1871ce942d"
       - path: "docs/assets/logo/png/spacesuit-lockup-horizontal-mono-light-64.png"
         format: "png"
         width: 64
         height: 20
-        digest: "sha256:9859b3085a4bd833e6bbd9d5eeee2778a31e81991afcdf5c1a5e126533453d43"
+        digest: "sha256:a1f87036f9146b8384ce72897de5bdafd22d9c5b9907c30966c84fff2b2d6e98"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-mono-light-cmyk.eps"
         format: "eps"
-        digest: "sha256:790792adbb585e2e4af6f5424071355a265cf39eec14731df7c6c7841231efd9"
+        digest: "sha256:5aa28ff370515849c90e31ffd8189abd2d241b64e4413a1add9365eb44d017e5"
       - path: "docs/assets/logo/print/spacesuit-lockup-horizontal-mono-light-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:db369122ebf6b68c77bd08a837bbbecd0a356528562c868bec0990fa9972182c"
+        digest: "sha256:d6db770620ec0028a8c874f08bfa7439c72ad0ef8a06c255eb27d7b6f6fa6fe0"
       - path: "docs/assets/logo/svg/spacesuit-lockup-horizontal-mono-light.svg"
         format: "svg"
-        digest: "sha256:d7a203522c0b4e1186c8ade9cbce4a98cfcce3c2722df46401e5552566139717"
+        digest: "sha256:cf778ee01807bd5b19d307d94402467e4648bc3e5d68e7d16ec6e82fa99eb978"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -1063,7 +1063,7 @@ assets:
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in full color for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-stacked-color-reversed.svg"
-    sourceDigest: "sha256:63c034223df2ab6a432e27dd30f48bac5172912f32255691726f86a3e2a9fa96"
+    sourceDigest: "sha256:1f98f6f6cf47093835b64c15652965c8749f9afda139c1b6c8cd383b8435fdd2"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1071,46 +1071,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-stacked-color-reversed.pdf"
         format: "pdf"
-        digest: "sha256:d2a96086305ec31b37c763b4b52564825af67ea0a64e3e81d4af843a86ed08d1"
+        digest: "sha256:bb4625314a851765b8e497757fbc8a9676af0fcce2c390bf9ba778bd662329bf"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-reversed-1024.png"
         format: "png"
         width: 967
         height: 1024
-        digest: "sha256:bee618b5ab07e052566a50a61a6fa7485b96800bb90c562cff04b3856d382980"
+        digest: "sha256:544727cf52e27ecad40ca473aa8461b1d808b25eb73b6584bd3adcdd2f3d496e"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-reversed-128.png"
         format: "png"
         width: 121
         height: 128
-        digest: "sha256:fdae0f73e0b98b02b174890ccfd02c696a7d966d8626f5aba8f6b5512930d5aa"
+        digest: "sha256:93d1098da29e474fd03c7e0d98ca3ec58fa4409adf5dd484582053cd55e38bf8"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-reversed-2048.png"
         format: "png"
         width: 1934
         height: 2048
-        digest: "sha256:a3498a4748a2be3108b318eeabfd0a2eec03aecc4082a66425bae11b1f89c44e"
+        digest: "sha256:3aac7dd5482eaeaa927ad1d2594085f86967b08f72fe7688f9fedd9a62de4b10"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-reversed-256.png"
         format: "png"
         width: 242
         height: 256
-        digest: "sha256:db09d50604ac90b20fa6acf52982012e1dcc318d009128166e68ac4b1a363dc5"
+        digest: "sha256:4ff08be77a5d5690540259d384b9d6061974db65a0760d7f1bb8392862a11438"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-reversed-512.png"
         format: "png"
         width: 483
         height: 512
-        digest: "sha256:f7a7c7667dc8b8724c26cd2f45365ec075daabef36b6319bda1c8ae6d4c12883"
+        digest: "sha256:0043eece6774ee8e161e0dacafa3339fd649517fb205ed5f0ebf2454a081172c"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-reversed-64.png"
         format: "png"
         width: 60
         height: 64
-        digest: "sha256:1dce1fe4957a763146ceb6eeb437b8b5b88691c2f1bb54a6423c8b86cd11ec96"
+        digest: "sha256:43c5c43b42739500765eb7863b08362db8d83708079b18e31b8b99ee155fa2ed"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-color-reversed-cmyk.eps"
         format: "eps"
-        digest: "sha256:6b657b0d6ebcb7ce7dc9f6b4c2219d104719a58141fa13c39823a78a34b09c43"
+        digest: "sha256:a8fea0a4b9c2ee690f10407c13001a54990bfb2feef63bc6fb5366185d571963"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-color-reversed-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:343a5c104ba578b0253e3f2c359829b79507d016c0edead0efc1a9a265b531ba"
+        digest: "sha256:83944c78d6fb4dd12b388521a9f662787c39566aaf0d634d73e1683f20ce1845"
       - path: "docs/assets/logo/svg/spacesuit-lockup-stacked-color-reversed.svg"
         format: "svg"
-        digest: "sha256:63c034223df2ab6a432e27dd30f48bac5172912f32255691726f86a3e2a9fa96"
+        digest: "sha256:1f98f6f6cf47093835b64c15652965c8749f9afda139c1b6c8cd383b8435fdd2"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -1118,7 +1118,7 @@ assets:
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in full color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-stacked-color.svg"
-    sourceDigest: "sha256:912be88788033d4c9d93c49e5a5652b103610843316f3cace05ddfc5312811ec"
+    sourceDigest: "sha256:bf14bb668254c59e1ba8dded127cd003c671177559f7dfe67bbab7e58d28da16"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1126,49 +1126,49 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-stacked-color.pdf"
         format: "pdf"
-        digest: "sha256:4469bd821c3fedd07614b7bfb661a9d1f898bb4e7b59f82af15f5ee6aa70469a"
+        digest: "sha256:3072175603847028493fc5279b64bbf70d148a64a838e322dd831ee91a882380"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-1024.png"
         format: "png"
         width: 967
         height: 1024
-        digest: "sha256:f99a5e7578fd26581e6be47b291fba9069a99c921a18143b742a30830b68c6b7"
+        digest: "sha256:e7d90b0f5c4d227ab798cbee2b3d401b720c98399aa17e8e779d43f876ee111e"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-128.png"
         format: "png"
         width: 121
         height: 128
-        digest: "sha256:89860901a21855772ed565ba6cb7dc92d050510604768699b110f5e2f6e31a3e"
+        digest: "sha256:8a70a38c028de4417ff803a3f9b919e4fe74004b0970d262f2193848e1bb704b"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-2048.png"
         format: "png"
         width: 1934
         height: 2048
-        digest: "sha256:2d40cba01aec8b2619e7cb2f93c95fb2ab47251413785c252db0dc08cf314e68"
+        digest: "sha256:eb8acc83d868951b5ccd7aa4748a0c91aa8edc1ccd7260f784e35440c1424ded"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-256.png"
         format: "png"
         width: 242
         height: 256
-        digest: "sha256:015e72bb3e4a1efc7b18e35ff41056bfc469dbd80a42eee3d2bc3c13543649af"
+        digest: "sha256:750f36e5451b20b9741c233f51a8ccc0dbcc83916b87b73ead1bf26e61234bde"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-512.png"
         format: "png"
         width: 483
         height: 512
-        digest: "sha256:bd44b2a9723df60d9b43d39a889e7ae1eafb02d8878f3379f30c6e6bde429940"
+        digest: "sha256:d16b806a3e17f1f6412d31556e15f5571b2fb7247f318ab5103a819837aa2a9c"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-color-64.png"
         format: "png"
         width: 60
         height: 64
-        digest: "sha256:4f2714519ce978c85d2a4ebd392fe85a7f82b24368ed2e22e77bc66674ba03b7"
+        digest: "sha256:075521ab9e1fe7091bb4718842623e1dd8a6f25afc1843b044a5e02a25e9c1a0"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-color-cmyk.eps"
         format: "eps"
-        digest: "sha256:f878ddd0700de4be9e7f0d77eb11b5cc3e0ba82e7598e9d576a6a7637db10548"
+        digest: "sha256:c34c1d6c4c37eedd0b5a7978a818307f3d988dd60f98cab0e4e93a6c3fe56a34"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-color-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:86ec18be151f8157225b2ec8b7e1206c7133a980e9d6e8f3a01ae9a9a203bceb"
+        digest: "sha256:d2cb53d6eae8b03379527dd41b753ec3521d9f1cc9889d69c9f5f795240ed3e1"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-color-spot.pdf"
         format: "pdf"
-        digest: "sha256:5d020961774293c48e3a4de01f2a9975dae0e2bb414aaa8f4f206144bdf79986"
+        digest: "sha256:9280e1a1fcb5aacf7f77ee898401210dcd69a59c6f4237b48ee92c8e2f129400"
       - path: "docs/assets/logo/svg/spacesuit-lockup-stacked-color.svg"
         format: "svg"
-        digest: "sha256:912be88788033d4c9d93c49e5a5652b103610843316f3cace05ddfc5312811ec"
+        digest: "sha256:bf14bb668254c59e1ba8dded127cd003c671177559f7dfe67bbab7e58d28da16"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -1176,7 +1176,7 @@ assets:
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-stacked-grayscale.svg"
-    sourceDigest: "sha256:68e478fa38d8e2c0f6f56bdbaaa77baf450a85098ffd5b7065dfc09bf54ef526"
+    sourceDigest: "sha256:57544a61203a8203fee22d9167a5cb8bea0b9cafb81eac2b7490960f86f16988"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1184,46 +1184,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-stacked-grayscale.pdf"
         format: "pdf"
-        digest: "sha256:65eeb35ec72a12b0ab183c0ad5234a962550f7fc57b2554bfcd9787ae3228160"
+        digest: "sha256:47157277a886134c6990a520739c8afc23db818d5ff868cc2bdf36a694deab86"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-grayscale-1024.png"
         format: "png"
         width: 967
         height: 1024
-        digest: "sha256:ce6b6d9388e952e5f2bc6f14b17539168889840ba90c341452550426ba35a718"
+        digest: "sha256:6c1b4985ee8c4ba9009bf0bf013437e0c16d35e6033529732ef9a33fa3bba346"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-grayscale-128.png"
         format: "png"
         width: 121
         height: 128
-        digest: "sha256:52540fa735daeed205615b1f445da5868c11af6f782f976da19f58f539ce684c"
+        digest: "sha256:dd1aefab850c345f11f75347e1d06e3bc0745e3dcc5f6c5b25406e37c83547ab"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-grayscale-2048.png"
         format: "png"
         width: 1934
         height: 2048
-        digest: "sha256:0a37019e68318abc449e75d348f2779a8e0436417daf2c1f03c2c060de6b2349"
+        digest: "sha256:a4a425531c5f211d45d5f4dfd37d2b1dad5d25c14ce2a9538f3e95da216a027e"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-grayscale-256.png"
         format: "png"
         width: 242
         height: 256
-        digest: "sha256:28d022d44b6779ab2bcdb750b6aa73967afdcc7fc8a65b180da160887b865e6a"
+        digest: "sha256:b6faf0afb12509b63234e0fb32de761f38c04c868cac70962f2c6b90a3416a5b"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-grayscale-512.png"
         format: "png"
         width: 483
         height: 512
-        digest: "sha256:3103b62068bbfc1d54adcb3d1a530793993a4ac19f4d78e04109fe6619f76fc7"
+        digest: "sha256:76142e34aff0b0db596853ecc4853bd3fc22a45860a73838953ecd6664098562"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-grayscale-64.png"
         format: "png"
         width: 60
         height: 64
-        digest: "sha256:23bc2ae042cebd369bb58b249744878ff0f3b9f7147094a819834339681bffc7"
+        digest: "sha256:5b2bfadcd8bf314e9cf7fb3787bdba8e47eb486f364d03fc5cdb6e8be4b12210"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-grayscale-cmyk.eps"
         format: "eps"
-        digest: "sha256:0d10bae2c8d69e00e46b5b216cd86f8f3aac13d934a483cda8e3459273334214"
+        digest: "sha256:8a4eee344b261a400f5c8d5a69635e96fc556bc809e6a0bb951305b0bfccbfc7"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-grayscale-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:05e4343ccbd29774c877079f543918c945696d9a02aa5691611280909248444d"
+        digest: "sha256:13d07d48d444a78f9a5ac6b0b516c0f54c44b91d3c9122ac46e69f75f76220ec"
       - path: "docs/assets/logo/svg/spacesuit-lockup-stacked-grayscale.svg"
         format: "svg"
-        digest: "sha256:68e478fa38d8e2c0f6f56bdbaaa77baf450a85098ffd5b7065dfc09bf54ef526"
+        digest: "sha256:57544a61203a8203fee22d9167a5cb8bea0b9cafb81eac2b7490960f86f16988"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -1231,7 +1231,7 @@ assets:
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in one color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-stacked-mono-dark.svg"
-    sourceDigest: "sha256:565b1a2f3ac2072d7cf983d40cccb85c1cf08a08139c76e47dbccdfed94e3a20"
+    sourceDigest: "sha256:299c087a1052b92250ff072f30768bd2a45df057c527d4fbdcf4f6df558f023a"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1239,46 +1239,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-stacked-mono-dark.pdf"
         format: "pdf"
-        digest: "sha256:b62a987a5e0032a9f1a22f660f0635676b378b25b47d955a9c85c221bfa01561"
+        digest: "sha256:667a591ea114a7134fefa7cec210b147d3b04ac7a96e97df9e28e560c2e9e943"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-dark-1024.png"
         format: "png"
         width: 967
         height: 1024
-        digest: "sha256:bbd53542a7fc2924f39f04d40ebc4db9a790fb5e68456829c913cee016202a98"
+        digest: "sha256:3f7812046d7f7fa3c09507c85996613a64b4e3634f9915dd8e29d7e27dea5307"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-dark-128.png"
         format: "png"
         width: 121
         height: 128
-        digest: "sha256:ff67e76430d756b5a347686064d547ec1455b448178b8b0cbad337a25aea2ea3"
+        digest: "sha256:144460faa4547a8949bf21b0c133489e59ef2db7d3b4bb7e5f8cd616a6a6b31f"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-dark-2048.png"
         format: "png"
         width: 1934
         height: 2048
-        digest: "sha256:122827086f0f6108cf13050786d800f74bf33e148f82716633cc8e93ed25734a"
+        digest: "sha256:62cf7d8935dcf0915e8cc63353979580c45ec20fc93669f702c5f6e7c465a4f7"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-dark-256.png"
         format: "png"
         width: 242
         height: 256
-        digest: "sha256:bfe5a6489a83ceb65f7cf77a7f7a0f5b182b064f9062e98f3fadd6ec716250a5"
+        digest: "sha256:f35166ec524b89dbbcac4213763ddfbe6870d0a076f81ca70ef03152d8aa79b0"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-dark-512.png"
         format: "png"
         width: 483
         height: 512
-        digest: "sha256:6fa6bc6349cfee32bf62c4d875c5ffffb5532bd20bb3bfd36c65371d023849e4"
+        digest: "sha256:c99c63683332e9dd7b833c82dae5d871fc72aa370841cecdd85d29a135048370"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-dark-64.png"
         format: "png"
         width: 60
         height: 64
-        digest: "sha256:8d2faf791b643f959b29e07b3e4285f054b0a6a7a4c60f12b354035ebb55acd5"
+        digest: "sha256:5804f2b1c9d9517936081d93d687cbaa4f85d749915fc106486c6e20f2049a68"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-mono-dark-cmyk.eps"
         format: "eps"
-        digest: "sha256:cf59be8e83479bad76413d1cb716f937965bc9584406c4b0846269fc8995b326"
+        digest: "sha256:5fc262ef44b2bc3ecb98b1cafd1b854ddc308c6ee10e3c96d61ae6309cdf6a6a"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-mono-dark-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:b13c6a73e646dff11ea3cd8fc6a4b467cd86794a9cc4e7ef9efbca4a01814f1a"
+        digest: "sha256:6c6bdf8af3f94b00c777cc564dbdcb6291f94cf35382b8551cf97180396325de"
       - path: "docs/assets/logo/svg/spacesuit-lockup-stacked-mono-dark.svg"
         format: "svg"
-        digest: "sha256:565b1a2f3ac2072d7cf983d40cccb85c1cf08a08139c76e47dbccdfed94e3a20"
+        digest: "sha256:299c087a1052b92250ff072f30768bd2a45df057c527d4fbdcf4f6df558f023a"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -1286,7 +1286,7 @@ assets:
     purpose: "Spacesuit logo stacked lockup of symbol and wordmark for square and tall spaces, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-lockup-stacked-mono-light.svg"
-    sourceDigest: "sha256:5f471f9c3ff35973467fc8cf6e5e6041578a9abc31108517aa13384e54d86d5c"
+    sourceDigest: "sha256:4e9adf11d231701813fff411591262d194b22ac1406e3621d0b399f068433125"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1294,46 +1294,46 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-lockup-stacked-mono-light.pdf"
         format: "pdf"
-        digest: "sha256:a7deefc069854a4cd631074bb2aa46121d623823caaf90cf6159657c5d0548fc"
+        digest: "sha256:37da48317ecb0569f72f79223650b1efaf2fd7bd8a9022f0b1ba953be15772b0"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-light-1024.png"
         format: "png"
         width: 967
         height: 1024
-        digest: "sha256:128cfef139968443bf56e3345bf81503fdd1da224b0f4e760bcf9eaccb13bf9a"
+        digest: "sha256:cdb8a79b7afb1aa3769be5f9919a682852daa6415cc8abbea8410445d9488360"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-light-128.png"
         format: "png"
         width: 121
         height: 128
-        digest: "sha256:e041ae71186aa3c8c37ac32f3259718e14a541f34376bc90e0ca487d165ffeea"
+        digest: "sha256:03a2c069c6ad7501cd3459e7e25ed164eea2dda88d74625abb6a674e1b25d7eb"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-light-2048.png"
         format: "png"
         width: 1934
         height: 2048
-        digest: "sha256:70319f2f190554d102ccd7fb7b671c2fef8eba17eda8bc41b7c75063518d22ae"
+        digest: "sha256:16031c0cb33f97fc1a175398a9011d97d31a0bfba040e686b92099f2cb473492"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-light-256.png"
         format: "png"
         width: 242
         height: 256
-        digest: "sha256:7338368ce1f9789a9214384caf6989596125f32dfb7b04035c5f845bdc328f69"
+        digest: "sha256:32479a09a6cf5d320744fa2ec2623253b41563ba0661dcae2665b96c18cf41db"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-light-512.png"
         format: "png"
         width: 483
         height: 512
-        digest: "sha256:09ed82b348d771364fa64c49ee5e8086b0bd1560a63294cf017afef83f30f364"
+        digest: "sha256:1f978e8b9324394fa04579e8a45a07b44d45412c9ab8591fb5c383230dbe5508"
       - path: "docs/assets/logo/png/spacesuit-lockup-stacked-mono-light-64.png"
         format: "png"
         width: 60
         height: 64
-        digest: "sha256:b2f019209c3501c9262f32c870d5ef0b7920df419d85e20befd5fc73af156f80"
+        digest: "sha256:3f6e2b0fb9063388faaaf3f9a2cef67e3b43b7aa35c34c0e4cadd5567e893838"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-mono-light-cmyk.eps"
         format: "eps"
-        digest: "sha256:e04c42795a2ceb2dac7e43ec10cb734432c62bb2fabd3a859ada746066666263"
+        digest: "sha256:db99c08a8b165964b05e82b1ffbfdd11a6bbc59f43649d682a6eb8706eecdeec"
       - path: "docs/assets/logo/print/spacesuit-lockup-stacked-mono-light-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:f9b3a9213f16d86f09e0e7e6e8fd6ea4eb268d96215d490d58054f4693cbdd47"
+        digest: "sha256:91349baf6bc7774b8fb703ad64c6a878287170aaa1726ecf584fdc6b4d24632d"
       - path: "docs/assets/logo/svg/spacesuit-lockup-stacked-mono-light.svg"
         format: "svg"
-        digest: "sha256:5f471f9c3ff35973467fc8cf6e5e6041578a9abc31108517aa13384e54d86d5c"
+        digest: "sha256:4e9adf11d231701813fff411591262d194b22ac1406e3621d0b399f068433125"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session; wordmark outlined from Big Shoulders Bold. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
     fontLicenseRefs: ["Big Shoulders Bold, SIL Open Font License 1.1"]
@@ -1341,7 +1341,7 @@ assets:
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in full color for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-color-reversed.svg"
-    sourceDigest: "sha256:61a4e50fdadb11d4eee9b9c23b1ffd9899b69a678fc8c4ece84df30d8c12df48"
+    sourceDigest: "sha256:8eeb45d2539c62893a3d5ad95a7e95bef388a593ea8a5735124310fc0c764ed2"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1349,70 +1349,70 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-color-reversed.pdf"
         format: "pdf"
-        digest: "sha256:5273a1d67358f0332a6038bfcb0560293961dc7f4bb75f6fecc1fb8a8d23a8cb"
+        digest: "sha256:46bfb3ea6b0c208f34d45f19069bc6ed375a0d4e04d9395a2271f3111cba04bd"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:2c18732ea2cd0f3762fdb162b9600c66a7f98907e7817c5fa02db45a8ded5fbf"
+        digest: "sha256:b7246a7989209b030314747fa43ea24ce9dffd0ba19c3b36a43b0ca50dc17ab6"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:0771ea781feb9a5c50817eae17930c72cb30b899cd6827ff64715e4444e26f03"
+        digest: "sha256:0357a1e7f567f9231c9d84b84b295dcc277926ad7d324903c917961db4e57cb7"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:d1dccfad869d4393e7c19c53b648d6137391b7b0454ccb117625703f82e1a2bb"
+        digest: "sha256:1dad5fea41ce35273ff255a9adf33102c52bc4763e4785445f3bbe2f3a4fdcad"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:2415ad970ab17ae3e787a5bc052b36e659b0c7abe6ed7a2b8126bfb5ccdf5a01"
+        digest: "sha256:5391da02b89af90270994c72a275ae42270c5607c0b8dde28690a00dcedf6ad8"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:e0ebaeb7009618e645a4b5a4ab95dfb098b68942363adbf907f4a621f0641c0a"
+        digest: "sha256:c45a0847e56444e3afddee7033b27a891a78eb905518a7fe10d48636837bddbb"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:36d35a4216054efa546ba89955a9f36a2b7e4a5d80d81190859c35b27e407546"
+        digest: "sha256:652d1f90ad3dfcafae939d27f59d09675ebda487b4076d9646b1d75b4d5f5237"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:fc7c450fc6f6ffc5ee311fe498b43d1b2c2e1660fa44e4ca9ef72993396d0813"
+        digest: "sha256:e03cffb1ed4eb62609342409c37216ca337e96956e61cf1de530c14c83b60567"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:6cfaf974bffa6d112e68e638dfbbd4bb7287d98804daa8904e33f2126bd94eb2"
+        digest: "sha256:cc6190c9073f698816697c0d7312d7feac264d50247f88d062442a50d38918bc"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-reversed-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:0f12be57031d41b7cc00beb54996d3fb07cfe5c59cb0f588711ac30a383c1a9f"
+        digest: "sha256:36143bfa47734b3a644c960bf512a49dc3bf08318a7cc6621576d852ad21ac1f"
       - path: "docs/assets/logo/print/spacesuit-symbol-color-reversed-cmyk.eps"
         format: "eps"
-        digest: "sha256:a83a68e22daad743c1d96b1e9488df8c89b54592405f4107a444b40a1d92e15b"
+        digest: "sha256:4f3bbfe61f1fedb03104d02d7ff63712bb1679f6c2f09ddb40802da4d4508a07"
       - path: "docs/assets/logo/print/spacesuit-symbol-color-reversed-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:a08c40b9545ae25a1adca52b6d549ac714b82309330391651345649b79443e67"
+        digest: "sha256:170a08e29fa0495802010ac00fbebc634faf4ebc1ce5af8cd96ae30fa2d037e0"
       - path: "docs/assets/logo/svg/spacesuit-symbol-color-reversed.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:61a4e50fdadb11d4eee9b9c23b1ffd9899b69a678fc8c4ece84df30d8c12df48"
+        digest: "sha256:8eeb45d2539c62893a3d5ad95a7e95bef388a593ea8a5735124310fc0c764ed2"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-COLOR"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in full color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-color.svg"
-    sourceDigest: "sha256:57b0b3b234f9109fcf8a62c83646a13cc135b24e27bd407f185d457b22d311b7"
+    sourceDigest: "sha256:8d25a15a30a9b73b38208989e2c5ac65baac4719c0614cd115040e02e8a4b555"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1420,73 +1420,73 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-color.pdf"
         format: "pdf"
-        digest: "sha256:ba007bff4c78cf91a1e8ab5c99db3b158c2b7a0ecbc3e558d8546a9341c7bdf3"
+        digest: "sha256:6b4193a1fdb58c7783bdd8f5389236d3132feea84967ecf08af83fbd58bc0f6b"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:fa5f096b0ba805c5195b02e0fa8c2144809893e5a9e6c49074bd51a6849bf757"
+        digest: "sha256:bf068042efb2110b25cb2681df5478484eb5819b1d2bbb01580091a22477381c"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:fdc8772ac1ffcf6be6878abd9e7f72a4edc3222a3e01e6e918922acf974a05fa"
+        digest: "sha256:2b3cd1d556833c8ca65ffa37dff8c6c84f2d5d7ffbdd1eb3367f9b355fcf6278"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:c3ffa9820b85c2ca9c40fc42c6d8fad590fed99f3dde7e2ff6682e8bc064a9b2"
+        digest: "sha256:c98acca891057a09f7267379c26b8badc0b3dcd53c941725df8420a411740317"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:d8e3681ce3e9f0e7df9a6c092f3fc97c0e16726fb8f4a78e5b88757132122272"
+        digest: "sha256:848f6276a0e113e485c20b91f756f4814820548c0db4c117f16fee9f6458074e"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:8bf3be3a4b7c7bc46416624465919f760ab0b824379d2bcea24a5a26c95302f2"
+        digest: "sha256:946d930ec5caffb5e1afeae7fbc35341af0dbf4fc64c2c3e0612381a64e8dd43"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:9d46b9fe53a2bd17b5acdb4bd47d46597a43a5f421c638b49af1b90ffca3b4c5"
+        digest: "sha256:8e5fad2c8310ee07c8449dbfd697add1d372699ddf6be2ee75b9466e74decf60"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:14ff6ba2ca3935c93d2361640f4a8d2e9f3e2f129d7b3d7862af41669f4e5ca1"
+        digest: "sha256:953d785bc84e3af73ae733a568e443b307a14e478fdf054edc0707f3c733d0e7"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:b14bca3a34bfa4162d27590fd3438e5fe296f7c972ea687394698fef99261684"
+        digest: "sha256:09fdd37cf553928d88b03928e03aa033bfba35cffdbece50ff3bb3c482cb27fb"
       - path: "docs/assets/logo/png/spacesuit-symbol-color-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:c4e640c7f8d377af0e8cd12efd52df5eae1b4e8cafa10b249f27488b644a7e48"
+        digest: "sha256:956bafe992f17bb79310c6469b430409504934c541b044055173e46a824abe04"
       - path: "docs/assets/logo/print/spacesuit-symbol-color-cmyk.eps"
         format: "eps"
-        digest: "sha256:9b452f989d9df9cb6c9558f64b646845c74e8398c35827d00545494fc350f503"
+        digest: "sha256:17fc99135e6ea0493c6bd6e2bbff404f362fc24219c25fae9cab8e1f23436214"
       - path: "docs/assets/logo/print/spacesuit-symbol-color-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:ae6f91d6ef85a251b61bf1a6606faf72b1ad5a57965a8c5c9a58fb793ca713a5"
+        digest: "sha256:5458dd20a88d54fec4080fccb1b21e5bf2b62433c41a7fec5b4811e20fbdfc6e"
       - path: "docs/assets/logo/print/spacesuit-symbol-color-spot.pdf"
         format: "pdf"
-        digest: "sha256:f9233cdddd2b87380f874d9562ab65ec72ecb6719f2e90f707c9cd6716049344"
+        digest: "sha256:c6ad286f9b3af97c94e3c784e535194ca7bb572dee8ac62cecb799b8165c1021"
       - path: "docs/assets/logo/svg/spacesuit-symbol-color.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:57b0b3b234f9109fcf8a62c83646a13cc135b24e27bd407f185d457b22d311b7"
+        digest: "sha256:8d25a15a30a9b73b38208989e2c5ac65baac4719c0614cd115040e02e8a4b555"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-GRAYSCALE"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-grayscale.svg"
-    sourceDigest: "sha256:27045d029af58c71d447a7b21d8f112d3355a2e3bb879bd8fa1410e46753039d"
+    sourceDigest: "sha256:5783a12976afdc595770487d5c14bd7270bd7d1ee656ac40f01a6ab985438de6"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1494,70 +1494,70 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-grayscale.pdf"
         format: "pdf"
-        digest: "sha256:9465a5cb4c7be271981d68fa624ca0fc5aa29dad648a03a7cdc10c745430cee9"
+        digest: "sha256:86d265eb6a6b0e02fe58b646dfe677f945aee7b3deee9f1d46d760a7ab4be90e"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:c4c30bee5f67bd278a22417485c68a1026bcdb569a456f9d4eeddc1794613a9f"
+        digest: "sha256:1efce1df240eeb6cef8b651e001c952c962eb1b66e9f184fa3de4c7b1a02db10"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:6e6dd6279e625820c88828bdcffa53ae4279ac7ca3e9ad1033f6f2e0c199178d"
+        digest: "sha256:70576379dad965b23dd76e4d7483482af72de7918a8f9817ff28ab50f36d2a84"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:5ee9203b8e6f218e1b0c9d5d9d8591f1be1e3fd47de3bc3eeb78a2061beb0471"
+        digest: "sha256:c42557b65f0d05843e6d09e4a95ab552bfc2d154e8acac95e4705a3ad3a66b38"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:9763ec5f1145eb9d7617c177ceb79d267f140eb52d28aa43231493a65bc62845"
+        digest: "sha256:4a5fc59178ca809c7ffa3f1fe1ae43dc64f6cd4da09139f0d6c665146034b288"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:8820480b9ea82e5710dcf0ed109c850119783503c32eb53d3180793c70a7b24b"
+        digest: "sha256:91422b6f6903848c08fc95a15cd840cec5757298b205ba970d96966c69289004"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:b8063e99ed8f161b1274bf8b499358990d162a79f7f737c0f7558c321dc518d6"
+        digest: "sha256:20f83206ce54b6b6de771bf1a30a0b0ea4f3d138b55133693b3e7e9c8df96bf8"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:e5348f098b25bd9fe737c948f9645eb63248111cd193a1a8e7851f861b563726"
+        digest: "sha256:f1ce4e1d87b9e347f74fae990393e68dcf9f754bad0c0df68bd05462dd99219c"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:6d0d6788b9e4e4c27c1f2d34f6fb4b5f16d584f3d788ee8c4fcfc8801fb9ffdb"
+        digest: "sha256:456aa6d55bc2f43f4ac99b14d942f02a52c3b45c3fe2ac4e572efa6ea9b70786"
       - path: "docs/assets/logo/png/spacesuit-symbol-grayscale-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:1f4ccb4836a10f07765fde9ce2b88f20e495a76d70b7cefbbf56e47b998b20bc"
+        digest: "sha256:5fdc75d09bb7a840b9e9528d4ff3925fb28f10c74aa06e4efc579e80ad12c0d0"
       - path: "docs/assets/logo/print/spacesuit-symbol-grayscale-cmyk.eps"
         format: "eps"
-        digest: "sha256:b22f39ad908b180c99f2368557e7b2c48900a4db78ec50facaafa645ceca9035"
+        digest: "sha256:6b8033c16f4a869ab52e9279c64803c100eb04dd381db273079d559c41523157"
       - path: "docs/assets/logo/print/spacesuit-symbol-grayscale-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:c7e9040f95d92267789dd5b48f5cb129f937ea0f8f1a7f4809dfe35c56ec7883"
+        digest: "sha256:06a6f018bb8bb9d69c80817ae18443d71ba70f8dde64207935b3e533874c3f58"
       - path: "docs/assets/logo/svg/spacesuit-symbol-grayscale.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:27045d029af58c71d447a7b21d8f112d3355a2e3bb879bd8fa1410e46753039d"
+        digest: "sha256:5783a12976afdc595770487d5c14bd7270bd7d1ee656ac40f01a6ab985438de6"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-MONO-DARK"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in one color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-mono-dark.svg"
-    sourceDigest: "sha256:fe4f8c11dbb470416bfd2cb580682f61ec992071061e2179cc613763e10e1900"
+    sourceDigest: "sha256:c4643151541c57ad982dce4340be1aafc2f2fdf5fec7d6290fb978515f5ac434"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1565,70 +1565,70 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-mono-dark.pdf"
         format: "pdf"
-        digest: "sha256:4c25d7a6d1ec926ba77ca3610f1c51b92610aecc40c576206e1ab323c20d05a5"
+        digest: "sha256:5c40b97b1a45650c91c68b605b17ac77bc782e54b4eb5325bb586fa7576cedf4"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:07f45f0998494df394a973c17254a06fa0230bb31452e7b0c9a0b745343a0db1"
+        digest: "sha256:cca760729a79b52d31907bbd5134b0e1b571aefac7326af5ce78f5a620698b9b"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:84b5d72612a87852654550eec2704470497f6ce8e0cf770defa7b454cc056b69"
+        digest: "sha256:2c324ea89deee62a3bb5725812b5eec274a03480ccbf3f4535da584a277af699"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:b1abbaea495c2f661efa599b624866c2a3cca0218c46aca6b487407da2e7be67"
+        digest: "sha256:c6ca3a4c27025dd54cd036f5c557586275b16157a7bdcf7de8616433a519225e"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:10efdcfcf0f2a8719075b6f889049599af9eb6e11b64eaeb74076b1cbd54da0e"
+        digest: "sha256:ea39af072937f3cc7f384ac658aa391e5303b9a8b42bece94016e94a014ca866"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:d0e03dc12b244493cd2f56d7c6100b0eefbb774fd8ca32637278a4a9f5951702"
+        digest: "sha256:3f05cfd2b0bf7d5ef753ce9ece8016d93cba60aa9db3ea5182d1348af2628187"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:47361300a1634374f7f9e3abdc3bedaf6e637e7b0cdfff96b45e73a90f0b0871"
+        digest: "sha256:c75275d3acadd2cc04160844bec8a6f912b78024a2188c501dbbdcc08852721b"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:ce28403dfd37a02c3ab730ce45106a69f65343c11ec170ffb0de72ec096f9e20"
+        digest: "sha256:2f43c3ba751a3b9fbc240edb2c7626cc87bb8c25d77afd7a59e0b5fc7e0c4d75"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:553169abce31b92879a7c7061bf1d6812a2c3544e9b450dca0346bf882e398c5"
+        digest: "sha256:f8005da854b2cb211def97f4107c5709f92c2d723968ca1d8b12d06f4f7182e9"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-dark-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:f7fec1a30b9b671702b373ca39b0bcaf80c76af29416fa7af2f19d4d109fe0db"
+        digest: "sha256:07b91d83e4d2703f55453f5993729d9fa5bcace36a0445e808521c9eb87c4332"
       - path: "docs/assets/logo/print/spacesuit-symbol-mono-dark-cmyk.eps"
         format: "eps"
-        digest: "sha256:6405001c125a70b5af4ea1af27fbfadc61a407137ffa529ec95401e98f6b6c8d"
+        digest: "sha256:2e9db74add3614633ca0e00b2b6524e025f09da65e6b02b75ddbb0d4111c0d66"
       - path: "docs/assets/logo/print/spacesuit-symbol-mono-dark-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:53eae63aab3c8202614abe0284faf8fdc81d1577fbced6e7b16cc77d17614d0e"
+        digest: "sha256:3512c4d730ab126d8d975c833801ddff3a88619baef346fa59ff3907a3e4e26d"
       - path: "docs/assets/logo/svg/spacesuit-symbol-mono-dark.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:fe4f8c11dbb470416bfd2cb580682f61ec992071061e2179cc613763e10e1900"
+        digest: "sha256:c4643151541c57ad982dce4340be1aafc2f2fdf5fec7d6290fb978515f5ac434"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-MONO-LIGHT"
     purpose: "Spacesuit logo symbol, the carabiner with the gleam gate, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-mono-light.svg"
-    sourceDigest: "sha256:cb4437d65d2752dd60c247e01743ef0b8aaffd0efa864a18d4d2a0773db8692c"
+    sourceDigest: "sha256:0db51f059c011b0d1c99040a828e09b323f1059ada1f88c07ca358a88e68d5d7"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1636,70 +1636,70 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-mono-light.pdf"
         format: "pdf"
-        digest: "sha256:9b917682c8aa78c81428b318bf9ad0f2a1bd82e53ff25fdb15bba9cead86134c"
+        digest: "sha256:b63b4fd160ad789f8e80662fcf49145949158126542674b8db6ac33a6f9a43d7"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:c03df2231fe62d87248f2a8e548e23b78b65fbd24ae63bb26deee702a7d4a578"
+        digest: "sha256:ab885d2f25a9dafd783fc7972c90809884332df73d201bfe0220c670a261651c"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:93f7884c450251e82a0e86f46545e136474506517936097d04a3115b71f26eca"
+        digest: "sha256:ff505e7021b9f58ae99630c24ab4defe8d8218d8750b6fc1a8501d9ec97ef901"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:9a54204bdec7f16f505bfe5e6c7d6f2d48e1f1828b0f99aff8eb4729edacabb6"
+        digest: "sha256:4bdc4f4aa9c69c674344b26943ace40069c37e9a0dfad9c8a83e4883ad4ed883"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:30343ddd84191419d992aabd33312c05dd5ea482150a68e0f37088c4a12dfa02"
+        digest: "sha256:253063354902f195009cdaa1ecf643053d7532dca86694e088fd8cef4130ee72"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:279d338c51fbd893fb9031bf6b0002adb97de7fb93ea494576a82c33f3459f24"
+        digest: "sha256:889af4647fcf4058c9ea5f4b343e94ac1b866e1ecf27414da1b06a96f8981838"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:2397558d780969a29802f0ec4010276abd8399cfdba97d6af4d4ff30da68e3f6"
+        digest: "sha256:1f50e9bd923f0476f7588a4f3f27764c393599c2e0973d532986b704e14933b6"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:397e5d38180506190892a7410151e60de9f1f213a0eb6f11c8ddc342dfc78939"
+        digest: "sha256:c71d98a3e8d1d0faba70ab41ee59db3ba396e1503f771f7ca840dc2018e2a1e9"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:0ba71f243d1bb5965bfe391b26cab70b9e905a4032f60d8c000be4c78c8b70db"
+        digest: "sha256:6c053b4547e076166f6c63de669df886ccc6d241341aaff8252dba63aa2a8ddc"
       - path: "docs/assets/logo/png/spacesuit-symbol-mono-light-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:c5550a75ba76cb8654b330e4e59120c05b6862cc710e9591100635397d37b354"
+        digest: "sha256:bdf5647b90e438763598538b75a5bdb5fef09b3b986fe07bfd4c65a2f06b6ac4"
       - path: "docs/assets/logo/print/spacesuit-symbol-mono-light-cmyk.eps"
         format: "eps"
-        digest: "sha256:4a5dd5736d6ab79332d8a566b09daccc1e6b041d277a4bfca9a5b0796abcb59c"
+        digest: "sha256:b898f2245a3171e03c5f1c73f10093f50b69537316979145cbc091c68ef72f7c"
       - path: "docs/assets/logo/print/spacesuit-symbol-mono-light-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:9ee5f24899dedb771086dc7897bba52ceda923acac550722df028ea68e1afc2b"
+        digest: "sha256:c4f3b94d307838963e3d6fe5cc0e29c7cbbc8b4e221d56ecc246167d5e63f15e"
       - path: "docs/assets/logo/svg/spacesuit-symbol-mono-light.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:cb4437d65d2752dd60c247e01743ef0b8aaffd0efa864a18d4d2a0773db8692c"
+        digest: "sha256:0db51f059c011b0d1c99040a828e09b323f1059ada1f88c07ca358a88e68d5d7"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-COLOR-REVERSED"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in full color for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-small-color-reversed.svg"
-    sourceDigest: "sha256:72bedb39afdfcaa59f0659bfb345d51d3ed5263a9c0eb6cf9de4223edef65f40"
+    sourceDigest: "sha256:6f18c5db0c8f8510dfb7d151d0f4152cbbd1ff91c7711e04478cfca88e8f3487"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1707,70 +1707,70 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-small-color-reversed.pdf"
         format: "pdf"
-        digest: "sha256:d7171b6876604d30e2a5d768e4002629a9c21b1eb35cf67ccba2c014f4ec2cf7"
+        digest: "sha256:da62fd213fcaa330f406632fecd698d04d0a0eaaf4eb9a522bd03d47b98f34e0"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:f2a4faee22e6f3f68bfb813a9c900bc439b88e0b4f83d6d90365df239c01ef21"
+        digest: "sha256:7bdec5608099bb2fa5077a44d9a65adf0ce4ad735ab04f68916cc3df76ad6d1d"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:d2894d83e8a560a1fabe1233d0a7db58e56a9d2937deab4047d4423fcdb18e76"
+        digest: "sha256:43944f726ac03dc5ca53d2fc34ba6554dac27d166b54f7aa281c9db6cacf331e"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:669bd1761157f5d58432318bbd21011c5ce00df76b177dfafc6fc99c16046bbb"
+        digest: "sha256:339f1cb70047232efc1e57d0f24281e10ec78da857e18d0f64a8f233e1ff5455"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:1cd3f5f366acd19f54c442373ee37c825f6b4b914cee4dbd4a18a12ae94f23a5"
+        digest: "sha256:bd32ce323ac4213d6fb452b6a9867691a6ea0b9ac23921502f617621165f4cf9"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:0ba630744ce436bab47d6116e2c53e629e7d9c290d47b7743d40e43bbf5fd9ce"
+        digest: "sha256:24fb72cae2310baae65568713a458c1456c731a7299d7164e40d9cbb56cc8102"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:6a672d4c81d453cfe94e15a1ac4e99f82c5de2fad93dd01b9ba3f889fde5c03e"
+        digest: "sha256:6b6ae9c9ba9109882b1ac7a1682934a96a9b16c63a945fb1527dd009f40c916a"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:7aac5900763158649f95ec96cf5a902f8128778c31ded7a4683ce234ae83442c"
+        digest: "sha256:e4c07d5a6a1a67fa46654947e67464bbfba15627a3245c713b96e0b6dd69e7de"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:5002acc4dddab126d37527f1bf24dc9148ee3ad50214a7f37e2203f69ba7431f"
+        digest: "sha256:4e5d5b912aba3a17f8e6fba416647dafbae328401208293d7c5f7047a534eecd"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-reversed-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:d39f439e3157f6149749e7a9f48a98098dc72c1a82459a7e5b310f6f9018c7e8"
+        digest: "sha256:abf55d3e64e68d419119cba878dd56a19b8c05412f927963af655edb3689f6b5"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-color-reversed-cmyk.eps"
         format: "eps"
-        digest: "sha256:acbfe33efb77ba2c499f2cbd087d0b59e686059da5c3b8c2355f0a7643e53b98"
+        digest: "sha256:d488123ff15f64d1a4dfa06320e70356a171a3ce8c00d80c7029499050966eb4"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-color-reversed-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:2a39660c7fac91370fb592995c6ed97e486dab511e0f4d6e2d58984b7b57011a"
+        digest: "sha256:3df14a4c169fb1d76b6c1d5b7afedcca02d8a564f0aa9af8926a9727e4f26a35"
       - path: "docs/assets/logo/svg/spacesuit-symbol-small-color-reversed.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:72bedb39afdfcaa59f0659bfb345d51d3ed5263a9c0eb6cf9de4223edef65f40"
+        digest: "sha256:6f18c5db0c8f8510dfb7d151d0f4152cbbd1ff91c7711e04478cfca88e8f3487"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-COLOR"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in full color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-small-color.svg"
-    sourceDigest: "sha256:12b6f06259d405d7ca4901710b2a816c09cbc4bf7b0def29a4036629a61cce4d"
+    sourceDigest: "sha256:8f130bce5f9535a7e601da6abd15c62d43144f20b3fe6037776a5da23878d210"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1778,73 +1778,73 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-small-color.pdf"
         format: "pdf"
-        digest: "sha256:d2dfd044b0e52c9bfa5e44a2b0589259e754a51740de9282639cfa0eda9961fe"
+        digest: "sha256:eb7a39caae4a050f6d1de1c951831c6256b84e9f395c9dd6125a95b38834271b"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:86371e3fad2055301ae9025cd37a630a9bfa6765184fbba00b06a8c65ecb9af9"
+        digest: "sha256:2a30140bf2a813173149ce3ab55296523578dd55a59f825ea45819abd7019d8a"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:035135a7042f3878591626a93a8b19b90821003dd390890abe3addc204c4d84b"
+        digest: "sha256:d5b1293037bb5014a8d9e39190a0dc359fac29fbf52671901b9b0b5943115c04"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:a1d4e5101a8d79bea9c67e6f45de523981eb16ed5d6a293e8aba5f7fce8124b6"
+        digest: "sha256:298a401994cab50a1e20be164e0daa449dc7926a8214f7d87dee2ee92140b5b0"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:518e4fb538cec9a721aebb1a10f9702356b2812a5463099d3464a952a8e4c93e"
+        digest: "sha256:7c4d147b8a1f7daf19e7cac2feac6763a81d37853c71402853aca481a691db7d"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:2d88b833c9581ead41de4b0f2f614c492863949e4f30c9285b353dbd3428639a"
+        digest: "sha256:3ff55cccb314dbf5c62cb77c30bf8457b44ec15bf82d4cd69d88f5a6919006ee"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:ac8e5ec1d9b2a3a5f63071e518668399f831f9a0f60dd6048591a62d5e50a53f"
+        digest: "sha256:b9796260639d6d004c33270e0197a472567ac67d738d7444ffce044313427ec2"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:f4a8ea3e63af87a2e1ae379628bb9acc48fa05d73daa7eab271a7561002e1e20"
+        digest: "sha256:7bf59501547b6a07d33a901e67a92800e8bc57424c61fa3745c759576efc2dd8"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:c3dac350ed5039f8a51cfc1f9aa1baf1c9eee35cf4344855e1d6596cd339afa4"
+        digest: "sha256:2110dddb120fa4cf2211ded05d71afbfd3a7c8ce2d8303844a06b2e9c43880a8"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-color-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:4b4fed917e508cb92e475ec28a484f3b8b4b2c0a7b72749f3f5b15c62cf9ae81"
+        digest: "sha256:2f991226d01d2410e88f5e3f92746e5010ab4fca93ef813d49c33ae6556decdc"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-color-cmyk.eps"
         format: "eps"
-        digest: "sha256:99584eecd75678712615792d7f9880987fb7e6848e9b8c47449e6f0eb420c3f1"
+        digest: "sha256:a8e336e5955acd049908b814ba6ea333f188958c016686969e975319e4094182"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-color-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:b3074328e60d92904ebeed6e4fb35764289894b7d6a3115e70af7fac984fa2c5"
+        digest: "sha256:4e7d4e885cc370238169d7ae51ac3963e891a159dc758baf2ac86ac117cf5330"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-color-spot.pdf"
         format: "pdf"
-        digest: "sha256:71436e5f2deb648bc6c0f8b20343b56c2d2ef8a70e793709bff91ef23a7eb8d1"
+        digest: "sha256:2abc1ed60ce1a99f6f8c2b2792f10e74ad2c50d11e4487771fcdfc6a4e20df4d"
       - path: "docs/assets/logo/svg/spacesuit-symbol-small-color.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:12b6f06259d405d7ca4901710b2a816c09cbc4bf7b0def29a4036629a61cce4d"
+        digest: "sha256:8f130bce5f9535a7e601da6abd15c62d43144f20b3fe6037776a5da23878d210"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-GRAYSCALE"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in grayscale for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-small-grayscale.svg"
-    sourceDigest: "sha256:16bd52e5d5a8bd943ae1133204c71cb54d8b538b6e8eb7bcca0be21d7138e973"
+    sourceDigest: "sha256:460151f39b55e7b90b953c5ad737cdb70eba35965b1d3bef3a9732487e8b8006"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1852,70 +1852,70 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-small-grayscale.pdf"
         format: "pdf"
-        digest: "sha256:b80c5febff8577dfd8a3741d181dbcf4e55d630b19dff2d9eb939dc3770c7c95"
+        digest: "sha256:ca892647538b6b93e1ebc5ff4bd3bacb4fe00ffc4e59568818d31745aea516f3"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:42f001e51e4f4e131107c926e8b8065edc288e84a537682bc9c570e2cdb5dd61"
+        digest: "sha256:54cc2d121d2d052e89784b077ef5fb60423d9b69545426be9cec2b35344ac43e"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:54b73d4046f4189337fa9a4f3357950250b700b5549a9042f539a0379fda0cd5"
+        digest: "sha256:b90656d125fd08e9af5c754d980e3d4ffde2f05cb9f31ee09811bb2e95252647"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:164c266e89e7edbb72fe7984e4f82134ef902a479c29450eb8bdf8f57211372d"
+        digest: "sha256:f5a6b3a7873c04240ecc4b0988008c54fda5e572148c9008b7560d2d76512b59"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:8bcd43b4ecd1c7182667edf759faeeb4e366290abb5044a1269738bb29d03684"
+        digest: "sha256:fbb48cc9ee892ac24b4eea5d7d51265db88b1dc211637132c06dc9e50c556ed2"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:56afe6d71f091cf4fe0572168882f486228c5470055011fc5a99c63e04a8b399"
+        digest: "sha256:0f75c421c3d42161c8679f3c2036badca28900b0a2bb5f2012cd6fe48496c320"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:d1264c2c28d59c2bc4bfd0fbc9f7ec457e0696d05fcb96fb264d12b8a4b0c086"
+        digest: "sha256:1e8f2df2809ba524659df51862891fa717ca1813914ff365e29b25a796c1011a"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:14e4598f96c1de844243fae647a010d1aa8465c35ed29f5edba6d30d5a1a2ef9"
+        digest: "sha256:761d4baa99981528310061dce7e521d56f157f354c5a5226122c0f678f89a65d"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:b580a42fd81b21c36910ff74c7049cb4106da5988fe8c20fca027cc10bad289d"
+        digest: "sha256:c08dc4b74a8b6e71725387e37da3b32bde177641d68e9d6b31da4d614bc3f674"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-grayscale-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:3f34fa4feb5d634908135782f2eee2556543dc207efafd3831904e8dc04c723a"
+        digest: "sha256:3a28c4c9e833b7dcbccbf48b45a8b9e17a5c5bb1f8066ea2c9313d7def6f3158"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-grayscale-cmyk.eps"
         format: "eps"
-        digest: "sha256:12f597dee226123e6b81dd9c0929a839cc42abe7fac09c4ee3b8631ddc440f40"
+        digest: "sha256:5fb6e28716c118857800b3238df92a5a08b9d44088c0e477b5c35a4ef4773a0e"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-grayscale-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:c7bdf4c5d2404a4489bc5a8513d65a65124c9f9a47f3f07620d5fa94430b1dcb"
+        digest: "sha256:2d0a92736718e35af745cfdbba308e6d0c75346c651fd0bdcfe56189889f3dc8"
       - path: "docs/assets/logo/svg/spacesuit-symbol-small-grayscale.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:16bd52e5d5a8bd943ae1133204c71cb54d8b538b6e8eb7bcca0be21d7138e973"
+        digest: "sha256:460151f39b55e7b90b953c5ad737cdb70eba35965b1d3bef3a9732487e8b8006"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-MONO-DARK"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in one color for light backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-small-mono-dark.svg"
-    sourceDigest: "sha256:a2ea9b6b914e6e4551d66b85f1d55306082318d1be839091c7e92e1c1c544371"
+    sourceDigest: "sha256:7fc60d3b1aef7d28da72cf5d0317d6513b578bcd1babcc93e5b23066b54cf954"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1923,70 +1923,70 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-small-mono-dark.pdf"
         format: "pdf"
-        digest: "sha256:96279e426fbe8741434296328ed02c4ea2e13398508d0c59c467b369de730221"
+        digest: "sha256:5990eb126d03a8d76581eb2970920437276d236757f817178fcf37d294bfd9a8"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:eeb14be8d7e22be1938ce49ce2a818850f36145283916e1ff836fc195f75afa6"
+        digest: "sha256:b3f55869426ebf65933573e6ef677b93216481ea1e713dbfab77d31360c9c01f"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:d890f98c955049df4f149c3b031345266bf887273337d20027b4c067f2b09360"
+        digest: "sha256:b2b55d0f5283f2ef06bbc86d695de23063e6af2c57631d75d415f2dcd4ef3862"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:1a1521434302328362670eab9a755063ee85d8915aade180a0629f3482f640e1"
+        digest: "sha256:67a5e8d43c498d2e1f555370bce42184d00a588195721f40d5d54175f0eca006"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:e7ae1c49aa0c9933b33aefcfa4ba2a9c16e4b0938e79f7d5bf6aa5204faf6d8b"
+        digest: "sha256:492f48f221c01dbc62e6782cb710184b5f31846dafc3a3f5d30ae4308da8d888"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:39ec7edc5452ebb144b6be632fdae58c945b713ff7b4298db8d7fb149c862102"
+        digest: "sha256:b70531d71f8ee39cc8e39983ff7513aba2e386bc15a68bb0d6b23dbe5ceffb75"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:9151f9aaf7e7363ef58fd39e475ca6b8dbac816b0bb5b0fc4e8df54fde4f86ae"
+        digest: "sha256:6bd7dce274785a1f1cbe50931101889277da3d36fa82769727f3b5f3599269c7"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:735c0cc3d0c164cad13c04c2f2598c2d14073de6b1a50ff146d9195a3ca6c0c3"
+        digest: "sha256:252f3de146d9d8c0ca9a4dffbc5e0d39d5d74e6d7094449a105c41302943d0fe"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:aa382170bb70251245bb6fcc0ced2fff82510838a533066626583326653742eb"
+        digest: "sha256:01f2ceb33845c17ea0400eabfcb7f4152f8cc077e3cd65e2ef9d8640a2d4448a"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-dark-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:6ec19b8ad69f28fbbeb0b5697f1104fbb371543acc9f131c743d83945a10b83b"
+        digest: "sha256:e582de7360d2f2435366482855fa82c43a4d53ccaf33bc2ed048c96c381030a5"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-mono-dark-cmyk.eps"
         format: "eps"
-        digest: "sha256:9796417a88a877f68facf657426c4d0ef720993c31811b9ef702960383623d65"
+        digest: "sha256:4484df18bebe8145922a43281b36da343b7f022da90062ddddae1d6cd950fad5"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-mono-dark-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:98ea42272a80e67e65181b24e7b465b0b27e494e38b577ace7806a81f03352f8"
+        digest: "sha256:513efbf67958aad66641ab61a0df48a28ed1761fd3a1ec82f9d069e53d2c47c9"
       - path: "docs/assets/logo/svg/spacesuit-symbol-small-mono-dark.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:a2ea9b6b914e6e4551d66b85f1d55306082318d1be839091c7e92e1c1c544371"
+        digest: "sha256:7fc60d3b1aef7d28da72cf5d0317d6513b578bcd1babcc93e5b23066b54cf954"
     renderContexts: ["light"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-SYMBOL-SMALL-MONO-LIGHT"
     purpose: "Spacesuit logo small-size symbol for 16 to 24 px, in one color, reversed, for dark backgrounds, with its PDF, print, and PNG exports."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/svg/spacesuit-symbol-small-mono-light.svg"
-    sourceDigest: "sha256:4ee9be69636cb68678ee335bc8f181a8b2dd6d0d0825ab8d696eb175f07f2006"
+    sourceDigest: "sha256:a7904f8ab0dbf1be640b0f4c1b58490b3c8339abbaccd2bb4a48abeed1140f20"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -1994,63 +1994,63 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-symbol-small-mono-light.pdf"
         format: "pdf"
-        digest: "sha256:0ae34c264b8768ef460c2554f899770545e3d2ec83876541ad74f83adf7f7e09"
+        digest: "sha256:a35c91d1cbaff5fd99405367bff58453a6f9ec9c303ac30a79fa20ddc24f34cd"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-1024.png"
         format: "png"
         width: 1024
         height: 1024
-        digest: "sha256:920f4c5cfe5879408a88406c41447648818979c7c16e82ec23dd89c764847e69"
+        digest: "sha256:8f8688169a5a1788c79f12567a30cc00f7722e98a31d2db8b243d2d114fd8022"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-128.png"
         format: "png"
         width: 128
         height: 128
-        digest: "sha256:c4cf0afae4ed271cab5883852d0ab21c1e60f4618b451f445a0908cb9615d433"
+        digest: "sha256:6c13d7f9797c90b5ae55c06d5d0090e0deaee41d8d6493303948d885f52eb1b9"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-16.png"
         format: "png"
         width: 16
         height: 16
-        digest: "sha256:a3e80e499b7f42c8421892cb81e23ea436230939cf561f878c600fdd59dfc957"
+        digest: "sha256:dbeac8c2e6414dd76f8292491ccc69c20a19a9a3716288f9dde26443f25036b7"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-2048.png"
         format: "png"
         width: 2048
         height: 2048
-        digest: "sha256:17f5924e724a83d9ec0a279c699807b1466d1842835d929dc631468ea6ae1ee8"
+        digest: "sha256:abf6c22fd7474ea31af517bf81d3ee8034a5a0a1934ec49d76e60d056d5792ef"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-256.png"
         format: "png"
         width: 256
         height: 256
-        digest: "sha256:b52367afb50a903e337a3c23efdbab099a4869e956d007ffb4a83050a2357378"
+        digest: "sha256:7c8cbbe707555f32de178e2d5944f0d65281ce58dae454abbe4fcaa78052721a"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-32.png"
         format: "png"
         width: 32
         height: 32
-        digest: "sha256:406a4621f93d772fe9d2a10f0e0b7184b86ef74ccbe479d9d595cab957d3de36"
+        digest: "sha256:c3bcd64b2c87baf9fbf175e9c4048f8b99c1c22a68e6a1d4d5f1ae5fea4bd7de"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-48.png"
         format: "png"
         width: 48
         height: 48
-        digest: "sha256:8f1ffe9498eb0f6f5d878a270ec99cd7ff1af86c1e504737da616d877a24f692"
+        digest: "sha256:3e83cdd044dffdecaf4e7d59e9c0c31908a9fe360a697b7aa71356013e09ab4f"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-512.png"
         format: "png"
         width: 512
         height: 512
-        digest: "sha256:08f2283b6bb70b2941e92a3f09c4f63a69b6d30dfd63cab89875ab7c9e198895"
+        digest: "sha256:343f16bde8ad8246fa9a82b300de186ff406abc4add71efc9bde1e727e11a125"
       - path: "docs/assets/logo/png/spacesuit-symbol-small-mono-light-64.png"
         format: "png"
         width: 64
         height: 64
-        digest: "sha256:4fa383ceddc84c549bacebb71752878e7c3bcec83b63191da38b99c378594b59"
+        digest: "sha256:3ea8db1827ce946176bbcf28889eb29157d48abc535bbf64c10d602167432337"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-mono-light-cmyk.eps"
         format: "eps"
-        digest: "sha256:dac2ea6170f273f3aa9d1c5c84a0b10b2af07dfe1d8427304488ed396839a22c"
+        digest: "sha256:aeebdaa35be367338148c5f1d9433fcf9c63f76988f305a956c900236a78826b"
       - path: "docs/assets/logo/print/spacesuit-symbol-small-mono-light-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:dfebe0abf650cee6d5c5e66ac8bb4302cf76a104d580f756620d126710e89448"
+        digest: "sha256:c00434fa2b0d88b41e503f716ab9284c8d307ac8a72936a197672337d0fcd59f"
       - path: "docs/assets/logo/svg/spacesuit-symbol-small-mono-light.svg"
         format: "svg"
         width: 104
         height: 104
-        digest: "sha256:4ee9be69636cb68678ee335bc8f181a8b2dd6d0d0825ab8d696eb175f07f2006"
+        digest: "sha256:a7904f8ab0dbf1be640b0f4c1b58490b3c8339abbaccd2bb4a48abeed1140f20"
     renderContexts: ["dark"]
     toolMetadata: "Vector geometry constructed in code written by Claude Opus 5.5 in an owner-directed chat session. PDF, EPS, and PNG exports were produced from the same geometry. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-LOGO-WORDMARK-COLOR-REVERSED"
@@ -2065,7 +2065,7 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-wordmark-color-reversed.pdf"
         format: "pdf"
-        digest: "sha256:ac3f28a22951df82a6e5f750fe099faba9b40ca324a310f6aeb0bc1c03c76cd7"
+        digest: "sha256:d0e0f6ac489c61a8959cddfdf3b78665a942a8b87fadedd6c4ad6fc93913ab32"
       - path: "docs/assets/logo/png/spacesuit-wordmark-color-reversed-1024.png"
         format: "png"
         width: 1024
@@ -2101,7 +2101,7 @@ assets:
         digest: "sha256:3c0f3018e7a572714fdfdf7ba4b068870eca56ddc0f3b48f714f9ae6ac9ef7ff"
       - path: "docs/assets/logo/print/spacesuit-wordmark-color-reversed-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:96094c798c7c818b20e205380173ddbc48e46419052c9b363872de64a6ad473a"
+        digest: "sha256:8c140b44c99aa926474d6299f126ec8e3c116300148607966c1646c3cedcbf9f"
       - path: "docs/assets/logo/svg/spacesuit-wordmark-color-reversed.svg"
         format: "svg"
         digest: "sha256:10bcfe58132ef444de3991f19b7189914d6d0682c9486217a3b745dd0be06ef6"
@@ -2120,7 +2120,7 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-wordmark-color.pdf"
         format: "pdf"
-        digest: "sha256:98b950eb5bdf4755ddb89047689b22f750826b6973ef20e5a097ceb80a40558d"
+        digest: "sha256:1086e146cb27470286c1f632adf680fcad94c7226a972782babd545a194062a8"
       - path: "docs/assets/logo/png/spacesuit-wordmark-color-1024.png"
         format: "png"
         width: 1024
@@ -2156,10 +2156,10 @@ assets:
         digest: "sha256:eebe990d0199a00fcfddd60e0420e930d73a7a656c9387f30ead5ab9c85d7a02"
       - path: "docs/assets/logo/print/spacesuit-wordmark-color-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:f18d7dd18b54901abef5fe14208429bf361f3aaf373630c2ea61d42d8f9f2d96"
+        digest: "sha256:c31043956e91afbb2e1158334b1d121997150140fe80d4db113588a134d19eff"
       - path: "docs/assets/logo/print/spacesuit-wordmark-color-spot.pdf"
         format: "pdf"
-        digest: "sha256:7a399f0764dfbc55a958bc385816bf0e0bc41fd0081aac99ce6df47198dd11b7"
+        digest: "sha256:b152ccde8f8a8c24a33fb1c577415874de6c5e8dc760c013e3ca732ca7bd805d"
       - path: "docs/assets/logo/svg/spacesuit-wordmark-color.svg"
         format: "svg"
         digest: "sha256:7a7ff08adcd1b30da4e549240874c18a1ba8a3c8a4b9a9f63fe5f93842562f8e"
@@ -2178,7 +2178,7 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-wordmark-grayscale.pdf"
         format: "pdf"
-        digest: "sha256:85312aa8cfa3e39dc945b3ea857b25a587300a969c4e9d071f1ccf3c1a980252"
+        digest: "sha256:5a92751f5b62ca2bfb07b970b91e9ef7db28ec08681c3add2c05bf2e2817e5b7"
       - path: "docs/assets/logo/png/spacesuit-wordmark-grayscale-1024.png"
         format: "png"
         width: 1024
@@ -2214,7 +2214,7 @@ assets:
         digest: "sha256:db0004d5f940d146e0e40c3aa344109fa341d69260d354dfc3d312ad079fbc18"
       - path: "docs/assets/logo/print/spacesuit-wordmark-grayscale-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:0a6d0fe463ef322313827a0bf5992c42799880d03512ec9ed36d1dcb8a0a372f"
+        digest: "sha256:296c55467647664b067f2e9c1a66edf80c38a1984b95069d1a3561a245a343d8"
       - path: "docs/assets/logo/svg/spacesuit-wordmark-grayscale.svg"
         format: "svg"
         digest: "sha256:cae9192ec6768cad4e15a7b8a079d28393ced374fd150c86e7fa2534b761ed17"
@@ -2233,7 +2233,7 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-wordmark-mono-dark.pdf"
         format: "pdf"
-        digest: "sha256:f947be8816ea3ee596399d2512ed968d862a7fa4b2e09a49753ed731c844c8b0"
+        digest: "sha256:e5ec71649f8a7ad08ec76a0716ad97dc867a209da8c80ce9ebea6d57e77c929d"
       - path: "docs/assets/logo/png/spacesuit-wordmark-mono-dark-1024.png"
         format: "png"
         width: 1024
@@ -2269,7 +2269,7 @@ assets:
         digest: "sha256:3cbc473c8c20dcbb8c681b082ca71b07f5f9155541856cba5ab1ac6fe9f50afb"
       - path: "docs/assets/logo/print/spacesuit-wordmark-mono-dark-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:79699b1dc3ba3033c56e61fec2a6f0a7395109d43a9954d40a16b4bdabf1a6cd"
+        digest: "sha256:4e01cc69a37c81b3601bbdfe4eac2aa2246b7c115dc448d0dcbb820b7a9df54d"
       - path: "docs/assets/logo/svg/spacesuit-wordmark-mono-dark.svg"
         format: "svg"
         digest: "sha256:7a7ff08adcd1b30da4e549240874c18a1ba8a3c8a4b9a9f63fe5f93842562f8e"
@@ -2288,7 +2288,7 @@ assets:
     exports:
       - path: "docs/assets/logo/pdf/spacesuit-wordmark-mono-light.pdf"
         format: "pdf"
-        digest: "sha256:be96cf2dbaeb5724f56f091ed51fcc9d9f24a96b90a5b90529f3c4eb734da792"
+        digest: "sha256:775539ece4214c010c8dedff7bd5688a04a0d9cf229215a107fb8113bb5796b3"
       - path: "docs/assets/logo/png/spacesuit-wordmark-mono-light-1024.png"
         format: "png"
         width: 1024
@@ -2324,7 +2324,7 @@ assets:
         digest: "sha256:06aa9739d28aa1e9d5a12f508b6cec7e69845e8f3188dc1fa8284985b0733c5b"
       - path: "docs/assets/logo/print/spacesuit-wordmark-mono-light-cmyk.pdf"
         format: "pdf"
-        digest: "sha256:affccea55f11aa5df2400a5800c8b232e4314163253491799c9a2925a05989d1"
+        digest: "sha256:dca0b4418f986a9593855533eb6474865452c6b675d4a10842a40bc5a568c808"
       - path: "docs/assets/logo/svg/spacesuit-wordmark-mono-light.svg"
         format: "svg"
         digest: "sha256:2266fa74a4a7a5a04f70b38d4fbf27cba6425e322d5282f8f5105ae50c4dfe22"
@@ -2335,7 +2335,7 @@ assets:
     purpose: "Command-line banner in plain text and with ANSI color codes."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/logo/terminal/banner.txt"
-    sourceDigest: "sha256:1a2804d0b1050d672e531001cc1cc245a5c13cfa744216a4815d50bccbc20faf"
+    sourceDigest: "sha256:f021b817c40f0dca05ce13243478f21287f851072a5ea67d18a606495bd48ece"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2343,17 +2343,17 @@ assets:
     exports:
       - path: "docs/assets/logo/terminal/banner.ansi"
         format: "ansi"
-        digest: "sha256:3c7a374a787049d4e794f302b11c0b01a7853ee076b3704730679be3385aaece"
+        digest: "sha256:c33fe431518aed920698850274b843f828e74b5e635f2aa66be0420eb7f862a2"
       - path: "docs/assets/logo/terminal/banner.txt"
         format: "txt"
-        digest: "sha256:1a2804d0b1050d672e531001cc1cc245a5c13cfa744216a4815d50bccbc20faf"
+        digest: "sha256:f021b817c40f0dca05ce13243478f21287f851072a5ea67d18a606495bd48ece"
     renderContexts: ["light", "dark"]
     toolMetadata: "Block-character text art generated in code from a rendering of the small-size symbol. No image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-VERTICAL"
     purpose: "Narrow architecture showing Codex Remote and Radio reaching the same environment app-server through the trusted native Rust controller, alongside policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture-vertical.svg"
-    sourceDigest: "sha256:9a291671cce0a577bc954437ec1c30bf423c6aa39a51e3f2eabefefa10be535c"
+    sourceDigest: "sha256:91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2363,14 +2363,14 @@ assets:
         format: "svg"
         width: 640
         height: 1640
-        digest: "sha256:9a291671cce0a577bc954437ec1c30bf423c6aa39a51e3f2eabefefa10be535c"
+        digest: "sha256:91361e4c0a2c8238ccb07e2bfe486cbcbb871fcedfc30e5e65ffafad05be8eb2"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-ARCHITECTURE-WIDE"
     purpose: "Wide architecture showing Codex Remote and Radio reaching the same environment app-server through the trusted native Rust controller, alongside policy compilation and authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-architecture.svg"
-    sourceDigest: "sha256:742ed2dba78ee224830f415ed2df2b4111d7722cdfb631dbd2a9ce68fe56f0f2"
+    sourceDigest: "sha256:0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2380,14 +2380,14 @@ assets:
         format: "svg"
         width: 1280
         height: 700
-        digest: "sha256:742ed2dba78ee224830f415ed2df2b4111d7722cdfb631dbd2a9ce68fe56f0f2"
+        digest: "sha256:0f75967859fbe51db31be30768f033ea55400e3f4ee707e2cb8d67a00874781d"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-VERTICAL"
     purpose: "Narrow Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero-vertical.svg"
-    sourceDigest: "sha256:39375d90404889ba34a9a1c9251015a4c293bd0debd437b7653cdc4dca6e4aa8"
+    sourceDigest: "sha256:07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2397,14 +2397,14 @@ assets:
         format: "svg"
         width: 640
         height: 1160
-        digest: "sha256:39375d90404889ba34a9a1c9251015a4c293bd0debd437b7653cdc4dca6e4aa8"
+        digest: "sha256:07dc466eba36b6330fee17b893a50295c60ffea3bc312596d72ca4de7869de1b"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-HERO-WIDE"
     purpose: "Wide Mission Control illustration showing optional Codex Remote, Slack Radio, one trusted native Rust controller, one environment app-server and thread, and explicit authority gates."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-hero.svg"
-    sourceDigest: "sha256:5c6de5835d839f55e48ef47ba09749422466bc94f57f97797e542e072c21fecf"
+    sourceDigest: "sha256:ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2414,14 +2414,14 @@ assets:
         format: "svg"
         width: 1280
         height: 560
-        digest: "sha256:5c6de5835d839f55e48ef47ba09749422466bc94f57f97797e542e072c21fecf"
+        digest: "sha256:ee2e6c641c5f584c1620b13009b4cbb2803bfe4406bbff963467da7538fa01e6"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-VERTICAL"
     purpose: "Narrow Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio-vertical.svg"
-    sourceDigest: "sha256:35393a9f58e77f38ae2404add090611cbc3eaf36ec819f72f75ac0c50a35799b"
+    sourceDigest: "sha256:f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2431,14 +2431,14 @@ assets:
         format: "svg"
         width: 640
         height: 1170
-        digest: "sha256:35393a9f58e77f38ae2404add090611cbc3eaf36ec819f72f75ac0c50a35799b"
+        digest: "sha256:f406dba42e6b4f5eaf5d63183790a79cb54d8a336bda6afdbffce23b0b13e761"
     renderContexts: ["light", "dark", "narrow"]
     toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
   - assetId: "ASSET-RADIO-WIDE"
     purpose: "Wide Radio topology from ordinary Slack clients through outbound Socket Mode and Web API connections to the native Rust controller and official environment app-server over standard input and output."
     ownerWorkPackage: "WP-000"
     sourcePath: "docs/assets/spacesuit-radio.svg"
-    sourceDigest: "sha256:a93698678c673dbc052a05e4ffd611b3f6ebe4617b537bdcdc5c877348ada065"
+    sourceDigest: "sha256:2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7"
     license: "Apache-2.0"
     accessibility:
       role: "meaningful"
@@ -2448,6 +2448,6 @@ assets:
         format: "svg"
         width: 1200
         height: 460
-        digest: "sha256:a93698678c673dbc052a05e4ffd611b3f6ebe4617b537bdcdc5c877348ada065"
+        digest: "sha256:2f97f7db14247c89265627f3bcc728197dd3daf753aaf83c150caf948f28eba7"
     renderContexts: ["light", "dark", "wide"]
     toolMetadata: "Hand-authored plain-text SVG geometry, redrawn in the visual brief's diagram treatment by Claude Opus 5.5 in an owner-directed session; system sans-serif and monospace fallback stacks; no image generator, trace, raster payload, external font, or third-party design asset."
